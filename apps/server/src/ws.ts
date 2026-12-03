@@ -2389,7 +2389,8 @@ export const layerWsRpc = (
         [WS_METHODS.botsGet]: (input) => Effect.map(botStore.get(input.id), (bot) => ({ bot })),
         [WS_METHODS.botsCreate]: (input) =>
           Effect.map(botService.create(input), (bot) => ({ bot })),
-        [WS_METHODS.botsUpdate]: (input) => Effect.map(botStore.update(input), (bot) => ({ bot })),
+        [WS_METHODS.botsUpdate]: (input) =>
+          Effect.map(botService.update(input), (bot) => ({ bot })),
         [WS_METHODS.botsDelete]: (input) =>
           Effect.as(botService.delete(input.id), { id: input.id }),
         [WS_METHODS.botsMemoryList]: (input) =>

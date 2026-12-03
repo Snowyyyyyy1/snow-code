@@ -9,6 +9,7 @@ import {
   ProviderInstanceId,
   type ScheduledTask,
   type ScheduledTaskId,
+  type ScheduledTaskUpsertInput,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -39,6 +40,7 @@ interface Harness {
     ReadonlyArray<{ readonly threadId: ThreadId; readonly message: string }>
   >;
   readonly tasks: Ref.Ref<ReadonlyArray<Pick<ScheduledTask, "id" | "botId">>>;
+  readonly upserts: Ref.Ref<ReadonlyArray<ScheduledTaskUpsertInput>>;
 }
 
 const withService = <A, E>(
@@ -66,6 +68,7 @@ const withService = <A, E>(
         ReadonlyArray<{ readonly threadId: ThreadId; readonly message: string }>
       >([]),
       tasks: yield* Ref.make<ReadonlyArray<Pick<ScheduledTask, "id" | "botId">>>([]),
+      upserts: yield* Ref.make<ReadonlyArray<ScheduledTaskUpsertInput>>([]),
     };
     const dependencies = Layer.mergeAll(
       BotStore.layer,
@@ -108,6 +111,16 @@ const withService = <A, E>(
           Ref.update(harness.tasks, (all) => all.filter((task) => task.id !== id)).pipe(
             Effect.as({ id }),
           ),
+        upsert: (input) =>
+          Effect.gen(function* () {
+            yield* Ref.update(harness.upserts, (all) => [...all, input]);
+            const id = ScheduledTaskService.scheduledTaskIdForCommand(input.commandId!);
+            yield* Ref.update(harness.tasks, (all) => [
+              ...all.filter((task) => task.id !== id),
+              { id, ...(input.botId == null ? {} : { botId: input.botId }) },
+            ]);
+            return {} as never;
+          }),
       }),
     ).pipe(Layer.provideMerge(ServerConfig.layerTest(process.cwd(), baseDir)));
     return yield* body(harness).pipe(
@@ -248,6 +261,67 @@ describe("BotService", () => {
         assert.deepEqual(
           (yield* store.list).map((entry) => entry.id),
           [other.id],
+        );
+      }),
+    ),
+  );
+
+  it.effect("a primary bot gets one daily proposal task in its main thread", () =>
+    withService(({ upserts, tasks }) =>
+      Effect.gen(function* () {
+        const service = yield* BotService.BotService;
+        const { botsDir } = yield* ServerConfig.ServerConfig;
+        const path = yield* Path.Path;
+        const bot = yield* service.create({ displayName: "Lead", primary: true });
+
+        const [task] = yield* Ref.get(upserts);
+        assert.deepInclude(task, {
+          commandId: BotService.proposalTaskCommandId(bot.id),
+          prompt: BotService.PROPOSAL_TASK_PROMPT,
+          enabled: true,
+          schedule: { type: "cron", expression: "0 9 * * *" },
+          projectId: SCRATCH_PROJECT,
+          threadMode: "continue",
+          workspaceStrategy: {
+            type: "existing_worktree",
+            worktreePath: path.join(botsDir, bot.id, "workspace"),
+          },
+          runtimeMode: "auto",
+          botId: bot.id,
+        });
+        assert.isUndefined(task?.threadId);
+        assert.include(BotService.PROPOSAL_TASK_PROMPT, "Do not start any of them");
+
+        yield* service.update({ id: bot.id, primary: true, persona: "Plans the week." });
+        yield* service.update({ id: bot.id, primary: false });
+        assert.lengthOf(yield* Ref.get(upserts), 1);
+        assert.deepEqual(
+          (yield* Ref.get(tasks)).map((entry) => entry.botId),
+          [bot.id],
+        );
+
+        // Primary again: the task still exists, so it is not saved a second time.
+        yield* service.update({ id: bot.id, primary: true });
+        assert.lengthOf(yield* Ref.get(upserts), 1);
+      }),
+    ),
+  );
+
+  it.effect("an existing bot made primary gets the task, a plain bot never does", () =>
+    withService(({ upserts }) =>
+      Effect.gen(function* () {
+        const service = yield* BotService.BotService;
+        const store = yield* BotStore.BotStore;
+        const bot = yield* service.create({ displayName: "Scout" });
+        yield* service.update({ id: bot.id, persona: "Quiet." });
+        assert.deepEqual(yield* Ref.get(upserts), []);
+
+        const updated = yield* service.update({ id: bot.id, primary: true });
+        assert.isTrue(updated.primary);
+        assert.isTrue((yield* store.get(bot.id)).primary);
+        assert.deepEqual(
+          (yield* Ref.get(upserts)).map((input) => input.botId),
+          [bot.id],
         );
       }),
     ),

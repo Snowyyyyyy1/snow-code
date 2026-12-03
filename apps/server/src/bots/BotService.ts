@@ -4,8 +4,10 @@ import {
   BotError,
   type BotId,
   botThreadTag,
+  type BotUpdateInput,
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
+  type ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -28,10 +30,21 @@ export class BotService extends Context.Service<
   {
     /** Creates the bot and its main thread in its workspace; a bot whose thread fails is removed. */
     readonly create: (input: BotCreateInput) => Effect.Effect<Bot, BotError>;
+    /** A bot that becomes primary gets its daily proposal task first, so a failed one saves nothing. */
+    readonly update: (input: BotUpdateInput) => Effect.Effect<Bot, BotError>;
     /** Deletes the bot's tasks and files and untags its threads, archived ones too; threads stay. */
     readonly delete: (id: BotId) => Effect.Effect<void, BotError>;
   }
 >()("t3/bots/BotService") {}
+
+export const PROPOSAL_TASK_PROMPT = [
+  "Daily check-in. Review recent work: your own recent threads (recall with no query), and the user's open threads and pull requests if your tools can see them.",
+  "Then propose up to three next steps you could take, one line each with the reason.",
+  "Do not start any of them. Wait for the user to pick one. If nothing is worth proposing, say so in one line.",
+].join("\n");
+
+/** The id the primary bot's proposal task is saved under, so it is created at most once per bot. */
+export const proposalTaskCommandId = (botId: BotId) => CommandId.make(`bot-proposals:${botId}`);
 
 export const layer = Layer.effect(
   BotService,
@@ -46,18 +59,63 @@ export const layer = Layer.effect(
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
 
+    // The main thread works in the bot's own folder, which only a No project thread can hold.
+    const scratchProject = managedFolders.ensureScratchProject.pipe(
+      Effect.map(({ projectId }) => projectId),
+      Effect.mapError(
+        (cause) =>
+          new BotError({
+            message: `A bot's main thread is a thread without a project. ${cause.message}`,
+            cause,
+          }),
+      ),
+    );
+    const workspaceStrategy = (botId: BotId) =>
+      ({
+        type: "existing_worktree",
+        worktreePath: path.join(botsDir, botId, "workspace"),
+      }) as const;
+
+    // Removing primary keeps the task, and a task the user deleted stays deleted until the bot
+    // becomes primary again.
+    const ensureProposalTask = Effect.fn("BotService.ensureProposalTask")(
+      function* (bot: Bot, projectId: ProjectId) {
+        const commandId = proposalTaskCommandId(bot.id);
+        const { tasks } = yield* scheduledTasks.list();
+        const id = ScheduledTaskService.scheduledTaskIdForCommand(commandId);
+        if (tasks.some((task) => task.id === id)) return;
+        const pick = yield* botThreads.pickModel({ chain: bot.modelChain, projectId });
+        yield* scheduledTasks.upsert({
+          commandId,
+          title: "Daily proposals",
+          prompt: PROPOSAL_TASK_PROMPT,
+          enabled: true,
+          // No time zone: the server's.
+          schedule: { type: "cron", expression: "0 9 * * *" },
+          projectId,
+          // With no thread of its own, a bot's continue task runs in the bot's main thread.
+          threadMode: "continue",
+          workspaceStrategy: workspaceStrategy(bot.id),
+          modelSelection: pick.selection,
+          runtimeMode: "auto",
+          interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+          createdBy: "user",
+          creationSource: "server",
+          botId: bot.id,
+        });
+      },
+      Effect.mapError(
+        (cause) =>
+          new BotError({
+            message: "The primary bot's daily proposal task could not be created.",
+            cause,
+          }),
+      ),
+    );
+
     const create: BotService["Service"]["create"] = Effect.fn("BotService.create")(
       function* (input) {
-        // The main thread works in the bot's own folder, which only a No project thread can hold.
-        const { projectId } = yield* managedFolders.ensureScratchProject.pipe(
-          Effect.mapError(
-            (cause) =>
-              new BotError({
-                message: `A bot's main thread is a thread without a project. ${cause.message}`,
-                cause,
-              }),
-          ),
-        );
+        const projectId = yield* scratchProject;
         const bot = yield* botStore.create(input);
         return yield* Effect.gen(function* () {
           const pick = yield* botThreads.pickModel({ chain: bot.modelChain, projectId });
@@ -70,10 +128,7 @@ export const layer = Layer.effect(
               modelSelection: pick.selection,
               runtimeMode: "auto",
               interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
-              workspaceStrategy: {
-                type: "existing_worktree",
-                worktreePath: path.join(botsDir, bot.id, "workspace"),
-              },
+              workspaceStrategy: workspaceStrategy(bot.id),
               tags: [botThreadTag(bot.id)],
               createdBy: "user",
               creationSource: "server",
@@ -97,8 +152,25 @@ export const layer = Layer.effect(
               message: notice,
             });
           }
-          return yield* botStore.update({ id: bot.id, mainThreadId: threadId });
+          const saved = yield* botStore.update({ id: bot.id, mainThreadId: threadId });
+          if (saved.primary) yield* ensureProposalTask(saved, projectId);
+          return saved;
         }).pipe(Effect.tapError(() => botStore.delete(bot.id).pipe(Effect.ignore)));
+      },
+    );
+
+    const update: BotService["Service"]["update"] = Effect.fn("BotService.update")(
+      function* (input) {
+        if (input.primary === true) {
+          const before = yield* botStore.get(input.id);
+          if (!before.primary) {
+            yield* ensureProposalTask(
+              { ...before, modelChain: input.modelChain ?? before.modelChain },
+              yield* scratchProject,
+            );
+          }
+        }
+        return yield* botStore.update(input);
       },
     );
 
@@ -143,6 +215,6 @@ export const layer = Layer.effect(
       },
     );
 
-    return { create, delete: deleteBot } satisfies BotService["Service"];
+    return { create, update, delete: deleteBot } satisfies BotService["Service"];
   }),
 );
