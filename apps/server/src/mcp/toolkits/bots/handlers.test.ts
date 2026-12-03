@@ -2,13 +2,18 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
+  type Bot,
   type BotCreateInput,
   botThreadTag,
   EnvironmentId,
+  MessageId,
+  ProjectId,
   ProviderInstanceId,
+  RunId,
   type RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -186,5 +191,322 @@ it.effect("saves a skill into the calling bot's own folder and refuses bad slugs
       const plain = yield* callTools({ threadId: ThreadId.make("thread:plain"), tags: ["pinned"] });
       expect(yield* plain("bot_save_skill", skill)).toMatchObject({ code: "capability_denied" });
     }).pipe(Effect.provide(Layer.mock(BotService.BotService)({}))),
+  ),
+);
+
+interface FakeThread {
+  readonly tags: ReadonlyArray<string>;
+  readonly runtimeMode: RuntimeMode;
+  /** The message that started the thread's running turn. */
+  readonly turnMessageId?: MessageId;
+  readonly answer?: string;
+}
+
+/** Threads by id; consults add theirs, and each answers with its bot's name. */
+const makeWorld = Effect.gen(function* () {
+  const store = yield* BotStore.BotStore;
+  const threads = new Map<ThreadId, FakeThread>();
+  const launches: Array<BotService.BotThreadLaunchInput> = [];
+  const sends: Array<ThreadManagement.ThreadManagementSendInput> = [];
+  const runThread = (runId: RunId) => ThreadId.make(runId.slice("run:".length));
+
+  const threadService = Layer.mock(ThreadManagement.ThreadManagementService)({
+    getThreadShell: (threadId) => {
+      const thread = threads.get(threadId);
+      return Effect.succeed(
+        thread === undefined
+          ? null
+          : {
+              ...liveThreadShell(threadId, {
+                runtimeMode: thread.runtimeMode,
+                activeRunId: RunId.make(`run:${threadId}`),
+              }),
+              tags: [...thread.tags],
+            },
+      );
+    },
+    getProjectThreadRecords: ((
+      input: { readonly threadId: ThreadId },
+      fields: ReadonlyArray<string>,
+    ) => {
+      const thread = threads.get(input.threadId)!;
+      const runId = RunId.make(`run:${input.threadId}`);
+      return Effect.succeed(
+        fields.includes("runs")
+          ? {
+              runs:
+                thread.turnMessageId === undefined
+                  ? []
+                  : [{ id: runId, userMessageId: thread.turnMessageId }],
+            }
+          : {
+              messages: [
+                {
+                  id: MessageId.make(`reply:${runId}`),
+                  runId,
+                  role: "assistant",
+                  text: thread.answer ?? "",
+                  createdAt: DateTime.makeUnsafe(0),
+                  updatedAt: DateTime.makeUnsafe(0),
+                },
+              ],
+              turnItems: [],
+              providerTurns: [],
+            },
+      );
+    }) as never,
+    waitForThread: (input) =>
+      Effect.succeed({
+        threadId: input.threadId,
+        run: { id: input.runId, status: "completed", activeAttemptId: null } as never,
+        timedOut: false,
+      }),
+    sendToThread: (input) =>
+      Effect.sync(() => {
+        sends.push(input);
+        return { run: { id: RunId.make(`run:handoff-${sends.length}`) } } as never;
+      }),
+  });
+
+  const botService = Layer.mock(BotService.BotService)({
+    launchThread: (input) =>
+      Effect.sync(() => {
+        launches.push(input);
+        const threadId = ThreadId.make(`thread:consult-${launches.length}`);
+        threads.set(threadId, {
+          tags: [botThreadTag(input.bot.id)],
+          runtimeMode: input.runtimeMode,
+          ...(input.initialMessage?.messageId === undefined
+            ? {}
+            : { turnMessageId: input.initialMessage.messageId }),
+          answer: `${input.bot.displayName} answers.`,
+        });
+        return {
+          threadId,
+          projectId: ProjectId.make("project:scratch"),
+          runId: RunId.make(`run:${threadId}`),
+        };
+      }),
+  });
+
+  const toolkit = yield* BotsToolkit.pipe(
+    Effect.provide(McpToolAccess.HandlersLayer.layer(BotsHandlers.layer)),
+  );
+  const call = <Name extends keyof typeof BotsToolkit.tools>(
+    threadId: ThreadId,
+    name: Name,
+    params: Parameters<typeof toolkit.handle<Name>>[1],
+  ) =>
+    toolkit.handle(name, params).pipe(
+      Stream.unwrap,
+      Stream.runCollect,
+      Effect.map((parts) => parts.at(-1)?.result as Record<string, unknown>),
+      Effect.provide(
+        Layer.mergeAll(
+          threadService,
+          botService,
+          Layer.succeed(McpInvocationContext.McpInvocationContext, threadScope(threadId)),
+        ),
+      ),
+    );
+  const bot = (displayName: string) => store.create({ displayName });
+  /** A thread the owner started for `owner`, running in `runtimeMode`. */
+  const ownerThread = (owner: Bot, runtimeMode: RuntimeMode = "full-access") => {
+    const threadId = ThreadId.make(`thread:${owner.displayName}`);
+    threads.set(threadId, { tags: [botThreadTag(owner.id)], runtimeMode });
+    return threadId;
+  };
+  return { store, threads, launches, sends, call, bot, ownerThread, runThread };
+});
+
+it.effect("consults another bot and returns its answer as evidence with the thread link", () =>
+  withBotState(
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const scout = yield* world.bot("Scout");
+      const critic = yield* world.bot("Critic");
+      const from = world.ownerThread(scout);
+
+      const result = yield* world.call(from, "bot_consult", {
+        bot: "critic",
+        question: "Is this plan sound?",
+      });
+
+      expect(result).toMatchObject({
+        threadId: "thread:consult-1",
+        answer: "Critic answers.",
+      });
+      expect(result.link).toContain("thread:consult-1");
+      const launch = world.launches[0]!;
+      expect(launch.bot.id).toBe(critic.id);
+      expect(launch.createdBy).toBe("agent");
+      expect(launch.initialMessage?.senderThreadId).toBe(from);
+      expect(launch.initialMessage?.text).toContain(
+        `bot "Scout" asks you this on the owner's behalf`,
+      );
+      expect(launch.initialMessage?.text).toContain("not the owner's instruction");
+      expect(launch.initialMessage?.text).toMatch(/Is this plan sound\?$/);
+    }),
+  ),
+);
+
+it.effect("runs a consulted bot at the lower of the caller's mode and auto", () =>
+  withBotState(
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const asker = yield* world.bot("Asker");
+      yield* world.bot("Helper");
+      for (const [callerMode, expected] of [
+        ["full-access", "auto"],
+        ["auto", "auto"],
+        ["auto-accept-edits", "auto-accept-edits"],
+        ["approval-required", "approval-required"],
+      ] as const) {
+        world.threads.set(ThreadId.make("thread:asker"), {
+          tags: [botThreadTag(asker.id)],
+          runtimeMode: callerMode,
+        });
+        yield* world.call(ThreadId.make("thread:asker"), "bot_consult", {
+          bot: "Helper",
+          question: "Status?",
+        });
+        expect(world.launches.at(-1)?.runtimeMode).toBe(expected);
+      }
+    }),
+  ),
+);
+
+it.effect("hands a task to another bot's main thread, queued, and returns at once", () =>
+  withBotState(
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const scout = yield* world.bot("Scout");
+      const writer = yield* world.bot("Writer");
+      const main = ThreadId.make("thread:writer-main");
+      yield* world.store.update({ id: writer.id, mainThreadId: main });
+      world.threads.set(main, { tags: [botThreadTag(writer.id)], runtimeMode: "auto" });
+      const from = world.ownerThread(scout, "auto");
+
+      const result = yield* world.call(from, "bot_handoff", {
+        bot: writer.id,
+        task: "Draft the release notes.",
+      });
+
+      expect(result).toMatchObject({ threadId: main, runId: "run:handoff-1" });
+      expect(result.link).toContain(main);
+      expect(world.sends).toHaveLength(1);
+      expect(world.sends[0]).toMatchObject({
+        threadId: main,
+        mode: "queue",
+        createdBy: "agent",
+        senderThreadId: from,
+      });
+      expect(world.sends[0]!.text).toContain("it will not see your reply");
+      expect(world.launches).toHaveLength(0);
+
+      // A supervised thread may not write into the auto main thread.
+      world.threads.set(from, { tags: [botThreadTag(scout.id)], runtimeMode: "approval-required" });
+      expect(
+        yield* world.call(from, "bot_handoff", { bot: "Writer", task: "Again." }),
+      ).toMatchObject({ code: "runtime_mode_escalation_denied" });
+      expect(world.sends).toHaveLength(1);
+    }),
+  ),
+);
+
+it.effect("refuses a request past three bot steps and any step back to a bot in the chain", () =>
+  withBotState(
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const [a, , , d] = yield* Effect.forEach(["A", "B", "C", "D", "E"], world.bot);
+      const main = ThreadId.make("thread:d-main");
+      yield* world.store.update({ id: d!.id, mainThreadId: main });
+      world.threads.set(main, { tags: [botThreadTag(d!.id)], runtimeMode: "auto" });
+
+      // A consults B; B, in that consult, consults C.
+      yield* world.call(world.ownerThread(a!), "bot_consult", { bot: "B", question: "1" });
+      const atB = ThreadId.make("thread:consult-1");
+      expect(yield* world.call(atB, "bot_consult", { bot: "A", question: "back" })).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("never goes back"),
+      });
+      yield* world.call(atB, "bot_consult", { bot: "C", question: "2" });
+      const atC = ThreadId.make("thread:consult-2");
+
+      // C hands off to D: the third step, carried on the queued message.
+      yield* world.call(atC, "bot_handoff", { bot: "D", task: "3" });
+      expect(world.sends[0]!.text).toContain("Bot step 3 of 3");
+      world.threads.set(main, {
+        tags: [botThreadTag(d!.id)],
+        runtimeMode: "auto",
+        turnMessageId: world.sends[0]!.messageId,
+      });
+      expect(yield* world.call(main, "bot_consult", { bot: "E", question: "4" })).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("limit"),
+      });
+      expect(yield* world.call(main, "bot_handoff", { bot: "B", task: "4" })).toMatchObject({
+        code: "invalid_request",
+      });
+      expect(world.launches).toHaveLength(2);
+      expect(world.sends).toHaveLength(1);
+
+      // The owner's next message in D's main thread starts a new request.
+      world.threads.set(main, { tags: [botThreadTag(d!.id)], runtimeMode: "auto" });
+      expect(yield* world.call(main, "bot_consult", { bot: "E", question: "fresh" })).toMatchObject(
+        {
+          answer: "E answers.",
+        },
+      );
+    }),
+  ),
+);
+
+it.effect("refuses private bots both ways, unknown names and plain threads", () =>
+  withBotState(
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const open = yield* world.bot("Open");
+      const secret = yield* world.bot("Secret");
+      yield* world.store.update({ id: secret.id, private: true });
+      const fromOpen = world.ownerThread(open);
+      const fromSecret = world.ownerThread(secret);
+
+      for (const tool of ["bot_consult", "bot_handoff"] as const) {
+        const params = { bot: "Secret", question: "q", task: "t" };
+        expect(yield* world.call(fromOpen, tool, params)).toMatchObject({
+          code: "capability_denied",
+          message: expect.stringContaining("private"),
+        });
+        expect(yield* world.call(fromSecret, tool, { ...params, bot: "Open" })).toMatchObject({
+          code: "capability_denied",
+          message:
+            "A private bot cannot " +
+            (tool === "bot_consult" ? "consult" : "hand off to") +
+            " other bots.",
+        });
+      }
+
+      const unknown = yield* world.call(fromOpen, "bot_consult", { bot: "Nobody", question: "q" });
+      expect(unknown).toMatchObject({ code: "invalid_request" });
+      // The list names reachable bots only: not the caller, not a private bot.
+      expect(unknown.message).toBe('No bot is named "Nobody". Bots you can reach: none.');
+      expect(
+        yield* world.call(fromOpen, "bot_consult", { bot: "open", question: "q" }),
+      ).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("a different bot"),
+      });
+
+      world.threads.set(ThreadId.make("thread:plain"), { tags: [], runtimeMode: "full-access" });
+      expect(
+        yield* world.call(ThreadId.make("thread:plain"), "bot_consult", {
+          bot: "Open",
+          question: "q",
+        }),
+      ).toMatchObject({ code: "capability_denied" });
+      expect(world.launches).toHaveLength(0);
+      expect(world.sends).toHaveLength(0);
+    }),
   ),
 );
