@@ -6,31 +6,12 @@
     {
       "layers": [
         {
-          "glass": false,
+          "glass": true,
           "image-name": "text.svg",
           "name": "Text",
           "position": {
             "scale": 8,
             "translation-in-points": [0, 0]
-          }
-        },
-        {
-          "glass": false,
-          "image-name": "cloud-upper-right.svg",
-          "name": "Cloud Upper Right",
-          "opacity": 1,
-          "position": {
-            "scale": 15,
-            "translation-in-points": [387.9605131881942, -134.30064713259117]
-          }
-        },
-        {
-          "glass": false,
-          "image-name": "cloud-lower-left.svg",
-          "name": "Cloud Lower Left",
-          "position": {
-            "scale": 25,
-            "translation-in-points": [-309.63750000000005, 268.66077693836917]
           }
         },
         {
