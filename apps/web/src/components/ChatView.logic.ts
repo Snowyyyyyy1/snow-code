@@ -1117,6 +1117,8 @@ export function hasServerAcknowledgedLocalDispatch(input: {
   hasPendingApproval: boolean;
   hasPendingUserInput: boolean;
   threadError: string | null | undefined;
+  /** A bot group chat stores the message and starts no run, so its landing is the answer. */
+  startsNoRun?: boolean;
 }): boolean {
   if (!input.localDispatch) {
     return false;
@@ -1126,6 +1128,7 @@ export function hasServerAcknowledgedLocalDispatch(input: {
   }
   const latestUserMessageChanged =
     input.localDispatch.latestUserMessageId !== (input.latestUserMessageId ?? null);
+  if (input.startsNoRun === true) return latestUserMessageChanged;
   if (input.phase === "connecting" || derivePhase(input.runtime ?? null) === "connecting") {
     // A message queued behind other work, such as an idle compaction the shell hides, has landed.
     return input.runtime?.status === "queued" && latestUserMessageChanged;

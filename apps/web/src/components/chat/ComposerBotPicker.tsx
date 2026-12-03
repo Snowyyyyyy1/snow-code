@@ -4,6 +4,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  botGroupIdFromThreadTags,
   type BotId,
   type EnvironmentId,
   privateBotExceedsRuntimeMode,
@@ -50,6 +51,8 @@ export function ComposerBotPicker(props: {
   const shell = useThreadShell(props.threadRef);
   const setBot = useOrchestrationCommand(threadEnvironment.setBot, { reportFailure: false });
   if (bots === null || bots.length === 0 || shell === null) return null;
+  // A group chat's members answer from their own threads; the chat itself has no bot.
+  if (botGroupIdFromThreadTags(shell.source.tags) !== undefined) return null;
   const current = threadBot(bots, shell.source.tags);
   const blockedByWork = botSwitchBlockedByWork(shell);
   const choose = async (value: string) => {
