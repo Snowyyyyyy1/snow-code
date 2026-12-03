@@ -4,6 +4,9 @@ import {
   type BotId,
   type BotTelegramTokenSetInput,
   type BotTelegramTokenStatus,
+  isProviderSendTurnSupportedImageMimeType,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -25,7 +28,48 @@ import * as TelegramBotApi from "./TelegramBotApi.ts";
 const TYPING_REFRESH = Duration.seconds(4);
 const RETRY_DELAY = Duration.seconds(5);
 const MAX_RETRY_DELAY = Duration.minutes(5);
-export const TEXT_ONLY_NOTE = "Only text messages reach this bot for now.";
+export const UNSUPPORTED_MESSAGE_NOTE = "Only text, photos and files reach this bot for now.";
+export const DOWNLOAD_FAILED_NOTE = "The file could not be downloaded. Try sending it again.";
+const CALLBACK_PREFIX = "rq:";
+const CALLBACK_DATA = new RegExp(`^${CALLBACK_PREFIX}([0-9a-f]+):(\\d+)$`);
+
+export const fileTooLargeNote = (limitBytes: number) =>
+  `That file is too large. This bot accepts up to ${Math.floor(limitBytes / (1024 * 1024))} MiB.`;
+
+/** The most T3 Code takes in one attachment, within what Telegram lets a bot download. */
+export const inboundFileLimit = (kind: BotChannelRelay.ChannelFile["kind"]) =>
+  kind === "image"
+    ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
+    : Math.min(PROVIDER_SEND_TURN_MAX_FILE_BYTES, TelegramBotApi.TELEGRAM_DOWNLOAD_LIMIT_BYTES);
+
+const parseCallbackData = (data: string | undefined) => {
+  const match = CALLBACK_DATA.exec(data ?? "");
+  return match === null ? null : { key: match[1]!, choice: Number(match[2]) };
+};
+
+/** The file a message carries: the largest size of a photo, or a document. */
+const attachedFile = (message: TelegramBotApi.TelegramMessage) => {
+  const photo = message.photo?.at(-1);
+  if (photo !== undefined) {
+    return {
+      ref: photo,
+      kind: "image" as const,
+      name: `photo-${message.message_id}.jpg`,
+      mimeType: "image/jpeg",
+    };
+  }
+  const document = message.document;
+  if (document === undefined) return null;
+  const mimeType = document.mime_type ?? "application/octet-stream";
+  return {
+    ref: document,
+    kind: isProviderSendTurnSupportedImageMimeType(mimeType)
+      ? ("image" as const)
+      : ("file" as const),
+    name: document.file_name ?? `file-${message.message_id}`,
+    mimeType,
+  };
+};
 
 export const tokenSecretName = (botId: BotId) => `bot-telegram-token-${botId}`;
 
@@ -80,6 +124,14 @@ export const layer = Layer.effect(
                 Effect.logWarning("could not send a Telegram reply", { botId, error }),
               ),
             ),
+        sendFile: (file) =>
+          api
+            .sendFile(chatId, file)
+            .pipe(
+              Effect.catch((error) =>
+                Effect.logWarning("could not send a Telegram file", { botId, error }),
+              ),
+            ),
         whileBusy: (self) =>
           Effect.scoped(
             Effect.gen(function* () {
@@ -100,11 +152,43 @@ export const layer = Layer.effect(
           return;
         }
         const senderId = String(message.from.id);
-        if (message.text === undefined) {
-          if (config.owners.has(senderId)) {
-            yield* conversation(message.chat.id).send(TEXT_ONLY_NOTE);
-          }
+        const owner = config.owners.has(senderId);
+        const chat = conversation(message.chat.id);
+        const attached = attachedFile(message);
+        const text = message.text ?? message.caption;
+        if (attached === null && text === undefined) {
+          if (owner) yield* chat.send(UNSUPPORTED_MESSAGE_NOTE);
           return;
+        }
+        const files: Array<BotChannelRelay.ChannelFile> = [];
+        // A stranger's file is never downloaded; the relay drops the message.
+        if (attached !== null && owner) {
+          const limit = inboundFileLimit(attached.kind);
+          const bytes =
+            attached.ref.file_size !== undefined && attached.ref.file_size > limit
+              ? null
+              : yield* api.downloadFile(attached.ref.file_id, limit).pipe(
+                  Effect.catch((error) =>
+                    Effect.logWarning("could not download a Telegram file", {
+                      botId,
+                      error,
+                    }).pipe(
+                      Effect.andThen(chat.send(DOWNLOAD_FAILED_NOTE)),
+                      Effect.as("failed" as const),
+                    ),
+                  ),
+                );
+          if (bytes === "failed") return;
+          if (bytes === null) {
+            yield* chat.send(fileTooLargeNote(limit));
+            return;
+          }
+          files.push({
+            kind: attached.kind,
+            name: attached.name,
+            mimeType: attached.mimeType,
+            bytes,
+          });
         }
         const awaitReply = yield* relay.accept(
           {
@@ -113,13 +197,72 @@ export const layer = Layer.effect(
             chatId: String(message.chat.id),
             messageId: String(message.message_id),
             senderId,
-            text: message.text,
+            text: text ?? "",
+            files,
           },
           config.owners,
-          conversation(message.chat.id),
+          chat,
         );
         yield* FiberSet.run(replies, awaitReply);
       });
+
+      const press = Effect.fn("TelegramChannel.press")(function* (
+        query: TelegramBotApi.TelegramCallbackQuery,
+      ) {
+        const parsed = parseCallbackData(query.data);
+        const result =
+          parsed === null
+            ? null
+            : yield* relay.press(
+                { botId, channel: "telegram", senderId: String(query.from.id), ...parsed },
+                config.owners,
+              );
+        yield* api
+          .answerCallbackQuery(query.id, result?.text ?? "")
+          .pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("could not answer a Telegram button press", { botId, error }),
+            ),
+          );
+        if (result?.settled !== true || query.message === undefined) return;
+        const original = query.message.text ?? "";
+        yield* api
+          .editMessageText(
+            query.message.chat.id,
+            query.message.message_id,
+            original.length === 0 ? result.text : `${original}\n\n${result.text}`,
+          )
+          .pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("could not update a Telegram prompt", { botId, error }),
+            ),
+          );
+      });
+
+      const post = (prompt: BotChannelRelay.ChannelPrompt) =>
+        Effect.forEach(
+          config.owners,
+          (owner) =>
+            api
+              .sendButtons(
+                Number(owner),
+                prompt.text,
+                prompt.choices.map((choice, index) => ({
+                  text: choice,
+                  data: `${CALLBACK_PREFIX}${prompt.key}:${index}`,
+                })),
+              )
+              .pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning("could not post a request to a Telegram owner", {
+                    botId,
+                    error,
+                  }),
+                ),
+              ),
+          { discard: true },
+        );
+      yield* relay.watchRequests(botId, post).pipe(Effect.forkScoped);
 
       let offset: number | undefined;
       let failures = 0;
@@ -146,6 +289,8 @@ export const layer = Layer.effect(
           // Acknowledged on the next poll; a redelivery after a restart is caught by the relay.
           offset = update.update_id + 1;
           if (update.message !== undefined) yield* receive(update.message);
+          // Presses run in order, so a second press sees the first one's answer.
+          if (update.callback_query !== undefined) yield* press(update.callback_query);
         }
       }
     }, Effect.scoped);

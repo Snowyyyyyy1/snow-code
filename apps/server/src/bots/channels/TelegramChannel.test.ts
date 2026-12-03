@@ -1,7 +1,17 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { type Bot, MessageId, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  type Bot,
+  type ChatAttachment,
+  ChatAttachmentId,
+  MessageId,
+  type OrchestrationV2Command,
+  ProjectId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -10,35 +20,88 @@ import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
+import { createAttachmentId, resolveAttachmentPath } from "../../attachmentStore.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
+import * as DocumentText from "../../provider/DocumentText.ts";
 import * as BotStore from "../BotStore.ts";
 import * as BotChannelRelay from "./BotChannelRelay.ts";
 import * as TelegramChannel from "./TelegramChannel.ts";
-import { TELEGRAM_MESSAGE_LIMIT, type TelegramUpdate } from "./TelegramBotApi.ts";
+import {
+  TELEGRAM_MESSAGE_LIMIT,
+  type TelegramCallbackQuery,
+  type TelegramMessage,
+  type TelegramUpdate,
+} from "./TelegramBotApi.ts";
 
 const TOKEN = "123456:SECRET-token_value";
 const OWNER = 42;
 const STRANGER = 7;
 const PROJECT = ProjectId.make("project:scratch");
 const MAIN_THREAD = ThreadId.make("thread:bot-main");
+const CHILD_THREAD = ThreadId.make("thread:bot-child");
+const OTHER_THREAD = ThreadId.make("thread:someone-else");
+const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
 
 type Batch = ReadonlyArray<TelegramUpdate> | "unauthorized";
+
+interface Call {
+  readonly method: string;
+  readonly body: Record<string, unknown>;
+  /** The multipart file of sendPhoto or sendDocument. */
+  readonly file?: { readonly field: string; readonly name: string; readonly bytes: Uint8Array };
+}
+
+interface FakeRequest {
+  readonly threadId: ThreadId;
+  readonly request: {
+    readonly id: RuntimeRequestId;
+    readonly kind: string;
+    status: string;
+    readonly responseCapability: { readonly type: string };
+  };
+  readonly item: Record<string, unknown>;
+}
 
 interface Fake {
   /** Each getUpdates call takes one batch, so the poller waits until a test offers one. */
   readonly batches: Queue.Queue<Batch>;
   readonly sent: Queue.Queue<{ readonly chatId: number; readonly text: string }>;
-  readonly calls: Array<{ readonly method: string; readonly body: Record<string, unknown> }>;
+  /** Every Bot API call other than getUpdates, as it arrives. */
+  readonly api: Queue.Queue<Call>;
+  readonly calls: Array<Call>;
   readonly sends: Queue.Queue<ThreadManagementService.ThreadManagementSendInput>;
   /** Completes run `run-<n>` (n counts sends from 1) with that assistant reply. */
-  readonly finish: (run: number, reply: string) => Effect.Effect<void>;
+  readonly finish: (
+    run: number,
+    reply: string,
+    attachments?: ReadonlyArray<ChatAttachment>,
+  ) => Effect.Effect<void>;
+  /** Raises a pending request and announces it as the orchestrator does. */
+  readonly raise: (request: FakeRequest) => Effect.Effect<void>;
+  readonly requests: Map<RuntimeRequestId, FakeRequest>;
+  readonly dispatched: Array<OrchestrationV2Command>;
+  /** Files the fake serves at `/file/bot<token>/<path>`; a missing path answers 500. */
+  readonly files: Map<string, Uint8Array>;
   readonly logs: Queue.Queue<string>;
   readonly logLines: Array<string>;
 }
+
+const message = (
+  messageId: number,
+  from: number,
+  fields: Partial<TelegramMessage> = {},
+  chatType = "private",
+): TelegramMessage => ({
+  message_id: messageId,
+  chat: { id: from, type: chatType },
+  from: { id: from },
+  ...fields,
+});
 
 const textUpdate = (
   updateId: number,
@@ -48,32 +111,80 @@ const textUpdate = (
   chatType = "private",
 ): TelegramUpdate => ({
   update_id: updateId,
-  message: {
-    message_id: messageId,
-    chat: { id: from, type: chatType },
+  message: message(messageId, from, text === undefined ? {} : { text }, chatType),
+});
+
+const pressUpdate = (
+  updateId: number,
+  from: number,
+  data: string,
+  prompt: { readonly messageId: number; readonly text: string },
+): TelegramUpdate => ({
+  update_id: updateId,
+  callback_query: {
+    id: `press-${updateId}`,
     from: { id: from },
-    ...(text === undefined ? {} : { text }),
+    data,
+    message: { message_id: prompt.messageId, chat: { id: OWNER }, text: prompt.text },
+  } satisfies TelegramCallbackQuery,
+});
+
+const approval = (id: string, threadId = MAIN_THREAD): FakeRequest => ({
+  threadId,
+  request: {
+    id: RuntimeRequestId.make(id),
+    kind: "command",
+    status: "pending",
+    responseCapability: { type: "live" },
+  },
+  item: {
+    type: "approval_request",
+    requestId: id,
+    requestKind: "command",
+    prompt: "rm -rf build",
   },
 });
 
 const makeFake = Effect.gen(function* () {
+  const events = yield* Queue.unbounded<unknown>();
   const fake: Fake = {
     batches: yield* Queue.unbounded<Batch>(),
     sent: yield* Queue.unbounded<{ readonly chatId: number; readonly text: string }>(),
+    api: yield* Queue.unbounded<Call>(),
     calls: [],
     sends: yield* Queue.unbounded<ThreadManagementService.ThreadManagementSendInput>(),
-    finish: (run, reply) =>
-      Effect.flatMap(runReplies(run), (deferred) => Deferred.succeed(deferred, reply)),
+    finish: (run, reply, attachments = []) =>
+      Effect.flatMap(runReplies(run), (deferred) =>
+        Deferred.succeed(deferred, { text: reply, attachments }),
+      ),
+    raise: (request) =>
+      Effect.gen(function* () {
+        fake.requests.set(request.request.id, request);
+        yield* Queue.offer(events, {
+          type: "runtime-request.updated",
+          threadId: request.threadId,
+          payload: request.request,
+        });
+      }),
+    requests: new Map(),
+    dispatched: [],
+    files: new Map(),
     logs: yield* Queue.unbounded<string>(),
     logLines: [],
   };
-  const replies = new Map<string, Deferred.Deferred<string>>();
+  const replies = new Map<
+    string,
+    Deferred.Deferred<{ text: string; attachments: ReadonlyArray<ChatAttachment> }>
+  >();
   const runReplies = (run: number) =>
     Effect.gen(function* () {
       const id = `run-${run}`;
       const existing = replies.get(id);
       if (existing !== undefined) return existing;
-      const created = yield* Deferred.make<string>();
+      const created = yield* Deferred.make<{
+        text: string;
+        attachments: ReadonlyArray<ChatAttachment>;
+      }>();
       replies.set(id, created);
       return created;
     });
@@ -81,16 +192,38 @@ const makeFake = Effect.gen(function* () {
 
   const client = HttpClient.make((request, url) =>
     Effect.gen(function* () {
+      const download = /^\/file\/bot([^/]+)\/(.+)$/.exec(url.pathname);
+      if (download !== null) {
+        assert.equal(download[1], TOKEN);
+        const bytes = fake.files.get(download[2]!);
+        return HttpClientResponse.fromWeb(
+          request,
+          bytes === undefined ? new Response("gone", { status: 500 }) : new Response(bytes),
+        );
+      }
       const [, token, method] = /^\/bot([^/]+)\/(\w+)$/.exec(url.pathname) ?? [];
       assert.equal(token, TOKEN);
-      const body =
-        request.body._tag === "Uint8Array"
-          ? (JSON.parse(new TextDecoder().decode(request.body.body)) as Record<string, unknown>)
-          : {};
-      fake.calls.push({ method: method ?? "", body });
+      let body: Record<string, unknown> = {};
+      let file: Call["file"];
+      if (request.body._tag === "Uint8Array") {
+        body = JSON.parse(new TextDecoder().decode(request.body.body)) as Record<string, unknown>;
+      } else if (request.body._tag === "FormData") {
+        for (const [field, value] of request.body.formData.entries()) {
+          if (typeof value === "string") body[field] = value;
+          else {
+            file = {
+              field,
+              name: value.name,
+              bytes: new Uint8Array(yield* Effect.promise(() => value.arrayBuffer())),
+            };
+          }
+        }
+      }
+      const call: Call = { method: method ?? "", body, ...(file === undefined ? {} : { file }) };
       const ok = (result: unknown) =>
         HttpClientResponse.fromWeb(request, Response.json({ ok: true, result }));
       if (method === "getUpdates") {
+        fake.calls.push(call);
         const batch = yield* Queue.take(fake.batches);
         return batch === "unauthorized"
           ? HttpClientResponse.fromWeb(
@@ -102,11 +235,17 @@ const makeFake = Effect.gen(function* () {
             )
           : ok(batch);
       }
-      if (method === "sendMessage") {
+      fake.calls.push(call);
+      yield* Queue.offer(fake.api, call);
+      if (method === "sendMessage" && body.reply_markup === undefined) {
         yield* Queue.offer(fake.sent, {
           chatId: body.chat_id as number,
           text: body.text as string,
         });
+      }
+      if (method === "getFile") {
+        const fileId = body.file_id as string;
+        return ok({ file_id: fileId, file_path: `documents/${fileId}` });
       }
       return ok(true);
     }),
@@ -116,7 +255,18 @@ const makeFake = Effect.gen(function* () {
   const threads = {
     hasReceipt: (commandId: string) => Effect.sync(() => receipts.has(commandId)),
     getThreadShell: (threadId: ThreadId) =>
-      Effect.succeed({ id: threadId, projectId: PROJECT } as never),
+      Effect.succeed({
+        id: threadId,
+        projectId: PROJECT,
+        lineage:
+          threadId === CHILD_THREAD
+            ? {
+                parentThreadId: MAIN_THREAD,
+                relationshipToParent: "subagent",
+                rootThreadId: MAIN_THREAD,
+              }
+            : { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+      } as never),
     sendToThread: (input: ThreadManagementService.ThreadManagementSendInput) =>
       Effect.gen(function* () {
         receipts.add(input.commandId);
@@ -141,13 +291,45 @@ const makeFake = Effect.gen(function* () {
     ) =>
       Effect.gen(function* () {
         const runId = filter.messageRunIds[0]!;
-        const text = yield* Deferred.await(yield* runReplies(Number(runId.slice("run-".length))));
+        const { text, attachments } = yield* Deferred.await(
+          yield* runReplies(Number(runId.slice("run-".length))),
+        );
         return {
-          messages: [{ id: MessageId.make(`reply:${runId}`), runId, role: "assistant", text }],
+          messages: [
+            { id: MessageId.make(`reply:${runId}`), runId, role: "assistant", text, attachments },
+          ],
           turnItems: [],
           providerTurns: [],
         } as never;
       }),
+    getThreadRecords: (
+      threadId: ThreadId,
+      _fields: unknown,
+      filter: { readonly runtimeRequestStatuses?: ReadonlyArray<string> } = {},
+    ) =>
+      Effect.sync(() => {
+        const held = [...fake.requests.values()].filter(
+          (entry) =>
+            entry.threadId === threadId &&
+            (filter.runtimeRequestStatuses?.includes(entry.request.status) ?? true),
+        );
+        return {
+          runtimeRequests: held.map((entry) => ({ ...entry.request })),
+          turnItems: held.map((entry) => entry.item),
+        } as never;
+      }),
+    dispatch: (command: OrchestrationV2Command) =>
+      Effect.gen(function* () {
+        if (command.type !== "runtime-request.respond") return yield* Effect.die("unexpected");
+        const held = fake.requests.get(command.requestId);
+        if (held?.request.status !== "pending") {
+          return yield* Effect.fail({ _tag: "OrchestratorDispatchError" });
+        }
+        held.request.status = "resolved";
+        fake.dispatched.push(command);
+        return { sequence: fake.dispatched.length } as never;
+      }),
+    streamDomainEvents: Stream.fromQueue(events),
   };
 
   const logger = Logger.make((entry) => {
@@ -181,6 +363,7 @@ const withChannel = <A, E>(
       ServerSecretStore.layer,
       Layer.succeed(HttpClient.HttpClient, client),
       Layer.mock(ThreadManagementService.ThreadManagementService)(threads as never),
+      Layer.mock(DocumentText.DocumentText)({ ensure: () => Effect.undefined }),
     ).pipe(Layer.provideMerge(ServerConfig.layerTest(process.cwd(), baseDir)));
     return yield* body(fake).pipe(
       Effect.provide(
@@ -213,6 +396,24 @@ const untilLog = (fake: Fake, pattern: RegExp) =>
       if (pattern.test(line)) return line;
     }
   });
+
+const untilCall = (fake: Fake, method: string) =>
+  Effect.gen(function* () {
+    while (true) {
+      const call = yield* Queue.take(fake.api);
+      if (call.method === method) return call;
+    }
+  });
+
+/** The button labels and payloads of a prompt the bot posted. */
+const buttonsOf = (call: Call) =>
+  (
+    call.body.reply_markup as {
+      readonly inline_keyboard: ReadonlyArray<
+        ReadonlyArray<{ readonly text: string; readonly callback_data: string }>
+      >;
+    }
+  ).inline_keyboard.map(([button]) => ({ text: button!.text, data: button!.callback_data }));
 
 describe("TelegramChannel", () => {
   it.effect("sends an owner's message to the main thread as the owner and relays the reply", () =>
@@ -403,7 +604,7 @@ describe("TelegramChannel", () => {
     ),
   );
 
-  it.effect("tells an owner that only text reaches the bot", () =>
+  it.effect("tells an owner which messages reach the bot", () =>
     withChannel((fake) =>
       Effect.gen(function* () {
         yield* setUpBot;
@@ -413,8 +614,309 @@ describe("TelegramChannel", () => {
         ]);
         assert.deepStrictEqual(yield* Queue.take(fake.sent), {
           chatId: OWNER,
-          text: TelegramChannel.TEXT_ONLY_NOTE,
+          text: TelegramChannel.UNSUPPORTED_MESSAGE_NOTE,
         });
+        assert.equal(yield* Queue.size(fake.sends), 0);
+      }),
+    ),
+  );
+
+  it.effect("posts a pending approval to the owner with Approve and Decline buttons", () =>
+    withChannel((fake) =>
+      Effect.gen(function* () {
+        yield* setUpBot;
+        yield* fake.raise(approval("request-1"));
+        const prompt = yield* untilCall(fake, "sendMessage");
+        assert.equal(prompt.body.chat_id, OWNER);
+        assert.include(prompt.body.text as string, "rm -rf build");
+        assert.deepStrictEqual(
+          buttonsOf(prompt).map((button) => button.text),
+          ["Approve", "Decline"],
+        );
+        assert.isTrue(buttonsOf(prompt).every((button) => button.data.length <= 64));
+      }),
+    ),
+  );
+
+  it.effect("answers a request when the owner presses a button and shows the outcome", () =>
+    withChannel((fake) =>
+      Effect.gen(function* () {
+        const bot = yield* setUpBot;
+        yield* fake.raise(approval("request-1"));
+        const prompt = yield* untilCall(fake, "sendMessage");
+        const [approve] = buttonsOf(prompt);
+        const original = prompt.body.text as string;
+        yield* Queue.offer(fake.batches, [
+          pressUpdate(1, OWNER, approve!.data, { messageId: 99, text: original }),
+        ]);
+
+        const answered = yield* untilCall(fake, "answerCallbackQuery");
+        assert.equal(answered.body.callback_query_id, "press-1");
+        assert.equal(answered.body.text, "Answered: Approve");
+        const edited = yield* untilCall(fake, "editMessageText");
+        assert.equal(edited.body.message_id, 99);
+        assert.equal(edited.body.text, `${original}\n\nAnswered: Approve`);
+        assert.deepStrictEqual(fake.dispatched, [
+          {
+            type: "runtime-request.respond",
+            commandId: `channel:telegram:${bot.id}:request:request-1:0`,
+            threadId: MAIN_THREAD,
+            requestId: "request-1",
+            decision: "accept",
+          },
+        ] as never);
+      }),
+    ),
+  );
+
+  it.effect("refuses a press from someone who is not an owner", () =>
+    withChannel((fake) =>
+      Effect.gen(function* () {
+        yield* setUpBot;
+        yield* fake.raise(approval("request-1"));
+        const [approve] = buttonsOf(yield* untilCall(fake, "sendMessage"));
+        yield* Queue.offer(fake.batches, [
+          pressUpdate(1, STRANGER, approve!.data, { messageId: 99, text: "prompt" }),
+        ]);
+        const answered = yield* untilCall(fake, "answerCallbackQuery");
+        assert.equal(answered.body.text, BotChannelRelay.NOT_OWNER_NOTICE);
+        assert.deepStrictEqual(fake.dispatched, []);
+        assert.equal(
+          fake.requests.get(RuntimeRequestId.make("request-1"))!.request.status,
+          "pending",
+        );
+        assert.isFalse(fake.calls.some((call) => call.method === "editMessageText"));
+      }),
+    ),
+  );
+
+  it.effect("changes nothing when a request was already answered here or in the app", () =>
+    withChannel((fake) =>
+      Effect.gen(function* () {
+        yield* setUpBot;
+        yield* fake.raise(approval("request-1"));
+        const [approve, decline] = buttonsOf(yield* untilCall(fake, "sendMessage"));
+        yield* fake.raise(approval("request-2"));
+        const [approveSecond] = buttonsOf(yield* untilCall(fake, "sendMessage"));
+        // As if the owner answered the second request in the app.
+        fake.requests.get(RuntimeRequestId.make("request-2"))!.request.status = "resolved";
+
+        yield* Queue.offer(fake.batches, [
+          pressUpdate(1, OWNER, approve!.data, { messageId: 98, text: "first" }),
+          pressUpdate(2, OWNER, decline!.data, { messageId: 98, text: "first" }),
+          pressUpdate(3, OWNER, approveSecond!.data, { messageId: 99, text: "second" }),
+        ]);
+        const notices = [
+          yield* untilCall(fake, "answerCallbackQuery"),
+          yield* untilCall(fake, "answerCallbackQuery"),
+          yield* untilCall(fake, "answerCallbackQuery"),
+        ].map((call) => call.body.text);
+        assert.deepStrictEqual(notices, [
+          "Answered: Approve",
+          BotChannelRelay.ALREADY_ANSWERED_NOTICE,
+          BotChannelRelay.ALREADY_ANSWERED_NOTICE,
+        ]);
+        assert.deepStrictEqual(
+          fake.dispatched.map((command) =>
+            command.type === "runtime-request.respond"
+              ? `${command.requestId}:${command.decision}`
+              : null,
+          ),
+          ["request-1:accept"],
+        );
+      }),
+    ),
+  );
+
+  it.effect("offers a question's options and answers with the chosen option's value", () =>
+    withChannel((fake) =>
+      Effect.gen(function* () {
+        yield* setUpBot;
+        yield* fake.raise({
+          threadId: MAIN_THREAD,
+          request: {
+            id: RuntimeRequestId.make("question-1"),
+            kind: "user_input",
+            status: "pending",
+            responseCapability: { type: "live" },
+          },
+          item: {
+            type: "user_input_request",
+            requestId: "question-1",
+            questions: [
+              {
+                id: "target",
+                header: "Deploy",
+                question: "Where should it go?",
+                options: [
+                  { label: "Staging", description: "Safe", value: "staging" },
+                  { label: "Production", description: "Live" },
+                ],
+              },
+            ],
+          },
+        });
+        const prompt = yield* untilCall(fake, "sendMessage");
+        assert.include(prompt.body.text as string, "Where should it go?");
+        const [, production] = buttonsOf(prompt);
+        assert.equal(production!.text, "Production");
+        yield* Queue.offer(fake.batches, [
+          pressUpdate(1, OWNER, production!.data, { messageId: 99, text: "prompt" }),
+        ]);
+        yield* untilCall(fake, "answerCallbackQuery");
+        const [answer] = fake.dispatched;
+        assert.deepStrictEqual(
+          answer?.type === "runtime-request.respond" ? answer.answers : undefined,
+          { target: "Production" },
+        );
+      }),
+    ),
+  );
+
+  it.effect("answers a main-thread question from a button posted before a restart", () =>
+    withChannel((fake) =>
+      Effect.gen(function* () {
+        yield* setUpBot;
+        const before = approval("request-old");
+        fake.requests.set(before.request.id, before);
+        const hash = yield* Effect.promise(() =>
+          crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${MAIN_THREAD}\nrequest-old`)),
+        );
+        const key = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0"))
+          .join("")
+          .slice(0, 24);
+        yield* Queue.offer(fake.batches, [
+          pressUpdate(1, OWNER, `rq:${key}:1`, { messageId: 99, text: "prompt" }),
+        ]);
+        assert.equal(
+          (yield* untilCall(fake, "answerCallbackQuery")).body.text,
+          "Answered: Decline",
+        );
+        assert.equal(fake.requests.get(before.request.id)!.request.status, "resolved");
+      }),
+    ),
+  );
+
+  it.effect("posts a delegated task's approval but not threads the bot does not follow", () =>
+    withChannel((fake) =>
+      Effect.gen(function* () {
+        yield* setUpBot;
+        yield* fake.raise(approval("elsewhere", OTHER_THREAD));
+        yield* fake.raise(approval("child", CHILD_THREAD));
+        const prompt = yield* untilCall(fake, "sendMessage");
+        assert.include(prompt.body.text as string, "rm -rf build");
+        yield* fake.raise(approval("main"));
+        yield* untilCall(fake, "sendMessage");
+        assert.equal(fake.calls.filter((call) => call.method === "sendMessage").length, 2);
+      }),
+    ),
+  );
+
+  it.effect("stores an owner's photo as an attachment of the queued message", () =>
+    withChannel((fake) =>
+      Effect.gen(function* () {
+        yield* setUpBot;
+        fake.files.set("documents/photo-big", JPEG);
+        yield* Queue.offer(fake.batches, [
+          {
+            update_id: 1,
+            message: message(10, OWNER, {
+              caption: "What is this?",
+              photo: [
+                { file_id: "photo-small", file_size: 3 },
+                { file_id: "photo-big", file_size: JPEG.byteLength },
+              ],
+            }),
+          },
+        ]);
+        const sent = yield* Queue.take(fake.sends);
+        assert.equal(sent.text, "What is this?");
+        assert.equal(sent.attachments.length, 1);
+        const [attachment] = sent.attachments;
+        assert.equal(attachment!.type, "image");
+        assert.equal(attachment!.mimeType, "image/jpeg");
+        assert.equal(attachment!.sizeBytes, JPEG.byteLength);
+        const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+        const stored = yield* (yield* FileSystem.FileSystem).readFile(
+          resolveAttachmentPath({ attachmentsDir, attachment: attachment! })!,
+        );
+        assert.deepStrictEqual(stored, JPEG);
+        assert.isTrue(
+          fake.calls.some((call) => call.method === "getFile" && call.body.file_id === "photo-big"),
+        );
+      }),
+    ),
+  );
+
+  it.effect("refuses a file over the limit without downloading it", () =>
+    withChannel((fake) =>
+      Effect.gen(function* () {
+        yield* setUpBot;
+        const limit = TelegramChannel.inboundFileLimit("file");
+        yield* Queue.offer(fake.batches, [
+          {
+            update_id: 1,
+            message: message(10, OWNER, {
+              document: { file_id: "huge", file_name: "dump.zip", file_size: limit + 1 },
+            }),
+          },
+        ]);
+        assert.deepStrictEqual(yield* Queue.take(fake.sent), {
+          chatId: OWNER,
+          text: TelegramChannel.fileTooLargeNote(limit),
+        });
+        assert.equal(yield* Queue.size(fake.sends), 0);
+        assert.isFalse(fake.calls.some((call) => call.method === "getFile"));
+      }),
+    ),
+  );
+
+  it.effect("sends the attachments of the reply after its text", () =>
+    withChannel((fake) =>
+      Effect.gen(function* () {
+        yield* setUpBot;
+        const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const attachment: ChatAttachment = {
+          type: "image",
+          id: ChatAttachmentId.make(createAttachmentId(MAIN_THREAD)!),
+          name: "chart.jpg",
+          mimeType: "image/jpeg",
+          sizeBytes: JPEG.byteLength,
+        };
+        yield* fs.makeDirectory(attachmentsDir, { recursive: true });
+        yield* fs.writeFile(resolveAttachmentPath({ attachmentsDir, attachment })!, JPEG);
+
+        yield* Queue.offer(fake.batches, [textUpdate(1, 10, OWNER, "chart please")]);
+        yield* Queue.take(fake.sends);
+        yield* fake.finish(1, "Here it is.", [attachment]);
+        assert.equal((yield* Queue.take(fake.sent)).text, "Here it is.");
+        const photo = yield* untilCall(fake, "sendPhoto");
+        assert.equal(photo.body.chat_id, String(OWNER));
+        assert.deepStrictEqual(photo.file, { field: "photo", name: "chart.jpg", bytes: JPEG });
+      }),
+    ),
+  );
+
+  it.effect("keeps the token out of the logs when a file download fails", () =>
+    withChannel((fake) =>
+      Effect.gen(function* () {
+        yield* setUpBot;
+        yield* Queue.offer(fake.batches, [
+          {
+            update_id: 1,
+            message: message(10, OWNER, {
+              document: { file_id: "missing", file_name: "notes.txt", mime_type: "text/plain" },
+            }),
+          },
+        ]);
+        assert.deepStrictEqual(yield* Queue.take(fake.sent), {
+          chatId: OWNER,
+          text: TelegramChannel.DOWNLOAD_FAILED_NOTE,
+        });
+        const logged = yield* untilLog(fake, /could not download a Telegram file/);
+        assert.include(logged, "downloadFile");
+        assert.notInclude(fake.logLines.join("\n"), TOKEN);
         assert.equal(yield* Queue.size(fake.sends), 0);
       }),
     ),
