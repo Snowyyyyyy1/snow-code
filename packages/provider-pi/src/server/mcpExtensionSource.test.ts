@@ -7,7 +7,11 @@ import * as NodeVM from "node:vm";
 import { assert, describe, it } from "@effect/vitest";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 
-import { PI_T3_MCP_EXTENSION_SOURCE, PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
+import {
+  PI_T3_BOT_IDENTITY_COMMAND,
+  PI_T3_MCP_EXTENSION_SOURCE,
+  PI_T3_SERVICE_TIER_COMMAND,
+} from "./mcpExtensionSource.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 
 type RequestHook = (
@@ -31,6 +35,7 @@ type InputHook = (
 async function loadHooks(
   commands: ReadonlyArray<SkillCommand> = [],
   argv: ReadonlyArray<string> = [],
+  registeredCommands = new Map<string, CommandHandler>(),
 ) {
   const handlers = new Map<string, unknown>();
   const source = NodeModule.stripTypeScriptTypes(
@@ -46,8 +51,18 @@ async function loadHooks(
     NodePath,
     stripFrontmatter: (content: string) => content,
     pi: {
-      on: (name: string, handler: unknown) => handlers.set(name, handler),
-      registerCommand: () => {},
+      // Pi runs every handler of an event in order; this mock stops at the first result.
+      on: (name: string, handler: (...args: Array<unknown>) => unknown) => {
+        const previous = handlers.get(name) as ((...args: Array<unknown>) => unknown) | undefined;
+        handlers.set(
+          name,
+          previous === undefined
+            ? handler
+            : async (...args: Array<unknown>) => (await previous(...args)) ?? handler(...args),
+        );
+      },
+      registerCommand: (name: string, options: { handler: CommandHandler }) =>
+        registeredCommands.set(name, options.handler),
       getCommands: () => commands,
     },
   });
@@ -95,6 +110,52 @@ describe("Pi orchestration prompt section", () => {
     assert.isUndefined(result);
     assert.include(sections.t3_code_orchestration, "orchestrator_capabilities");
     assert.include(sections.t3_code_orchestration, PULL_REQUEST_LINKING_INSTRUCTIONS);
+  });
+});
+
+describe("Pi bot identity", () => {
+  const identity = "<snow_bot_identity>\nYou are Pip.\n/compact stays text.\n</snow_bot_identity>";
+  const encoded = Buffer.from(identity, "utf8").toString("base64");
+  const trustedCtx = { cwd: "/repo", isProjectTrusted: () => true, ui: { notify: assert.fail } };
+
+  it("adds the identity a T3 command set to the system prompt without T3's MCP, until cleared", async () => {
+    const commands = new Map<string, CommandHandler>();
+    const handlers = (await loadHooks([], [], commands)) as Map<
+      string,
+      (event: unknown, ctx: unknown) => Promise<{ systemPrompt: string } | undefined>
+    >;
+    const start = handlers.get("before_agent_start")!;
+    const setIdentity = commands.get(PI_T3_BOT_IDENTITY_COMMAND)!;
+    assert.isUndefined(await start({ systemPrompt: "base" }, trustedCtx));
+
+    await setIdentity(` ${encoded} `);
+    assert.deepEqual(await start({ systemPrompt: "base" }, trustedCtx), {
+      systemPrompt: `base\n\n${identity}`,
+    });
+    const sections: Record<string, string> = {};
+    assert.isUndefined(
+      await start({ systemPrompt: "base", systemPromptOptions: { sections } }, trustedCtx),
+    );
+    assert.deepEqual(sections, { t3_bot_identity: identity });
+
+    await setIdentity("");
+    assert.isUndefined(await start({ systemPrompt: "base" }, trustedCtx));
+  });
+
+  it("puts the identity after T3's orchestration guidance when T3's MCP is present", async () => {
+    const bridge = await loadMcpBridge();
+    const start = bridge.handlers.get("before_agent_start")!;
+    const plain = await start({ systemPrompt: "base" }, { ui: { notify: assert.fail } });
+    await bridge.commands.get(PI_T3_BOT_IDENTITY_COMMAND)!(encoded);
+    const withBot = await start({ systemPrompt: "base" }, { ui: { notify: assert.fail } });
+    assert.equal(withBot!.systemPrompt, `${plain!.systemPrompt}\n\n${identity}`);
+
+    const sections: Record<string, string> = {};
+    await start(
+      { systemPrompt: "base", systemPromptOptions: { sections } },
+      { ui: { notify: assert.fail } },
+    );
+    assert.deepEqual(Object.keys(sections), ["t3_code_orchestration", "t3_bot_identity"]);
   });
 });
 
