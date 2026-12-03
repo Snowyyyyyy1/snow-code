@@ -4,7 +4,12 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { type BotId, type EnvironmentId, privateBotExceedsRuntimeMode } from "@t3tools/contracts";
+import {
+  botGroupIdFromThreadTags,
+  type BotId,
+  type EnvironmentId,
+  privateBotExceedsRuntimeMode,
+} from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
 
 import { ComposerInlineControl } from "../../components/ComposerToolbar";
@@ -32,6 +37,8 @@ export function ComposerBotControl(props: {
   const bots = useEnvironmentBots(props.environmentId);
   const setBot = useAtomCommand(threadEnvironment.setBot, { reportFailure: false });
   if (bots === null || bots.length === 0) return null;
+  // A group chat's members answer from their own threads; the chat itself has no bot.
+  if (botGroupIdFromThreadTags(props.thread.source.tags) !== undefined) return null;
   const current = threadBot(bots, props.thread.source.tags);
   // The server refuses a switch while work runs, because it reopens the thread's session.
   const blockedByWork = botSwitchBlockedByWork(props.thread);
