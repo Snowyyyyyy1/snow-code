@@ -157,6 +157,17 @@ export class ScheduledTaskRunLimits extends Context.Reference<{
   defaultValue: () => ({ perTaskPerHour: 200, perBotPerHour: 100, globalPerHour: 300 }),
 }) {}
 
+/** Lets a task's owner skip a scheduled occurrence with nothing to do. Manual runs always run. */
+export class ScheduledTaskRunGate extends Context.Service<
+  ScheduledTaskRunGate,
+  {
+    /** Why this occurrence should not run, or null to run it. */
+    readonly skipReason: (task: ScheduledTask) => Effect.Effect<string | null>;
+    /** The run's turn completed. */
+    readonly runSucceeded: (task: Pick<ScheduledTask, "id" | "botId">) => Effect.Effect<void>;
+  }
+>()("t3/scheduledTasks/ScheduledTaskService/ScheduledTaskRunGate") {}
+
 interface RunStarts {
   readonly all: ReadonlyArray<number>;
   readonly byTask: ReadonlyMap<ScheduledTaskId, ReadonlyArray<number>>;
@@ -546,6 +557,7 @@ export const layer = Layer.effect(
     const runLimits = yield* ScheduledTaskRunLimits;
     // Optional so hosts without bots, tests included, build the service without one.
     const botThreads = Option.getOrUndefined(yield* Effect.serviceOption(BotThreads.BotThreads));
+    const runGate = Option.getOrUndefined(yield* Effect.serviceOption(ScheduledTaskRunGate));
     // A folder that is not a Git repository, Scratch included, cannot hold a worktree.
     // Checked at fire time too: rows saved before this fallback, or whose folder has
     // since stopped being a repository, still carry a worktree strategy. Selected tracked
@@ -1103,6 +1115,7 @@ export const layer = Layer.effect(
         `;
       if (run.status === "completed") {
         yield* Ref.update(failureStreaks, (streaks) => withoutKey(streaks, taskId));
+        if (runGate !== undefined) yield* runGate.runSucceeded(task);
         const cleared = yield* clearHeldWarning();
         const removed = yield* sql`
           DELETE FROM scheduled_tasks
@@ -1221,6 +1234,14 @@ export const layer = Layer.effect(
             );
             return { task: active, threadId: null, dispatchFailed: false };
           }
+        }
+        const skipReason =
+          trigger === "scheduled" && runGate !== undefined
+            ? yield* runGate.skipReason(active)
+            : null;
+        if (skipReason !== null) {
+          yield* rescheduleMissedRun(active, startedAt, skipReason);
+          return { task: active, threadId: null, dispatchFailed: false };
         }
         // Reject queued deliveries after pause, same-id recreation or trigger changes.
         if (webhook !== undefined) {

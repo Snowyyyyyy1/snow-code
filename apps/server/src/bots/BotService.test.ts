@@ -28,6 +28,7 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import * as BotService from "./BotService.ts";
 import * as BotStore from "./BotStore.ts";
 import * as BotThreads from "./BotThreads.ts";
+import * as BotTidy from "./BotTidy.ts";
 
 const SCRATCH_PROJECT = ProjectId.make("project:scratch");
 const MAIN_THREAD = ThreadId.make("thread:bot-main");
@@ -132,6 +133,12 @@ const withService = <A, E>(
       Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, SqlitePersistence.layerMemory),
     ),
   );
+
+const upsertsFor = (
+  upserts: Ref.Ref<ReadonlyArray<ScheduledTaskUpsertInput>>,
+  commandId: ScheduledTaskUpsertInput["commandId"],
+) =>
+  Ref.get(upserts).pipe(Effect.map((all) => all.filter((input) => input.commandId === commandId)));
 
 const insertThread = (input: {
   readonly id: string;
@@ -273,8 +280,9 @@ describe("BotService", () => {
         const { botsDir } = yield* ServerConfig.ServerConfig;
         const path = yield* Path.Path;
         const bot = yield* service.create({ displayName: "Lead", primary: true });
+        const proposals = upsertsFor(upserts, BotService.proposalTaskCommandId(bot.id));
 
-        const [task] = yield* Ref.get(upserts);
+        const [task] = yield* proposals;
         assert.deepInclude(task, {
           commandId: BotService.proposalTaskCommandId(bot.id),
           prompt: BotService.PROPOSAL_TASK_PROMPT,
@@ -294,15 +302,20 @@ describe("BotService", () => {
 
         yield* service.update({ id: bot.id, primary: true, persona: "Plans the week." });
         yield* service.update({ id: bot.id, primary: false });
-        assert.lengthOf(yield* Ref.get(upserts), 1);
-        assert.deepEqual(
-          (yield* Ref.get(tasks)).map((entry) => entry.botId),
-          [bot.id],
+        assert.lengthOf(yield* proposals, 1);
+        assert.isTrue(
+          (yield* Ref.get(tasks)).some(
+            (entry) =>
+              entry.id ===
+              ScheduledTaskService.scheduledTaskIdForCommand(
+                BotService.proposalTaskCommandId(bot.id),
+              ),
+          ),
         );
 
         // Primary again: the task still exists, so it is not saved a second time.
         yield* service.update({ id: bot.id, primary: true });
-        assert.lengthOf(yield* Ref.get(upserts), 1);
+        assert.lengthOf(yield* proposals, 1);
       }),
     ),
   );
@@ -313,14 +326,74 @@ describe("BotService", () => {
         const service = yield* BotService.BotService;
         const store = yield* BotStore.BotStore;
         const bot = yield* service.create({ displayName: "Scout" });
+        const proposals = upsertsFor(upserts, BotService.proposalTaskCommandId(bot.id));
         yield* service.update({ id: bot.id, persona: "Quiet." });
-        assert.deepEqual(yield* Ref.get(upserts), []);
+        assert.deepEqual(yield* proposals, []);
 
         const updated = yield* service.update({ id: bot.id, primary: true });
         assert.isTrue(updated.primary);
         assert.isTrue((yield* store.get(bot.id)).primary);
         assert.deepEqual(
-          (yield* Ref.get(upserts)).map((input) => input.botId),
+          (yield* proposals).map((input) => input.botId),
+          [bot.id],
+        );
+      }),
+    ),
+  );
+
+  it.effect(
+    "every bot gets one weekly memory tidy task, and one the user deleted stays deleted",
+    () =>
+      withService(({ upserts, tasks }) =>
+        Effect.gen(function* () {
+          const service = yield* BotService.BotService;
+          const { botsDir } = yield* ServerConfig.ServerConfig;
+          const path = yield* Path.Path;
+          const bot = yield* service.create({ displayName: "Scout" });
+          const tidies = upsertsFor(upserts, BotTidy.tidyTaskCommandId(bot.id));
+
+          const [task] = yield* tidies;
+          assert.deepInclude(task, {
+            prompt: BotTidy.TIDY_TASK_PROMPT,
+            enabled: true,
+            schedule: { type: "cron", expression: "0 4 * * 0" },
+            projectId: SCRATCH_PROJECT,
+            threadMode: "continue",
+            workspaceStrategy: {
+              type: "existing_worktree",
+              worktreePath: path.join(botsDir, bot.id, "workspace"),
+            },
+            modelSelection: DEFAULT_MODEL,
+            runtimeMode: "auto",
+            botId: bot.id,
+          });
+
+          yield* service.update({ id: bot.id, persona: "Quiet." });
+          yield* service.maintain;
+          assert.lengthOf(yield* tidies, 1);
+
+          yield* Ref.set(tasks, []);
+          yield* service.update({ id: bot.id, persona: "Quieter." });
+          yield* service.maintain;
+          assert.lengthOf(yield* tidies, 1);
+          assert.deepEqual(yield* Ref.get(tasks), []);
+        }),
+      ),
+  );
+
+  it.effect("maintenance gives a bot made before tidy tasks its task, once", () =>
+    withService(({ upserts }) =>
+      Effect.gen(function* () {
+        const service = yield* BotService.BotService;
+        const store = yield* BotStore.BotStore;
+        const bot = yield* store.create({ displayName: "Older" });
+        const tidies = upsertsFor(upserts, BotTidy.tidyTaskCommandId(bot.id));
+        assert.deepEqual(yield* tidies, []);
+
+        yield* service.maintain;
+        yield* service.maintain;
+        assert.deepEqual(
+          (yield* tidies).map((input) => input.botId),
           [bot.id],
         );
       }),

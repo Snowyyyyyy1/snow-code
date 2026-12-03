@@ -127,6 +127,7 @@ import * as BotChannelRelay from "./bots/channels/BotChannelRelay.ts";
 import * as TelegramChannel from "./bots/channels/TelegramChannel.ts";
 import * as BotStore from "./bots/BotStore.ts";
 import * as BotThreads from "./bots/BotThreads.ts";
+import * as BotTidy from "./bots/BotTidy.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Keybindings from "./keybindings.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
@@ -676,10 +677,13 @@ const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
       Layer.provide(RuntimeLayer.layerProjectService),
     ),
   ),
-  // Scheduled tasks read it when present; BotService above the runtime uses the same one.
+  // Scheduled tasks read these when present; BotService above the runtime uses the same BotThreads.
   Layer.provideMerge(
-    BotThreads.layer.pipe(
-      Layer.provide(Layer.merge(RuntimeLayer.layerEventSink, IdAllocator.layer)),
+    Layer.merge(
+      BotThreads.layer.pipe(
+        Layer.provide(Layer.merge(RuntimeLayer.layerEventSink, IdAllocator.layer)),
+      ),
+      BotTidy.layerRunGate,
     ),
   ),
 );
@@ -795,7 +799,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerProviderInstallationRefresh,
   ProviderInstallation.layer,
   ReplayMarkers.layer,
-  BotService.layer,
+  BotService.layerMaintenance.pipe(Layer.provideMerge(BotService.layer)),
   TelegramChannel.layer.pipe(Layer.provide(BotChannelRelay.layer)),
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
 ).pipe(
