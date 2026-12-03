@@ -2,7 +2,9 @@ import * as NodeSqlite from "node:sqlite";
 
 import { assert, it } from "@effect/vitest";
 import {
+  BotGroupId,
   BotId,
+  botGroupThreadTag,
   CommandId,
   MessageId,
   EventId,
@@ -53,6 +55,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 declare module "node:sqlite" {
@@ -597,6 +600,59 @@ it.effect("a change to a thread's bot waits for its work and replaces its sessio
     const unchanged = CommandId.make("bot-set:unchanged");
     yield* setOverrides(unchanged);
     assert.deepEqual(yield* outbox.listByCommandId(unchanged), []);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("an agent's send into a bot group chat starts no turn there", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:bot-group");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-bot-group"),
+      threadId,
+      projectId: ProjectId.make("project:bot-group"),
+      title: "Team",
+      modelSelection,
+      runtimeMode: "auto",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      tags: [botGroupThreadTag(BotGroupId.make("0b3c9a52-6f1e-4c55-9d1a-2f4e8c7b6a10"))],
+      createdBy: "user",
+      creationSource: "server",
+    });
+
+    const sent = yield* orchestrator
+      .dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("bot-group:mcp-send"),
+        threadId,
+        messageId: MessageId.make("bot-group:mcp-send"),
+        text: "@Ada answer this",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "agent",
+        creationSource: "mcp",
+      })
+      .pipe(Effect.flip);
+    assert.equal(sent._tag, "OrchestratorBotGroupThreadError");
+    assert.match(userFacingDispatchErrorMessage(sent) ?? "", /bot group chat/);
+    const continued = yield* orchestrator
+      .dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("bot-group:continue"),
+        threadId,
+        title: "Renamed",
+        continuation: { messageId: MessageId.make("bot-group:continue"), text: "Go on" },
+      })
+      .pipe(Effect.flip);
+    assert.equal(continued._tag, "OrchestratorBotGroupThreadError");
+
+    const projection = yield* projections.getThreadProjection(threadId);
+    assert.deepEqual(projection.runs, []);
+    assert.deepEqual(projection.messages, []);
   }).pipe(Effect.provide(layerTest)),
 );
 
