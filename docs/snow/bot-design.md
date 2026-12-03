@@ -131,16 +131,21 @@ bot 资料里有一条有序的"provider + 模型"列表，在设置页编辑。
 
 ### 定期整理
 
-参考 Cindy 的 `globalMemoryTidy.ts`：
+参考 Cindy 的 `globalMemoryTidy.ts`，但每个 bot 一个任务，不做全局协调：
 
-- 默认每周一次，可改每两周、每月或关闭。
-- 只在有足够新内容时运行（Cindy 的门槛是 30 条人类消息），每次最多处理几个 bot。
-- 整理只合并、去重、改写记忆条目和索引，不动长期规矩。
-- 用一次性线程运行，跑完自动归档。
+- 每个 bot 有一个归属它的定时任务，周日 04:00（服务端时区）在主线程运行，运行模式 `auto`。改频率或关闭就编辑或停用这个任务。任务只建一次（bot 目录里留标记），用户删掉后不会再建。老 bot 在下次修改或服务启动时补上。
+- 整理只合并、去重、改正和删除记忆条目，不动人格和长期规矩。不从对话里提炼新记忆，所以门槛只看记忆有没有变。
+- 服务端门槛：记忆为空，或者和上次整理成功结束时完全相同，就跳过这一次（`ScheduledTaskRunGate`）。整理进行时别的线程写入的记忆，算作已经整理过。手动"立即运行"不受门槛限制。
+- 只在提示词里的约束：每次最多改 10 处；条目数和索引大小的硬上限由记忆存储执行。
+- 服务端每天检查一次：bot 自己的"每次新开线程"任务开出的线程，7 天没有动静就归档。线程的第一条消息必须来自这个 bot 现有的新开线程任务；主线程、用户自己的线程和已删任务开的线程都不动。用户取消归档后不会再被归档。
 
 ### 导入
 
-可以从其他工具导入记忆和人格，先支持 Cindy 伙伴文件夹（`SOUL.md`、`memories/`）和 Nowledge Mem。
+设置页调用 `bots.import.cindy` 和 `bots.import.nowledge`，导入到一个已有的 bot。两者都只读服务端上用户给出的路径，不覆盖已有内容，返回导入和跳过的清单。
+
+- Cindy 伙伴文件夹（伙伴的家）：`SOUL.md` 进人格，`system_prompt.md` 进长期规矩，只在 bot 的这一项为空时写入。`memories/USER.md` 成为 `user/user-profile` 记忆。记忆条目读 `workspace/.cindy/memory/`（新版）和 `memories/`（旧版）：`<type>_<slug>.md` 按 frontmatter 的 `title`、`description`、`type` 映射；没有类型的自由笔记按文件名前缀推断，推断不出就是 `project`。`digest` 类是对话压缩摘要，不导入。技能不导入。
+- Nowledge Mem：一个 JSON 文件，内容是记忆数组，或带 `memories` 数组的对象，每条至少有 `content`。不调用 `nmem`，不联网。类型映射：`preference` → user；`procedure`、`learning` → feedback；`decision`、`plan`、`context`、`event` → project；`fact` 和未知类型含链接时 → reference，否则 → project。按 `importance` 从高到低导入，到条目上限就停。这个文件格式按 `nmem --json` 的记忆字段写成，还没用真实导出验证；`nmem export` 产出的备份文件夹或 zip 不支持。
+- 内容完全相同的条目跳过；同类型同 slug 但内容不同时，slug 加 `-2`、`-3` 后缀。超过正文上限的条目跳过并说明原因。
 
 ## bot 之间的隔离
 
