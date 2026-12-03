@@ -45,9 +45,10 @@ bot 资料里有一条有序的"provider + 模型"列表，在设置页编辑。
 - Codex：`additionalContext`。单条超过 4000 字节会被静默截断（`CodexDeveloperInstructions.ts`），所以按上限拆成多条。
 - ACP 系（含 Devin、Antigravity、Kiro、fx）：`t3AcpPromptWithInstructions` 的指令块，身份文本加入状态比较，变化时重发。以 `/` 开头的消息不注入，下一条普通消息补上。
 - OpenCode：v2 用 `session.instructions.entry.put`，v1 用 `system` 字段。
-- Cursor：`t3OrchestrationPrompt`。T3 MCP 被屏蔽时这个函数会丢掉全部附加指令，需要让身份文本不依赖这个开关。
-- Pi：扩展里的注入钩子只在有 T3 MCP 时注册，扩展文件又是所有会话共用的。改走扩展命令每轮传值，实现前先验证。
-- Muse：adapter 里目前没有任何 T3 指令拼接，需要单独决定，做不到就在界面上标明不支持。
+- Cursor：跟运行时说明（`<runtime_info>`）放在一起，不经过 `t3OrchestrationPrompt`，所以 T3 MCP 被屏蔽时照样送达。
+- Pi：扩展命令 `t3-bot-identity <base64>` 设值，`before_agent_start` 钩子注册在 MCP 早退之前，没有 T3 MCP 也生效。新会话、fork、切换会重跑扩展、丢掉这个值，所以 adapter 每轮都发；解绑时发一次空命令；continuation 不发。
+- Muse：协议没有系统提示字段。身份拼进每轮 `turn/start` 的隐藏首段（和运行时说明同一段），模型看到的是 user 角色文本。设置页要标明这一点。
+- 插话（steer）不重发身份：各家都把插话并进已经带着身份的那一轮。
 
 ### 标签继承
 
