@@ -21,6 +21,8 @@ import { AiError, McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effec
 import { HttpBody, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import {
   AuthSessionId,
+  type BotId,
+  botIdOfThreadTags,
   DeviceToolError,
   OrchestratorMcpFailure,
   PreviewAutomationError,
@@ -67,6 +69,8 @@ import * as PreviewControlsHandlers from "./toolkits/previewControls/handlers.ts
 import { EnvironmentToolkit } from "./toolkits/environment/tools.ts";
 import * as EnvironmentHandlers from "./toolkits/environment/handlers.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
+import * as MemoryHandlers from "./toolkits/memory/handlers.ts";
+import { MemoryToolkit } from "./toolkits/memory/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import * as ProjectHandlers from "./toolkits/project/handlers.ts";
@@ -286,6 +290,7 @@ const linkedEnvironmentsOff = HttpServerResponse.jsonUnsafe(
 
 // Unanswered by then, the request goes on with forge tools listed, as when the lookup fails.
 const FORGE_LOOKUP_WAIT = Duration.seconds(1);
+const BOT_LOOKUP_TTL = Duration.seconds(5);
 
 const makeMcpAuthMiddleware = Effect.gen(function* () {
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
@@ -345,6 +350,18 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
             Effect.orElseSucceed(() => undefined),
           ),
   });
+  // Listing only, so a short staleness is fine: memory tools read the thread's tags per call.
+  const botOfThread = yield* Cache.make({
+    capacity: 1_000,
+    timeToLive: BOT_LOOKUP_TTL,
+    lookup: (threadId: ThreadId): Effect.Effect<BotId | undefined> =>
+      Option.isNone(projections)
+        ? Effect.undefined
+        : projections.value.getThreadShell(threadId).pipe(
+            Effect.map((thread) => botIdOfThreadTags(thread?.tags)),
+            Effect.orElseSucceed(() => undefined),
+          ),
+  });
   const authenticateRequest = Effect.fn("McpHttpServer.authenticateRequest")(function* (
     request: HttpServerRequest.HttpServerRequest,
   ) {
@@ -389,6 +406,10 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
             Effect.timeoutOption(FORGE_LOOKUP_WAIT),
             Effect.map(Option.getOrUndefined),
           );
+    const botId =
+      limited.thread === undefined
+        ? undefined
+        : yield* Cache.get(botOfThread, limited.thread.threadId);
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
     return {
       ...limited,
@@ -396,6 +417,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       workflows,
       origin,
       ...(forge === undefined ? {} : { forge }),
+      ...(botId === undefined ? {} : { botId }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
     };
   });
@@ -1319,6 +1341,8 @@ const layerThemeToolkit = toolkitRegistration(ThemeToolkit, ThemeHandlers.layer)
 
 export const layerProjectRegistration = toolkitRegistration(ProjectToolkit, ProjectHandlers.layer);
 
+export const layerMemoryToolkit = toolkitRegistration(MemoryToolkit, MemoryHandlers.layer);
+
 // Reports may name any tool this server advertises, read when a report arrives.
 
 export const layerAttachmentToolkit = toolkitRegistration(
@@ -1394,6 +1418,7 @@ export const layerTools = Layer.mergeAll(
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
+  layerMemoryToolkit,
 );
 
 const enabledWhenFallbackClient = {
