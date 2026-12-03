@@ -7,7 +7,11 @@ import {
   type BotUpdateInput,
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
+  type OrchestrationV2Actor,
+  type OrchestrationV2CreationSource,
   type ProjectId,
+  type ProviderInteractionMode,
+  type RunId,
   type RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
@@ -28,6 +32,24 @@ import * as BotThreads from "./BotThreads.ts";
 
 export const BOT_MAIN_THREAD_RUNTIME_MODE: RuntimeMode = "auto";
 
+export interface BotThreadLaunchInput {
+  readonly bot: Bot;
+  readonly commandId: CommandId;
+  readonly title: string;
+  readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: ProviderInteractionMode;
+  readonly initialMessage?: ThreadLaunchService.ThreadLaunchInitialMessage;
+  readonly createdBy: OrchestrationV2Actor;
+  readonly creationSource: OrchestrationV2CreationSource;
+}
+
+export interface BotThreadLaunchResult {
+  readonly threadId: ThreadId;
+  readonly projectId: ProjectId;
+  /** The initial message's run, or null without one. */
+  readonly runId: RunId | null;
+}
+
 export class BotService extends Context.Service<
   BotService,
   {
@@ -37,6 +59,10 @@ export class BotService extends Context.Service<
     readonly update: (input: BotUpdateInput) => Effect.Effect<Bot, BotError>;
     /** Deletes the bot's tasks and files and untags its threads, archived ones too; threads stay. */
     readonly delete: (id: BotId) => Effect.Effect<void, BotError>;
+    /** Starts a thread as the bot: tagged, in its workspace, on the first available chain model. */
+    readonly launchThread: (
+      input: BotThreadLaunchInput,
+    ) => Effect.Effect<BotThreadLaunchResult, BotError>;
   }
 >()("t3/bots/BotService") {}
 
@@ -116,45 +142,77 @@ export const layer = Layer.effect(
       ),
     );
 
+    const launchThread: BotService["Service"]["launchThread"] = Effect.fn(
+      "BotService.launchThread",
+    )(function* (input) {
+      const { bot } = input;
+      const projectId = yield* scratchProject;
+      const pick = yield* botThreads.pickModel({ chain: bot.modelChain, projectId });
+      const launched = yield* threadLaunch
+        .launch({
+          commandId: input.commandId,
+          projectId,
+          title: input.title,
+          titleRenamed: true,
+          modelSelection: pick.selection,
+          runtimeMode: input.runtimeMode,
+          interactionMode: input.interactionMode,
+          workspaceStrategy: workspaceStrategy(bot.id),
+          tags: [botThreadTag(bot.id)],
+          ...(input.initialMessage === undefined ? {} : { initialMessage: input.initialMessage }),
+          createdBy: input.createdBy,
+          creationSource: input.creationSource,
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new BotError({
+                message: `A thread for bot ${bot.displayName} could not be created.`,
+                botId: bot.id,
+                cause,
+              }),
+          ),
+        );
+      const notice = BotThreads.modelFallbackNotice(pick);
+      if (notice !== null) {
+        yield* botThreads.postNotice({
+          threadId: launched.threadId,
+          key: "model-fallback",
+          title: "Model fallback",
+          message: notice,
+        });
+      }
+      return {
+        threadId: launched.threadId,
+        projectId,
+        runId:
+          input.initialMessage === undefined ? null : (launched.projection.runs.at(-1)?.id ?? null),
+      };
+    });
+
     const create: BotService["Service"]["create"] = Effect.fn("BotService.create")(
       function* (input) {
         const projectId = yield* scratchProject;
         const bot = yield* botStore.create(input);
         return yield* Effect.gen(function* () {
-          const pick = yield* botThreads.pickModel({ chain: bot.modelChain, projectId });
-          const { threadId } = yield* threadLaunch
-            .launch({
-              commandId: CommandId.make(`bot-main-thread:${bot.id}`),
-              projectId,
-              title: bot.displayName,
-              titleRenamed: true,
-              modelSelection: pick.selection,
-              runtimeMode: BOT_MAIN_THREAD_RUNTIME_MODE,
-              interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
-              workspaceStrategy: workspaceStrategy(bot.id),
-              tags: [botThreadTag(bot.id)],
-              createdBy: "user",
-              creationSource: "server",
-            })
-            .pipe(
-              Effect.mapError(
-                (cause) =>
-                  new BotError({
-                    message: "The bot's main thread could not be created.",
-                    botId: bot.id,
-                    cause,
-                  }),
-              ),
-            );
-          const notice = BotThreads.modelFallbackNotice(pick);
-          if (notice !== null) {
-            yield* botThreads.postNotice({
-              threadId,
-              key: "model-fallback",
-              title: "Model fallback",
-              message: notice,
-            });
-          }
+          const { threadId } = yield* launchThread({
+            bot,
+            commandId: CommandId.make(`bot-main-thread:${bot.id}`),
+            title: bot.displayName,
+            runtimeMode: BOT_MAIN_THREAD_RUNTIME_MODE,
+            interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+            createdBy: "user",
+            creationSource: "server",
+          }).pipe(
+            Effect.mapError(
+              (cause) =>
+                new BotError({
+                  message: "The bot's main thread could not be created.",
+                  botId: bot.id,
+                  cause,
+                }),
+            ),
+          );
           const saved = yield* botStore.update({ id: bot.id, mainThreadId: threadId });
           if (saved.primary) yield* ensureProposalTask(saved, projectId);
           return saved;
@@ -218,6 +276,6 @@ export const layer = Layer.effect(
       },
     );
 
-    return { create, update, delete: deleteBot } satisfies BotService["Service"];
+    return { create, update, delete: deleteBot, launchThread } satisfies BotService["Service"];
   }),
 );
