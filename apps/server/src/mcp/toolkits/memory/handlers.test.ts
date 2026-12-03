@@ -6,19 +6,24 @@ import {
   type BotId,
   botThreadTag,
   EnvironmentId,
+  MessageId,
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
+import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { HttpBody, HttpClient, HttpRouter } from "effect/http";
 
 import * as BotMemoryStore from "../../../bots/BotMemoryStore.ts";
+import * as BotRecall from "../../../bots/BotRecall.ts";
 import * as BotStore from "../../../bots/BotStore.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
+import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
@@ -36,6 +41,7 @@ const MEMORY_TOOLS = [
   "memory_list",
   "memory_search",
   "memory_delete",
+  "recall",
 ];
 
 const threadScope = (threadId: ThreadId): McpInvocationContext.McpThreadInvocationScope => ({
@@ -139,6 +145,102 @@ it.effect("acts only on the calling thread's bot and refuses threads without one
       expect(yield* memories.list(scout.id)).toHaveLength(1);
     }).pipe(Effect.provide(stores));
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("recall searches the calling bot's threads and links each hit", () =>
+  Effect.gen(function* () {
+    const scout = "6f1c2a52-4c4e-4d8e-9a43-1b2f9d1c0a01" as BotId;
+    const ranger = "0e7f9c3d-2b1a-4f5e-8d6c-7a9b0c1d2e03" as BotId;
+    const scoutThread = ThreadId.make("thread:scout");
+    const rangerThread = ThreadId.make("thread:ranger");
+    const plainThread = ThreadId.make("thread:plain");
+    const sql = yield* SqlClient.SqlClient;
+    for (const [threadId, tags] of [
+      [scoutThread, [botThreadTag(scout)]],
+      [rangerThread, [botThreadTag(ranger)]],
+    ] as const) {
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_threads (
+          thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+          created_at, updated_at, payload_json
+        ) VALUES (
+          ${threadId}, 'project:any', '发布计划', 'codex', 'auto', 'default',
+          '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z', ${JSON.stringify({ tags })}
+        )
+      `;
+      for (const [suffix, at] of [
+        ["a", "2026-11-01T23:30:00.000Z"],
+        ["b", "2026-11-02T08:00:00.000Z"],
+      ] as const) {
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_messages (
+            message_id, thread_id, role, streaming, created_at, updated_at, payload_json
+          ) VALUES (
+            ${`${threadId}:${suffix}`}, ${threadId}, 'user', 0, ${at}, ${at},
+            ${JSON.stringify({ text: `发布用蓝绿 ${suffix}`, createdBy: "user" })}
+          )
+        `;
+      }
+    }
+    const toolkit = yield* MemoryToolkit.pipe(
+      Effect.provide(McpToolAccess.HandlersLayer.layer(MemoryHandlers.layer)),
+    );
+    const recall = (threadId: ThreadId, params: Parameters<typeof toolkit.handle<"recall">>[1]) =>
+      toolkit.handle("recall", params).pipe(
+        Stream.unwrap,
+        Stream.runCollect,
+        Effect.map((parts) => parts.at(-1)?.result),
+        Effect.provide(
+          Layer.mergeAll(
+            threadsTagged(
+              new Map([
+                [scoutThread, [botThreadTag(scout)]],
+                [rangerThread, [botThreadTag(ranger)]],
+                [plainThread, []],
+              ]),
+            ),
+            Layer.succeed(McpInvocationContext.McpInvocationContext, threadScope(threadId)),
+          ),
+        ),
+      );
+    const link = formatThreadLink({ environmentId, threadId: scoutThread }, "发布计划");
+
+    expect(yield* recall(scoutThread, { query: "蓝绿", to: "2026-11-01" })).toEqual({
+      hits: [
+        {
+          thread: link,
+          threadId: scoutThread,
+          title: "发布计划",
+          messageId: `${scoutThread}:a`,
+          author: "user",
+          at: "2026-11-01T23:30:00.000Z",
+          snippet: "发布用蓝绿 a",
+        },
+      ],
+    });
+    expect(yield* recall(scoutThread, {})).toMatchObject({
+      threads: [{ thread: link, threadId: scoutThread, archived: false, subagent: false }],
+    });
+    expect(
+      yield* recall(scoutThread, { messageId: MessageId.make(`${scoutThread}:b`), around: 1 }),
+    ).toMatchObject({
+      thread: link,
+      messages: [{ messageId: `${scoutThread}:a` }, { messageId: `${scoutThread}:b` }],
+    });
+    expect(
+      yield* recall(scoutThread, { messageId: MessageId.make(`${rangerThread}:a`) }),
+    ).toMatchObject({ code: "invalid_request" });
+    expect(yield* recall(plainThread, { query: "蓝绿" })).toMatchObject({
+      code: "capability_denied",
+    });
+  }).pipe(
+    Effect.provide(
+      BotRecall.layer.pipe(
+        Layer.provideMerge(SqlitePersistence.layerMemory),
+        Layer.provide(NodeServices.layer),
+      ),
+    ),
+  ),
 );
 
 it.effect("lists the memory tools only to threads bound to a bot", () =>

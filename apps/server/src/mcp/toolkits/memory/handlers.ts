@@ -1,7 +1,15 @@
-import { type BotError, botIdFromThreadTags, OrchestratorMcpFailure } from "@t3tools/contracts";
+import {
+  type BotError,
+  botIdFromThreadTags,
+  OrchestratorMcpFailure,
+  type ThreadId,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import * as BotMemoryStore from "../../../bots/BotMemoryStore.ts";
+import * as BotRecall from "../../../bots/BotRecall.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { loadCaller } from "../../threadAccess.ts";
 import { MemoryToolkit } from "./tools.ts";
@@ -22,7 +30,79 @@ const callerBot = Effect.gen(function* () {
 const refused = (error: BotError) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message: error.message });
 
+const BARE_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const startOf = (value: string) => DateTime.formatIso(DateTime.makeUnsafe(value));
+// `to` is inclusive: a bare date covers its whole UTC day.
+const endOf = (value: string) =>
+  DateTime.formatIso(
+    DateTime.add(
+      DateTime.makeUnsafe(value),
+      BARE_DATE.test(value) ? { days: 1 } : { milliseconds: 1 },
+    ),
+  );
+
+const recallUnavailable = (error: BotRecall.BotRecallError) =>
+  new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message });
+
 export const layer = McpToolAccess.toLayer(MemoryToolkit, {
+  recall: McpToolAccess.readsAsCaller((params) =>
+    Effect.gen(function* () {
+      const botId = yield* callerBot;
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const recall = yield* BotRecall.BotRecall;
+      const link = (thread: { readonly threadId: ThreadId; readonly title: string }) => ({
+        thread: McpInvocationContext.threadLinkFor(scope, thread.threadId, thread.title),
+        threadId: thread.threadId,
+        title: thread.title,
+      });
+
+      if (params.messageId !== undefined) {
+        const window = yield* recall
+          .readAround(botId, { messageId: params.messageId, around: params.around ?? 5 })
+          .pipe(Effect.mapError(recallUnavailable));
+        if (window === null) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "That message is not in this bot's threads.",
+          });
+        }
+        return { ...link(window), messages: window.messages };
+      }
+
+      const input = {
+        from: params.from === undefined ? undefined : startOf(params.from),
+        until: params.to === undefined ? undefined : endOf(params.to),
+        limit: params.limit ?? 10,
+      };
+      const query = params.query?.trim() ?? "";
+      if (query === "") {
+        const threads = yield* recall
+          .listThreads(botId, input)
+          .pipe(Effect.mapError(recallUnavailable));
+        return {
+          threads: threads.map(({ lastActivityAt, archived, subagent, ...thread }) => ({
+            ...link(thread),
+            lastActivityAt,
+            archived,
+            subagent,
+          })),
+        };
+      }
+      const hits = yield* recall
+        .search(botId, { ...input, query })
+        .pipe(Effect.mapError(recallUnavailable));
+      return {
+        hits: hits.map(({ messageId, author, at, snippet, ...thread }) => ({
+          ...link(thread),
+          messageId,
+          author,
+          at,
+          snippet,
+        })),
+      };
+    }),
+  ),
+
   memory_write: McpToolAccess.actsAsCaller((entry) =>
     Effect.gen(function* () {
       const memories = yield* BotMemoryStore.BotMemoryStore;

@@ -2,13 +2,16 @@ import {
   BotMemoryEntry,
   BotMemoryKey,
   BotMemoryType,
+  MessageId,
   OrchestratorMcpFailure,
+  ThreadId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as BotMemoryStore from "../../../bots/BotMemoryStore.ts";
+import * as BotRecall from "../../../bots/BotRecall.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
@@ -87,10 +90,89 @@ const MemoryDeleteTool = Tool.make("memory_delete", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenUnlessBotThread);
 
+const RecallDate = Schema.String.check(
+  Schema.makeFilter(
+    (value) =>
+      (/^\d{4}-\d{2}-\d{2}/.test(value) && !Number.isNaN(Date.parse(value))) ||
+      "Expected a date such as 2026-11-01, or an ISO time.",
+  ),
+);
+
+const RecallThreadFields = {
+  thread: Schema.String,
+  threadId: ThreadId,
+  title: Schema.String,
+};
+const RecallAuthor = Schema.Literals(["user", "agent", "system", "assistant"]);
+
+const RecallTool = Tool.make("recall", {
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    BotRecall.BotRecall,
+  ],
+  description:
+    "Search this bot's past threads, archived and subagent ones too: every message holding all the query's words, newest first. No query lists the threads by recent activity. With messageId, read the messages around it instead.",
+  parameters: Schema.Struct({
+    query: Schema.optional(Schema.String).annotate({
+      description: "Words, each matched as a substring (Chinese too).",
+    }),
+    from: Schema.optional(RecallDate).annotate({ description: "Inclusive date or time, UTC." }),
+    to: Schema.optional(RecallDate).annotate({ description: "Inclusive date or time, UTC." }),
+    limit: Schema.optional(
+      Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 50 })),
+    ).annotate({ description: "Default 10." }),
+    messageId: Schema.optional(MessageId),
+    around: Schema.optional(
+      Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 })),
+    ).annotate({ description: "Messages each side of messageId. Default 5." }),
+  }),
+  success: Schema.Union([
+    Schema.Struct({
+      hits: Schema.Array(
+        Schema.Struct({
+          ...RecallThreadFields,
+          messageId: MessageId,
+          author: RecallAuthor,
+          at: Schema.String,
+          snippet: Schema.String,
+        }),
+      ),
+    }),
+    Schema.Struct({
+      threads: Schema.Array(
+        Schema.Struct({
+          ...RecallThreadFields,
+          lastActivityAt: Schema.String,
+          archived: Schema.Boolean,
+          subagent: Schema.Boolean,
+        }),
+      ),
+    }),
+    Schema.Struct({
+      ...RecallThreadFields,
+      messages: Schema.Array(
+        Schema.Struct({
+          messageId: MessageId,
+          author: RecallAuthor,
+          at: Schema.String,
+          text: Schema.String,
+        }),
+      ),
+    }),
+  ]),
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenUnlessBotThread);
+
 export const MemoryToolkit = Toolkit.make(
   MemoryWriteTool,
   MemoryReadTool,
   MemoryListTool,
   MemorySearchTool,
   MemoryDeleteTool,
+  RecallTool,
 );
