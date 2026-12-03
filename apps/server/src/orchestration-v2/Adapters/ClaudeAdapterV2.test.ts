@@ -1327,6 +1327,168 @@ describe("ClaudeAdapterV2 session permissions", () => {
   });
 });
 
+describe("ClaudeAdapterV2 bot tool rules", () => {
+  const openBotTurn = Effect.fnUntraced(function* (
+    scenario: string,
+    runtimeMode: ProviderAdapter.ProviderAdapterV2RuntimePolicy["runtimeMode"],
+    bot: McpProviderSession.BotSessionTools,
+  ) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    let openedOptions: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions | undefined;
+    const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
+      instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+      settings: DEFAULT_CLAUDE_SETTINGS,
+      environment: {},
+      attachmentsDir: yield* fileSystem.makeTempDirectoryScoped({ prefix: `t3-${scenario}-` }),
+      fileSystem,
+      path: yield* Path.Path,
+      random: yield* SecureRandom.SecureRandom,
+      idAllocator: yield* IdAllocator.IdAllocatorV2,
+      queryRunner: {
+        allocateSessionId: Effect.succeed(`native-thread-${scenario}`),
+        open: (input) =>
+          Effect.sync(() => {
+            openedOptions = input.options;
+            return {
+              messages: Stream.never,
+              offer: () => Effect.void,
+              setModel: () => Effect.void,
+              applyFlagSettings: () => Effect.void,
+              setPermissionMode: () => Effect.void,
+              renameSession: () => Effect.void,
+              backgroundTasks: () => Effect.succeed(false),
+              mcpServerStatus: Effect.succeed([]),
+              readMcpResource: () => Effect.die("unexpected MCP resource read"),
+              callMcpTool: () => Effect.die("unexpected MCP tool call"),
+              mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
+              mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
+              reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
+              listPermissionRules: Effect.die("unexpected permission rules read"),
+              stopTask: () => Effect.void,
+              interrupt: Effect.void,
+              close: Effect.void,
+            };
+          }),
+        forkSession: () => Effect.die("unused"),
+        subagentLaunchToolUseId: () => Effect.succeed(null),
+        subagentModel: () => Effect.succeed(null),
+        assertComplete: Effect.void,
+      },
+    });
+    const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+      runtimeMode,
+      interactionMode: "default",
+      cwd: "/workspace",
+    });
+    const threadId = ThreadId.make(`thread-${scenario}`);
+    yield* (yield* McpProviderSessions.McpProviderSessions).set({
+      environmentId: EnvironmentId.make(`environment-${scenario}`),
+      threadId,
+      providerSessionId: `mcp-session-${scenario}`,
+      providerInstanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+      endpoint: "http://127.0.0.1:43123/mcp",
+      authorizationHeader: "Bearer secret-claude-token",
+      browserToolsAvailable: false,
+      tools: { servers: [], disabledSkills: [], bot, fingerprint: scenario },
+    });
+    const runtime = yield* adapter.openSession({
+      threadId,
+      providerSessionId: ProviderSessionId.make(`provider-session-${scenario}`),
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      runtimePolicy,
+    });
+    const providerThread = yield* runtime.ensureThread({
+      threadId,
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      runtimePolicy,
+    });
+    yield* runtime.startTurn(
+      makeClaudeTestTurnInput({
+        threadId,
+        providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make(`attempt-${scenario}`),
+        text: "Do the work.",
+        attachments: [],
+        runtimePolicy,
+      }),
+    );
+    const options = openedOptions;
+    assert.isDefined(options);
+    const canUseTool = options!.canUseTool!;
+    // Resolves with the first event when the call asks, or with its result when it does not.
+    const callTool = (toolName: string, toolUseID: string) =>
+      Effect.gen(function* () {
+        const request = yield* runtime.events.pipe(
+          Stream.filter((event) => event.type === "runtime_request.updated"),
+          Stream.take(1),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        const decision = yield* Effect.promise(() =>
+          canUseTool(
+            toolName,
+            { command: "ls" },
+            { signal: new AbortController().signal, toolUseID, requestId: toolUseID },
+          ),
+        ).pipe(Effect.forkScoped);
+        const outcome = yield* Effect.raceFirst(
+          Fiber.join(request).pipe(Effect.map(() => ({ asked: true }) as const)),
+          Fiber.join(decision).pipe(Effect.map((result) => ({ asked: false, result }) as const)),
+        );
+        // A watcher left running would take the next call's request event.
+        yield* Fiber.interrupt(request);
+        return outcome;
+      });
+    return { options: options!, callTool };
+  });
+
+  const layer = Layer.mergeAll(
+    IdAllocator.layer,
+    McpProviderSessions.layer,
+    NodeServices.layer,
+    NodeCrypto.layer,
+  );
+
+  it.effect("loads the bot's skills, narrows its tools and enforces deny and ask", () =>
+    Effect.gen(function* () {
+      const { options, callTool } = yield* openBotTurn("claude-bot-rules", "full-access", {
+        skillPluginDirectories: ["/state/bots/bot-1"],
+        toolRules: { Bash: "ask", Write: "deny" },
+        builtinToolAllow: ["Bash", "Read", "Write"],
+      });
+      assert.deepInclude(options.plugins ?? [], { type: "local", path: "/state/bots/bot-1" });
+      assert.deepEqual(options.tools, ["Bash", "Read", "Write"]);
+      // Claude enforces these even under bypass, where canUseTool is not called otherwise.
+      assert.deepInclude(options.settings as object, {
+        permissions: { deny: ["Write"], ask: ["Bash"] },
+      });
+
+      assert.deepEqual(yield* callTool("Write", "tool-write"), {
+        asked: false,
+        result: {
+          behavior: "deny",
+          message: McpProviderSession.botToolDeniedMessage("Write"),
+          toolUseID: "tool-write",
+        },
+      });
+
+      assert.isTrue((yield* callTool("Bash", "tool-bash")).asked);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("never lets an allowed tool skip the approval its mode asks for", () =>
+    Effect.gen(function* () {
+      const { options, callTool } = yield* openBotTurn("claude-bot-allow", "approval-required", {
+        skillPluginDirectories: [],
+        toolRules: {},
+      });
+      assert.isUndefined((options.settings as { permissions?: unknown } | undefined)?.permissions);
+      assert.isTrue((yield* callTool("Read", "tool-read")).asked);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+});
+
 describe("ClaudeAdapterV2 Auto-accept edits", () => {
   it.effect("asks before a command instead of allowing it", () =>
     Effect.gen(function* () {
