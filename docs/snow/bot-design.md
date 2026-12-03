@@ -193,13 +193,15 @@ bot 处理完事件，结果留在线程里，手机推送带 bot 的名字和�
 
 ## 聊天渠道（三期）
 
-通用渠道接口在 `apps/server/src/bots/channels/`，跑在服务端进程里，不走外部 gateway。第一个平台是 Telegram：Bot API 长轮询（`getUpdates`），只收私聊里的文字。Cindy 的实现（`apps/desktop/src/main/im/`）可作其他平台的参考。
+通用渠道接口在 `apps/server/src/bots/channels/`，跑在服务端进程里，不走外部 gateway。第一个平台是 Telegram：Bot API 长轮询（`getUpdates`），只收私聊里的文字、图片和文件。Cindy 的实现（`apps/desktop/src/main/im/`）可作其他平台的参考。
 
 - 配置：bot 上的 `channels.telegram { enabled, ownerUserIds }`。bot token 存成服务端 secret，不进 `bot.json`，也不发给客户端；`bots.telegramToken.set` / `.get` 只读写"是否已设置"，要 `settings:write`。bot 的创建、修改、删除和 token 变化都会启动、重启或停止它的轮询；删除 bot 时一起删掉 token。
 - 入站：只认 `ownerUserIds` 里的账号，其余丢弃并记日志。消息发进 bot 的主线程，标成主人发的（`createdBy: "user"`），`recall` 能检索到。命令 id 是 `channel:<平台>:<bot id>:<会话 id>:<消息 id>`，已有回执的重投递直接跳过，不会重复回复。
 - 主线程忙时排队（沿用 T3 的 queue 语义）：每条消息有自己的一轮、自己的回复，正在跑的那轮不被打断。不用 steer，因为并入当前轮后一条回复对不上一条消息。
-- 出站：这条消息那一轮的最后一条 assistant 回复发回原会话，超过 4096 字符按行拆分；回复正文恰好是 `NO_REPLY` 时不发送。这一轮跑着时显示"正在输入"。
-- 还没做：子任务完成叫醒和定时任务的回复不转发；服务端在一轮中途重启时，这一轮的回复丢失。需要主人操作时，先只推送线程链接；在渠道内直接批准放到四期。
+- 附件（四期）：主人的图片和文件经 `getFile` 下载，存成主线程的附件，随这条消息排队；图片说明作为正文。大小上限沿用 T3 的附件上限，并受 Telegram 的下载上限约束；超过就回一句拒绝，不下载。陌生人的文件从不下载。
+- 出站：这条消息那一轮的最后一条 assistant 回复发回原会话，超过 4096 字符按行拆分；回复正文恰好是 `NO_REPLY` 时不发送。这一轮跑着时显示"正在输入"。这一轮 assistant 消息上的附件随后用 `sendPhoto` / `sendDocument` 发出；不扫描工作目录。
+- 渠道内批准（四期）：主线程的批准和提问、它委派子任务的批准，以带按钮的消息发给每个主人。子任务的提问不发，`DelegatedTaskQuestionReactor` 已经交给 bot。按钮走 app 用的同一条 `runtime-request.respond` 命令，只认主人。已在别处回答的请求，按下只提示并去掉按钮。只有一个单选问题时给选项按钮；多个问题、多选或无选项时只发说明，到 T3 Code 里回答。按钮数据是请求的短哈希；重启后在主线程里按哈希找回仍在等待的请求。
+- 还没做：子任务完成叫醒和定时任务的回复不转发；服务端在一轮中途重启时，这一轮的回复丢失。
 
 ## 在任意会话中使用
 
