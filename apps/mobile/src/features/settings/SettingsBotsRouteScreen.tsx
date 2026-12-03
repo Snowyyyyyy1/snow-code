@@ -14,11 +14,6 @@ import {
   moveModelChainEntry,
 } from "@t3tools/client-runtime/bots";
 import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-  type AtomCommandResult,
-} from "@t3tools/client-runtime/state/runtime";
-import {
   AuthOrchestrationOperateScope,
   DEFAULT_RUNTIME_MODE,
   type Bot,
@@ -56,7 +51,9 @@ import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilt
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsTextFieldRow } from "./components/SettingsTextFieldRow";
+import { failureMessage } from "./botCommandFailure";
 import { useScheduledTaskEditor } from "./scheduled-task-editor";
+import { BotImportSection, EnvironmentBotGroups } from "./SettingsBotGroupsRouteScreens";
 import { editDraft } from "./scheduledTaskDraft";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 
@@ -87,12 +84,6 @@ function openBotEditor(environmentId: EnvironmentId, bot: Bot | null) {
 function updateBotDraft(update: (draft: BotDraft) => BotDraft) {
   const editor = appAtomRegistry.get(botEditorAtom);
   if (editor) appAtomRegistry.set(botEditorAtom, { ...editor, draft: update(editor.draft) });
-}
-
-export function failureMessage(result: AtomCommandResult<unknown, unknown>): string | null {
-  if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return null;
-  const error = squashAtomCommandFailure(result);
-  return error instanceof Error ? error.message : String(error);
 }
 
 export function SettingsBotsRouteScreen() {
@@ -140,29 +131,32 @@ function EnvironmentBots({ environment }: { readonly environment: SettingsTarget
     navigation.navigate("SettingsBotEdit");
   };
   return (
-    <SettingsSection title={environment.label}>
-      {query.error ? (
-        <Text className="p-4 text-base text-danger-foreground">{query.error}</Text>
-      ) : bots === null ? (
-        <Text className="p-4 text-base text-foreground-muted">{gt`Loading bots…`}</Text>
-      ) : (
-        bots.map((bot) => (
-          <ListRow
-            key={bot.id}
-            leading={<BotAvatar avatar={bot.avatar} displayName={bot.displayName} size={28} />}
-            label={bot.primary ? gt`${{ name: bot.displayName }} · Primary` : bot.displayName}
-            description={bot.persona.trim().split("\n")[0] || gt`No persona yet.`}
-            onPress={() => open(bot)}
-          />
-        ))
-      )}
-      <ListActionRow
-        icon="plus"
-        label={gt`New bot`}
-        disabled={!canWrite || bots === null}
-        onPress={() => open(null)}
-      />
-    </SettingsSection>
+    <>
+      <SettingsSection title={environment.label}>
+        {query.error ? (
+          <Text className="p-4 text-base text-danger-foreground">{query.error}</Text>
+        ) : bots === null ? (
+          <Text className="p-4 text-base text-foreground-muted">{gt`Loading bots…`}</Text>
+        ) : (
+          bots.map((bot) => (
+            <ListRow
+              key={bot.id}
+              leading={<BotAvatar avatar={bot.avatar} displayName={bot.displayName} size={28} />}
+              label={bot.primary ? gt`${{ name: bot.displayName }} · Primary` : bot.displayName}
+              description={bot.persona.trim().split("\n")[0] || gt`No persona yet.`}
+              onPress={() => open(bot)}
+            />
+          ))
+        )}
+        <ListActionRow
+          icon="plus"
+          label={gt`New bot`}
+          disabled={!canWrite || bots === null}
+          onPress={() => open(null)}
+        />
+      </SettingsSection>
+      <EnvironmentBotGroups environmentId={environmentId} />
+    </>
   );
 }
 
@@ -378,6 +372,7 @@ function BotForm({
         {bot ? (
           <>
             <BotScheduledTasksSection environmentId={environmentId} botId={bot.id} />
+            <BotImportSection environmentId={environmentId} bot={bot} />
             <SettingsSection
               title={gt({ context: "a bot's saved facts, not RAM" })`Memory`}
               footer={gt`Facts the bot saved, which you can read, change and delete.`}

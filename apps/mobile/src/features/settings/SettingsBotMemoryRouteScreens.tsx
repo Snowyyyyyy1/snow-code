@@ -35,7 +35,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsTextFieldRow } from "./components/SettingsTextFieldRow";
-import { failureMessage } from "./SettingsBotsRouteScreen";
+import { failureMessage } from "./botCommandFailure";
 
 type MemoryRouteParams = { readonly environmentId: EnvironmentId; readonly botId: BotId };
 type MemoryEntryRouteParams = MemoryRouteParams & {
