@@ -266,6 +266,7 @@ it.effect("lists the memory tools only to threads bound to a bot", () =>
                 Effect.succeed({ tags: [...(tagsByThread.get(threadId) ?? [])] } as never),
             }),
             Layer.mock(BotMemoryStore.BotMemoryStore)({}),
+            Layer.mock(BotRecall.BotRecall)({}),
             NodeServices.layer,
             NodeCrypto.layer,
           ),
