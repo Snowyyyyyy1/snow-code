@@ -81,22 +81,37 @@ const withService = <A, E>(
   body: (input: {
     readonly service: ScheduledTaskService.ScheduledTaskService["Service"];
     readonly notices: Ref.Ref<ReadonlyArray<Notice>>;
+    readonly runDue: Effect.Effect<void>;
   }) => Effect.Effect<A, E>,
   dependencies: {
     readonly bots: ReadonlyArray<Bot>;
     readonly launch?: ThreadLaunchService.ThreadLaunchService["Service"]["launch"];
     readonly threads?: Partial<ThreadManagementService.ThreadManagementService["Service"]>;
     readonly perBotPerHour?: number;
+    readonly gate?: ScheduledTaskService.ScheduledTaskRunGate["Service"];
   },
 ) =>
   Effect.gen(function* () {
     const notices = yield* Ref.make<ReadonlyArray<Notice>>([]);
+    const runDueWork = yield* Ref.make<Effect.Effect<void>>(Effect.void);
     const layer = ScheduledTaskService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
           NodeCrypto.layer,
           ManagedPolicy.layerTest(),
-          Layer.mock(Scheduler.Scheduler)({ register: () => Effect.void }),
+          Layer.mock(Scheduler.Scheduler)({
+            register: (name, work) =>
+              name !== "scheduled-tasks"
+                ? Effect.void
+                : Effect.context<Effect.Services<typeof work>>().pipe(
+                    Effect.flatMap((context) =>
+                      Ref.set(runDueWork, work.pipe(Effect.provideContext(context), Effect.ignore)),
+                    ),
+                  ),
+          }),
+          dependencies.gate === undefined
+            ? Layer.empty
+            : Layer.succeed(ScheduledTaskService.ScheduledTaskRunGate, dependencies.gate),
           Layer.mock(ThreadLaunchService.ThreadLaunchService)({
             launch: dependencies.launch ?? (() => Effect.die("synthetic dispatch failure")),
             isNonGitProject: () => Effect.succeed(false),
@@ -129,7 +144,11 @@ const withService = <A, E>(
     );
     return yield* Effect.gen(function* () {
       const service = yield* ScheduledTaskService.ScheduledTaskService;
-      return yield* body({ service, notices });
+      return yield* body({
+        service,
+        notices,
+        runDue: Effect.flatten(Ref.get(runDueWork)),
+      });
     }).pipe(
       Effect.provide(layer),
       Effect.provideService(ScheduledTaskService.ScheduledTaskRunLimits, {
@@ -272,6 +291,39 @@ it.effect("one bot's tasks share an hourly limit that other tasks do not count a
         bots: [bot(BOT_ID), bot(OTHER_BOT_ID)],
         perBotPerHour: 2,
         launch: () => Effect.succeed({ threadId: ThreadId.make("thread:bot-run") } as never),
+      },
+    );
+  }),
+);
+
+it.effect("a run gate skips a due occurrence to the next one, and a manual run ignores it", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-07-01T09:00:00.000Z"));
+    const launches = yield* Ref.make(0);
+    yield* withService(
+      ({ service, runDue }) =>
+        Effect.gen(function* () {
+          const { task } = yield* service.upsert(yield* taskInput("gated"));
+          yield* TestClock.adjust("1 minute");
+          yield* runDue;
+          expect(yield* Ref.get(launches)).toBe(0);
+          const [skipped] = (yield* service.list()).tasks;
+          expect(skipped?.runCount).toBe(0);
+          expect(skipped?.nextRunAt).toBe("2026-07-01T09:02:00.000Z");
+
+          yield* service.runNow({ id: task.id });
+          expect(yield* Ref.get(launches)).toBe(1);
+        }),
+      {
+        bots: [bot(BOT_ID)],
+        launch: () =>
+          Ref.update(launches, (count) => count + 1).pipe(
+            Effect.as({ threadId: ThreadId.make("thread:bot-run") } as never),
+          ),
+        gate: {
+          skipReason: () => Effect.succeed("Nothing to do."),
+          runSucceeded: () => Effect.void,
+        },
       },
     );
   }),

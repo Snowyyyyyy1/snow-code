@@ -12,10 +12,14 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
@@ -23,8 +27,10 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import { forkParked } from "../serverActivation.ts";
 import * as BotStore from "./BotStore.ts";
 import * as BotThreads from "./BotThreads.ts";
+import * as BotTidy from "./BotTidy.ts";
 
 export const BOT_MAIN_THREAD_RUNTIME_MODE: RuntimeMode = "auto";
 
@@ -37,6 +43,8 @@ export class BotService extends Context.Service<
     readonly update: (input: BotUpdateInput) => Effect.Effect<Bot, BotError>;
     /** Deletes the bot's tasks and files and untags its threads, archived ones too; threads stay. */
     readonly delete: (id: BotId) => Effect.Effect<void, BotError>;
+    /** Gives every bot its weekly memory tidy task once and archives its idle one-off threads. */
+    readonly maintain: Effect.Effect<void>;
   }
 >()("t3/bots/BotService") {}
 
@@ -54,6 +62,7 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const { botsDir } = yield* ServerConfig.ServerConfig;
     const path = yield* Path.Path;
+    const fs = yield* FileSystem.FileSystem;
     const sql = yield* SqlClient.SqlClient;
     const botStore = yield* BotStore.BotStore;
     const botThreads = yield* BotThreads.BotThreads;
@@ -61,6 +70,7 @@ export const layer = Layer.effect(
     const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
+    const archiveIdleScheduledThreads = yield* BotTidy.makeArchiveIdleScheduledThreads;
 
     // The main thread works in the bot's own folder, which only a No project thread can hold.
     const scratchProject = managedFolders.ensureScratchProject.pipe(
@@ -79,41 +89,83 @@ export const layer = Layer.effect(
         worktreePath: path.join(botsDir, botId, "workspace"),
       }) as const;
 
+    const ensureOwnedTask = Effect.fn("BotService.ensureOwnedTask")(function* (
+      bot: Bot,
+      projectId: ProjectId,
+      task: {
+        readonly commandId: CommandId;
+        readonly title: string;
+        readonly prompt: string;
+        readonly cron: string;
+      },
+    ) {
+      const { tasks } = yield* scheduledTasks.list();
+      const id = ScheduledTaskService.scheduledTaskIdForCommand(task.commandId);
+      if (tasks.some((existing) => existing.id === id)) return;
+      const pick = yield* botThreads.pickModel({ chain: bot.modelChain, projectId });
+      yield* scheduledTasks.upsert({
+        commandId: task.commandId,
+        title: task.title,
+        prompt: task.prompt,
+        enabled: true,
+        // No time zone: the server's.
+        schedule: { type: "cron", expression: task.cron },
+        projectId,
+        // With no thread of its own, a bot's continue task runs in the bot's main thread.
+        threadMode: "continue",
+        workspaceStrategy: workspaceStrategy(bot.id),
+        modelSelection: pick.selection,
+        runtimeMode: "auto",
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        createdBy: "user",
+        creationSource: "server",
+        botId: bot.id,
+      });
+    });
+
     // Removing primary keeps the task, and a task the user deleted stays deleted until the bot
     // becomes primary again.
-    const ensureProposalTask = Effect.fn("BotService.ensureProposalTask")(
-      function* (bot: Bot, projectId: ProjectId) {
-        const commandId = proposalTaskCommandId(bot.id);
-        const { tasks } = yield* scheduledTasks.list();
-        const id = ScheduledTaskService.scheduledTaskIdForCommand(commandId);
-        if (tasks.some((task) => task.id === id)) return;
-        const pick = yield* botThreads.pickModel({ chain: bot.modelChain, projectId });
-        yield* scheduledTasks.upsert({
-          commandId,
-          title: "Daily proposals",
-          prompt: PROPOSAL_TASK_PROMPT,
-          enabled: true,
-          // No time zone: the server's.
-          schedule: { type: "cron", expression: "0 9 * * *" },
-          projectId,
-          // With no thread of its own, a bot's continue task runs in the bot's main thread.
-          threadMode: "continue",
-          workspaceStrategy: workspaceStrategy(bot.id),
-          modelSelection: pick.selection,
-          runtimeMode: "auto",
-          interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
-          createdBy: "user",
-          creationSource: "server",
-          botId: bot.id,
+    const ensureProposalTask = (bot: Bot, projectId: ProjectId) =>
+      ensureOwnedTask(bot, projectId, {
+        commandId: proposalTaskCommandId(bot.id),
+        title: "Daily proposals",
+        prompt: PROPOSAL_TASK_PROMPT,
+        cron: "0 9 * * *",
+      }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new BotError({
+              message: "The primary bot's daily proposal task could not be created.",
+              cause,
+            }),
+        ),
+      );
+
+    // Once per bot: a task the user deleted stays deleted.
+    const ensureTidyTask = Effect.fn("BotService.ensureTidyTask")(
+      function* (bot: Bot, projectId?: ProjectId) {
+        const marker = path.join(botsDir, bot.id, BotTidy.TIDY_TASK_MARKER_FILE);
+        if (yield* fs.exists(marker)) return;
+        yield* ensureOwnedTask(bot, projectId ?? (yield* scratchProject), {
+          commandId: BotTidy.tidyTaskCommandId(bot.id),
+          title: "Weekly memory tidy",
+          prompt: BotTidy.TIDY_TASK_PROMPT,
+          cron: BotTidy.TIDY_TASK_CRON,
         });
+        yield* fs.writeFileString(marker, "");
       },
       Effect.mapError(
         (cause) =>
           new BotError({
-            message: "The primary bot's daily proposal task could not be created.",
+            message: "The bot's weekly memory tidy task could not be created.",
             cause,
           }),
       ),
+    );
+
+    // Maintenance retries the task, so a failure here never blocks the bot.
+    const logTidyTaskFailure = Effect.catchCause((cause: Cause.Cause<BotError>) =>
+      Effect.logWarning("could not create a bot's memory tidy task", { cause }),
     );
 
     const create: BotService["Service"]["create"] = Effect.fn("BotService.create")(
@@ -157,6 +209,7 @@ export const layer = Layer.effect(
           }
           const saved = yield* botStore.update({ id: bot.id, mainThreadId: threadId });
           if (saved.primary) yield* ensureProposalTask(saved, projectId);
+          yield* ensureTidyTask(saved, projectId).pipe(logTidyTaskFailure);
           return saved;
         }).pipe(Effect.tapError(() => botStore.delete(bot.id).pipe(Effect.ignore)));
       },
@@ -173,7 +226,9 @@ export const layer = Layer.effect(
             );
           }
         }
-        return yield* botStore.update(input);
+        const saved = yield* botStore.update(input);
+        yield* ensureTidyTask(saved).pipe(logTidyTaskFailure);
+        return saved;
       },
     );
 
@@ -218,6 +273,38 @@ export const layer = Layer.effect(
       },
     );
 
-    return { create, update, delete: deleteBot } satisfies BotService["Service"];
+    const maintain: BotService["Service"]["maintain"] = Effect.gen(function* () {
+      const bots = yield* botStore.list;
+      if (bots.length === 0) return;
+      const { tasks } = yield* scheduledTasks.list();
+      yield* Effect.forEach(
+        bots,
+        (bot) =>
+          ensureTidyTask(bot).pipe(
+            logTidyTaskFailure,
+            Effect.andThen(archiveIdleScheduledThreads(bot, tasks)),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("could not archive a bot's idle scheduled threads", {
+                botId: bot.id,
+                cause,
+              }),
+            ),
+          ),
+        { discard: true },
+      );
+    }).pipe(
+      Effect.catchCause((cause) => Effect.logWarning("bot maintenance failed", { cause })),
+      Effect.withSpan("BotService.maintain"),
+    );
+
+    return { create, update, delete: deleteBot, maintain } satisfies BotService["Service"];
+  }),
+);
+
+/** Runs maintenance once the server is up, then daily. */
+export const layerMaintenance = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const service = yield* BotService;
+    yield* forkParked(service.maintain.pipe(Effect.repeat(Schedule.spaced(Duration.days(1)))));
   }),
 );
