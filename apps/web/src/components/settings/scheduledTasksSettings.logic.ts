@@ -7,9 +7,11 @@ import {
   type ProjectId,
   ScheduledTaskId,
   type ScheduledTask,
+  type ScheduledTaskCronSchedule,
   type ScheduledTaskSchedule,
   type ScheduledTaskThreadMode,
   type ScheduledTaskUpsertSchedule,
+  type ScheduledTaskWebhookSignature,
   scheduledTaskThreadMode,
   type ModelSelection,
   type RuntimeMode,
@@ -67,6 +69,9 @@ export function scheduleLabel(
       ? resolve(msg`Every ${{ minutes }} min`)
       : resolve(msg`Every ${{ seconds: Math.round(schedule.everyMs / 1000) }} sec`);
   }
+  if (schedule.type === "cron") {
+    return [schedule.expression, schedule.timeZone].filter(Boolean).join(" ");
+  }
   const weekdays = [...new Set(schedule.weekdays ?? [])]
     .filter((day) => day >= 0 && day <= 6)
     .toSorted((a, b) => a - b);
@@ -121,7 +126,7 @@ export function validateScheduledTasksSearch(raw: Record<string, unknown>): {
   };
 }
 
-export type ScheduleMode = "fixed" | "once" | "interval" | "webhook";
+export type ScheduleMode = "fixed" | "once" | "interval" | "webhook" | "cron";
 export type WorkspaceMode = "root" | "worktree" | "existing_worktree";
 
 export interface DraftState {
@@ -130,6 +135,8 @@ export interface DraftState {
   readonly prompt: string;
   readonly enabled: boolean;
   readonly scheduleMode: ScheduleMode;
+  /** The form cannot edit a cron schedule yet, so a save sends the stored one back. */
+  readonly savedCron?: ScheduledTaskCronSchedule;
   readonly intervalMinutes: string;
   readonly timeOfDay: string;
   /** Local date and time as a `datetime-local` input value, such as 2026-11-02T15:00. */
@@ -151,7 +158,7 @@ export interface DraftState {
   readonly interactionMode: ProviderInteractionMode;
   readonly signatureEnabled: boolean;
   readonly signatureHeader: string;
-  readonly signatureEncoding: "hex" | "base64";
+  readonly signatureEncoding: ScheduledTaskWebhookSignature["encoding"];
   readonly signaturePrefix: string;
   /** Write-only: empty keeps the secret already stored on the server. */
   readonly signatureSecret: string;
@@ -249,6 +256,7 @@ export function webhookDeliveryLabel(
 
 export function scheduleFromDraft(draft: DraftState): ScheduledTaskUpsertSchedule | null {
   if (scheduleDraftErrors(draft).length > 0) return null;
+  if (draft.scheduleMode === "cron") return draft.savedCron ?? null;
   if (draft.scheduleMode === "once") {
     const saved = draft.savedRunAt ? new Date(draft.savedRunAt) : null;
     if (saved !== null && toDateTimeLocalValue(saved) === draft.runAt)
@@ -329,6 +337,7 @@ export function taskToDraft(task: ScheduledTask): DraftState {
     prompt: task.prompt,
     enabled: task.enabled,
     scheduleMode: schedule.type === "fixed_time" ? "fixed" : schedule.type,
+    ...(schedule.type === "cron" ? { savedCron: schedule } : {}),
     intervalMinutes:
       schedule.type === "interval" ? String(Math.max(1, schedule.everyMs / 60_000)) : "15",
     // A time input shows nothing for an unpadded hour such as 9:05, which agents may save.
