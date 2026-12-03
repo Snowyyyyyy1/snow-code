@@ -139,6 +139,7 @@ import {
   SettingsBotModelRouteScreen,
   SettingsBotsRouteScreen,
 } from "./features/settings/SettingsBotsRouteScreen";
+import { SettingsBotGroupEditRouteScreen } from "./features/settings/SettingsBotGroupsRouteScreens";
 import {
   SettingsBotMemoryEntryRouteScreen,
   SettingsBotMemoryRouteScreen,
@@ -218,6 +219,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsScheduledTaskThread: msg("Destination"),
   SettingsBots: msg("Bots"),
   SettingsBotEdit: msg("Bot"),
+  SettingsBotGroupEdit: msg("Group chat"),
   SettingsBotMemory: msg({ context: "a bot's saved facts, not RAM" })`Memory`,
   SettingsBotMemoryEntry: msg({ context: "one saved fact of a bot" })`Memory entry`,
   SettingsClientStorage: msg("Client Storage"),
@@ -431,6 +433,10 @@ const SETTINGS_SCREENS = {
   }),
   SettingsBotEdit: createNativeStackScreen({
     screen: SettingsBotEditRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsBotGroupEdit: createNativeStackScreen({
+    screen: SettingsBotGroupEditRouteScreen,
     options: settingsPage(),
   }),
   SettingsBotModel: createNativeStackScreen({
