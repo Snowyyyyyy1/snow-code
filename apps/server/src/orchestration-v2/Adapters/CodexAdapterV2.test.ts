@@ -180,6 +180,29 @@ describe("CodexAdapterV2 runtime policy", () => {
     }),
   );
 
+  it.effect.each([false, true])(
+    "sends the bot identity as application context with hasT3Mcp=%s, and nothing new without one",
+    (hasT3Mcp) =>
+      Effect.gen(function* () {
+        const build = (botIdentity?: string) =>
+          CodexAdapterV2.buildCodexTurnStartParams({
+            nativeThreadId: "native-bot-identity",
+            codexInput: [{ type: "text", text: "Who are you?" }],
+            runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
+            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+            hasT3Mcp,
+            ...(botIdentity === undefined ? {} : { botIdentity }),
+          });
+        const identity = "<snow_bot_identity>\nYou are Pip.\n</snow_bot_identity>";
+        const plain = yield* build();
+        const withBot = yield* build(identity);
+        const { t3_bot_identity_01, ...rest } = withBot.additionalContext ?? {};
+        assert.deepEqual(t3_bot_identity_01, { kind: "application", value: identity });
+        assert.deepEqual(rest, plain.additionalContext ?? {});
+        assert.notInclude(JSON.stringify(plain), "bot_identity");
+      }),
+  );
+
   it.effect.each([undefined, false, true])(
     "selects native collaboration modes without prompt overrides with hasT3Mcp=%s",
     (hasT3Mcp) =>

@@ -775,6 +775,47 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
     assert.isFalse(overrides.allowedTools?.includes(ClaudeAdapterV2.CLAUDE_T3_MCP_TOOL_WILDCARD));
   });
 
+  it("reopens the query only when the bot identity changes, and keys plain threads as before", () => {
+    const queryPolicy = ClaudeAdapterV2.claudeRuntimeQueryPolicyForRuntimePolicy(
+      ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        cwd: "/workspace",
+      }),
+    );
+    const keyFor = (botIdentity?: string) =>
+      ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(queryPolicy, {}, undefined, botIdentity);
+    const plainKey = ClaudeAdapterV2.claudeEffectiveQueryPolicyKey(queryPolicy, {});
+    assert.equal(keyFor(), plainKey);
+    assert.notInclude(plainKey, "botIdentity");
+    assert.equal(keyFor("You are Pip."), keyFor("You are Pip."));
+    assert.notEqual(keyFor("You are Pip."), plainKey);
+    assert.notEqual(keyFor("You are Pip."), keyFor("You are Pop."));
+    assert.notInclude(keyFor("You are Pip."), "Pip");
+  });
+
+  it("appends the bot identity after T3's instructions and before launch-argument text", () => {
+    const appendFor = (input: { readonly botIdentity?: string; readonly launchArgs?: string }) =>
+      (
+        ClaudeAdapterV2.makeClaudeQueryOptions({
+          modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+          nativeThreadId: "native-bot-identity",
+          resume: false,
+          cwd: "/workspace",
+          settings: { ...DEFAULT_CLAUDE_SETTINGS, launchArgs: input.launchArgs ?? "" },
+          ...(input.botIdentity === undefined ? {} : { botIdentity: input.botIdentity }),
+        }).systemPrompt as { readonly append: string }
+      ).append;
+    const identity = "<snow_bot_identity>\nYou are Pip.\n</snow_bot_identity>";
+    assert.equal(appendFor({ botIdentity: identity }), `${appendFor({})}\n\n${identity}`);
+    assert.notInclude(appendFor({}), "snow_bot_identity");
+    const launchArgs = '--append-system-prompt "Be terse."';
+    assert.equal(
+      appendFor({ botIdentity: identity, launchArgs }),
+      `${appendFor({})}\n\n${identity}\n\nBe terse.`,
+    );
+  });
+
   it("invalidates live-query reuse when MCP credentials rotate or tracked folders change", () => {
     const threadId = ThreadId.make("thread-claude-mcp-credential-rotation");
     const mcpSession = mcpSessionFor(threadId);
@@ -9033,6 +9074,69 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         assert.strictEqual(harness.getOpenedOptions(), originalOptions);
         assert.lengthOf(harness.offeredMessages, 4);
         assert.lengthOf(harness.liveSelectionChanges, 3);
+        assert.isTrue(yield* harness.hasPendingBackgroundWork);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
+  it.effect(
+    "keeps a process running background work while the bot identity is unchanged, and refuses to replace it for a new one",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        const now = yield* DateTime.now;
+        const identity = "<snow_bot_identity>\nYou are Pip.\n</snow_bot_identity>";
+        const turn = (ordinal: number, botIdentity: string) => ({
+          ...makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now,
+            attemptId: RunAttemptId.make(`attempt-bot-identity:${ordinal}`),
+            text: `Request ${ordinal}`,
+            attachments: [],
+            providerTurnOrdinal: ordinal,
+            modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+          }),
+          botIdentity,
+        });
+        const settle = Effect.gen(function* () {
+          yield* harness.offerAndWait(turnOneResult);
+          yield* Queue.take(harness.terminalReceipts);
+        });
+        yield* harness.runtime.startTurn(turn(1, identity));
+        const originalOptions = harness.getOpenedOptions();
+        const systemPrompt = originalOptions?.systemPrompt as
+          | { readonly append?: string }
+          | undefined;
+        assert.isTrue(systemPrompt?.append?.endsWith(`\n\n${identity}`));
+        yield* harness.offerAndWait(wakeTaskStarted);
+        yield* settle;
+        assert.isTrue(yield* harness.hasPendingBackgroundWork);
+
+        yield* harness.runtime.startTurn(turn(2, identity));
+        yield* settle;
+        assert.strictEqual(harness.getOpenedOptions(), originalOptions);
+        assert.lengthOf(harness.offeredMessages, 2);
+
+        const refused = yield* harness.runtime
+          .startTurn(turn(3, identity.replace("Pip", "Pop")))
+          .pipe(Effect.result);
+        assert.equal(refused._tag, "Failure");
+        if (refused._tag === "Failure") {
+          assert.instanceOf(
+            refused.failure.cause,
+            ClaudeAdapterV2.ClaudeBackgroundWorkBlocksQueryReplacementError,
+          );
+        }
+        assert.strictEqual(harness.getOpenedOptions(), originalOptions);
         assert.isTrue(yield* harness.hasPendingBackgroundWork);
       }).pipe(
         Effect.provide(

@@ -1117,6 +1117,7 @@ describe("CursorAdapterV2", () => {
           readonly model?: string;
           readonly status?: "finished" | "error";
           readonly summaryCompleted?: { readonly failed?: boolean };
+          readonly botIdentity?: string;
         },
       ) {
         runOrdinal += 1;
@@ -1136,6 +1137,7 @@ describe("CursorAdapterV2", () => {
           attemptId: RunAttemptId.make(`cursor-device-attempt-${runOrdinal}`),
           rootNodeId: NodeId.make(`cursor-device-root-${runOrdinal}`),
           appThread,
+          ...(options?.botIdentity === undefined ? {} : { botIdentity: options.botIdentity }),
           message: {
             messageId: MessageId.make(`cursor-device-message-${runOrdinal}`),
             createdBy: "user" as const,
@@ -1312,6 +1314,22 @@ describe("CursorAdapterV2", () => {
       assert.deepEqual(yield* send(), told(false, false, false));
       assert.isUndefined(sentServers.at(-1));
       assert.equal(notices, 0, "later turns skip the blocked server without another notice");
+
+      // The bot identity rides with the runtime instructions, so it needs no T3 server.
+      const identity = "<snow_bot_identity>\nYou are Pip.\n</snow_bot_identity>";
+      assert.deepEqual(
+        yield* send(false, false, { botIdentity: identity }),
+        told(false, false, true),
+      );
+      assert.isUndefined(sentServers.at(-1));
+      assert.isTrue(sentMessages.at(-1)!.endsWith(`\n\n${identity}`));
+      assert.deepEqual(
+        yield* send(false, false, { botIdentity: identity }),
+        told(false, false, false),
+      );
+      assert.notInclude(sentMessages.at(-1)!, identity);
+      assert.deepEqual(yield* send(false, false), told(false, false, true), "unbinding resends");
+      assert.notInclude(sentMessages.at(-1)!, "snow_bot_identity");
     }).pipe(
       Effect.scoped,
       Effect.provide(

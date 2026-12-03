@@ -227,6 +227,7 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
     readonly options?: ReadonlyArray<ProviderOptionSelection>;
     readonly interactionMode?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["interactionMode"];
     readonly attachments?: ProviderAdapter.ProviderAdapterV2TurnInput["message"]["attachments"];
+    readonly botIdentity?: string;
   } = {},
 ) {
   const instanceId = ProviderInstanceId.make(`opencode-${suffix}`);
@@ -324,6 +325,7 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
       },
       modelSelection: { ...modelSelection, model: continuation?.model ?? modelSelection.model },
       runtimePolicy: turnPolicy,
+      ...(turnSettings.botIdentity === undefined ? {} : { botIdentity: turnSettings.botIdentity }),
     });
   return {
     ...trackProviderTurns(runtime),
@@ -3906,6 +3908,62 @@ describe("OpenCodeAdapterV2", () => {
       assert.deepEqual(
         { agent: steer?.agent, variant: steer?.variant, system: steer?.system },
         { agent: start?.agent, variant: start?.variant, system: start?.system },
+      );
+    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+  );
+
+  it.effect("adds the bot identity to the system instructions of every prompt in the turn", () =>
+    Effect.gen(function* () {
+      const identity = "<snow_bot_identity>\nYou are Pip.\n</snow_bot_identity>";
+      const systemsFor = Effect.fnUntraced(function* (botIdentity: string | undefined) {
+        const nativeEvents = asyncEventStream();
+        const systems: Array<string | undefined> = [];
+        const suffix = botIdentity === undefined ? "plain-system" : "bot-system";
+        const harness = yield* makeOpenCodeRuntimeHarness(
+          suffix,
+          "root",
+          {
+            event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
+            session: {
+              create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
+              get: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
+              messages: async () => ({ data: [] }),
+              promptAsync: async (input: { system?: string }) => {
+                systems.push(input.system);
+                return { data: true };
+              },
+              abort: async () => ({ data: true }),
+              children: async () => ({ data: [] }),
+            },
+          },
+          {},
+          botIdentity === undefined ? {} : { botIdentity },
+        );
+        yield* harness.startTurn();
+        const turn = yield* harness.awaitLatestTurn();
+        yield* harness.runtime.steerTurn({
+          threadId: harness.threadId,
+          runId: harness.runId,
+          providerThread: harness.providerThread,
+          providerTurnId: turn.id,
+          message: {
+            messageId: MessageId.make(`message-opencode-${suffix}-steer`),
+            text: "one more thing",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        return systems;
+      });
+
+      const plain = yield* systemsFor(undefined);
+      const withBot = yield* systemsFor(identity);
+      assert.lengthOf(withBot, 2);
+      assert.notInclude(plain[0] ?? "", "snow_bot_identity");
+      assert.deepEqual(
+        withBot,
+        plain.map((system) => `${system}\n\n${identity}`),
       );
     }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
   );
