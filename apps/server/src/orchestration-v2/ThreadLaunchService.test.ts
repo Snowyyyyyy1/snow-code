@@ -576,6 +576,24 @@ it.effect("leaves delegated tasks and workflow agent steps out of the top-level 
   }).pipe(Effect.provide(harness.layer));
 });
 
+it.effect("a launch writes the tags it is given onto the new thread", () => {
+  const harness = makeHarness();
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const botTag = "bot:6f1c2a52-4c4e-4d8e-9a43-1b2f9d1c0a01";
+    const tagged = yield* launches.launch({
+      ...launchInput({ command: "command:tagged", thread: "thread:tagged" }),
+      tags: [botTag],
+    });
+    assert.deepEqual(tagged.projection.thread.tags, [botTag]);
+    const untagged = yield* launches.launch({
+      ...launchInput({ command: "command:untagged", thread: "thread:untagged" }),
+      tags: [],
+    });
+    assert.isUndefined(untagged.projection.thread.tags);
+  }).pipe(Effect.provide(harness.layer));
+});
+
 it.effect("runs a thread-bound automation on the provider the thread uses now", () => {
   const harness = makeHarness({ adapters: [adapter, claudeAdapter] });
   const layerScheduledTasks = ScheduledTasks.layer.pipe(

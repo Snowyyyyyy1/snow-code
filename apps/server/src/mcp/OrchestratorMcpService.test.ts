@@ -3239,6 +3239,64 @@ describe("OrchestratorMcpService provider resolution", () => {
       }),
   );
 
+  it.effect("create_threads gives each new thread only its parent's bot tag", () =>
+    Effect.gen(function* () {
+      const botTag = "bot:6f1c2a52-4c4e-4d8e-9a43-1b2f9d1c0a01";
+      const parent = parentProjection([]);
+      const taggedParent = {
+        ...parent,
+        thread: { ...parent.thread, tags: ["private", botTag] },
+      } as OrchestrationV2ThreadProjection;
+      const childShell = {
+        thread: {
+          id: childThreadId,
+          title: "Child",
+          modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" },
+        },
+        runs: [],
+      } as unknown as OrchestrationV2ThreadProjection;
+      const dispatched = yield* Ref.make<ReadonlyArray<{ readonly type: string }>>([]);
+      const layerDependencies = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          hasReceipt: () => Effect.succeed(false),
+          assertProviderInstanceEnabled: () => Effect.void,
+          getThreadRecords: (threadId) =>
+            Effect.succeed(threadId === parentThreadId ? taggedParent : childShell),
+          dispatch: (command) =>
+            Ref.update(dispatched, (commands) => [...commands, command]).pipe(
+              Effect.as({ storedEvents: [] } as never),
+            ),
+        }),
+        ServerSettings.layerTest(),
+        providerRegistryLayer([
+          providerSnapshot({
+            instanceId: codexInstanceId,
+            driver: ProviderDriverKind.make("codex"),
+            model: "gpt-5.4",
+          }),
+        ]),
+        adapterRegistryLayer([codexInstanceId]),
+        Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        yield* service.createThreads(scope, {
+          threads: [{ title: "Child" }],
+          clientRequestId: "create-threads-bot-tag",
+        });
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
+      const created = (yield* Ref.get(dispatched)).find(
+        (command) => command.type === "thread.create",
+      ) as { readonly tags?: ReadonlyArray<string> } | undefined;
+      assert.deepEqual(created?.tags, [botTag]);
+    }),
+  );
+
   it.effect("an unadvertised model refusal names advertised slugs to retry with", () =>
     Effect.gen(function* () {
       const codex = providerSnapshot({
