@@ -123,6 +123,7 @@ import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
+import * as BotStore from "./bots/BotStore.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
@@ -1430,6 +1431,7 @@ export const layerWsRpc = (
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
+      const botStore = yield* BotStore.BotStore;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
@@ -2377,6 +2379,13 @@ export const layerWsRpc = (
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(scheduledTasks.rotateWebhookToken(input)),
           ),
+        [WS_METHODS.botsList]: (_input) => Effect.map(botStore.list, (bots) => ({ bots })),
+        [WS_METHODS.botsSubscribe]: (_input) =>
+          botStore.streamChanges.pipe(Stream.map((bots) => ({ bots }))),
+        [WS_METHODS.botsGet]: (input) => Effect.map(botStore.get(input.id), (bot) => ({ bot })),
+        [WS_METHODS.botsCreate]: (input) => Effect.map(botStore.create(input), (bot) => ({ bot })),
+        [WS_METHODS.botsUpdate]: (input) => Effect.map(botStore.update(input), (bot) => ({ bot })),
+        [WS_METHODS.botsDelete]: (input) => Effect.as(botStore.delete(input.id), { id: input.id }),
         [WS_METHODS.guestShareCreate]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(guestShares.create(input)),
