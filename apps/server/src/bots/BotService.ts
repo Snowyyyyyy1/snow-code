@@ -8,6 +8,7 @@ import {
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   type ProjectId,
+  type RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -24,6 +25,8 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as BotStore from "./BotStore.ts";
 import * as BotThreads from "./BotThreads.ts";
+
+export const BOT_MAIN_THREAD_RUNTIME_MODE: RuntimeMode = "auto";
 
 export class BotService extends Context.Service<
   BotService,
@@ -126,7 +129,7 @@ export const layer = Layer.effect(
               title: bot.displayName,
               titleRenamed: true,
               modelSelection: pick.selection,
-              runtimeMode: "auto",
+              runtimeMode: BOT_MAIN_THREAD_RUNTIME_MODE,
               interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
               workspaceStrategy: workspaceStrategy(bot.id),
               tags: [botThreadTag(bot.id)],
