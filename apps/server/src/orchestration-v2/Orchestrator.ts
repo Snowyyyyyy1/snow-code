@@ -14,7 +14,12 @@ import {
   runRanAfter,
   usageLimitBlockedRun,
 } from "@t3tools/shared/orchestrationV2ThreadError";
-import { botThreadTag, isBotThreadTag, threadIssueKeysEqual } from "@t3tools/contracts";
+import {
+  botIdFromThreadTags,
+  botThreadTag,
+  isBotThreadTag,
+  threadIssueKeysEqual,
+} from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
@@ -5041,11 +5046,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     // A repaired project folder keeps the thread's path fields, but live sessions still run in the old folder.
     const workspaceSessionsDetach = workspaceChanged || command.type === "thread.workspace.move";
-    const toolOverridesChanged =
-      command.type === "thread.tool-overrides.set" &&
-      !threadToolOverridesEqual(command.toolOverrides, thread.toolOverrides);
+    // A session's tools are fixed when it opens, and a bot brings its own tools and rules.
+    const sessionToolsChanged =
+      (command.type === "thread.tool-overrides.set" &&
+        !threadToolOverridesEqual(command.toolOverrides, thread.toolOverrides)) ||
+      (command.type === "thread.bot.set" &&
+        (botIdFromThreadTags(thread.tags) ?? null) !== command.botId);
     const needsProviderState =
-      toolOverridesChanged ||
+      sessionToolsChanged ||
       command.type === "thread.runtime-mode.set" ||
       command.type === "thread.model-selection.set" ||
       command.type === "provider.switch" ||
@@ -5109,7 +5117,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   (session) => !session.capabilities.sessions.supportsRuntimeModeSwitchInSession,
                 )
                 .map((session) => session.id)
-            : toolOverridesChanged
+            : sessionToolsChanged
               ? (providerContext?.providerSessions ?? []).map((session) => session.id)
               : (providerSwitchPlan?.releaseProviderSessionIds ?? []),
     );
@@ -5160,7 +5168,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     const now = yield* DateTime.now;
-    if (toolOverridesChanged) {
+    if (sessionToolsChanged) {
       const projection = yield* loadProjectionForCommand(command, ["runs", "runtimeRequests"], {
         turnItemTypes: [],
       });
@@ -5169,7 +5177,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: "Tools can change once the thread's current work finishes.",
+          cause:
+            command.type === "thread.bot.set"
+              ? "The bot can change once the thread's current work finishes."
+              : "Tools can change once the thread's current work finishes.",
         });
       }
     }
@@ -6174,7 +6185,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                           ? "Runtime mode changed."
                           : command.type === "thread.tool-overrides.set"
                             ? "Tools changed."
-                            : "Provider or model selection changed.",
+                            : command.type === "thread.bot.set"
+                              ? "Bot changed."
+                              : "Provider or model selection changed.",
               },
             });
             const pendingEffect = {
@@ -6195,7 +6208,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                           ? "Runtime mode changed."
                           : command.type === "thread.tool-overrides.set"
                             ? "Tools changed."
-                            : "Provider or model selection changed.",
+                            : command.type === "thread.bot.set"
+                              ? "Bot changed."
+                              : "Provider or model selection changed.",
                 // Terminal detaches revoke MCP credentials; reattachments need other detach reasons to preserve them.
                 ...(command.type === "thread.archive" ? { revokeMcpCredential: true } : {}),
               },
