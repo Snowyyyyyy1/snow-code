@@ -23,6 +23,7 @@ import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as BotStore from "../BotStore.ts";
 import * as BotChannelRelay from "./BotChannelRelay.ts";
 import * as TelegramBotApi from "./TelegramBotApi.ts";
+import * as VoiceNotes from "./voiceNotes.ts";
 
 // Telegram shows "typing" for five seconds per call.
 const TYPING_REFRESH = Duration.seconds(4);
@@ -71,6 +72,13 @@ const attachedFile = (message: TelegramBotApi.TelegramMessage) => {
   };
 };
 
+/** A recorded voice note, or an Ogg Opus file sent as audio; both decode the same way. */
+const voiceNote = (message: TelegramBotApi.TelegramMessage) =>
+  message.voice ??
+  (message.audio !== undefined && /^audio\/(ogg|opus)$/.test(message.audio.mime_type ?? "")
+    ? message.audio
+    : null);
+
 export const tokenSecretName = (botId: BotId) => `bot-telegram-token-${botId}`;
 
 export class TelegramChannel extends Context.Service<
@@ -96,6 +104,7 @@ export const layer = Layer.effect(
     const secrets = yield* ServerSecretStore.ServerSecretStore;
     const client = yield* HttpClient.HttpClient;
     const relay = yield* BotChannelRelay.BotChannelRelay;
+    const voiceNotes = yield* VoiceNotes.make;
 
     const pollers = yield* FiberMap.make<BotId>();
     // What each running poller was started with; never logged, it holds the token.
@@ -143,6 +152,54 @@ export const layer = Layer.effect(
           ),
       });
 
+      /** `null` once the owner has been told why the file was not downloaded. */
+      const download = Effect.fn("TelegramChannel.download")(function* (
+        ref: { readonly file_id: string; readonly file_size?: number | undefined },
+        limit: number,
+        chat: BotChannelRelay.ChannelConversation,
+      ) {
+        const bytes =
+          ref.file_size !== undefined && ref.file_size > limit
+            ? null
+            : yield* api
+                .downloadFile(ref.file_id, limit)
+                .pipe(
+                  Effect.catch((error) =>
+                    Effect.logWarning("could not download a Telegram file", { botId, error }).pipe(
+                      Effect.andThen(chat.send(DOWNLOAD_FAILED_NOTE)),
+                      Effect.as("failed" as const),
+                    ),
+                  ),
+                );
+        if (bytes === "failed") return null;
+        if (bytes === null) yield* chat.send(fileTooLargeNote(limit));
+        return bytes;
+      });
+
+      /** The transcript, or `null` once the owner has been told why there is none. */
+      const hear = Effect.fn("TelegramChannel.hear")(function* (
+        voice: NonNullable<ReturnType<typeof voiceNote>>,
+        chat: BotChannelRelay.ChannelConversation,
+      ) {
+        if (voice.duration > VoiceNotes.MAX_VOICE_NOTE_SECONDS) {
+          yield* chat.send(VoiceNotes.VOICE_TOO_LONG_NOTE);
+          return null;
+        }
+        const route = yield* voiceNotes.route;
+        if (route === null) {
+          yield* chat.send(VoiceNotes.VOICE_SETUP_NOTE);
+          return null;
+        }
+        const bytes = yield* download(voice, TelegramBotApi.TELEGRAM_DOWNLOAD_LIMIT_BYTES, chat);
+        if (bytes === null) return null;
+        const heard = yield* chat.whileBusy(voiceNotes.hear(route, bytes));
+        if ("note" in heard) {
+          yield* chat.send(heard.note);
+          return null;
+        }
+        return heard.transcript;
+      });
+
       const receive = Effect.fn("TelegramChannel.receive")(function* (
         message: TelegramBotApi.TelegramMessage,
       ) {
@@ -155,34 +212,23 @@ export const layer = Layer.effect(
         const owner = config.owners.has(senderId);
         const chat = conversation(message.chat.id);
         const attached = attachedFile(message);
-        const text = message.text ?? message.caption;
-        if (attached === null && text === undefined) {
+        const voice = voiceNote(message);
+        let text = message.text ?? message.caption;
+        if (attached === null && voice === null && text === undefined) {
           if (owner) yield* chat.send(UNSUPPORTED_MESSAGE_NOTE);
           return;
         }
+        // A stranger's voice note or file is never downloaded; the relay drops the message.
+        if (voice !== null && owner) {
+          const transcript = yield* hear(voice, chat);
+          if (transcript === null) return;
+          const spoken = `${VoiceNotes.VOICE_NOTE_PREFIX} ${transcript}`;
+          text = text === undefined ? spoken : `${text}\n\n${spoken}`;
+        }
         const files: Array<BotChannelRelay.ChannelFile> = [];
-        // A stranger's file is never downloaded; the relay drops the message.
         if (attached !== null && owner) {
-          const limit = inboundFileLimit(attached.kind);
-          const bytes =
-            attached.ref.file_size !== undefined && attached.ref.file_size > limit
-              ? null
-              : yield* api.downloadFile(attached.ref.file_id, limit).pipe(
-                  Effect.catch((error) =>
-                    Effect.logWarning("could not download a Telegram file", {
-                      botId,
-                      error,
-                    }).pipe(
-                      Effect.andThen(chat.send(DOWNLOAD_FAILED_NOTE)),
-                      Effect.as("failed" as const),
-                    ),
-                  ),
-                );
-          if (bytes === "failed") return;
-          if (bytes === null) {
-            yield* chat.send(fileTooLargeNote(limit));
-            return;
-          }
+          const bytes = yield* download(attached.ref, inboundFileLimit(attached.kind), chat);
+          if (bytes === null) return;
           files.push({
             kind: attached.kind,
             name: attached.name,

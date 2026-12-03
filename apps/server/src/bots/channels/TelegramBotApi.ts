@@ -24,6 +24,13 @@ const TelegramFileRef = Schema.Struct({
   file_size: Schema.optional(Schema.Number),
 });
 
+const TelegramAudio = Schema.Struct({
+  ...TelegramFileRef.fields,
+  /** In seconds, as the sender's client reports it. */
+  duration: Schema.Number,
+  mime_type: Schema.optional(Schema.String),
+});
+
 const TelegramMessage = Schema.Struct({
   message_id: Schema.Number,
   chat: Schema.Struct({ id: Schema.Number, type: Schema.String }),
@@ -39,6 +46,9 @@ const TelegramMessage = Schema.Struct({
       mime_type: Schema.optional(Schema.String),
     }),
   ),
+  voice: Schema.optional(TelegramAudio),
+  /** A sound file sent as music rather than recorded in the chat. */
+  audio: Schema.optional(TelegramAudio),
 });
 export type TelegramMessage = typeof TelegramMessage.Type;
 
