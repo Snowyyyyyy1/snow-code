@@ -1781,6 +1781,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:bots:memories",
       tag: WS_METHODS.botsMemoryList,
     }),
+    botGroups: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:bots:groups",
+      tag: WS_METHODS.botsGroupsList,
+    }),
     // A cold transcript scan is measured in seconds, so keep the result around
     // long enough that switching windows or re-rendering does not rescan. With
     // nothing to show yet, the server's last scan answers first, then a plain
@@ -2114,6 +2118,24 @@ export function createServerEnvironmentAtoms<R, E>(
     deleteBotMemory: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:bots:memory-delete",
       tag: WS_METHODS.botsMemoryDelete,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    createBotGroup: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:group-create",
+      tag: WS_METHODS.botsGroupsCreate,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    updateBotGroup: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:group-update",
+      tag: WS_METHODS.botsGroupsUpdate,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    deleteBotGroup: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:group-delete",
+      tag: WS_METHODS.botsGroupsDelete,
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),
