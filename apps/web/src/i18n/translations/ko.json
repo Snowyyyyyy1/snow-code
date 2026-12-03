@@ -8650,7 +8650,7 @@
   "e895bee1f7ccac6f": "Pick a bot",
   "d32b66e58a2ce457": "Work as",
   "e4fa942f41e91f4a": "None",
-  "1c492e512f785aaa": "Work is still running in this thread. A new bot applies from the next turn.",
+  "760fb2eb3bf2405e": "이 스레드에서 아직 작업이 실행 중입니다. 작업이 끝나면 bot을 바꿀 수 있습니다.",
   "8af18b4dc099e213": ["코드 언어: ", ["language"]],
   "62e73a0258ffec13": "언어 검색",
   "71d8b593668d2106": "일치하는 언어가 없습니다.",

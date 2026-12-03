@@ -8,7 +8,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  botSwitchWaitsForNextTurn,
+  botSwitchBlockedByWork,
   moveModelChainEntry,
   newBotMemorySlug,
   sortBots,
@@ -107,7 +107,7 @@ describe("newBotMemorySlug", () => {
   });
 });
 
-describe("botSwitchWaitsForNextTurn", () => {
+describe("botSwitchBlockedByWork", () => {
   const runtime = (status: "idle" | "running"): EnvironmentThreadShell["runtime"] => ({
     status,
     activeRunId: null,
@@ -121,22 +121,22 @@ describe("botSwitchWaitsForNextTurn", () => {
     taskId: "task-1",
   };
 
-  it("waits while a run or background work is going", () => {
+  it("blocks while a run or background work is going", () => {
     expect(
-      botSwitchWaitsForNextTurn({ runtime: runtime("running"), pendingBackgroundTasks: [] }),
+      botSwitchBlockedByWork({ runtime: runtime("running"), pendingBackgroundTasks: [] }),
     ).toBe(true);
     expect(
-      botSwitchWaitsForNextTurn({
+      botSwitchBlockedByWork({
         runtime: runtime("idle"),
         pendingBackgroundTasks: [backgroundTask],
       }),
     ).toBe(true);
   });
 
-  it("applies at once to an idle thread", () => {
-    expect(
-      botSwitchWaitsForNextTurn({ runtime: runtime("idle"), pendingBackgroundTasks: [] }),
-    ).toBe(false);
-    expect(botSwitchWaitsForNextTurn({ runtime: null, pendingBackgroundTasks: [] })).toBe(false);
+  it("allows an idle thread", () => {
+    expect(botSwitchBlockedByWork({ runtime: runtime("idle"), pendingBackgroundTasks: [] })).toBe(
+      false,
+    );
+    expect(botSwitchBlockedByWork({ runtime: null, pendingBackgroundTasks: [] })).toBe(false);
   });
 });

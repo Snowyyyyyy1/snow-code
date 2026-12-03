@@ -1,4 +1,4 @@
-import { botSwitchWaitsForNextTurn, threadBot } from "@t3tools/client-runtime/bots";
+import { botSwitchBlockedByWork, threadBot } from "@t3tools/client-runtime/bots";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import type { BotId, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
@@ -43,7 +43,7 @@ export function ComposerBotPicker(props: {
   const setBot = useOrchestrationCommand(threadEnvironment.setBot, { reportFailure: false });
   if (bots === null || bots.length === 0 || shell === null) return null;
   const current = threadBot(bots, shell.source.tags);
-  const waitsForNextTurn = botSwitchWaitsForNextTurn(shell);
+  const blockedByWork = botSwitchBlockedByWork(shell);
   const choose = async (value: string) => {
     const botId = value === NO_BOT ? null : (value as BotId);
     if (botId === (current?.id ?? null)) return;
@@ -95,13 +95,13 @@ export function ComposerBotPicker(props: {
             value={current?.id ?? NO_BOT}
             onValueChange={(value) => void choose(value)}
           >
-            <MenuRadioItem value={NO_BOT} closeOnClick>
+            <MenuRadioItem value={NO_BOT} disabled={blockedByWork} closeOnClick>
               <span className="text-muted-foreground">
                 <T context="no bot for this thread">None</T>
               </span>
             </MenuRadioItem>
             {bots.map((bot) => (
-              <MenuRadioItem key={bot.id} value={bot.id} closeOnClick>
+              <MenuRadioItem key={bot.id} value={bot.id} disabled={blockedByWork} closeOnClick>
                 <span className="flex min-w-0 items-center gap-2">
                   <BotAvatar avatar={bot.avatar} displayName={bot.displayName} size="xs" />
                   <span className="truncate">{bot.displayName}</span>
@@ -110,9 +110,9 @@ export function ComposerBotPicker(props: {
             ))}
           </MenuRadioGroup>
         </MenuGroup>
-        {waitsForNextTurn ? (
+        {blockedByWork ? (
           <p className="max-w-64 px-2 py-1.5 text-muted-foreground text-xs" role="note">
-            <T>Work is still running in this thread. A new bot applies from the next turn.</T>
+            <T>Work is still running in this thread. You can change the bot when it finishes.</T>
           </p>
         ) : null}
       </MenuPopup>

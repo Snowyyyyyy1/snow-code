@@ -66,10 +66,10 @@ export function newBotMemorySlug(
 }
 
 /**
- * True while a run or background work is going. The thread's current turn keeps the identity it
- * started with, so a new bot applies from the next turn.
+ * True while a run or background work is going. Changing the bot reopens the thread's session,
+ * so the server refuses it until that work finishes.
  */
-export function botSwitchWaitsForNextTurn(
+export function botSwitchBlockedByWork(
   thread: Pick<EnvironmentThreadShell, "runtime" | "pendingBackgroundTasks">,
 ): boolean {
   return threadRuntimeIsActive(thread.runtime) || thread.pendingBackgroundTasks.length > 0;

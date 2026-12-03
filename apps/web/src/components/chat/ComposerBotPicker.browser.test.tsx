@@ -107,13 +107,14 @@ describe("ComposerBotPicker", () => {
     );
   });
 
-  it("says a switch waits for the next turn while work runs", async () => {
+  it("blocks a switch while work runs and says why", async () => {
     setup({ tagged: scout, running: true });
     await using screen = await render(<Picker />);
     await userEvent.click(screen.getByRole("button", { name: "Bot: Scout" }));
     await expect
-      .element(page.getByText("A new bot applies from the next turn.", { exact: false }))
+      .element(page.getByText("You can change the bot when it finishes.", { exact: false }))
       .toBeVisible();
+    await expect.element(page.getByRole("menuitemradio", { name: "None" })).toBeDisabled();
   });
 
   it("is absent while the environment has no bots", async () => {
