@@ -1,4 +1,8 @@
-# Snow Code
+<p align="center">
+  <img src="./assets/prod/t3-black-web-icon-192x192.png" width="80" height="80" alt="Snow Code logo" />
+</p>
+
+<h1 align="center">Snow Code</h1>
 
 > **Unofficial fork.** Snow Code is a personal fork built from the [T3 Code](https://github.com/pingdotgg/t3code) source code. It is not affiliated with, endorsed by, or supported by T3 Tools, Inc. "T3 Code" and its logos are trademarks of T3 Tools, Inc.
 >
