@@ -5,6 +5,7 @@ import { type AppModelOption } from "../../modelSelection";
 import { useGT, useMessages } from "gt-react";
 import { CircleAlertIcon } from "lucide-react";
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
+import { ComposerBotPicker } from "./ComposerBotPicker";
 import { ComposerControl } from "./ComposerControl";
 import {
   ComposerFooterModeControls,
@@ -266,6 +267,15 @@ export function ComposerControlsBar(props: {
   ) : (
     <>
       {composerModelPicker}
+      {routeKind === "server" ? (
+        <ComposerBotPicker
+          environmentId={environmentId}
+          threadRef={routeThreadRef}
+          size={controlSize}
+          hidden={composerControlsHidden}
+          disabled={isSendBusy}
+        />
+      ) : null}
 
       <>
         {restingBlockDefs.map((def, index) => {
