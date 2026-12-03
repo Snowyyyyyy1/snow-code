@@ -104,6 +104,11 @@ const loggedWebhookPrompt = (prompt: string) =>
       : WEBHOOK_DELIVERY_LOG_PROMPT_LIMIT,
   );
 const WEBHOOK_MAX_QUEUED_PER_TASK = 20;
+/** A task pauses after this many failed runs in a row and stays paused until resumed. */
+export const MAX_CONSECUTIVE_FAILED_RUNS = 3;
+const HOUR_MS = 60 * 60 * 1_000;
+const DEFERRAL_BACKOFF_BASE_MS = 60 * 1_000;
+const MAX_DEFERRAL_BACKOFF_MS = 15 * 60 * 1_000;
 // Enforce the relay's per-task/minute limit here too; tunnel hostnames are public.
 const WEBHOOK_RATE_LIMIT_PER_MINUTE = 60;
 const LEGACY_DELIVERY_OUTCOMES: ReadonlySet<string> = new Set([
@@ -139,6 +144,26 @@ export class ScheduledTaskWebhookOrigin extends Context.Reference<Effect.Effect<
     defaultValue: () => Effect.succeed({ relayHookBaseUrl: null }),
   },
 ) {}
+
+/** Runs a task, and all tasks together, may start in any hour, whatever starts them. */
+export class ScheduledTaskRunLimits extends Context.Reference<{
+  readonly perTaskPerHour: number;
+  readonly globalPerHour: number;
+}>("t3/scheduledTasks/ScheduledTaskRunLimits", {
+  defaultValue: () => ({ perTaskPerHour: 200, globalPerHour: 300 }),
+}) {}
+
+interface RunStarts {
+  readonly all: ReadonlyArray<number>;
+  readonly byTask: ReadonlyMap<ScheduledTaskId, ReadonlyArray<number>>;
+}
+
+const withoutKey = <V>(map: ReadonlyMap<ScheduledTaskId, V>, id: ScheduledTaskId) => {
+  if (!map.has(id)) return map;
+  const next = new Map(map);
+  next.delete(id);
+  return next;
+};
 
 class WebhookDeliverySkipped extends Schema.TaggedError<WebhookDeliverySkipped>()(
   "WebhookDeliverySkipped",
@@ -499,6 +524,7 @@ export const layer = Layer.effect(
     const scheduler = yield* Scheduler.Scheduler;
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
+    const runLimits = yield* ScheduledTaskRunLimits;
     // A folder that is not a Git repository, Scratch included, cannot hold a worktree.
     // Checked at fire time too: rows saved before this fallback, or whose folder has
     // since stopped being a repository, still carry a worktree strategy. Selected tracked
@@ -540,6 +566,10 @@ export const layer = Layer.effect(
       ReadonlyMap<ScheduledTaskId, ReadonlyArray<number>>
     >(new Map());
     const activeRuns = yield* Ref.make<ReadonlySet<ScheduledTaskId>>(new Set());
+    // Kept in memory: a restart forgets them, as it forgets the webhook rate windows.
+    const runStarts = yield* Ref.make<RunStarts>({ all: [], byTask: new Map() });
+    const failureStreaks = yield* Ref.make<ReadonlyMap<ScheduledTaskId, number>>(new Map());
+    const cappedDeferrals = yield* Ref.make<ReadonlyMap<ScheduledTaskId, number>>(new Map());
     // Notifications re-emit the full list; slow subscribers need only the newest dirty signal.
     const changesPubSub = yield* PubSub.sliding<void>(1);
     const dueTasks = DueHint.make();
@@ -876,6 +906,75 @@ export const layer = Layer.effect(
         ),
     );
 
+    // A run that is still going keeps its own status; it records its outcome over this one.
+    const pauseTask = Effect.fn("ScheduledTaskService.pauseTask")(
+      function* (task: Pick<ScheduledTask, "id" | "createdAt">, reason: string) {
+        const now = yield* localNow;
+        const paused = yield* sql`
+          UPDATE scheduled_tasks
+          SET enabled = 0,
+              next_run_at = NULL,
+              updated_at = ${iso(now)},
+              last_run_error = CASE WHEN last_run_status = 'running'
+                THEN last_run_error ELSE ${reason} END,
+              last_run_status = CASE WHEN last_run_status = 'running'
+                THEN last_run_status ELSE 'failed' END
+          WHERE task_id = ${task.id} AND created_at = ${task.createdAt} AND enabled = 1
+          RETURNING task_id
+        `;
+        if (paused.length === 0) return;
+        yield* Effect.logWarning("Paused schedule task", { taskId: task.id, reason });
+        yield* notifyChanged;
+      },
+      (effect, task) =>
+        effect.pipe(
+          Effect.mapError((cause) =>
+            taskError("Could not pause schedule task.", { taskId: task.id, cause }),
+          ),
+        ),
+    );
+
+    const recordFailedRun = Effect.fn("ScheduledTaskService.recordFailedRun")(function* (
+      task: Pick<ScheduledTask, "id" | "createdAt">,
+      error: string,
+    ) {
+      const streak = yield* Ref.modify(failureStreaks, (streaks) => {
+        const next = (streaks.get(task.id) ?? 0) + 1;
+        return [next, new Map(streaks).set(task.id, next)] as const;
+      });
+      if (streak < MAX_CONSECUTIVE_FAILED_RUNS) return;
+      // The run is already recorded; a failed pause must not turn it into a failed save.
+      yield* pauseTask(
+        task,
+        `Paused after ${MAX_CONSECUTIVE_FAILED_RUNS} failed runs in a row. Last error: ${error}`,
+      ).pipe(
+        Effect.catch((cause) => Effect.logWarning("Could not pause schedule task", { cause })),
+      );
+    });
+
+    const forgetRunHealth = (id: ScheduledTaskId) =>
+      Effect.all(
+        [
+          Ref.update(failureStreaks, (streaks) => withoutKey(streaks, id)),
+          Ref.update(cappedDeferrals, (counts) => withoutKey(counts, id)),
+        ],
+        { discard: true },
+      );
+
+    /** Sliding one-hour windows of run starts; returns the limit a start would cross. */
+    const takeRunSlot = (id: ScheduledTaskId, nowMs: number) =>
+      Ref.modify(runStarts, (starts): readonly ["task" | "global" | null, RunStarts] => {
+        const recent = (times: ReadonlyArray<number>) => times.filter((at) => nowMs - at < HOUR_MS);
+        const all = recent(starts.all);
+        const task = recent(starts.byTask.get(id) ?? []);
+        if (task.length >= runLimits.perTaskPerHour) return ["task", starts];
+        if (all.length >= runLimits.globalPerHour) return ["global", starts];
+        return [
+          null,
+          { all: [...all, nowMs], byTask: new Map(starts.byTask).set(id, [...task, nowMs]) },
+        ];
+      });
+
     // Reads every run row but only the queued runs' messages, so the cost per
     // due interval tracks the thread's run count, not its transcript.
     const queuedOccurrence = Effect.fn("ScheduledTaskService.queuedOccurrence")(function* (
@@ -926,7 +1025,7 @@ export const layer = Layer.effect(
     // task whose turn completed at or after its runAt is spent, so it is removed; its
     // thread stays. A paused task always has a NULL next_run_at, so that alone proves nothing.
     const recordRunOutcome = Effect.fn("ScheduledTaskService.recordRunOutcome")(function* (
-      taskId: ScheduledTaskId,
+      task: Pick<ScheduledTask, "id" | "createdAt">,
       startedAtIso: string,
       threadId: ThreadId,
       messageId: MessageId,
@@ -943,6 +1042,7 @@ export const layer = Layer.effect(
         timeoutMs: RUN_OUTCOME_WAIT_MS,
       });
       if (run === null || !ThreadManagementService.isTerminalRunStatus(run.status)) return;
+      const taskId = task.id;
       const clearHeldWarning = () =>
         sql`
           UPDATE scheduled_tasks
@@ -952,6 +1052,7 @@ export const layer = Layer.effect(
           RETURNING task_id
         `;
       if (run.status === "completed") {
+        yield* Ref.update(failureStreaks, (streaks) => withoutKey(streaks, taskId));
         const cleared = yield* clearHeldWarning();
         const removed = yield* sql`
           DELETE FROM scheduled_tasks
@@ -996,6 +1097,7 @@ export const layer = Layer.effect(
         RETURNING task_id
       `;
       if (updated.length > 0) yield* notifyChanged;
+      if (run.status === "failed") yield* recordFailedRun(task, error);
     });
 
     const runTask = Effect.fn("ScheduledTaskService.runTask")(function* (
@@ -1080,6 +1182,22 @@ export const layer = Layer.effect(
                     : null;
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
         }
+
+        const limit = yield* takeRunSlot(active.id, DateTime.toEpochMillis(startedAt));
+        if (limit !== null) {
+          const limitReason =
+            limit === "task"
+              ? `This task reached its limit of ${runLimits.perTaskPerHour} runs an hour.`
+              : `Schedule tasks reached the server's limit of ${runLimits.globalPerHour} runs an hour.`;
+          if (trigger === "scheduled") {
+            yield* deferCappedRun(active, startedAt, limitReason);
+            return { task: active, threadId: null, dispatchFailed: false };
+          }
+          if (webhook === undefined) return yield* taskError(limitReason, { taskId: active.id });
+          if (limit === "task") yield* pauseTask(active, `Paused. ${limitReason}`);
+          return yield* new WebhookDeliverySkipped({ reason: limitReason });
+        }
+        yield* Ref.update(cappedDeferrals, (counts) => withoutKey(counts, active.id));
 
         if (webhook === undefined) yield* markRunning(active.id, startedAtIso);
         else
@@ -1254,8 +1372,11 @@ export const layer = Layer.effect(
             ),
           );
         if (written) yield* notifyChanged;
+        if (written && !runSucceeded) {
+          yield* recordFailedRun(active, lastRunError ?? UNSUCCESSFUL_RUN_ERRORS.failed);
+        }
         if (written && threadId !== null) {
-          yield* recordRunOutcome(active.id, startedAtIso, threadId, messageId).pipe(
+          yield* recordRunOutcome(active, startedAtIso, threadId, messageId).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("Could not record scheduled run outcome", {
                 taskId: active.id,
@@ -1303,8 +1424,8 @@ export const layer = Layer.effect(
       now: DateTime.DateTime,
       reason = "missed",
       runError?: string,
+      next = nextRunAt(task, now),
     ) {
-      const next = nextRunAt(task, now);
       yield* Effect.logInfo("Skipping schedule task run", {
         taskId: task.id,
         reason,
@@ -1336,6 +1457,26 @@ export const layer = Layer.effect(
         ),
       );
       if (updated.length > 0) yield* notifyChanged;
+    });
+
+    // Retries the same occurrence sooner than its schedule would, backing off to a 15 minute cap.
+    const deferCappedRun = Effect.fn("ScheduledTaskService.deferCappedRun")(function* (
+      task: ScheduledTask,
+      now: DateTime.DateTime,
+      reason: string,
+    ) {
+      const deferrals = yield* Ref.modify(cappedDeferrals, (counts) => {
+        const count = counts.get(task.id) ?? 0;
+        return [count, new Map(counts).set(task.id, count + 1)] as const;
+      });
+      const delayMs = Math.min(DEFERRAL_BACKOFF_BASE_MS * 2 ** deferrals, MAX_DEFERRAL_BACKOFF_MS);
+      yield* rescheduleMissedRun(
+        task,
+        now,
+        "run limit",
+        reason,
+        iso(DateTime.addDuration(now, delayMs)),
+      );
     });
 
     const runDueTasks = Effect.fn("ScheduledTaskService.runDueTasks", { attributes: routineSpan })(
@@ -1648,6 +1789,7 @@ export const layer = Layer.effect(
         lastRunError: existingTask?.lastRunError ?? null,
         runCount: existingTask?.runCount ?? 0,
       };
+      if (input.enabled && existingTask?.enabled !== true) yield* forgetRunHealth(id);
       yield* saveTask(
         task,
         input.requireExisting === true,
@@ -1702,15 +1844,18 @@ export const layer = Layer.effect(
       if (updated.length === 0) {
         return yield* taskError("Schedule task not found.", { taskId: input.id });
       }
+      if (input.enabled) yield* forgetRunHealth(input.id);
       yield* notifyChanged;
       return {
         task: { ...existing, enabled: input.enabled, nextRunAt: next, updatedAt: iso(now) },
       };
     });
 
-    const forgetWebhookTask = (id: ScheduledTaskId) =>
+    const forgetTask = (id: ScheduledTaskId) =>
       Effect.all(
         [
+          forgetRunHealth(id),
+          Ref.update(runStarts, (starts) => ({ ...starts, byTask: withoutKey(starts.byTask, id) })),
           Ref.update(webhookRateWindows, (windows) => {
             const next = new Map(windows);
             next.delete(id);
@@ -1742,7 +1887,7 @@ export const layer = Layer.effect(
 
     const deleteTask: ScheduledTaskService["Service"]["delete"] = (input) =>
       deleteRow(input.id).pipe(
-        Effect.andThen(forgetWebhookTask(input.id)),
+        Effect.andThen(forgetTask(input.id)),
         Effect.andThen(notifyChanged),
         Effect.as({ id: input.id }),
       );
@@ -1769,7 +1914,7 @@ export const layer = Layer.effect(
             taskError("Could not delete thread's schedule tasks.", { cause }),
           ),
         );
-      yield* Effect.forEach(removed, ({ task_id }) => forgetWebhookTask(task_id), {
+      yield* Effect.forEach(removed, ({ task_id }) => forgetTask(task_id), {
         discard: true,
       });
       if (removed.length > 0) yield* notifyChanged;

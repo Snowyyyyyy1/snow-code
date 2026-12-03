@@ -16,9 +16,11 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as EffectScheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
@@ -2220,3 +2222,34 @@ it.effect("filters run before replay and coalescing without claiming ignored del
     { workers },
   );
 });
+
+it.effect("pauses a webhook task that goes over its hourly run limit", () =>
+  withService(({ service, launches }) =>
+    Effect.gen(function* () {
+      const { task } = yield* service.upsert(yield* webhookTaskInput());
+      for (let run = 0; run < 2; run++) {
+        yield* service.triggerWebhook(requestFor(task));
+        yield* Queue.take(launches);
+      }
+      const paused = yield* service.subscribeList().pipe(
+        Stream.filter(({ tasks }) => tasks[0]?.enabled === false),
+        Stream.runHead,
+        Effect.forkChild,
+      );
+      yield* service.triggerWebhook(requestFor(task));
+      const listed = yield* Fiber.join(paused);
+      assert.deepInclude(Option.getOrThrow(listed).tasks[0], {
+        enabled: false,
+        lastRunStatus: "failed",
+        lastRunError: "Paused. This task reached its limit of 2 runs an hour.",
+      });
+      const refused = yield* service.triggerWebhook(requestFor(task));
+      assert.equal(refused._tag, "disabled");
+    }),
+  ).pipe(
+    Effect.provideService(ScheduledTaskService.ScheduledTaskRunLimits, {
+      perTaskPerHour: 2,
+      globalPerHour: 300,
+    }),
+  ),
+);
