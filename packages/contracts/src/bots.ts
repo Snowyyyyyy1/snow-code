@@ -27,6 +27,14 @@ export const isBotThreadTag = (tag: string): boolean => tag.startsWith(BOT_THREA
 export const inheritedThreadTags = (tags: ReadonlyArray<string> | undefined): Array<string> =>
   (tags ?? []).filter(isBotThreadTag);
 
+const isBotId = Schema.is(BotId);
+
+/** The bot a thread is bound to, from its `bot:<id>` tag. */
+export const botIdOfThreadTags = (tags: ReadonlyArray<string> | undefined): BotId | undefined => {
+  const id = tags?.find(isBotThreadTag)?.slice(BOT_THREAD_TAG_PREFIX.length);
+  return id !== undefined && isBotId(id) ? id : undefined;
+};
+
 const BotDisplayName = TrimmedNonEmptyString.check(Schema.isMaxLength(BOT_DISPLAY_NAME_MAX_LENGTH));
 const BotPersona = Schema.String.check(Schema.isMaxLength(BOT_PERSONA_MAX_LENGTH));
 const BotRules = Schema.String.check(Schema.isMaxLength(BOT_RULES_MAX_LENGTH));
@@ -127,6 +135,52 @@ export type BotMutationResult = typeof BotMutationResult.Type;
 
 export const BotDeleteResult = Schema.Struct({ id: BotId });
 export type BotDeleteResult = typeof BotDeleteResult.Type;
+
+export const BOT_MEMORY_TYPES = ["user", "feedback", "project", "reference"] as const;
+export const BotMemoryType = Schema.Literals(BOT_MEMORY_TYPES);
+export type BotMemoryType = typeof BotMemoryType.Type;
+
+// The slug names a file on disk, so it never carries a path separator or a dot.
+export const BotMemorySlug = Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9_-]{0,63}$/));
+export type BotMemorySlug = typeof BotMemorySlug.Type;
+
+const SingleLine = (maxLength: number) =>
+  TrimmedNonEmptyString.check(Schema.isMaxLength(maxLength), Schema.isPattern(/^[^\r\n]*$/));
+
+export const BOT_MEMORY_BODY_MAX_LENGTH = 4_000;
+
+export const BotMemoryKey = Schema.Struct({ type: BotMemoryType, slug: BotMemorySlug });
+export type BotMemoryKey = typeof BotMemoryKey.Type;
+
+export const BotMemoryEntry = Schema.Struct({
+  ...BotMemoryKey.fields,
+  name: SingleLine(100),
+  /** The entry's line in the memory index. */
+  description: SingleLine(200),
+  body: Schema.String.check(Schema.isMaxLength(BOT_MEMORY_BODY_MAX_LENGTH)),
+});
+export type BotMemoryEntry = typeof BotMemoryEntry.Type;
+
+export const BotMemoryListInput = Schema.Struct({ botId: BotId });
+export type BotMemoryListInput = typeof BotMemoryListInput.Type;
+
+export const BotMemoryListResult = Schema.Struct({
+  entries: ForwardCompatibleArray(BotMemoryEntry),
+});
+export type BotMemoryListResult = typeof BotMemoryListResult.Type;
+
+/** Creates the entry, or replaces the one with the same type and slug. */
+export const BotMemoryWriteInput = Schema.Struct({ botId: BotId, entry: BotMemoryEntry });
+export type BotMemoryWriteInput = typeof BotMemoryWriteInput.Type;
+
+export const BotMemoryWriteResult = Schema.Struct({ entry: BotMemoryEntry });
+export type BotMemoryWriteResult = typeof BotMemoryWriteResult.Type;
+
+export const BotMemoryDeleteInput = Schema.Struct({ botId: BotId, ...BotMemoryKey.fields });
+export type BotMemoryDeleteInput = typeof BotMemoryDeleteInput.Type;
+
+export const BotMemoryDeleteResult = BotMemoryDeleteInput;
+export type BotMemoryDeleteResult = typeof BotMemoryDeleteResult.Type;
 
 export class BotError extends Schema.TaggedError<BotError>()("BotError", {
   message: Schema.String,

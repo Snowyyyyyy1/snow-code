@@ -120,6 +120,7 @@ import * as PreviewBrowser from "./preview/PreviewBrowser.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
+import * as BotMemoryStore from "./bots/BotMemoryStore.ts";
 import * as BotStore from "./bots/BotStore.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
@@ -796,7 +797,12 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(SecretCheck.layer),
   Layer.provideMerge(SecretResolver.layer),
   // Above the settings it writes when a theme is applied.
-  Layer.provideMerge(Layer.mergeAll(EnvironmentTheme.layer, BotStore.layer)),
+  Layer.provideMerge(
+    Layer.mergeAll(
+      EnvironmentTheme.layer,
+      BotMemoryStore.layer.pipe(Layer.provideMerge(BotStore.layer)),
+    ),
+  ),
   Layer.provideMerge(layerServerSettings),
   Layer.provideMerge(layerSourceControlProviderRegistry),
   Layer.provideMerge(layerGit),

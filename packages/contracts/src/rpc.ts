@@ -481,6 +481,12 @@ import {
   BotGetInput,
   BotListInput,
   BotListResult,
+  BotMemoryDeleteInput,
+  BotMemoryDeleteResult,
+  BotMemoryListInput,
+  BotMemoryListResult,
+  BotMemoryWriteInput,
+  BotMemoryWriteResult,
   BotMutationResult,
   BotUpdateInput,
 } from "./bots.ts";
@@ -700,6 +706,9 @@ export const WS_METHODS = {
   botsCreate: "bots.create",
   botsUpdate: "bots.update",
   botsDelete: "bots.delete",
+  botsMemoryList: "bots.memory.list",
+  botsMemoryWrite: "bots.memory.write",
+  botsMemoryDelete: "bots.memory.delete",
 
   cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
   cloudInstallRelayClient: "cloud.installRelayClient",
@@ -2633,6 +2642,24 @@ const WsBotsDeleteRpc = Rpc.make(WS_METHODS.botsDelete, {
   error: Schema.Union([BotError, EnvironmentAuthorizationError]),
 });
 
+const WsBotsMemoryListRpc = Rpc.make(WS_METHODS.botsMemoryList, {
+  payload: BotMemoryListInput,
+  success: BotMemoryListResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsMemoryWriteRpc = Rpc.make(WS_METHODS.botsMemoryWrite, {
+  payload: BotMemoryWriteInput,
+  success: BotMemoryWriteResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsMemoryDeleteRpc = Rpc.make(WS_METHODS.botsMemoryDelete, {
+  payload: BotMemoryDeleteInput,
+  success: BotMemoryDeleteResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
 const WsSubscribeAuthAccessRpc = Rpc.make(WS_METHODS.subscribeAuthAccess, {
   payload: Schema.Struct({}),
   success: AuthAccessStreamEvent,
@@ -2765,6 +2792,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsCreateRpc,
   WsBotsUpdateRpc,
   WsBotsDeleteRpc,
+  WsBotsMemoryListRpc,
+  WsBotsMemoryWriteRpc,
+  WsBotsMemoryDeleteRpc,
   WsServerReportClientActivityRpc,
   WsCloudGetRelayClientStatusRpc,
   WsCloudInstallRelayClientRpc,

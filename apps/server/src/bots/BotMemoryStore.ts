@@ -1,0 +1,333 @@
+import {
+  BOT_MEMORY_BODY_MAX_LENGTH,
+  BOT_MEMORY_TYPES,
+  BotError,
+  type BotId,
+  BotMemoryEntry,
+  type BotMemoryKey,
+  BotMemorySlug,
+  type BotMemoryType,
+} from "@t3tools/contracts";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+
+import * as ServerConfig from "../config.ts";
+import * as BotStore from "./BotStore.ts";
+
+export const MAX_MEMORY_ENTRIES_PER_BOT = 100;
+/** The index goes into every turn's identity text, so it stays small. */
+export const MAX_MEMORY_INDEX_BYTES = 8 * 1024;
+const MAX_ENTRY_FILE_BYTES = 64 * 1024;
+const MAX_SEARCH_MATCHES = 20;
+const SNIPPET_CONTEXT_CHARS = 80;
+
+const MEMORIES_DIR = "memories";
+const INDEX_FILE = "MEMORY.md";
+const ENTRY_FILE = new RegExp(`^(${BOT_MEMORY_TYPES.join("|")})_(.+)\\.md$`);
+const FRONTMATTER = /^---\n([\s\S]*?)\n---\n\n?([\s\S]*)$/;
+
+const decodeEntry = Schema.decodeUnknownOption(BotMemoryEntry);
+const isEntry = Schema.is(BotMemoryEntry);
+const isSlug = Schema.is(BotMemorySlug);
+
+export interface BotMemoryMatch extends BotMemoryKey {
+  readonly name: string;
+  readonly description: string;
+  /** The body around the first match, or its start when only the name or description matched. */
+  readonly snippet: string;
+}
+
+export class BotMemoryStore extends Context.Service<
+  BotMemoryStore,
+  {
+    /** Ordered by type, then slug, as the index lists them. */
+    readonly list: (botId: BotId) => Effect.Effect<ReadonlyArray<BotMemoryEntry>, BotError>;
+    readonly read: (botId: BotId, key: BotMemoryKey) => Effect.Effect<BotMemoryEntry, BotError>;
+    /** Creates the entry or replaces the one with its type and slug, then rewrites the index. */
+    readonly write: (
+      botId: BotId,
+      entry: BotMemoryEntry,
+    ) => Effect.Effect<{ readonly entry: BotMemoryEntry; readonly created: boolean }, BotError>;
+    readonly delete: (botId: BotId, key: BotMemoryKey) => Effect.Effect<void, BotError>;
+    /** Case-insensitive substring match over name, description and body. */
+    readonly search: (
+      botId: BotId,
+      query: string,
+    ) => Effect.Effect<ReadonlyArray<BotMemoryMatch>, BotError>;
+    /** The `MEMORY.md` text for the bot's identity, one line per entry; empty without memories. */
+    readonly memoryIndex: (botId: BotId) => Effect.Effect<string>;
+  }
+>()("t3/bots/BotMemoryStore") {}
+
+const typeOrder = (type: BotMemoryType) => BOT_MEMORY_TYPES.indexOf(type);
+
+const byIndexOrder = (left: BotMemoryKey, right: BotMemoryKey) =>
+  typeOrder(left.type) - typeOrder(right.type) || left.slug.localeCompare(right.slug);
+
+const keyLabel = (key: BotMemoryKey) => `${key.type}/${key.slug}`;
+
+const sameKey = (left: BotMemoryKey, right: BotMemoryKey) =>
+  left.type === right.type && left.slug === right.slug;
+
+const renderIndex = (entries: ReadonlyArray<BotMemoryEntry>): string =>
+  entries
+    .toSorted(byIndexOrder)
+    .map((entry) => `- [${keyLabel(entry)}] ${entry.name}: ${entry.description}\n`)
+    .join("");
+
+// Values are JSON strings, which YAML reads too, so a name may hold any character.
+const renderEntryFile = (entry: BotMemoryEntry) =>
+  [
+    "---",
+    `name: ${JSON.stringify(entry.name)}`,
+    `description: ${JSON.stringify(entry.description)}`,
+    `type: ${entry.type}`,
+    "---",
+    "",
+    `${entry.body}\n`,
+  ].join("\n");
+
+const parseFrontmatterValue = (raw: string): unknown => {
+  const value = raw.trim();
+  if (!value.startsWith('"')) return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return undefined;
+  }
+};
+
+const parseEntryFile = (key: BotMemoryKey, text: string): BotMemoryEntry | undefined => {
+  const match = FRONTMATTER.exec(text.replaceAll("\r\n", "\n"));
+  if (match === null) return undefined;
+  const fields = new Map<string, unknown>();
+  for (const line of match[1]!.split("\n")) {
+    const colon = line.indexOf(":");
+    if (colon > 0)
+      fields.set(line.slice(0, colon).trim(), parseFrontmatterValue(line.slice(colon + 1)));
+  }
+  if (fields.get("type") !== key.type) return undefined;
+  const body = match[2]!.endsWith("\n") ? match[2]!.slice(0, -1) : match[2]!;
+  return Option.getOrUndefined(
+    decodeEntry({ ...key, name: fields.get("name"), description: fields.get("description"), body }),
+  );
+};
+
+const snippetOf = (body: string, at: number) => {
+  if (at < 0) return body.slice(0, SNIPPET_CONTEXT_CHARS * 2);
+  const start = Math.max(0, at - SNIPPET_CONTEXT_CHARS);
+  return `${start > 0 ? "…" : ""}${body.slice(start, at + SNIPPET_CONTEXT_CHARS)}${
+    at + SNIPPET_CONTEXT_CHARS < body.length ? "…" : ""
+  }`;
+};
+
+const make = Effect.gen(function* () {
+  const { botsDir } = yield* ServerConfig.ServerConfig;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const bots = yield* BotStore.BotStore;
+  // Each write checks caps against the entries another write may be changing.
+  const writeLock = yield* Semaphore.make(1);
+
+  const memoriesDir = (botId: BotId) => path.join(botsDir, botId, MEMORIES_DIR);
+  const entryPath = (botId: BotId, key: BotMemoryKey) =>
+    path.join(memoriesDir(botId), `${key.type}_${key.slug}.md`);
+
+  const failure = (botId: BotId, message: string, cause?: unknown) =>
+    new BotError({ message, botId, ...(cause === undefined ? {} : { cause }) });
+
+  const requireSlug = (botId: BotId, key: BotMemoryKey) =>
+    isSlug(key.slug)
+      ? Effect.void
+      : Effect.fail(
+          failure(
+            botId,
+            "A memory slug is 1-64 lowercase letters, digits, '-' or '_', starting with a letter or digit.",
+          ),
+        );
+
+  const readEntryFile = Effect.fnUntraced(function* (filePath: string, key: BotMemoryKey) {
+    const info = yield* fs.stat(filePath).pipe(Effect.option);
+    if (info._tag === "None" || info.value.type !== "File") return undefined;
+    if (Number(info.value.size) > MAX_ENTRY_FILE_BYTES) {
+      yield* Effect.logWarning("ignoring oversized bot memory", { path: filePath });
+      return undefined;
+    }
+    const text = yield* fs.readFileString(filePath).pipe(Effect.option);
+    const entry = text._tag === "Some" ? parseEntryFile(key, text.value) : undefined;
+    if (entry === undefined)
+      yield* Effect.logWarning("ignoring invalid bot memory", { path: filePath });
+    return entry;
+  });
+
+  const listEntries = Effect.fnUntraced(function* (botId: BotId) {
+    const directory = memoriesDir(botId);
+    const names = yield* fs.readDirectory(directory).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed([] as ReadonlyArray<string>),
+      ),
+      Effect.mapError((cause) => failure(botId, "The bot's memories could not be read.", cause)),
+    );
+    const entries: Array<BotMemoryEntry> = [];
+    for (const name of names) {
+      const match = ENTRY_FILE.exec(name);
+      if (match === null || !isSlug(match[2]!)) continue;
+      const key = { type: match[1] as BotMemoryType, slug: match[2]! };
+      const entry = yield* readEntryFile(path.join(directory, name), key);
+      if (entry !== undefined) entries.push(entry);
+    }
+    return entries.toSorted(byIndexOrder);
+  });
+
+  const writeFile = (botId: BotId, filePath: string, contents: string) =>
+    writeFileStringAtomically({ filePath, contents }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.mapError((cause) => failure(botId, "The memory could not be saved.", cause)),
+    );
+
+  const writeIndex = (botId: BotId, index: string) =>
+    writeFile(botId, path.join(memoriesDir(botId), INDEX_FILE), index);
+
+  const indexWithinCap = (botId: BotId, index: string) =>
+    Buffer.byteLength(index, "utf8") <= MAX_MEMORY_INDEX_BYTES
+      ? Effect.void
+      : Effect.fail(
+          failure(
+            botId,
+            `The memory index would exceed ${MAX_MEMORY_INDEX_BYTES} bytes. Shorten descriptions or delete memories first.`,
+          ),
+        );
+
+  const list: BotMemoryStore["Service"]["list"] = Effect.fn("BotMemoryStore.list")(
+    function* (botId) {
+      return yield* listEntries(botId);
+    },
+  );
+
+  const read: BotMemoryStore["Service"]["read"] = Effect.fn("BotMemoryStore.read")(
+    function* (botId, key) {
+      yield* requireSlug(botId, key);
+      const entry = yield* readEntryFile(entryPath(botId, key), key);
+      if (entry === undefined)
+        return yield* failure(botId, `Memory ${keyLabel(key)} does not exist.`);
+      return entry;
+    },
+  );
+
+  const write: BotMemoryStore["Service"]["write"] = Effect.fn("BotMemoryStore.write")(
+    function* (botId, entry) {
+      yield* requireSlug(botId, entry);
+      if (!isEntry(entry)) {
+        return yield* failure(
+          botId,
+          `A memory's name and description are one line each, and its body is at most ${BOT_MEMORY_BODY_MAX_LENGTH} characters.`,
+        );
+      }
+      yield* bots.get(botId);
+      return yield* writeLock.withPermits(1)(
+        Effect.gen(function* () {
+          const current = yield* listEntries(botId);
+          const created = !current.some((existing) => sameKey(existing, entry));
+          if (created && current.length >= MAX_MEMORY_ENTRIES_PER_BOT) {
+            return yield* failure(
+              botId,
+              `The bot already has ${MAX_MEMORY_ENTRIES_PER_BOT} memories. Delete or merge some first.`,
+            );
+          }
+          const index = renderIndex([
+            ...current.filter((existing) => !sameKey(existing, entry)),
+            entry,
+          ]);
+          yield* indexWithinCap(botId, index);
+          yield* writeFile(botId, entryPath(botId, entry), renderEntryFile(entry));
+          yield* writeIndex(botId, index);
+          return { entry, created };
+        }),
+      );
+    },
+  );
+
+  const deleteEntry: BotMemoryStore["Service"]["delete"] = Effect.fn("BotMemoryStore.delete")(
+    function* (botId, key) {
+      yield* requireSlug(botId, key);
+      yield* writeLock.withPermits(1)(
+        Effect.gen(function* () {
+          yield* fs
+            .remove(entryPath(botId, key))
+            .pipe(
+              Effect.mapError((cause) =>
+                cause.reason._tag === "NotFound"
+                  ? failure(botId, `Memory ${keyLabel(key)} does not exist.`)
+                  : failure(botId, "The memory could not be deleted.", cause),
+              ),
+            );
+          yield* writeIndex(botId, renderIndex(yield* listEntries(botId)));
+        }),
+      );
+    },
+  );
+
+  const search: BotMemoryStore["Service"]["search"] = Effect.fn("BotMemoryStore.search")(
+    function* (botId, query) {
+      const needle = query.trim().toLowerCase();
+      if (needle.length === 0) return yield* failure(botId, "The search query is empty.");
+      const matches: Array<BotMemoryMatch> = [];
+      for (const entry of yield* listEntries(botId)) {
+        const inBody = entry.body.toLowerCase().indexOf(needle);
+        if (
+          inBody < 0 &&
+          !entry.name.toLowerCase().includes(needle) &&
+          !entry.description.toLowerCase().includes(needle)
+        )
+          continue;
+        matches.push({
+          type: entry.type,
+          slug: entry.slug,
+          name: entry.name,
+          description: entry.description,
+          snippet: snippetOf(entry.body, inBody),
+        });
+        if (matches.length === MAX_SEARCH_MATCHES) break;
+      }
+      return matches;
+    },
+  );
+
+  const memoryIndex: BotMemoryStore["Service"]["memoryIndex"] = Effect.fn(
+    "BotMemoryStore.memoryIndex",
+  )(function* (botId) {
+    const filePath = path.join(memoriesDir(botId), INDEX_FILE);
+    const info = yield* fs.stat(filePath).pipe(Effect.option);
+    if (info._tag === "None") return "";
+    if (Number(info.value.size) > MAX_MEMORY_INDEX_BYTES) {
+      yield* Effect.logWarning("ignoring oversized bot memory index", { path: filePath });
+      return "";
+    }
+    return yield* fs.readFileString(filePath).pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("could not read bot memory index", { path: filePath, cause }),
+      ),
+      Effect.orElseSucceed(() => ""),
+    );
+  });
+
+  return {
+    list,
+    read,
+    write,
+    delete: deleteEntry,
+    search,
+    memoryIndex,
+  } satisfies BotMemoryStore["Service"];
+});
+
+export const layer = Layer.effect(BotMemoryStore, make);

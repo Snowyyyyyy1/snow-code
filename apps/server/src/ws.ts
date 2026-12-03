@@ -123,6 +123,7 @@ import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
+import * as BotMemoryStore from "./bots/BotMemoryStore.ts";
 import * as BotStore from "./bots/BotStore.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
@@ -1432,6 +1433,7 @@ export const layerWsRpc = (
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
       const botStore = yield* BotStore.BotStore;
+      const botMemories = yield* BotMemoryStore.BotMemoryStore;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
@@ -2386,6 +2388,12 @@ export const layerWsRpc = (
         [WS_METHODS.botsCreate]: (input) => Effect.map(botStore.create(input), (bot) => ({ bot })),
         [WS_METHODS.botsUpdate]: (input) => Effect.map(botStore.update(input), (bot) => ({ bot })),
         [WS_METHODS.botsDelete]: (input) => Effect.as(botStore.delete(input.id), { id: input.id }),
+        [WS_METHODS.botsMemoryList]: (input) =>
+          Effect.map(botMemories.list(input.botId), (entries) => ({ entries })),
+        [WS_METHODS.botsMemoryWrite]: (input) =>
+          Effect.map(botMemories.write(input.botId, input.entry), ({ entry }) => ({ entry })),
+        [WS_METHODS.botsMemoryDelete]: (input) =>
+          Effect.as(botMemories.delete(input.botId, input), input),
         [WS_METHODS.guestShareCreate]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(guestShares.create(input)),
