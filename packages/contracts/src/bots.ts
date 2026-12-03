@@ -27,6 +27,18 @@ export const isBotThreadTag = (tag: string): boolean => tag.startsWith(BOT_THREA
 export const inheritedThreadTags = (tags: ReadonlyArray<string> | undefined): Array<string> =>
   (tags ?? []).filter(isBotThreadTag);
 
+const isBotId = Schema.is(BotId);
+
+/** The first `bot:` tag naming a valid bot id. */
+export function botIdFromThreadTags(tags: ReadonlyArray<string> | undefined): BotId | undefined {
+  for (const tag of tags ?? []) {
+    if (!isBotThreadTag(tag)) continue;
+    const id = tag.slice(BOT_THREAD_TAG_PREFIX.length);
+    if (isBotId(id)) return id;
+  }
+  return undefined;
+}
+
 const BotDisplayName = TrimmedNonEmptyString.check(Schema.isMaxLength(BOT_DISPLAY_NAME_MAX_LENGTH));
 const BotPersona = Schema.String.check(Schema.isMaxLength(BOT_PERSONA_MAX_LENGTH));
 const BotRules = Schema.String.check(Schema.isMaxLength(BOT_RULES_MAX_LENGTH));
@@ -81,21 +93,6 @@ export const Bot = Schema.Struct({
   updatedAt: IsoDateTime,
 });
 export type Bot = typeof Bot.Type;
-
-/** A thread belongs to the bot its `bot:<id>` tag names. */
-const BOT_THREAD_TAG_PREFIX = "bot:";
-
-const isBotId = Schema.is(BotId);
-
-/** The first `bot:` tag naming a valid bot id; a thread carries at most one. */
-export function botIdFromThreadTags(tags: ReadonlyArray<string> | undefined): BotId | undefined {
-  for (const tag of tags ?? []) {
-    if (!tag.startsWith(BOT_THREAD_TAG_PREFIX)) continue;
-    const id = tag.slice(BOT_THREAD_TAG_PREFIX.length);
-    if (isBotId(id)) return id;
-  }
-  return undefined;
-}
 
 export const BotListInput = Schema.Struct({});
 export type BotListInput = typeof BotListInput.Type;
