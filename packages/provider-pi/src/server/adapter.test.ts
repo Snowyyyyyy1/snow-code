@@ -4,6 +4,7 @@ import {
   CheckpointId,
   ChatAttachmentId,
   EnvironmentId,
+  MessageId,
   NodeId,
   ProviderInstanceId,
   ProviderSessionId,
@@ -57,7 +58,7 @@ import {
 } from "./adapter.ts";
 import { makePiRpcConnection, type PiRpcRecord } from "./rpc.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
-import { PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
+import { PI_T3_BOT_IDENTITY_COMMAND, PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
 import { turnItemOutputText } from "../../../client-runtime/src/work-log/itemDetail.ts";
 
 const layerTest = Layer.mergeAll(
@@ -265,6 +266,10 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
   let promptDisposition = true;
   let currentModel = "default";
   const serviceTierCommand = `/${PI_T3_SERVICE_TIER_COMMAND}`;
+  const isExtensionCommand = (message: unknown) =>
+    [serviceTierCommand, `/${PI_T3_BOT_IDENTITY_COMMAND}`].some((command) =>
+      String(message).startsWith(command),
+    );
 
   const emit = (record: PiRpcRecord, chunkBytes?: number) =>
     Effect.gen(function* () {
@@ -325,6 +330,9 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
       case "prompt":
         if (String(record["message"]).startsWith(serviceTierCommand)) {
           serviceTier = String(record["message"]).slice(serviceTierCommand.length).trim() || null;
+          return promptDisposition ? { ...base, data: { disposition: "handled" } } : base;
+        }
+        if (isExtensionCommand(record["message"])) {
           return promptDisposition ? { ...base, data: { disposition: "handled" } } : base;
         }
         if (isCompacting) {
@@ -403,10 +411,7 @@ const makeFakePiWithResponses = Effect.fnUntraced(function* (
         stdinBuffer = stdinBuffer.slice(newline + 1);
         if (line.length === 0) continue;
         const record = decodeJsonLine(line) as PiRpcRecord;
-        if (
-          record["type"] === "prompt" &&
-          !String(record["message"]).startsWith(serviceTierCommand)
-        ) {
+        if (record["type"] === "prompt" && !isExtensionCommand(record["message"])) {
           promptThinkingLevels.push(thinkingLevel);
           promptModels.push(currentModel);
           promptServiceTiers.push(serviceTier);
@@ -2940,6 +2945,68 @@ describe("PiAdapterV2", () => {
           `/${PI_T3_SERVICE_TIER_COMMAND} ultrafast`,
           `/${PI_T3_SERVICE_TIER_COMMAND}`,
         ],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("sends the bot identity before every new turn, clears it once, and skips wakes", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      const identity = "<snow_bot_identity>\nYou are Pip.\n</snow_bot_identity>";
+      const turn = (ordinal: number, botIdentity: string | undefined, continuation = false) =>
+        Effect.gen(function* () {
+          yield* runtime.startTurn({
+            appThread: yield* makeAppThread("default", THREAD_ID),
+            threadId: THREAD_ID,
+            runId: RunId.make(`run:bot-identity:${ordinal}`),
+            runOrdinal: ordinal,
+            providerTurnOrdinal: ordinal,
+            attemptId: RunAttemptId.make(`run-attempt:bot-identity:${ordinal}`),
+            rootNodeId: NodeId.make(`node:bot-identity:${ordinal}`),
+            providerThread,
+            message: {
+              messageId: MessageId.make(`message:bot-identity:${ordinal}`),
+              text: continuation ? "" : `Turn ${ordinal}`,
+              attachments: [],
+              createdBy: continuation ? "agent" : "user",
+              creationSource: continuation ? "provider" : "web",
+            },
+            modelSelection: modelSelection("default"),
+            runtimePolicy,
+            ...(botIdentity === undefined ? {} : { botIdentity }),
+          });
+          if (!continuation) {
+            while (String((yield* fake.takeRequest("prompt"))["message"]).startsWith("/")) {}
+            yield* fake.emit({ type: "agent_start" });
+            yield* fake.emit({ type: "agent_end", messages: [], willRetry: false });
+            yield* fake.emit({ type: "agent_settled" });
+          }
+          yield* takeEvent((event) => event.type === "turn.terminal");
+        });
+
+      yield* turn(1, undefined);
+      yield* turn(2, identity);
+      // Session replacement reruns the extension and drops the value, so it goes every turn.
+      yield* turn(3, identity);
+      yield* turn(4, identity, true);
+      yield* turn(5, undefined);
+      yield* turn(6, undefined);
+
+      const command = `/${PI_T3_BOT_IDENTITY_COMMAND}`;
+      const encoded = Buffer.from(identity, "utf8").toString("base64");
+      assert.deepEqual(
+        fake
+          .allRequests()
+          .flatMap((request) =>
+            String(request["message"]).startsWith(command) ? [request["message"]] : [],
+          ),
+        [`${command} ${encoded}`, `${command} ${encoded}`, command],
       );
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
