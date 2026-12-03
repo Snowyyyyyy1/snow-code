@@ -88,6 +88,13 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`recurring`,
     msg({ context: "settings search keyword" })`webhook`,
   ],
+  SettingsBots: [
+    msg({ context: "settings search keyword" })`bot`,
+    msg({ context: "settings search keyword" })`persona`,
+    msg({ context: "settings search keyword" })`memory`,
+    msg({ context: "settings search keyword" })`model chain`,
+    msg({ context: "settings search keyword" })`primary bot`,
+  ],
   SettingsProjectOverview: [
     msg({ context: "settings search keyword" })`project`,
     msg({ context: "settings search keyword" })`overview`,

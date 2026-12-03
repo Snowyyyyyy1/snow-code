@@ -13,6 +13,7 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
 import type { OpenThread } from "../home/HostPressurePill";
+import { BotsThreadGroup } from "../bots/BotsThreadGroup";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { THREAD_LIST_ROW_LAYOUT } from "./threadListAnimations";
 import { useAtomValue } from "@effect/atom-react";
@@ -596,6 +597,13 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       }}
     />
   );
+  const botsGroup = (
+    <BotsThreadGroup
+      pane="sidebar"
+      selectedThreadKey={activeNewTask ? null : selectedThreadKey}
+      onOpenThread={props.onOpenThread}
+    />
+  );
   const showAddEnvironment =
     !catalogState.isLoadingConnections &&
     !catalogState.hasReadyEnvironment &&
@@ -672,6 +680,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 scrollEventThrottle={16}
                 showsVerticalScrollIndicator={false}
                 style={styles.threadList}
+                ListHeaderComponent={botsGroup}
                 ListEmptyComponent={listEmpty}
               />
             </GestureDetector>
@@ -725,6 +734,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 scrollEventThrottle={16}
                 showsVerticalScrollIndicator={false}
                 style={styles.threadList}
+                ListHeaderComponent={botsGroup}
                 ListEmptyComponent={listEmpty}
               />
             </GestureDetector>

@@ -8,7 +8,18 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  botCreateFromDraft,
+  botDraftsEqual,
+  botLabel,
+  botMemoryEntryFromDraft,
+  botMemoryToDraft,
   botSwitchBlockedByWork,
+  botToDraft,
+  botUpdateFromDraft,
+  DEFAULT_BOT_AVATAR,
+  emptyBotDraft,
+  emptyBotMemoryDraft,
+  modelChainDraftEntry,
   moveModelChainEntry,
   newBotMemorySlug,
   sortBots,
@@ -138,5 +149,134 @@ describe("botSwitchBlockedByWork", () => {
       false,
     );
     expect(botSwitchBlockedByWork({ runtime: null, pendingBackgroundTasks: [] })).toBe(false);
+  });
+});
+
+const codex = (model: string): ModelSelection => ({
+  instanceId: ProviderInstanceId.make("codex"),
+  model,
+});
+const SCOUT: Bot = {
+  ...bot("00000000-0000-4000-8000-000000000004", "Scout"),
+  avatar: { kind: "emoji", emoji: "🦉", color: "#6366f1" },
+  persona: "Curious.",
+  modelChain: [codex("gpt-5.4")],
+};
+
+describe("botUpdateFromDraft", () => {
+  it("is null when nothing changed", () => {
+    expect(botUpdateFromDraft(SCOUT, botToDraft(SCOUT))).toBeNull();
+  });
+
+  it("sends only the changed fields, with a trimmed name", () => {
+    const draft = botToDraft(SCOUT);
+    expect(
+      botUpdateFromDraft(SCOUT, {
+        ...draft,
+        displayName: "  Owl ",
+        primary: true,
+        modelChain: [...draft.modelChain, modelChainDraftEntry(codex("gpt-5.4-mini"))],
+      }),
+    ).toEqual({
+      id: SCOUT.id,
+      displayName: "Owl",
+      primary: true,
+      modelChain: [codex("gpt-5.4"), codex("gpt-5.4-mini")],
+    });
+  });
+
+  it("sends an emptied model chain, which means the global default", () => {
+    expect(botUpdateFromDraft(SCOUT, { ...botToDraft(SCOUT), modelChain: [] })).toEqual({
+      id: SCOUT.id,
+      modelChain: [],
+    });
+  });
+});
+
+describe("botCreateFromDraft", () => {
+  it("needs a name", () => {
+    expect(botCreateFromDraft(emptyBotDraft())).toBeNull();
+    expect(botCreateFromDraft({ ...emptyBotDraft(), displayName: "   " })).toBeNull();
+  });
+
+  it("sends every field of the draft, with a trimmed name and the chain's selections", () => {
+    expect(
+      botCreateFromDraft({
+        ...emptyBotDraft(),
+        displayName: " Scout ",
+        persona: "Curious.",
+        modelChain: [modelChainDraftEntry(codex("gpt-5.4"))],
+      }),
+    ).toEqual({
+      displayName: "Scout",
+      avatar: DEFAULT_BOT_AVATAR,
+      persona: "Curious.",
+      rules: "",
+      primary: false,
+      modelChain: [codex("gpt-5.4")],
+    });
+  });
+});
+
+describe("botDraftsEqual", () => {
+  it("ignores the row ids of model chain entries", () => {
+    expect(botDraftsEqual(botToDraft(SCOUT), botToDraft(SCOUT))).toBe(true);
+  });
+
+  it("sees a moved chain entry", () => {
+    const draft = {
+      ...botToDraft(SCOUT),
+      modelChain: [codex("a"), codex("b")].map(modelChainDraftEntry),
+    };
+    expect(
+      botDraftsEqual(draft, { ...draft, modelChain: moveModelChainEntry(draft.modelChain, 0, 1) }),
+    ).toBe(false);
+  });
+});
+
+describe("botMemoryEntryFromDraft", () => {
+  const existing = [{ type: "user" as const, slug: "prefers-short-replies" }];
+
+  it("gives a new entry a fresh slug from its name", () => {
+    const entry = botMemoryEntryFromDraft(
+      {
+        ...emptyBotMemoryDraft(),
+        name: "Prefers short replies",
+        description: "Keep answers brief",
+        body: "",
+      },
+      existing,
+    );
+    expect(entry).toMatchObject({ type: "user", slug: "prefers-short-replies-2" });
+  });
+
+  it("keeps an existing entry's slug, and moves it to a free slug when its type changes", () => {
+    const draft = botMemoryToDraft({
+      type: "user",
+      slug: "prefers-short-replies",
+      name: "Prefers short replies",
+      description: "Keep answers brief",
+      body: "Seen in many threads.",
+    });
+    expect(botMemoryEntryFromDraft(draft, existing)?.slug).toBe("prefers-short-replies");
+    expect(botMemoryEntryFromDraft({ ...draft, type: "feedback" }, existing)).toMatchObject({
+      type: "feedback",
+      slug: "prefers-short-replies",
+    });
+  });
+
+  it("rejects what the server would reject: a blank or multi-line name or description", () => {
+    const draft = { ...emptyBotMemoryDraft(), name: "Name", description: "Line" };
+    expect(botMemoryEntryFromDraft(draft, [])).not.toBeNull();
+    expect(botMemoryEntryFromDraft({ ...draft, name: "  " }, [])).toBeNull();
+    expect(botMemoryEntryFromDraft({ ...draft, description: "one\ntwo" }, [])).toBeNull();
+    expect(botMemoryEntryFromDraft({ ...draft, body: "x".repeat(4_001) }, [])).toBeNull();
+  });
+});
+
+describe("botLabel", () => {
+  it("puts an emoji avatar before the name, and shows an image avatar's bot by name", () => {
+    expect(botLabel(SCOUT)).toBe("🦉 Scout");
+    expect(botLabel({ ...SCOUT, avatar: { kind: "image", assetId: "asset" } })).toBe("Scout");
   });
 });
