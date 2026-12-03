@@ -6728,6 +6728,10 @@
   "26a8e439cedbce61": "Chargement des archives...",
   "ad6b9176ff14447e": "Un travail est encore en cours dans ce fil. Vous pourrez changer de bot quand il sera terminé.",
   "d2b07efca053bbc2": "Impossible de changer de bot",
+  "8ff17f65dd561b9c": [
+    ["name"],
+    " est privé, et les fils d'un bot privé ne s'exécutent pas en accès complet. Passez d'abord ce fil en Auto ou en dessous."
+  ],
   "1eab148610f26116": ["Bot : ", ["name"]],
   "e895bee1f7ccac6f": "Choisir un bot",
   "60ded297b49d7a22": "Travailler en tant que",
@@ -9480,7 +9484,7 @@
   "ca946920902f1ffb": "Règles permanentes envoyées à chaque tour, comme ce qu’il ne doit jamais faire.",
   "87a4cf18f614aafa": "Bot principal",
   "7bd1e39be9dc06e2": "Un seul bot peut être principal. Rendre celui-ci principal retire ce statut aux autres.",
-  "2dd4f087dad895cc": "Empêche les autres bots de lire les fils et la mémoire de ce bot. Arrive dans une version ultérieure.",
+  "470bd68d12f9b48f": "Les autres bots ne peuvent pas lire ses fils via les outils T3, et ses fils ne s'exécutent jamais en accès complet. Un shell peut toujours accéder à ses fichiers.",
   "8b171685b07d9ad4": "Faits enregistrés par le bot, que vous pouvez lire, modifier et supprimer.",
   "e6ed2d60342d8ba9": "Ouvrir la mémoire",
   "6fbb816eb0f0944c": "Enregistrer le bot",

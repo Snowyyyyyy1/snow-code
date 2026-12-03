@@ -7543,6 +7543,10 @@
   "26a8e439cedbce61": "Ładowanie archiwum...",
   "ad6b9176ff14447e": "W tym wątku nadal trwa praca. Bota możesz zmienić, gdy się zakończy.",
   "d2b07efca053bbc2": "Nie udało się zmienić bota",
+  "8ff17f65dd561b9c": [
+    ["name"],
+    " jest prywatny, a wątki prywatnych botów nie działają z pełnym dostępem. Najpierw przełącz ten wątek na Auto lub niżej."
+  ],
   "1eab148610f26116": ["Bot: ", ["name"]],
   "e895bee1f7ccac6f": "Wybierz bota",
   "60ded297b49d7a22": "Pracuj jako",
@@ -10396,7 +10400,7 @@
   "ca946920902f1ffb": "Stałe zasady wysyłane z każdą turą, na przykład czego nigdy nie wolno mu robić.",
   "87a4cf18f614aafa": "Bot główny",
   "7bd1e39be9dc06e2": "Głównym może być tylko jeden bot. Ustawienie tego jako głównego odznacza pozostałe.",
-  "2dd4f087dad895cc": "Uniemożliwia innym botom czytanie wątków i pamięci tego bota. Pojawi się w późniejszej wersji.",
+  "470bd68d12f9b48f": "Inne boty nie mogą czytać jego wątków przez narzędzia T3, a jego wątki nigdy nie działają z pełnym dostępem. Powłoka nadal ma dostęp do jego plików.",
   "8b171685b07d9ad4": "Fakty zapisane przez bota, które możesz czytać, zmieniać i usuwać.",
   "e6ed2d60342d8ba9": "Otwórz pamięć",
   "6fbb816eb0f0944c": "Zapisz bota",

@@ -6689,6 +6689,10 @@
   "26a8e439cedbce61": "Carregando arquivados...",
   "ad6b9176ff14447e": "Ainda há trabalho em andamento nesta conversa. Você pode trocar o bot quando ele terminar.",
   "d2b07efca053bbc2": "Não foi possível trocar o bot",
+  "8ff17f65dd561b9c": [
+    ["name"],
+    " é privado, e as conversas de um bot privado não rodam com acesso total. Mude esta conversa para Auto ou menos primeiro."
+  ],
   "1eab148610f26116": ["Bot: ", ["name"]],
   "e895bee1f7ccac6f": "Escolher um bot",
   "60ded297b49d7a22": "Trabalhar como",
@@ -9437,7 +9441,7 @@
   "ca946920902f1ffb": "Regras fixas enviadas a cada turno, como coisas que ele nunca deve fazer.",
   "87a4cf18f614aafa": "Bot principal",
   "7bd1e39be9dc06e2": "Só um bot pode ser o principal. Tornar este o principal desmarca os outros.",
-  "2dd4f087dad895cc": "Impede que outros bots leiam as conversas e a memória deste bot. Chega em uma versão futura.",
+  "470bd68d12f9b48f": "Outros bots não conseguem ler as conversas dele pelas ferramentas do T3, e as conversas dele nunca rodam com acesso total. Um shell ainda consegue acessar os arquivos dele.",
   "8b171685b07d9ad4": "Fatos que o bot salvou, que você pode ler, alterar e excluir.",
   "e6ed2d60342d8ba9": "Abrir memória",
   "6fbb816eb0f0944c": "Salvar bot",

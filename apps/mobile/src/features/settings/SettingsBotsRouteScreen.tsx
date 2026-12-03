@@ -368,10 +368,10 @@ function BotForm({
           />
           <ListToggleRow
             label={gt`Private`}
-            description={gt`Keeps other bots from reading this bot's threads and memory. Coming in a later version.`}
-            value={bot?.private ?? false}
-            disabled
-            onValueChange={() => undefined}
+            description={gt`Other bots can't read its threads through T3 tools, and its threads never run in full access. A shell can still reach its files.`}
+            value={draft.private}
+            disabled={disabled}
+            onValueChange={(isPrivate) => setDraft({ private: isPrivate })}
           />
         </SettingsSection>
 

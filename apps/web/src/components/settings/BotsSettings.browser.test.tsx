@@ -153,18 +153,33 @@ describe("BotsSettings", () => {
     await expect.element(page.getByRole("heading", { name: "Edit Owl" })).toBeVisible();
   });
 
-  it("saves only the fields the editor changed, and keeps Private off", async () => {
+  it("saves only the fields the editor changed", async () => {
     setup();
     await using screen = await render(<BotsSettings />);
     await userEvent.click(screen.getByRole("button", { name: "Edit" }));
     await userEvent.fill(page.getByRole("textbox", { name: "Persona" }), "Patient and precise.");
     await userEvent.click(page.getByRole("switch", { name: "Primary bot" }));
-    await expect.element(page.getByRole("switch", { name: "Private" })).toBeDisabled();
     await userEvent.click(page.getByRole("button", { name: "Save bot" }));
     await vi.waitFor(() =>
       expect(state.update).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
         environmentId,
         input: { id: scout.id, persona: "Patient and precise.", primary: true },
+      }),
+    );
+  });
+
+  it("makes a bot private from its editor", async () => {
+    setup();
+    await using screen = await render(<BotsSettings />);
+    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const privateSwitch = page.getByRole("switch", { name: "Private" });
+    await expect.element(privateSwitch).not.toBeChecked();
+    await userEvent.click(privateSwitch);
+    await userEvent.click(page.getByRole("button", { name: "Save bot" }));
+    await vi.waitFor(() =>
+      expect(state.update).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+        environmentId,
+        input: { id: scout.id, private: true },
       }),
     );
   });

@@ -6752,6 +6752,10 @@
   "26a8e439cedbce61": "Archiv wird geladen...",
   "ad6b9176ff14447e": "In diesem Thread läuft noch Arbeit. Du kannst den Bot wechseln, sobald sie fertig ist.",
   "d2b07efca053bbc2": "Bot konnte nicht geändert werden",
+  "8ff17f65dd561b9c": [
+    ["name"],
+    " ist privat, und Threads privater Bots laufen nicht mit Vollzugriff. Stelle diesen Thread zuerst auf Auto oder niedriger."
+  ],
   "1eab148610f26116": ["Bot: ", ["name"]],
   "e895bee1f7ccac6f": "Bot auswählen",
   "60ded297b49d7a22": "Arbeiten als",
@@ -9455,7 +9459,7 @@
   "ca946920902f1ffb": "Feste Regeln, die mit jedem Zug gesendet werden, etwa Dinge, die er nie tun darf.",
   "87a4cf18f614aafa": "Haupt-Bot",
   "7bd1e39be9dc06e2": "Nur ein Bot kann der Haupt-Bot sein. Wird dieser zum Haupt-Bot, verlieren die anderen den Status.",
-  "2dd4f087dad895cc": "Verhindert, dass andere Bots die Threads und das Gedächtnis dieses Bots lesen. Kommt in einer späteren Version.",
+  "470bd68d12f9b48f": "Andere Bots können seine Threads nicht über T3-Tools lesen, und seine Threads laufen nie mit Vollzugriff. Eine Shell kann seine Dateien trotzdem erreichen.",
   "8b171685b07d9ad4": "Fakten, die der Bot gespeichert hat. Du kannst sie lesen, ändern und löschen.",
   "e6ed2d60342d8ba9": "Gedächtnis öffnen",
   "6fbb816eb0f0944c": "Bot speichern",

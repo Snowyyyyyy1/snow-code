@@ -4,7 +4,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { BotId, EnvironmentId } from "@t3tools/contracts";
+import { type BotId, type EnvironmentId, privateBotExceedsRuntimeMode } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
 
 import { ComposerInlineControl } from "../../components/ComposerToolbar";
@@ -23,7 +23,7 @@ export function ComposerBotControl(props: {
   readonly environmentId: EnvironmentId;
   readonly thread: Pick<
     EnvironmentThreadShell,
-    "id" | "source" | "runtime" | "pendingBackgroundTasks"
+    "id" | "source" | "runtime" | "runtimeMode" | "pendingBackgroundTasks"
   >;
   readonly size: "regular" | "large";
   readonly disabled: boolean;
@@ -45,7 +45,16 @@ export function ComposerBotControl(props: {
       input: { threadId: props.thread.id, botId },
     });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      Dialog.alert(gt`Could not change the bot`, String(squashAtomCommandFailure(result)));
+      const chosen = bots.find((bot) => bot.id === botId);
+      const error = squashAtomCommandFailure(result);
+      Dialog.alert(
+        gt`Could not change the bot`,
+        chosen && privateBotExceedsRuntimeMode(chosen, props.thread.runtimeMode)
+          ? gt`${{ name: chosen.displayName }} is private, and a private bot's threads don't run in full access. Switch this thread to Auto or lower first.`
+          : error instanceof Error
+            ? error.message
+            : String(error),
+      );
     }
   };
   const label = current ? gt`Bot: ${{ name: current.displayName }}` : gt`Pick a bot`;

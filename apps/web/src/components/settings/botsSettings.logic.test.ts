@@ -47,12 +47,14 @@ describe("botUpdateFromDraft", () => {
         ...draft,
         displayName: "  Owl ",
         primary: true,
+        private: true,
         modelChain: [...draft.modelChain, modelChainDraftEntry(codex("gpt-5.4-mini"))],
       }),
     ).toEqual({
       id: bot.id,
       displayName: "Owl",
       primary: true,
+      private: true,
       modelChain: [codex("gpt-5.4"), codex("gpt-5.4-mini")],
     });
   });

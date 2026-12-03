@@ -1,6 +1,14 @@
 import { botSwitchBlockedByWork, threadBot } from "@t3tools/client-runtime/bots";
-import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
-import type { BotId, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  type BotId,
+  type EnvironmentId,
+  privateBotExceedsRuntimeMode,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { BotMessageSquareIcon } from "lucide-react";
 
@@ -52,7 +60,20 @@ export function ComposerBotPicker(props: {
       input: { threadId: props.threadRef.threadId, botId },
     });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      toastManager.add(stackedThreadToast({ type: "error", title: gt`Could not change the bot` }));
+      const chosen = bots.find((bot) => bot.id === botId);
+      const error = squashAtomCommandFailure(result);
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not change the bot`,
+          description:
+            chosen && privateBotExceedsRuntimeMode(chosen, shell.runtimeMode)
+              ? gt`${{ name: chosen.displayName }} is private, and a private bot's threads don't run in full access. Switch this thread to Auto or lower first.`
+              : error instanceof Error
+                ? error.message
+                : String(error),
+        }),
+      );
     }
   };
   const label = current ? gt`Bot: ${{ name: current.displayName }}` : gt`Pick a bot`;
