@@ -89,6 +89,14 @@ bot 资料里有一条有序的"provider + 模型"列表，在设置页编辑。
 - bot 可以创建新 bot：只需要名字，用户说明过的职责一起带上，不编造。
 - 按工具设置权限：总是允许、需要批准、禁止。
 
+实现约束：
+
+- bot 的规则在线程的 session 准备时按标签读出（`apps/server/src/bots/botCapabilities.ts`），和线程自己的 `toolOverrides` 合并，不写回线程。白名单只关不开：名单外的关掉，名单内仍按设置和线程开关。改 bot 或换标签，要等这个线程的 session 下次打开才生效。
+- 技能只能按名字关。白名单模式下，没被任何 provider 扫描到的技能名关不掉。
+- 工具按 Claude Code 的名字写（`Bash`、`Edit`、`mcp__server__tool`）。没有原生工具名的审批按类别对应：command 对 `Bash`，file-change 对 `Edit`、`Write`、`NotebookEdit`。
+- "总是允许"不生成规则，只跟线程的运行模式走，所以不会越权。"禁止"和"需要批准"在 Claude 上写进 flag 设置层的 `permissions`，bypass 下也生效；canUseTool 再查一遍。Codex 只在它发来审批请求时执行；full access 下 Codex 不问的命令管不到。
+- bot 自己的技能目录只有 Claude 能加载（作为本地 plugin，技能名带 bot id 前缀）。Codex 的额外技能根（`skills/extraRoots/set`）是整个 app-server 共用的，不能按线程给。其他 provider 还没接，技能目录和工具规则在它们上面都不生效。
+
 ## 记忆
 
 记忆分三层：
