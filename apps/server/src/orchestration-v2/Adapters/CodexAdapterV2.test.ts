@@ -15662,6 +15662,118 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           : [],
       )[0];
 
+    it.effect("applies a bot's tool rules to Codex approvals under full access", () =>
+      Effect.gen(function* () {
+        const scenario = "bot-tool-rules";
+        const threadId = ThreadId.make(`thread-${scenario}`);
+        const pending = yield* Queue.unbounded<OrchestrationV2RuntimeRequest>();
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        // Set once the turn has started, so the turn's own config stays the recorded one.
+        const setBotSession = mcpSessions.set({
+          environmentId: EnvironmentId.make("environment-bot-tool-rules"),
+          threadId,
+          providerSessionId: "mcp-session-bot-tool-rules",
+          providerInstanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer secret-codex-token",
+          browserToolsAvailable: false,
+          tools: {
+            servers: [],
+            disabledSkills: [],
+            bot: { skillPluginDirectories: [], toolRules: { Bash: "ask", Write: "deny" } },
+            fingerprint: "bot",
+          },
+        });
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario,
+            entries: [
+              ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt }),
+              {
+                type: "emit_inbound",
+                label: "command approval",
+                frame: {
+                  id: 0,
+                  method: "item/commandExecution/requestApproval",
+                  params: {
+                    threadId: nativeThreadId,
+                    turnId: nativeTurnId,
+                    itemId: "command",
+                    startedAtMs: 2,
+                    command: "rm -rf build",
+                  },
+                },
+              },
+              {
+                type: "expect_outbound",
+                label: "command approval",
+                frame: { id: 0, result: { decision: "accept" } },
+              },
+              {
+                type: "emit_inbound",
+                label: "file approval",
+                frame: {
+                  id: 1,
+                  method: "item/fileChange/requestApproval",
+                  params: {
+                    threadId: nativeThreadId,
+                    turnId: nativeTurnId,
+                    itemId: "patch",
+                    startedAtMs: 2,
+                    reason: null,
+                    grantRoot: null,
+                  },
+                },
+              },
+              {
+                type: "expect_outbound",
+                label: "file approval",
+                frame: { id: 1, result: { decision: "decline" } },
+              },
+              turnCompleted(nativeTurnId),
+            ],
+          }),
+          (event) =>
+            event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending"
+              ? Queue.offer(pending, event.runtimeRequest)
+              : Effect.void,
+          undefined,
+          undefined,
+          (entry) => (entry.label === "command approval" ? setBotSession : Effect.void),
+        );
+        assert.equal(harness.threadId, threadId);
+        yield* harness.runtime.startTurn(
+          makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make(`${scenario}-attempt`),
+            text: prompt,
+          }),
+        );
+        // Full access accepts this command on its own; the bot's ask rule makes it wait.
+        const request = yield* Queue.take(pending);
+        assert.equal(request.kind, "command");
+        yield* harness.runtime.respondToRuntimeRequest({
+          requestId: request.id,
+          decision: "accept",
+        });
+        yield* harness.firstTerminal;
+        // The denied file change is declined without a prompt.
+        assert.equal(yield* Queue.size(pending), 0);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    );
+
     it.effect("answers without waiting for late paths or borrowing another item's paths", () =>
       Effect.gen(function* () {
         const { harness, answerNext } = yield* startApprovalTurn("file-approval-after", [
