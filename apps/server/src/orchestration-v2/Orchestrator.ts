@@ -30,6 +30,7 @@ import {
 } from "../sourceControl/threadPullRequests.ts";
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  botGroupIdFromThreadTags,
   type ChatAttachment,
   CommandId,
   type GuestMessageId,
@@ -323,6 +324,16 @@ export class OrchestratorSubagentThreadReadOnlyError extends Schema.TaggedError<
   }
 }
 
+/** A bot group chat's thread runs no provider; only its owner posts there, through BotGroups. */
+export class OrchestratorBotGroupThreadError extends Schema.TaggedError<OrchestratorBotGroupThreadError>()(
+  "OrchestratorBotGroupThreadError",
+  { commandId: CommandId, threadId: ThreadId },
+) {
+  override get message(): string {
+    return "This thread is a bot group chat and takes messages only from its owner in the chat. Message a member bot's own thread instead.";
+  }
+}
+
 /** The thread is moving, or has moved, to a linked environment and takes no new turns here. */
 export class OrchestratorThreadMovedError extends Schema.TaggedError<OrchestratorThreadMovedError>()(
   "OrchestratorThreadMovedError",
@@ -427,6 +438,7 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorCommandPreviouslyRejectedError,
   OrchestratorCommandIdConflictError,
   OrchestratorSubagentThreadReadOnlyError,
+  OrchestratorBotGroupThreadError,
   OrchestratorThreadMovedError,
   OrchestratorThreadAboveModeLimitError,
   OrchestratorProviderSelectionBusyError,
@@ -7590,7 +7602,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   // Providers own native subagent conversations; messages cannot target them, and adapters ask questions on the parent.
-  const refuseNativeSubagentMessage = Effect.fnUntraced(function* (
+  const refuseReadOnlyThread = Effect.fnUntraced(function* (
     command: Pick<OrchestrationV2Command, "commandId"> & { readonly threadId: ThreadId },
   ) {
     const thread = yield* projectionStore
@@ -7602,6 +7614,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     if (isProviderNativeSubagentThread(thread)) {
       return yield* new OrchestratorSubagentThreadReadOnlyError({
+        commandId: command.commandId,
+        threadId: command.threadId,
+      });
+    }
+    // Every writer reaches here, so an agent's send cannot start a turn in a group chat.
+    if (botGroupIdFromThreadTags(thread.tags) !== undefined) {
+      return yield* new OrchestratorBotGroupThreadError({
         commandId: command.commandId,
         threadId: command.threadId,
       });
@@ -16960,7 +16979,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.metadata.update": {
         const continuation = metadataUpdateContinuation(command);
         if (continuation !== undefined) {
-          const thread = yield* refuseNativeSubagentMessage(command);
+          const thread = yield* refuseReadOnlyThread(command);
           yield* refuseMovedThread(command, thread.handoff);
         }
         yield* dispatchThreadMutation(command, events, effects);
@@ -16990,7 +17009,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchThreadProjectAdoptFolder(command, events);
         break;
       case "message.dispatch": {
-        const thread = yield* refuseNativeSubagentMessage(command);
+        const thread = yield* refuseReadOnlyThread(command);
         yield* refuseMovedThread(command, thread.handoff);
         const guestSend =
           command.guestMessageId === undefined

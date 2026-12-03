@@ -263,6 +263,20 @@ const BOT_GROUP_THREAD_TAG_PREFIX = "bot-group:";
 export const botGroupThreadTag = (groupId: BotGroupId): string =>
   `${BOT_GROUP_THREAD_TAG_PREFIX}${groupId}`;
 
+const isBotGroupId = Schema.is(BotGroupId);
+
+/** The group whose chat this thread is, from its first `bot-group:` tag naming a valid id. */
+export function botGroupIdFromThreadTags(
+  tags: ReadonlyArray<string> | undefined,
+): BotGroupId | undefined {
+  for (const tag of tags ?? []) {
+    if (!tag.startsWith(BOT_GROUP_THREAD_TAG_PREFIX)) continue;
+    const id = tag.slice(BOT_GROUP_THREAD_TAG_PREFIX.length);
+    if (isBotGroupId(id)) return id;
+  }
+  return undefined;
+}
+
 /** `mention`: only @-named members answer. `round-robin`: @-named members, else the next in turn. */
 export const BotGroupMode = Schema.Literals(["mention", "round-robin"]);
 export type BotGroupMode = typeof BotGroupMode.Type;
