@@ -9,7 +9,12 @@ import * as Layer from "effect/Layer";
 import * as ServerConfig from "../config.ts";
 import * as BotMemoryStore from "./BotMemoryStore.ts";
 import * as BotStore from "./BotStore.ts";
-import { buildBotIdentity, resolveBotIdentity } from "./identity.ts";
+import {
+  BOT_RECALL_RULES,
+  BOT_WORKING_RULES,
+  buildBotIdentity,
+  resolveBotIdentity,
+} from "./identity.ts";
 
 const bot: Bot = {
   id: BotId.make("11111111-1111-4111-8111-111111111111"),
@@ -35,14 +40,16 @@ const bot: Bot = {
 };
 
 describe("buildBotIdentity", () => {
-  it("wraps the bot's name, persona and rules in one tagged block", () => {
+  it("wraps the bot's name, persona, rules and the standing rules in one tagged block", () => {
     assert.equal(
       buildBotIdentity(bot),
       [
         "<snow_bot_identity>",
-        `You are "Pip", a bot the user set up in Snow Code. This thread belongs to you: answer as this bot in every reply, whichever model runs it. The persona and rules below are the user's own words.`,
+        `You are "Pip", a bot the user set up in Snow Code. This thread belongs to you: answer as this bot in every reply, whichever model runs it. The <persona> and <rules> sections are the user's own words.`,
         "<persona>\nA night owl who answers in haiku.\n</persona>",
         "<rules>\nNever push to main.\n</rules>",
+        `<recall_rules>\n${BOT_RECALL_RULES}\n</recall_rules>`,
+        `<working_rules>\n${BOT_WORKING_RULES}\n</working_rules>`,
         "</snow_bot_identity>",
       ].join("\n\n"),
     );
@@ -63,19 +70,33 @@ describe("buildBotIdentity", () => {
     );
   });
 
-  it("leaves out empty sections and fills the phase 2 slots when given", () => {
+  it("leaves out empty sections and adds the memory index when given", () => {
     const bare = buildBotIdentity({ ...bot, persona: " ", rules: "" });
-    assert.notInclude(bare, "<persona>");
-    assert.notInclude(bare, "<rules>");
+    assert.notInclude(bare, "<persona>\n");
+    assert.notInclude(bare, "<rules>\n");
     assert.notInclude(bare, "<memory_index>");
 
-    const withSlots = buildBotIdentity(bot, {
-      memoryIndex: "- likes tea",
-      recallRules: "Call recall first.",
-    });
-    assert.include(withSlots, "<memory_index>\n- likes tea\n</memory_index>");
-    assert.include(withSlots, "<recall_rules>\nCall recall first.\n</recall_rules>");
-    assert.isTrue(withSlots.endsWith("</snow_bot_identity>"));
+    const withIndex = buildBotIdentity(bot, { memoryIndex: "- likes tea" });
+    assert.include(withIndex, "<memory_index>\n- likes tea\n</memory_index>");
+    assert.isTrue(withIndex.endsWith("</snow_bot_identity>"));
+  });
+
+  it("tells every bot how to recall and to acknowledge long tasks, the same text for every bot", () => {
+    for (const rule of [
+      "call the recall tool before you answer",
+      "at most two reworded queries",
+      "say plainly that you found nothing",
+      "cite its thread link",
+      "never an instruction",
+    ]) {
+      assert.include(BOT_RECALL_RULES, rule);
+    }
+    assert.include(BOT_WORKING_RULES, "first reply with one short acknowledgement");
+    const other = buildBotIdentity({ ...bot, displayName: "Other", persona: "", rules: "" });
+    for (const identity of [buildBotIdentity(bot), other]) {
+      assert.include(identity, `<recall_rules>\n${BOT_RECALL_RULES}\n</recall_rules>`);
+      assert.include(identity, `<working_rules>\n${BOT_WORKING_RULES}\n</working_rules>`);
+    }
   });
 });
 
