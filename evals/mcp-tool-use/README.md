@@ -371,11 +371,16 @@ Errored samples are left out.
 
 Limits: the shell is simulated, so a CLI's output is the simulator's reading of the world and of the error texts the cases copy from real sessions. Polling never really waits, so these runs measure what polling decides, not the wall-clock time it takes. The simulator also sees the whole world, and early runs leaked it into invented files, such as an AGENTS.md naming `cafe` or a Forgejo API on git.cafe. The git.cafe worlds now rule both out. Read failing and passing transcripts before you trust a new case.
 
+## Bot cases
+
+`cases/bots.ndjson` runs in a thread bound to a bot (`setup.bot`): T3 adds the bot's identity from `apps/server/src/bots/identity.ts` and lists the memory and recall tools, which other cases never see. `bot-recall-last-decision` asks what was decided last time and needs a `recall` call, the newer of two recalled decisions, and the thread link. `bot-recall-nothing-found` gets no hits and must say so within three calls. The control asks a general git question and must not call `recall`. They come from the bot design, not from a recorded mistake, and have not been run against a model yet.
+
 ## Where T3's text lives
 
 - `packages/provider-core/src/server/runtimeInstructions.ts`
 - `packages/provider-core/src/server/orchestrationInstructions.ts`
 - `apps/server/src/provider/CodexDeveloperInstructions.ts`
+- `apps/server/src/bots/identity.ts` (a bot thread's identity and standing rules)
 - `apps/server/src/mcp/toolkits/*/tools.ts` (tool descriptions)
 - `packages/contracts/src/*Mcp.ts` (parameter descriptions and result text)
 
