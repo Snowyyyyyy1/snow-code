@@ -8,6 +8,7 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import { isRuntimeModeAbove, type RuntimeMode } from "./providerPolicy.ts";
 
 const BOT_DISPLAY_NAME_MAX_LENGTH = 64;
 const BOT_PERSONA_MAX_LENGTH = 12_000;
@@ -39,6 +40,15 @@ export function botIdFromThreadTags(tags: ReadonlyArray<string> | undefined): Bo
   }
   return undefined;
 }
+
+// The server clamps new threads to this mode and refuses user commands that go above it.
+export const PRIVATE_BOT_MAX_RUNTIME_MODE: RuntimeMode = "auto";
+
+/** Whether a private bot would put a thread in this mode above its ceiling. */
+export const privateBotExceedsRuntimeMode = (
+  bot: { readonly private: boolean },
+  runtimeMode: RuntimeMode,
+): boolean => bot.private && isRuntimeModeAbove(runtimeMode, PRIVATE_BOT_MAX_RUNTIME_MODE);
 
 const BotDisplayName = TrimmedNonEmptyString.check(Schema.isMaxLength(BOT_DISPLAY_NAME_MAX_LENGTH));
 const BotPersona = Schema.String.check(Schema.isMaxLength(BOT_PERSONA_MAX_LENGTH));

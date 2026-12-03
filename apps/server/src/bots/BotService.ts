@@ -8,6 +8,7 @@ import {
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   isRuntimeModeAbove,
+  PRIVATE_BOT_MAX_RUNTIME_MODE,
   type ProjectId,
   type RuntimeMode,
   ThreadId,
@@ -26,7 +27,6 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as BotStore from "./BotStore.ts";
 import * as BotThreads from "./BotThreads.ts";
-import { PRIVATE_BOT_MAX_RUNTIME_MODE } from "./privateBots.ts";
 
 export const BOT_MAIN_THREAD_RUNTIME_MODE: RuntimeMode = "auto";
 
