@@ -265,6 +265,7 @@ import {
   useComboboxFilter,
 } from "./ui/combobox";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
+import { SidebarBotsGroup } from "./sidebar/SidebarBotsGroup";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { TooltipScrollDismissArea } from "./ui/tooltip";
@@ -3432,6 +3433,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         }
       >
         <SidebarGroup className="flex-1" role="presentation">
+          {isSearchingThreads ? null : <SidebarBotsGroup activeThreadKey={routeRowThreadKey} />}
           {isSearchingThreads ? (
             threadSearchResults.length > 0 ? (
               <DndContext

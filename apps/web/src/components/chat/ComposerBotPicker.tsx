@@ -1,0 +1,121 @@
+import { botSwitchWaitsForNextTurn, threadBot } from "@t3tools/client-runtime/bots";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
+import type { BotId, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import { T, useGT } from "gt-react";
+import { BotMessageSquareIcon } from "lucide-react";
+
+import { useEnvironmentBots } from "../../state/bots";
+import { useThreadShell } from "../../state/entities";
+import { threadEnvironment } from "../../state/threads";
+import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import { BotAvatar } from "../bots/BotAvatar";
+import {
+  Menu,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuTrigger,
+} from "../ui/menu";
+import { stackedThreadToast, toastManager } from "../ui/toast";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { ComposerControl, type ComposerControlSize } from "./ComposerControl";
+import { useComposerMenuProps } from "./composerEventScope";
+import { useComposerMenuState } from "./useComposerMenuState";
+
+// Bot ids are UUIDs, so this never names one.
+const NO_BOT = "none";
+
+/** Picks the bot a server thread works as. Absent while the environment has no bots. */
+export function ComposerBotPicker(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadRef: ScopedThreadRef;
+  readonly size: ComposerControlSize;
+  readonly hidden: boolean;
+  readonly disabled: boolean;
+}) {
+  const gt = useGT();
+  const menuProps = useComposerMenuProps();
+  const [open, setOpen] = useComposerMenuState(props.hidden);
+  const bots = useEnvironmentBots(props.environmentId);
+  const shell = useThreadShell(props.threadRef);
+  const setBot = useOrchestrationCommand(threadEnvironment.setBot, { reportFailure: false });
+  if (bots === null || bots.length === 0 || shell === null) return null;
+  const current = threadBot(bots, shell.source.tags);
+  const waitsForNextTurn = botSwitchWaitsForNextTurn(shell);
+  const choose = async (value: string) => {
+    const botId = value === NO_BOT ? null : (value as BotId);
+    if (botId === (current?.id ?? null)) return;
+    const result = await setBot({
+      environmentId: props.environmentId,
+      input: { threadId: props.threadRef.threadId, botId },
+    });
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      toastManager.add(stackedThreadToast({ type: "error", title: gt`Could not change the bot` }));
+    }
+  };
+  const label = current ? gt`Bot: ${{ name: current.displayName }}` : gt`Pick a bot`;
+  return (
+    <Menu open={open} onOpenChange={setOpen}>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <MenuTrigger
+              render={
+                <ComposerControl
+                  size={props.size}
+                  disabled={props.disabled}
+                  aria-label={label}
+                  data-composer-bot-picker
+                />
+              }
+            />
+          }
+        >
+          {current ? (
+            <>
+              <BotAvatar avatar={current.avatar} displayName={current.displayName} size="xs" />
+              <span data-composer-control-label className="max-w-28 truncate">
+                {current.displayName}
+              </span>
+            </>
+          ) : (
+            <BotMessageSquareIcon aria-hidden />
+          )}
+        </TooltipTrigger>
+        <TooltipPopup side="top">{label}</TooltipPopup>
+      </Tooltip>
+      <MenuPopup align="start" {...menuProps}>
+        <MenuGroup>
+          <MenuGroupLabel>
+            <T>Work as</T>
+          </MenuGroupLabel>
+          <MenuRadioGroup
+            value={current?.id ?? NO_BOT}
+            onValueChange={(value) => void choose(value)}
+          >
+            <MenuRadioItem value={NO_BOT} closeOnClick>
+              <span className="text-muted-foreground">
+                <T context="no bot for this thread">None</T>
+              </span>
+            </MenuRadioItem>
+            {bots.map((bot) => (
+              <MenuRadioItem key={bot.id} value={bot.id} closeOnClick>
+                <span className="flex min-w-0 items-center gap-2">
+                  <BotAvatar avatar={bot.avatar} displayName={bot.displayName} size="xs" />
+                  <span className="truncate">{bot.displayName}</span>
+                </span>
+              </MenuRadioItem>
+            ))}
+          </MenuRadioGroup>
+        </MenuGroup>
+        {waitsForNextTurn ? (
+          <p className="max-w-64 px-2 py-1.5 text-muted-foreground text-xs" role="note">
+            <T>Work is still running in this thread. A new bot applies from the next turn.</T>
+          </p>
+        ) : null}
+      </MenuPopup>
+    </Menu>
+  );
+}
