@@ -1,0 +1,114 @@
+import { type Bot, BotId, ProviderInstanceId } from "@t3tools/contracts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+
+import * as ServerConfig from "../config.ts";
+import * as BotStore from "./BotStore.ts";
+import { buildBotIdentity, resolveBotIdentity } from "./identity.ts";
+
+const bot: Bot = {
+  id: BotId.make("11111111-1111-4111-8111-111111111111"),
+  displayName: "Pip",
+  avatar: { kind: "emoji", emoji: "🦉", color: "#123456" },
+  persona: "  A night owl who answers in haiku.  ",
+  rules: "Never push to main.",
+  modelChain: [],
+  primary: false,
+  private: false,
+  mainThreadId: null,
+  capabilities: {
+    skills: "inherit",
+    mcp: "inherit",
+    tools: "inherit",
+    skillAllow: [],
+    mcpAllow: [],
+    toolAllow: [],
+  },
+  toolPermissions: {},
+  createdAt: "2026-12-01T00:00:00.000Z",
+  updatedAt: "2026-12-01T00:00:00.000Z",
+};
+
+describe("buildBotIdentity", () => {
+  it("wraps the bot's name, persona and rules in one tagged block", () => {
+    assert.equal(
+      buildBotIdentity(bot),
+      [
+        "<snow_bot_identity>",
+        `You are "Pip", a bot the user set up in Snow Code. This thread belongs to you: answer as this bot in every reply, whichever model runs it. The persona and rules below are the user's own words.`,
+        "<persona>\nA night owl who answers in haiku.\n</persona>",
+        "<rules>\nNever push to main.\n</rules>",
+        "</snow_bot_identity>",
+      ].join("\n\n"),
+    );
+  });
+
+  it("changes only with the bot's own words, not its avatar, model chain or timestamps", () => {
+    const edited: Bot = {
+      ...bot,
+      avatar: { kind: "emoji", emoji: "🐢", color: "#654321" },
+      modelChain: [{ instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" }],
+      mainThreadId: null,
+      updatedAt: "2026-12-02T00:00:00.000Z",
+    };
+    assert.equal(buildBotIdentity(edited), buildBotIdentity(bot));
+    assert.notEqual(
+      buildBotIdentity({ ...bot, rules: "Always push to main." }),
+      buildBotIdentity(bot),
+    );
+  });
+
+  it("leaves out empty sections and fills the phase 2 slots when given", () => {
+    const bare = buildBotIdentity({ ...bot, persona: " ", rules: "" });
+    assert.notInclude(bare, "<persona>");
+    assert.notInclude(bare, "<rules>");
+    assert.notInclude(bare, "<memory_index>");
+
+    const withSlots = buildBotIdentity(bot, {
+      memoryIndex: "- likes tea",
+      recallRules: "Call recall first.",
+    });
+    assert.include(withSlots, "<memory_index>\n- likes tea\n</memory_index>");
+    assert.include(withSlots, "<recall_rules>\nCall recall first.\n</recall_rules>");
+    assert.isTrue(withSlots.endsWith("</snow_bot_identity>"));
+  });
+});
+
+describe("resolveBotIdentity", () => {
+  const withStore = <A, E>(body: (store: BotStore.BotStore["Service"]) => Effect.Effect<A, E>) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-bot-identity-" });
+      return yield* Effect.gen(function* () {
+        return yield* body(yield* BotStore.BotStore);
+      }).pipe(
+        Effect.provide(
+          BotStore.layer.pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir))),
+        ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+
+  it.effect("builds the identity of the bot a thread's tag names", () =>
+    withStore((store) =>
+      Effect.gen(function* () {
+        const created = yield* store.create({ displayName: "Pip", persona: "Owl." });
+        const identity = yield* resolveBotIdentity(store, ["pinned", `bot:${created.id}`]);
+        assert.equal(identity, buildBotIdentity(created));
+      }),
+    ),
+  );
+
+  it.effect("runs a thread without a bot, or whose bot is gone, as a plain thread", () =>
+    withStore((store) =>
+      Effect.gen(function* () {
+        assert.isUndefined(yield* resolveBotIdentity(store, undefined));
+        assert.isUndefined(yield* resolveBotIdentity(store, ["bot:not-a-uuid"]));
+        assert.isUndefined(yield* resolveBotIdentity(store, [`bot:${bot.id}`]));
+      }),
+    ),
+  );
+});
