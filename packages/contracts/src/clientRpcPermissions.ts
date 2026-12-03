@@ -92,6 +92,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.botsDelete]: AuthSettingsWriteScope,
   [WS_METHODS.botsMemoryWrite]: AuthSettingsWriteScope,
   [WS_METHODS.botsMemoryDelete]: AuthSettingsWriteScope,
+  // A channel token is a credential, read or written under the bar that saves other secrets.
+  [WS_METHODS.botsTelegramTokenGet]: AuthSettingsWriteScope,
+  [WS_METHODS.botsTelegramTokenSet]: AuthSettingsWriteScope,
   [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: AuthOrchestrationOperateScope,
   // An answer, a resume and a cancel each decide what a run's agents do next.
   [WS_METHODS.workflowsAnswer]: AuthOrchestrationOperateScope,

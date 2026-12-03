@@ -138,6 +138,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.botsMemoryList]: "bots",
   [WS_METHODS.botsMemoryWrite]: "bots",
   [WS_METHODS.botsMemoryDelete]: "bots",
+  [WS_METHODS.botsTelegramTokenGet]: "bots",
+  [WS_METHODS.botsTelegramTokenSet]: "bots",
   [WS_METHODS.secretsAnswerRequest]: "secrets",
   [WS_METHODS.guestShareCreate]: "guest-share",
   [WS_METHODS.cloudGetRelayClientStatus]: "cloud",

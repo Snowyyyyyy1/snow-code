@@ -99,6 +99,7 @@ import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as BotMemoryStore from "./bots/BotMemoryStore.ts";
 import * as BotService from "./bots/BotService.ts";
+import * as TelegramChannel from "./bots/channels/TelegramChannel.ts";
 import * as BotStore from "./bots/BotStore.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
@@ -918,6 +919,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(BotStore.BotStore)({}),
   Layer.mock(BotMemoryStore.BotMemoryStore)({}),
   Layer.mock(BotService.BotService)({}),
+  Layer.mock(TelegramChannel.TelegramChannel)({}),
   Layer.mock(GitWorkflowService.GitWorkflowService)({}),
   Layer.mock(HostResources.HostResources)({}),
   Layer.mock(McpAppRequests.McpAppRequests)({}),

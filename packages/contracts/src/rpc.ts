@@ -488,6 +488,9 @@ import {
   BotMemoryWriteInput,
   BotMemoryWriteResult,
   BotMutationResult,
+  BotTelegramTokenGetInput,
+  BotTelegramTokenSetInput,
+  BotTelegramTokenStatus,
   BotUpdateInput,
 } from "./bots.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
@@ -709,6 +712,8 @@ export const WS_METHODS = {
   botsMemoryList: "bots.memory.list",
   botsMemoryWrite: "bots.memory.write",
   botsMemoryDelete: "bots.memory.delete",
+  botsTelegramTokenGet: "bots.telegramToken.get",
+  botsTelegramTokenSet: "bots.telegramToken.set",
 
   cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
   cloudInstallRelayClient: "cloud.installRelayClient",
@@ -2660,6 +2665,18 @@ const WsBotsMemoryDeleteRpc = Rpc.make(WS_METHODS.botsMemoryDelete, {
   error: Schema.Union([BotError, EnvironmentAuthorizationError]),
 });
 
+const WsBotsTelegramTokenGetRpc = Rpc.make(WS_METHODS.botsTelegramTokenGet, {
+  payload: BotTelegramTokenGetInput,
+  success: BotTelegramTokenStatus,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsTelegramTokenSetRpc = Rpc.make(WS_METHODS.botsTelegramTokenSet, {
+  payload: BotTelegramTokenSetInput,
+  success: BotTelegramTokenStatus,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
 const WsSubscribeAuthAccessRpc = Rpc.make(WS_METHODS.subscribeAuthAccess, {
   payload: Schema.Struct({}),
   success: AuthAccessStreamEvent,
@@ -2795,6 +2812,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsMemoryListRpc,
   WsBotsMemoryWriteRpc,
   WsBotsMemoryDeleteRpc,
+  WsBotsTelegramTokenGetRpc,
+  WsBotsTelegramTokenSetRpc,
   WsServerReportClientActivityRpc,
   WsCloudGetRelayClientStatusRpc,
   WsCloudInstallRelayClientRpc,
