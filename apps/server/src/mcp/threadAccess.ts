@@ -24,6 +24,8 @@ import { hasPendingBackgroundSubagent } from "@t3tools/shared/orchestrationV2Pen
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 
+import * as BotStore from "../bots/BotStore.ts";
+import { hiddenBotsFor, isHiddenThread } from "../bots/privateBots.ts";
 import type { OrchestratorV2Error } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
@@ -271,7 +273,8 @@ export const readThread = Effect.fn("mcp.readThread")(function* <
   const context = yield* readCaller();
   const targetId = yield* resolveThreadId(context, threadId);
   const shell = yield* context.threads.getThreadShell(targetId).pipe(Effect.mapError(unavailable));
-  if (shell === null || shell.deletedAt !== null) {
+  const hidden = yield* hiddenBotsFor(yield* BotStore.BotStore, context.caller?.tags);
+  if (shell === null || shell.deletedAt !== null || isHiddenThread(hidden, shell.tags)) {
     return yield* threadNotFound(
       context.threads,
       context.scope,

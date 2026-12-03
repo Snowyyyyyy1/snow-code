@@ -51,6 +51,8 @@ import {
   isTemporaryWorktreeBranch,
 } from "@t3tools/shared/git";
 
+import * as BotStore from "../bots/BotStore.ts";
+import { launchRuntimeModeFor } from "../bots/privateBots.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import type * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -322,6 +324,8 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  // A runtime built without bots, such as the CLI's, has no private bot to keep out of full access.
+  const botStore = yield* Effect.serviceOption(BotStore.BotStore);
   // A project-folder launch that names no branch records the folder's checkout, as the composer does.
   const launchBranch = (strategy: ThreadLaunchWorkspaceStrategy, workspaceRoot: string) =>
     strategy.type === "root" && strategy.branch === undefined
@@ -1471,11 +1475,21 @@ const make = Effect.gen(function* () {
     function* (request) {
       // Scratch has no Git repository. Normalize before folder allocation so
       // durable preparation and retries use the thread's own Scratch folder.
-      const input: ThreadLaunchInput =
+      const normalized: ThreadLaunchInput =
         request.workspaceStrategy.type === "worktree" &&
         (yield* managedFolders.isScratchProject(request.projectId))
           ? { ...request, workspaceStrategy: { type: "root" } }
           : request;
+      const input: ThreadLaunchInput = Option.isNone(botStore)
+        ? normalized
+        : {
+            ...normalized,
+            runtimeMode: yield* launchRuntimeModeFor(
+              botStore.value,
+              normalized.tags,
+              normalized.runtimeMode,
+            ),
+          };
       yield* ProjectCloneTracker.rejectCommandsDuringClone(cloneTracker, {
         type: "thread.create",
         projectId: input.projectId,
