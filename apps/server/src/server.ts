@@ -124,6 +124,8 @@ import * as BotImport from "./bots/BotImport.ts";
 import * as BotMemoryStore from "./bots/BotMemoryStore.ts";
 import * as BotRecall from "./bots/BotRecall.ts";
 import * as BotService from "./bots/BotService.ts";
+import * as BotGroupStore from "./bots/BotGroupStore.ts";
+import * as BotGroups from "./bots/BotGroups.ts";
 import * as BotChannelRelay from "./bots/channels/BotChannelRelay.ts";
 import * as TelegramChannel from "./bots/channels/TelegramChannel.ts";
 import * as BotStore from "./bots/BotStore.ts";
@@ -800,7 +802,11 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerProviderInstallationRefresh,
   ProviderInstallation.layer,
   ReplayMarkers.layer,
-  BotService.layerMaintenance.pipe(Layer.provideMerge(BotService.layer)),
+  BotGroups.layer.pipe(
+    Layer.provide(Layer.merge(RuntimeLayer.layerEventSink, IdAllocator.layer)),
+    Layer.provideMerge(BotGroupStore.layer),
+    Layer.provideMerge(BotService.layerMaintenance.pipe(Layer.provideMerge(BotService.layer))),
+  ),
   TelegramChannel.layer.pipe(Layer.provide(BotChannelRelay.layer)),
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
 ).pipe(
