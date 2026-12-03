@@ -125,6 +125,7 @@ import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as BotMemoryStore from "./bots/BotMemoryStore.ts";
 import * as BotService from "./bots/BotService.ts";
+import * as TelegramChannel from "./bots/channels/TelegramChannel.ts";
 import * as BotStore from "./bots/BotStore.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
@@ -1436,6 +1437,7 @@ export const layerWsRpc = (
       const botStore = yield* BotStore.BotStore;
       const botMemories = yield* BotMemoryStore.BotMemoryStore;
       const botService = yield* BotService.BotService;
+      const telegramChannel = yield* TelegramChannel.TelegramChannel;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
@@ -2399,6 +2401,8 @@ export const layerWsRpc = (
           Effect.map(botMemories.write(input.botId, input.entry), ({ entry }) => ({ entry })),
         [WS_METHODS.botsMemoryDelete]: (input) =>
           Effect.as(botMemories.delete(input.botId, input), input),
+        [WS_METHODS.botsTelegramTokenGet]: (input) => telegramChannel.tokenStatus(input.id),
+        [WS_METHODS.botsTelegramTokenSet]: (input) => telegramChannel.setToken(input),
         [WS_METHODS.guestShareCreate]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(guestShares.create(input)),

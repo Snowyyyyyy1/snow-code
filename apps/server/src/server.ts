@@ -123,6 +123,8 @@ import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as BotMemoryStore from "./bots/BotMemoryStore.ts";
 import * as BotRecall from "./bots/BotRecall.ts";
 import * as BotService from "./bots/BotService.ts";
+import * as BotChannelRelay from "./bots/channels/BotChannelRelay.ts";
+import * as TelegramChannel from "./bots/channels/TelegramChannel.ts";
 import * as BotStore from "./bots/BotStore.ts";
 import * as BotThreads from "./bots/BotThreads.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -794,6 +796,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ProviderInstallation.layer,
   ReplayMarkers.layer,
   BotService.layer,
+  TelegramChannel.layer.pipe(Layer.provide(BotChannelRelay.layer)),
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
 ).pipe(
   Layer.provideMerge(layerOrchestrationApplication),

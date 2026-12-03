@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import {
   ForwardCompatibleArray,
   IsoDateTime,
+  PositiveInt,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -75,6 +76,18 @@ export type BotToolPermission = typeof BotToolPermission.Type;
 export const BotToolPermissions = Schema.Record(TrimmedNonEmptyString, BotToolPermission);
 export type BotToolPermissions = typeof BotToolPermissions.Type;
 
+/** Private chats only; a sender outside `ownerUserIds` is dropped. The bot token is a server secret. */
+export const BotTelegramChannel = Schema.Struct({
+  enabled: Schema.Boolean,
+  ownerUserIds: Schema.Array(PositiveInt),
+});
+export type BotTelegramChannel = typeof BotTelegramChannel.Type;
+
+export const BotChannels = Schema.Struct({
+  telegram: Schema.optionalKey(BotTelegramChannel),
+});
+export type BotChannels = typeof BotChannels.Type;
+
 export const Bot = Schema.Struct({
   id: BotId,
   displayName: BotDisplayName,
@@ -89,6 +102,7 @@ export const Bot = Schema.Struct({
   mainThreadId: Schema.NullOr(ThreadId),
   capabilities: BotCapabilities,
   toolPermissions: BotToolPermissions,
+  channels: Schema.optionalKey(BotChannels),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
@@ -114,6 +128,7 @@ const BotEditableFields = {
   private: Schema.optionalKey(Schema.Boolean),
   capabilities: Schema.optionalKey(BotCapabilities),
   toolPermissions: Schema.optionalKey(BotToolPermissions),
+  channels: Schema.optionalKey(BotChannels),
 };
 
 export const BotCreateInput = Schema.Struct({
@@ -191,3 +206,26 @@ export class BotError extends Schema.TaggedError<BotError>()("BotError", {
   botId: Schema.optional(BotId),
   cause: Schema.optional(Schema.Defect()),
 }) {}
+
+/** The shape BotFather issues; it goes into the Bot API's URL path, so nothing else is accepted. */
+export const BotTelegramToken = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(256),
+  Schema.isPattern(/^\d+:[A-Za-z0-9_-]+$/),
+);
+
+/** A string sets the token, null clears it. */
+export const BotTelegramTokenSetInput = Schema.Struct({
+  id: BotId,
+  token: Schema.NullOr(BotTelegramToken),
+});
+export type BotTelegramTokenSetInput = typeof BotTelegramTokenSetInput.Type;
+
+export const BotTelegramTokenGetInput = Schema.Struct({ id: BotId });
+export type BotTelegramTokenGetInput = typeof BotTelegramTokenGetInput.Type;
+
+/** Whether a token is stored; the token itself never leaves the server. */
+export const BotTelegramTokenStatus = Schema.Struct({
+  id: BotId,
+  tokenSet: Schema.Boolean,
+});
+export type BotTelegramTokenStatus = typeof BotTelegramTokenStatus.Type;

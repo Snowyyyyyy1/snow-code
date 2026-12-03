@@ -192,6 +192,7 @@ const make = Effect.gen(function* () {
       mainThreadId: null,
       capabilities: input.capabilities ?? DEFAULT_CAPABILITIES,
       toolPermissions: input.toolPermissions ?? {},
+      ...(input.channels === undefined ? {} : { channels: input.channels }),
       createdAt: timestamp,
       updatedAt: timestamp,
     };
