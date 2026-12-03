@@ -123,6 +123,7 @@ import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
+import * as BotImport from "./bots/BotImport.ts";
 import * as BotMemoryStore from "./bots/BotMemoryStore.ts";
 import * as BotService from "./bots/BotService.ts";
 import * as TelegramChannel from "./bots/channels/TelegramChannel.ts";
@@ -1436,6 +1437,7 @@ export const layerWsRpc = (
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
       const botStore = yield* BotStore.BotStore;
       const botMemories = yield* BotMemoryStore.BotMemoryStore;
+      const botImport = yield* BotImport.BotImport;
       const botService = yield* BotService.BotService;
       const telegramChannel = yield* TelegramChannel.TelegramChannel;
       const workflows = yield* Workflows.Workflows;
@@ -2401,6 +2403,8 @@ export const layerWsRpc = (
           Effect.map(botMemories.write(input.botId, input.entry), ({ entry }) => ({ entry })),
         [WS_METHODS.botsMemoryDelete]: (input) =>
           Effect.as(botMemories.delete(input.botId, input), input),
+        [WS_METHODS.botsImportCindy]: (input) => botImport.importCindy(input),
+        [WS_METHODS.botsImportNowledge]: (input) => botImport.importNowledge(input),
         [WS_METHODS.botsTelegramTokenGet]: (input) => telegramChannel.tokenStatus(input.id),
         [WS_METHODS.botsTelegramTokenSet]: (input) => telegramChannel.setToken(input),
         [WS_METHODS.guestShareCreate]: (input) =>

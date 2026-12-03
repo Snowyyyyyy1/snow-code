@@ -201,6 +201,17 @@ export type BotMemoryDeleteInput = typeof BotMemoryDeleteInput.Type;
 export const BotMemoryDeleteResult = BotMemoryDeleteInput;
 export type BotMemoryDeleteResult = typeof BotMemoryDeleteResult.Type;
 
+/** An absolute path on the server: a Cindy teammate folder, or a Nowledge Mem JSON file. */
+export const BotImportInput = Schema.Struct({ botId: BotId, path: TrimmedNonEmptyString });
+export type BotImportInput = typeof BotImportInput.Type;
+
+export const BotImportResult = Schema.Struct({
+  /** `target` is `persona`, `rules`, or a memory as `<type>/<slug>`. */
+  imported: ForwardCompatibleArray(Schema.Struct({ source: Schema.String, target: Schema.String })),
+  skipped: ForwardCompatibleArray(Schema.Struct({ source: Schema.String, reason: Schema.String })),
+});
+export type BotImportResult = typeof BotImportResult.Type;
+
 export class BotError extends Schema.TaggedError<BotError>()("BotError", {
   message: Schema.String,
   botId: Schema.optional(BotId),
