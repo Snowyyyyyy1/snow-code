@@ -17,6 +17,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as BotStore from "../bots/BotStore.ts";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -170,6 +171,7 @@ const makeLayer = (
   );
   const layerTest = Layer.merge(
     OrchestratorMcpService.layer.pipe(
+      Layer.provide(Layer.mock(BotStore.BotStore)({ list: Effect.succeed([]) })),
       Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
       Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
     ),

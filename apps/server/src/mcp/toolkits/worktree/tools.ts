@@ -15,6 +15,7 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as BotStore from "../../../bots/BotStore.ts";
 import * as WorktreeMcpService from "../../WorktreeMcpService.ts";
 
 const dependencies = [
@@ -80,6 +81,7 @@ const WorktreeListTool = Tool.make("t3_worktree_list", {
     ThreadManagementService.ThreadManagementService,
     ProjectService.ProjectService,
     WorktreeMcpService.WorktreeMcpService,
+    BotStore.BotStore,
   ],
 })
   .annotate(Tool.Readonly, true)

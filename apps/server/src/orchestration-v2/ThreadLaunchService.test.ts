@@ -13,6 +13,9 @@ import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
 import { assert, it, vi } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
+  type Bot,
+  BotId,
+  botThreadTag,
   ChatAttachmentId,
   ComposerContextId,
   type ChatAttachment,
@@ -49,6 +52,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as BotStore from "../bots/BotStore.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -592,6 +596,37 @@ it.effect("a launch writes the tags it is given onto the new thread", () => {
     });
     assert.isUndefined(untagged.projection.thread.tags);
   }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect("a private bot's thread starts no higher than auto", () => {
+  const harness = makeHarness();
+  const secret = BotId.make("6f1c2a52-4c4e-4d8e-9a43-1b2f9d1c0a01");
+  const open = BotId.make("6f1c2a52-4c4e-4d8e-9a43-1b2f9d1c0a02");
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const launchFor = (botId: BotId) =>
+      launches
+        .launch({
+          ...launchInput({ command: `command:${botId}`, thread: `thread:${botId}` }),
+          tags: [botThreadTag(botId)],
+        })
+        .pipe(Effect.map((launched) => launched.projection.thread.runtimeMode));
+    assert.equal(yield* launchFor(secret), "auto");
+    assert.equal(yield* launchFor(open), "full-access");
+  }).pipe(
+    Effect.provide(
+      harness.layer.pipe(
+        Layer.provide(
+          Layer.mock(BotStore.BotStore)({
+            list: Effect.succeed([
+              { id: secret, private: true },
+              { id: open, private: false },
+            ] as unknown as ReadonlyArray<Bot>),
+          }),
+        ),
+      ),
+    ),
+  );
 });
 
 it.effect("runs a thread-bound automation on the provider the thread uses now", () => {

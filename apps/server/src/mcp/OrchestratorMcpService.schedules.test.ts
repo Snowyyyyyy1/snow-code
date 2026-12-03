@@ -4,7 +4,7 @@ import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-
+import * as BotStore from "../bots/BotStore.ts";
 import * as ProviderAdapters from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as Launch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as Threads from "../orchestration-v2/ThreadManagementService.ts";
@@ -40,6 +40,7 @@ const dependencies = Layer.mergeAll(
   Layer.mock(Git.GitVcsDriver)({}),
   Layer.mock(Secrets.SecretRequests)({}),
   Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+  Layer.mock(BotStore.BotStore)({ list: Effect.succeed([]) }),
   Layer.mock(Scheduler.Scheduler)({ register: () => Effect.void }),
 );
 
