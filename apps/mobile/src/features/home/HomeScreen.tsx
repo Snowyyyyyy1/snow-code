@@ -85,6 +85,8 @@ import {
 } from "../threads/thread-list-v2-items";
 import { useThreadRowProviderInstanceResolver } from "../threads/thread-provider-instance";
 import { useOpenThreadPullRequests } from "../threads/use-open-thread-pull-requests";
+import { BotsThreadGroup } from "../bots/BotsThreadGroup";
+import type { OpenThread } from "./HostPressurePill";
 import type { ThreadPrPresentation } from "../../state/thread-pr-presentation";
 import {
   threadListV2ListItemsAreEqual,
@@ -134,6 +136,8 @@ interface HomeScreenProps {
   readonly onOpenSettings: () => void;
   readonly onStartNewTask: () => void;
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
+  /** Opens a thread by id, such as a bot's main thread. */
+  readonly onOpenThread: OpenThread;
   readonly onArchiveThread: (thread: EnvironmentThreadShell) => void;
   readonly onDeleteThread: (thread: EnvironmentThreadShell) => void;
   readonly onSettleThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
@@ -730,6 +734,11 @@ export function HomeScreen(props: HomeScreenProps) {
           onProjectChange={props.onProjectChange}
         />
       ) : null}
+      <BotsThreadGroup
+        pane={sidebarSurface ? "sidebar" : "screen"}
+        selectedThreadKey={selectedThreadKey}
+        onOpenThread={props.onOpenThread}
+      />
     </>
   );
 

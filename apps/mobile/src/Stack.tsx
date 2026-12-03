@@ -134,6 +134,15 @@ import {
   ScheduledTaskBranchPickerRouteScreen,
   ScheduledTaskThreadPickerRouteScreen,
 } from "./features/settings/ScheduledTaskPickerScreens";
+import {
+  SettingsBotEditRouteScreen,
+  SettingsBotModelRouteScreen,
+  SettingsBotsRouteScreen,
+} from "./features/settings/SettingsBotsRouteScreen";
+import {
+  SettingsBotMemoryEntryRouteScreen,
+  SettingsBotMemoryRouteScreen,
+} from "./features/settings/SettingsBotMemoryRouteScreens";
 import { SettingsKeyboardRouteScreen } from "./features/settings/SettingsKeyboardRouteScreen";
 import { SettingsLegalRouteScreen } from "./features/settings/SettingsLegalRouteScreen";
 import { SettingsVoiceRouteScreen } from "./features/settings/SettingsVoiceRouteScreen";
@@ -207,6 +216,10 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsScheduledTaskEdit: msg("Edit scheduled task"),
   SettingsScheduledTaskBranch: msg("Base branch"),
   SettingsScheduledTaskThread: msg("Destination"),
+  SettingsBots: msg("Bots"),
+  SettingsBotEdit: msg("Bot"),
+  SettingsBotMemory: msg({ context: "a bot's saved facts, not RAM" })`Memory`,
+  SettingsBotMemoryEntry: msg({ context: "one saved fact of a bot" })`Memory entry`,
   SettingsClientStorage: msg("Client Storage"),
   SettingsDiagnostics: msg("Diagnostics"),
   SettingsUsageAccount: msg("Account"),
@@ -410,6 +423,27 @@ const SETTINGS_SCREENS = {
   SettingsScheduledTaskModel: createNativeStackScreen({
     screen: ScheduledTaskModelPickerRouteScreen,
     options: THREAD_SETTINGS_ROUTE,
+  }),
+  SettingsBots: createNativeStackScreen({
+    screen: SettingsBotsRouteScreen,
+    linking: "settings/bots",
+    options: settingsPage(),
+  }),
+  SettingsBotEdit: createNativeStackScreen({
+    screen: SettingsBotEditRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsBotModel: createNativeStackScreen({
+    screen: SettingsBotModelRouteScreen,
+    options: THREAD_SETTINGS_ROUTE,
+  }),
+  SettingsBotMemory: createNativeStackScreen({
+    screen: SettingsBotMemoryRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsBotMemoryEntry: createNativeStackScreen({
+    screen: SettingsBotMemoryEntryRouteScreen,
+    options: settingsPage(),
   }),
   SettingsClientStorage: createNativeStackScreen({
     screen: SettingsClientStorageRouteScreen,

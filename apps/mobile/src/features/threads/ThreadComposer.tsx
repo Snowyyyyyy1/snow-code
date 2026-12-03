@@ -85,6 +85,7 @@ import {
 } from "../../components/ComposerToolbar";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import { ComposerModelControl } from "../../components/ComposerModelControl";
+import { ComposerBotControl } from "../bots/ComposerBotControl";
 import {
   composerStripAttachments,
   type DraftComposerFileAttachment,
@@ -1069,6 +1070,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   entering={compactEditor.toolbarControlsEntering}
                 >
                   {compactControl}
+                  <ComposerBotControl
+                    environmentId={props.environmentId}
+                    thread={props.selectedThread}
+                    size={usesLargeControls ? "large" : "regular"}
+                    disabled={!props.canOperateThread}
+                  />
                   {modelControl}
                 </Animated.View>
                 <ComposerDictationStartAction
