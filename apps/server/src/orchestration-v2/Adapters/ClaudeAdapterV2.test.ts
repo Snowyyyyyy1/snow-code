@@ -9088,13 +9088,13 @@ describe("ClaudeAdapterV2 background wake turns", () => {
   );
 
   it.effect(
-    "keeps a process running background work while the bot identity is unchanged, and refuses to replace it for a new one",
+    "keeps a process running background work while the bot identity key is unchanged, and refuses to replace it for a new one",
     () =>
       Effect.gen(function* () {
         const harness = yield* makeWakeHarness;
         const now = yield* DateTime.now;
         const identity = "<snow_bot_identity>\nYou are Pip.\n</snow_bot_identity>";
-        const turn = (ordinal: number, botIdentity: string) => ({
+        const turn = (ordinal: number, botIdentity: string, botIdentityKey = botIdentity) => ({
           ...makeClaudeTestTurnInput({
             threadId: harness.threadId,
             providerThread: harness.providerThread,
@@ -9106,6 +9106,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             modelSelection: CLAUDE_TEST_MODEL_SELECTION,
           }),
           botIdentity,
+          botIdentityKey,
         });
         const settle = Effect.gen(function* () {
           yield* harness.offerAndWait(turnOneResult);
@@ -9121,7 +9122,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         yield* settle;
         assert.isTrue(yield* harness.hasPendingBackgroundWork);
 
-        yield* harness.runtime.startTurn(turn(2, identity));
+        // A memory write changes the text but not the key, so the process survives it.
+        yield* harness.runtime.startTurn(turn(2, `${identity}\n- likes tea`, identity));
         yield* settle;
         assert.strictEqual(harness.getOpenedOptions(), originalOptions);
         assert.lengthOf(harness.offeredMessages, 2);

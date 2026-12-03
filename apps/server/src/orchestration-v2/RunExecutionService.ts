@@ -41,6 +41,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as BotMemoryStore from "../bots/BotMemoryStore.ts";
 import * as BotStore from "../bots/BotStore.ts";
 import { resolveBotIdentity } from "../bots/identity.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
@@ -731,6 +732,9 @@ export const layer: Layer.Layer<
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
     // Optional so runtimes built without bot storage, such as replay harnesses, run plain threads.
     const botStore = Option.getOrUndefined(yield* Effect.serviceOption(BotStore.BotStore));
+    const botMemoryStore = Option.getOrUndefined(
+      yield* Effect.serviceOption(BotMemoryStore.BotMemoryStore),
+    );
     const previewAgentActivity = yield* PreviewAgentActivity.PreviewAgentActivity;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const finalizationObserver = yield* RunFinalizationService.RunFinalizationObserver;
@@ -2235,7 +2239,7 @@ export const layer: Layer.Layer<
         const botIdentity =
           botStore === undefined
             ? undefined
-            : yield* resolveBotIdentity(botStore, input.appThread.tags);
+            : yield* resolveBotIdentity(botStore, botMemoryStore, input.appThread.tags);
         const turnInput = {
           appThread: input.appThread,
           threadId: input.run.threadId,
@@ -2257,7 +2261,9 @@ export const layer: Layer.Layer<
           modelSelection: input.modelSelection,
           runtimePolicy: input.runtimePolicy,
           ...(appContext.length === 0 ? {} : { appContext }),
-          ...(botIdentity === undefined ? {} : { botIdentity }),
+          ...(botIdentity === undefined
+            ? {}
+            : { botIdentity: botIdentity.text, botIdentityKey: botIdentity.key }),
         };
         // Check after the context read: ingestion can settle the run while
         // it awaits. A failed ownership read fails the start below.

@@ -22,7 +22,7 @@ import { HttpBody, HttpRouter, HttpServerRequest, HttpServerResponse } from "eff
 import {
   AuthSessionId,
   type BotId,
-  botIdOfThreadTags,
+  botIdFromThreadTags,
   DeviceToolError,
   OrchestratorMcpFailure,
   PreviewAutomationError,
@@ -358,7 +358,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       Option.isNone(projections)
         ? Effect.undefined
         : projections.value.getThreadShell(threadId).pipe(
-            Effect.map((thread) => botIdOfThreadTags(thread?.tags)),
+            Effect.map((thread) => botIdFromThreadTags(thread?.tags)),
             Effect.orElseSucceed(() => undefined),
           ),
   });

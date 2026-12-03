@@ -7,6 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 
 import * as ServerConfig from "../config.ts";
+import * as BotMemoryStore from "./BotMemoryStore.ts";
 import * as BotStore from "./BotStore.ts";
 import { buildBotIdentity, resolveBotIdentity } from "./identity.ts";
 
@@ -96,8 +97,14 @@ describe("resolveBotIdentity", () => {
     withStore((store) =>
       Effect.gen(function* () {
         const created = yield* store.create({ displayName: "Pip", persona: "Owl." });
-        const identity = yield* resolveBotIdentity(store, ["pinned", `bot:${created.id}`]);
-        assert.equal(identity, buildBotIdentity(created));
+        const identity = yield* resolveBotIdentity(store, undefined, [
+          "pinned",
+          `bot:${created.id}`,
+        ]);
+        assert.deepEqual(identity, {
+          text: buildBotIdentity(created),
+          key: buildBotIdentity(created),
+        });
       }),
     ),
   );
@@ -105,10 +112,42 @@ describe("resolveBotIdentity", () => {
   it.effect("runs a thread without a bot, or whose bot is gone, as a plain thread", () =>
     withStore((store) =>
       Effect.gen(function* () {
-        assert.isUndefined(yield* resolveBotIdentity(store, undefined));
-        assert.isUndefined(yield* resolveBotIdentity(store, ["bot:not-a-uuid"]));
-        assert.isUndefined(yield* resolveBotIdentity(store, [`bot:${bot.id}`]));
+        assert.isUndefined(yield* resolveBotIdentity(store, undefined, undefined));
+        assert.isUndefined(yield* resolveBotIdentity(store, undefined, ["bot:not-a-uuid"]));
+        assert.isUndefined(yield* resolveBotIdentity(store, undefined, [`bot:${bot.id}`]));
       }),
     ),
+  );
+
+  it.effect("puts the memory index in the text but keeps it out of the key", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-bot-identity-" });
+      yield* Effect.gen(function* () {
+        const store = yield* BotStore.BotStore;
+        const memories = yield* BotMemoryStore.BotMemoryStore;
+        const created = yield* store.create({ displayName: "Pip", persona: "Owl." });
+        const tags = [`bot:${created.id}`];
+        const before = yield* resolveBotIdentity(store, memories, tags);
+        yield* memories.write(created.id, {
+          type: "user",
+          slug: "tea",
+          name: "Tea",
+          description: "Likes green tea",
+          body: "Green, no sugar.",
+        });
+        const after = yield* resolveBotIdentity(store, memories, tags);
+        assert.notInclude(before?.text ?? "", "<memory_index>");
+        assert.include(after?.text ?? "", "Likes green tea");
+        assert.equal(after?.key, before?.key);
+      }).pipe(
+        Effect.provide(
+          BotMemoryStore.layer.pipe(
+            Layer.provideMerge(BotStore.layer),
+            Layer.provideMerge(ServerConfig.layerTest(process.cwd(), baseDir)),
+          ),
+        ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 });

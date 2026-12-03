@@ -1,4 +1,4 @@
-import { type BotError, botIdOfThreadTags, OrchestratorMcpFailure } from "@t3tools/contracts";
+import { type BotError, botIdFromThreadTags, OrchestratorMcpFailure } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import * as BotMemoryStore from "../../../bots/BotMemoryStore.ts";
@@ -9,7 +9,7 @@ import { MemoryToolkit } from "./tools.ts";
 // Read per call, not from the request scope, so a bot swapped mid-run never gets the old one's writes.
 const callerBot = Effect.gen(function* () {
   const { caller } = yield* loadCaller();
-  const botId = botIdOfThreadTags(caller?.tags);
+  const botId = botIdFromThreadTags(caller?.tags);
   if (botId === undefined) {
     return yield* new OrchestratorMcpFailure({
       code: "capability_denied",
