@@ -9,6 +9,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   botCreateFromDraft,
+  botGroupMemberChoices,
+  botGroupMemberNames,
+  botGroupMembersValid,
   botDraftsEqual,
   botLabel,
   botMemoryEntryFromDraft,
@@ -24,6 +27,7 @@ import {
   newBotMemorySlug,
   sortBots,
   threadBot,
+  toggleBotGroupMember,
 } from "./bots.ts";
 import type { EnvironmentThreadShell } from "./state/models.ts";
 
@@ -73,6 +77,30 @@ describe("threadBot", () => {
     expect(threadBot([ALPHA], ["pinned"])).toBeNull();
     expect(threadBot([ALPHA], [botThreadTag(GAMMA.id)])).toBeNull();
     expect(threadBot(null, [botThreadTag(ALPHA.id)])).toBeNull();
+  });
+});
+
+describe("bot group members", () => {
+  const SECRET = { ...bot("00000000-0000-4000-8000-000000000004", "Secret"), private: true };
+
+  it("offers bots that are not private, and keeps a member that became private", () => {
+    const names = (members: ReadonlyArray<Bot["id"]>) =>
+      botGroupMemberChoices([GAMMA, SECRET, ALPHA, BETA], members).map(
+        (entry) => entry.displayName,
+      );
+    expect(names([])).toEqual(["Beta", "Alpha", "Gamma"]);
+    expect(names([SECRET.id])).toEqual(["Beta", "Alpha", "Gamma", "Secret"]);
+  });
+
+  it("adds members in speaking order and checks the group size", () => {
+    const added = toggleBotGroupMember(toggleBotGroupMember([], GAMMA.id, true), ALPHA.id, true);
+    expect(added).toEqual([GAMMA.id, ALPHA.id]);
+    expect(botGroupMembersValid(added)).toBe(true);
+    expect(toggleBotGroupMember(added, GAMMA.id, false)).toEqual([ALPHA.id]);
+    expect(botGroupMembersValid([ALPHA.id])).toBe(false);
+    expect(
+      botGroupMemberNames({ members: [GAMMA.id, SECRET.id, ALPHA.id] }, [ALPHA, GAMMA]),
+    ).toEqual(["Gamma", "Alpha"]);
   });
 });
 

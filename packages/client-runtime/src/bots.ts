@@ -1,6 +1,10 @@
 import {
+  BOT_GROUP_MAX_MEMBERS,
+  BOT_GROUP_MIN_MEMBERS,
   type Bot,
   type BotAvatar,
+  type BotGroup,
+  type BotId,
   type BotCreateInput,
   BotMemoryEntry,
   type BotMemoryKey,
@@ -36,6 +40,38 @@ export function threadBot(
 /** The bot's name after its emoji, for places that show text only. */
 export function botLabel(bot: Pick<Bot, "avatar" | "displayName">): string {
   return bot.avatar.kind === "emoji" ? `${bot.avatar.emoji} ${bot.displayName}` : bot.displayName;
+}
+
+/**
+ * The bots a group may list: every bot that is not private, and its current members even if they
+ * became private since, so they can still be removed.
+ */
+export function botGroupMemberChoices(
+  bots: ReadonlyArray<Bot>,
+  members: ReadonlyArray<BotId>,
+): ReadonlyArray<Bot> {
+  return sortBots(bots).filter((bot) => !bot.private || members.includes(bot.id));
+}
+
+/** Adds a member at the end, keeping speaking order, or removes one. */
+export function toggleBotGroupMember(
+  members: ReadonlyArray<BotId>,
+  botId: BotId,
+  member: boolean,
+): ReadonlyArray<BotId> {
+  const without = members.filter((id) => id !== botId);
+  return member ? [...without, botId] : without;
+}
+
+export const botGroupMembersValid = (members: ReadonlyArray<BotId>) =>
+  members.length >= BOT_GROUP_MIN_MEMBERS && members.length <= BOT_GROUP_MAX_MEMBERS;
+
+/** The members' names in speaking order; a bot deleted since is left out. */
+export function botGroupMemberNames(
+  group: Pick<BotGroup, "members">,
+  bots: ReadonlyArray<Bot> | null,
+): ReadonlyArray<string> {
+  return group.members.flatMap((id) => bots?.find((bot) => bot.id === id)?.displayName ?? []);
 }
 
 /** Moves one model chain entry by `offset` places; out-of-range moves leave the chain as is. */

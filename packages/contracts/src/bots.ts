@@ -281,8 +281,8 @@ export function botGroupIdFromThreadTags(
 export const BotGroupMode = Schema.Literals(["mention", "round-robin"]);
 export type BotGroupMode = typeof BotGroupMode.Type;
 
-const BOT_GROUP_MIN_MEMBERS = 2;
-const BOT_GROUP_MAX_MEMBERS = 8;
+export const BOT_GROUP_MIN_MEMBERS = 2;
+export const BOT_GROUP_MAX_MEMBERS = 8;
 
 const BotGroupMembers = Schema.Array(BotId).check(
   Schema.isMinLength(BOT_GROUP_MIN_MEMBERS),
