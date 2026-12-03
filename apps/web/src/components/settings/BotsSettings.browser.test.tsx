@@ -49,6 +49,8 @@ const state = vi.hoisted(() => ({
   remove: vi.fn(),
   writeMemory: vi.fn(),
   deleteMemory: vi.fn(),
+  createGroup: vi.fn(),
+  importNowledge: vi.fn(),
 }));
 
 function setup() {
@@ -61,12 +63,15 @@ function setup() {
     .mockReset()
     .mockImplementation((_registry, { input }) => Effect.succeed({ entry: input.entry }));
   state.deleteMemory.mockReset();
+  state.createGroup.mockReset();
+  state.importNowledge.mockReset();
 }
 
 // Stand-ins the mocked query below answers by name.
 const BOTS = { query: "bots" };
 const MEMORIES = { query: "memories" };
 const TASKS = { query: "tasks" };
+const GROUPS = { query: "groups" };
 const allowed = Atom.make(true);
 const providers = Atom.make<ReadonlyArray<ServerProvider>>([]);
 
@@ -95,6 +100,7 @@ vi.mock(import("../../state/server"), async (original) => {
       botsLive: (() => BOTS) as never,
       botMemories: (() => MEMORIES) as never,
       scheduledTasksLive: (() => TASKS) as never,
+      botGroups: (() => GROUPS) as never,
       providersValueAtom: (() => providers) as never,
       createBot: command(actual.serverEnvironment.createBot, state.create) as never,
       updateBot: command(actual.serverEnvironment.updateBot, state.update) as never,
@@ -103,6 +109,11 @@ vi.mock(import("../../state/server"), async (original) => {
       deleteBotMemory: command(
         actual.serverEnvironment.deleteBotMemory,
         state.deleteMemory,
+      ) as never,
+      createBotGroup: command(actual.serverEnvironment.createBotGroup, state.createGroup) as never,
+      importNowledgeBot: command(
+        actual.serverEnvironment.importNowledgeBot,
+        state.importNowledge,
       ) as never,
     },
   };
@@ -117,7 +128,9 @@ vi.mock(import("../../state/query"), async (original) => ({
           ? { entries: state.memories }
           : request === TASKS
             ? { tasks: [] }
-            : null,
+            : request === GROUPS
+              ? { groups: [] }
+              : null,
     error: null,
     isPending: false,
     refresh: vi.fn(),
@@ -236,5 +249,65 @@ describe("BotsSettings", () => {
         },
       }),
     );
+  });
+
+  it("creates a group chat from bots that are not private", async () => {
+    setup();
+    const owl: Bot = {
+      ...scout,
+      id: BotId.make("00000000-0000-4000-8000-000000000002"),
+      displayName: "Owl",
+    };
+    const hidden: Bot = {
+      ...scout,
+      id: BotId.make("00000000-0000-4000-8000-000000000003"),
+      displayName: "Hidden",
+      private: true,
+    };
+    state.bots = [scout, owl, hidden];
+    state.createGroup.mockImplementation((_registry, { input }) =>
+      Effect.succeed({ group: { ...input, id: "group", threadId: "thread", memberThreads: {} } }),
+    );
+    await using screen = await render(<BotsSettings />);
+    await userEvent.click(screen.getByRole("button", { name: "New group chat" }));
+    const dialog = page.getByRole("dialog");
+    await userEvent.fill(dialog.getByRole("textbox", { name: "Title" }), "Team");
+    await expect.element(dialog.getByText("Hidden")).not.toBeInTheDocument();
+    const create = dialog.getByRole("button", { name: "Create group chat" });
+    await userEvent.click(dialog.getByRole("checkbox").nth(1));
+    await expect.element(create).toBeDisabled();
+    await userEvent.click(dialog.getByRole("checkbox").nth(0));
+    await userEvent.click(dialog.getByRole("combobox", { name: "Who answers" }));
+    await userEvent.click(page.getByRole("option", { name: "Bots take turns" }));
+    await userEvent.click(create);
+    await vi.waitFor(() =>
+      expect(state.createGroup).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+        environmentId,
+        input: { title: "Team", members: [scout.id, owl.id], mode: "round-robin" },
+      }),
+    );
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("imports a Nowledge Mem export from a server path into the chosen bot", async () => {
+    setup();
+    state.importNowledge.mockReturnValue(
+      Effect.succeed({ imported: [{ source: "m1", target: "user/likes-tea" }], skipped: [] }),
+    );
+    await using screen = await render(<BotsSettings />);
+    await userEvent.click(screen.getByRole("button", { name: "Import" }).nth(1));
+    const dialog = page.getByRole("dialog");
+    await expect
+      .element(dialog.getByRole("heading", { name: "Import Nowledge Mem export" }))
+      .toBeVisible();
+    await userEvent.fill(dialog.getByRole("textbox", { name: "Export file" }), " /srv/mem.json ");
+    await userEvent.click(dialog.getByRole("button", { name: "Import" }));
+    await vi.waitFor(() =>
+      expect(state.importNowledge).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+        environmentId,
+        input: { botId: scout.id, path: "/srv/mem.json" },
+      }),
+    );
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
   });
 });

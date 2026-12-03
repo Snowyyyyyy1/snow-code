@@ -1,4 +1,5 @@
 import { newBotMemorySlug } from "@t3tools/client-runtime/bots";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   type Bot,
   type BotAvatar,
@@ -126,4 +127,9 @@ export function botMemoryEntryFromDraft(
       body: draft.body,
     }),
   );
+}
+
+export function failureMessage(result: Parameters<typeof squashAtomCommandFailure>[0]) {
+  const error = squashAtomCommandFailure(result);
+  return error instanceof Error ? error.message : String(error);
 }

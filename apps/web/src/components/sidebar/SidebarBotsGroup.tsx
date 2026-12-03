@@ -1,11 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { sortBots } from "@t3tools/client-runtime/bots";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { Bot, EnvironmentId } from "@t3tools/contracts";
+import type { Bot, BotGroup, EnvironmentId } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react";
-import { useState } from "react";
+import { UsersIcon } from "lucide-react";
+import { type ReactNode, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
@@ -18,8 +19,18 @@ import { CollapsibleSectionHeader } from "../ui/collapsible-section-header";
 const sidebarBotsAtom = environmentAtomList("web-sidebar-bots", (environmentId) =>
   serverEnvironment.botsLive({ environmentId, input: {} }),
 );
+const sidebarBotGroupsAtom = environmentAtomList("web-sidebar-bot-groups", (environmentId) =>
+  serverEnvironment.botGroups({ environmentId, input: {} }),
+);
 
-/** Each bot opens its main thread. Hidden while no connected environment has a bot. */
+type SidebarBotRow =
+  | { readonly kind: "bot"; readonly environmentId: EnvironmentId; readonly bot: Bot }
+  | { readonly kind: "group"; readonly environmentId: EnvironmentId; readonly group: BotGroup };
+
+/**
+ * Each bot opens its main thread, and each group chat its thread. Hidden while no connected
+ * environment has either.
+ */
 export function SidebarBotsGroup({ activeThreadKey }: { readonly activeThreadKey: string | null }) {
   const gt = useGT();
   const [expanded, setExpanded] = useState(true);
@@ -30,10 +41,19 @@ export function SidebarBotsGroup({ activeThreadKey }: { readonly activeThreadKey
       : [],
   );
   const results = useAtomValue(sidebarBotsAtom(environmentIdsKey(connectedIds)));
-  const rows: Array<{ readonly environmentId: EnvironmentId; readonly bot: Bot }> = [];
+  const groupResults = useAtomValue(sidebarBotGroupsAtom(environmentIdsKey(connectedIds)));
+  const rows: Array<SidebarBotRow> = [];
   results.forEach((result, index) => {
     const bots = AsyncResult.getOrElse(result, () => null)?.bots ?? [];
-    for (const bot of sortBots(bots)) rows.push({ environmentId: connectedIds[index]!, bot });
+    for (const bot of sortBots(bots)) {
+      rows.push({ kind: "bot", environmentId: connectedIds[index]!, bot });
+    }
+  });
+  groupResults.forEach((result, index) => {
+    const groups = AsyncResult.getOrElse(result, () => null)?.groups ?? [];
+    for (const group of groups) {
+      rows.push({ kind: "group", environmentId: connectedIds[index]!, group });
+    }
   });
   if (rows.length === 0) return null;
   return (
@@ -43,22 +63,31 @@ export function SidebarBotsGroup({ activeThreadKey }: { readonly activeThreadKey
       </CollapsibleSectionHeader>
       {expanded ? (
         <ul className="flex flex-col gap-px">
-          {rows.map(({ environmentId, bot }) => {
-            const threadRef =
-              bot.mainThreadId === null ? null : scopeThreadRef(environmentId, bot.mainThreadId);
+          {rows.map((row) => {
+            const { environmentId } = row;
+            const threadId = row.kind === "bot" ? row.bot.mainThreadId : row.group.threadId;
+            const threadRef = threadId === null ? null : scopeThreadRef(environmentId, threadId);
             const active = threadRef !== null && scopedThreadKey(threadRef) === activeThreadKey;
-            const content = (
-              <>
-                <BotAvatar avatar={bot.avatar} displayName={bot.displayName} size="sm" />
-                <span className="min-w-0 truncate">{bot.displayName}</span>
-              </>
-            );
+            const content: ReactNode =
+              row.kind === "bot" ? (
+                <>
+                  <BotAvatar avatar={row.bot.avatar} displayName={row.bot.displayName} size="sm" />
+                  <span className="min-w-0 truncate">{row.bot.displayName}</span>
+                </>
+              ) : (
+                <>
+                  <span className="flex size-5 shrink-0 items-center justify-center">
+                    <UsersIcon aria-hidden className="size-3.5 text-muted-foreground" />
+                  </span>
+                  <span className="min-w-0 truncate">{row.group.title}</span>
+                </>
+              );
             const className = cn(
               "flex h-8 min-w-0 items-center gap-2 rounded-md px-2 text-sm text-sidebar-foreground/90",
               active && "bg-sidebar-row-active text-sidebar-foreground",
             );
             return (
-              <li key={`${environmentId}:${bot.id}`}>
+              <li key={`${environmentId}:${row.kind === "bot" ? row.bot.id : row.group.id}`}>
                 {threadRef === null ? (
                   <span className={cn(className, "opacity-60")}>{content}</span>
                 ) : (
