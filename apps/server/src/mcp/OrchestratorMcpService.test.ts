@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  BotId,
   CommandId,
   ContextTransferId,
   EnvironmentId,
@@ -3294,6 +3295,67 @@ describe("OrchestratorMcpService provider resolution", () => {
         (command) => command.type === "thread.create",
       ) as { readonly tags?: ReadonlyArray<string> } | undefined;
       assert.deepEqual(created?.tags, [botTag]);
+    }),
+  );
+
+  it.effect("schedule_task from a bot's thread gives the task to that bot", () =>
+    Effect.gen(function* () {
+      const botId = BotId.make("6f1c2a52-4c4e-4d8e-9a43-1b2f9d1c0a01");
+      const parent = parentProjection([]);
+      const taggedParent = {
+        ...parent,
+        thread: { ...parent.thread, tags: ["pinned", `bot:${botId}`] },
+      } as OrchestrationV2ThreadProjection;
+      const upserts = yield* Ref.make<ReadonlyArray<ScheduledTaskUpsertInput>>([]);
+      const layerDependencies = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadRecords: () => Effect.succeed(taggedParent),
+          getThreadShell: () => Effect.succeed(null),
+        }),
+        ServerSettings.layerTest(),
+        providerRegistryLayer([]),
+        adapterRegistryLayer([codexInstanceId]),
+        Layer.mock(ProjectService.ProjectService)({
+          getById: () =>
+            Effect.succeedSome({ id: projectId, title: "parent", workspaceRoot: "/repo" } as never),
+        }),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+          upsert: (input) =>
+            Ref.update(upserts, (all) => [...all, input]).pipe(
+              Effect.as({
+                task: {
+                  ...input,
+                  id: ScheduledTaskId.make("scheduled-task:bot"),
+                  threadId: input.threadId ?? null,
+                  createdBy: "agent",
+                  creationSource: "mcp",
+                  createdAt: "2026-12-03T00:00:00.000Z",
+                  updatedAt: "2026-12-03T00:00:00.000Z",
+                  nextRunAt: null,
+                  lastRunAt: null,
+                  lastRunStatus: "never",
+                  lastRunError: null,
+                  runCount: 0,
+                } as never,
+              }),
+            ),
+        }),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        yield* service.scheduleTask(scope, {
+          prompt: "Check the build.",
+          schedule: { type: "interval", everyMs: 3_600_000 },
+        });
+      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
+      assert.deepEqual(
+        (yield* Ref.get(upserts)).map((input) => input.botId),
+        [botId],
+      );
     }),
   );
 

@@ -80,10 +80,10 @@ const withService = <A, E>(
       return yield* body({ service, runDue: Effect.flatten(Ref.get(runDueWork)) });
     }).pipe(
       Effect.provide(layer),
-      Effect.provideService(
-        ScheduledTaskService.ScheduledTaskRunLimits,
-        dependencies.limits ?? { perTaskPerHour: 200, globalPerHour: 300 },
-      ),
+      Effect.provideService(ScheduledTaskService.ScheduledTaskRunLimits, {
+        perBotPerHour: 100,
+        ...(dependencies.limits ?? { perTaskPerHour: 200, globalPerHour: 300 }),
+      }),
     );
   }).pipe(Effect.provide(SqlitePersistence.layerMemory));
 
