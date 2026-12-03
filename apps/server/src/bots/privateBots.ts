@@ -5,6 +5,7 @@ import {
   isRuntimeModeAbove,
   type OrchestrationV2Command,
   type OrchestrationV2ThreadShell,
+  PRIVATE_BOT_MAX_RUNTIME_MODE,
   type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -17,8 +18,6 @@ import type * as BotStore from "./BotStore.ts";
 // every bot's directory, and `auto` still reads outside the workspace (Codex's workspace-write
 // sandbox does). Keeping a private bot out of full access limits what that bot runs; it does not
 // stop another bot's shell from reading the private bot's data.
-
-export const PRIVATE_BOT_MAX_RUNTIME_MODE: RuntimeMode = "auto";
 
 const NONE: ReadonlySet<BotId> = new Set();
 

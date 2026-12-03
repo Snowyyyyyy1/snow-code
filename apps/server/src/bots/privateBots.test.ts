@@ -12,11 +12,13 @@ import {
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
+import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import type * as BotStore from "./BotStore.ts";
 import {
   hiddenBots,
   isHiddenThread,
   launchRuntimeMode,
+  PrivateBotFullAccessError,
   refusePrivateBotFullAccess,
 } from "./privateBots.ts";
 
@@ -127,4 +129,10 @@ describe("private bots", () => {
       assert.equal(yield* create(tagsOf(open)), "allowed");
     }),
   );
+
+  it("reaches the client as its own message, which names the bot", () => {
+    const error = new PrivateBotFullAccessError({ botName: "Diary" });
+    assert.match(error.message, /^Diary is private/);
+    assert.equal(userFacingDispatchErrorMessage(error), error.message);
+  });
 });

@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
-import { BotCreateInput, BotUpdateInput } from "./bots.ts";
+import { BotCreateInput, BotUpdateInput, privateBotExceedsRuntimeMode } from "./bots.ts";
 
 const VALID_BOT_ID = "00000000-0000-4000-8000-000000000000";
 
@@ -29,5 +29,11 @@ describe("bot contracts", () => {
     for (const id of ["../escape", "bot", ""]) {
       assert.isTrue(Exit.isFailure(decodeUpdate({ id })), id);
     }
+  });
+
+  it("keeps only a private bot's threads at auto or lower", () => {
+    assert.isTrue(privateBotExceedsRuntimeMode({ private: true }, "full-access"));
+    assert.isFalse(privateBotExceedsRuntimeMode({ private: true }, "auto"));
+    assert.isFalse(privateBotExceedsRuntimeMode({ private: false }, "full-access"));
   });
 });
