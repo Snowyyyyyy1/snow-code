@@ -20,6 +20,7 @@ import {
   type RunId,
   type RuntimeMode,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
@@ -401,6 +402,27 @@ export const layer = Layer.effect(
         readonly senderThreadId?: ThreadId;
       }) {
         const now = yield* DateTime.now;
+        const itemFields = {
+          id: TurnItemId.make(`bot-group-item:${message.id}`),
+          threadId,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          // EventSink allocates the real position.
+          ordinal: 0,
+          status: "completed",
+          title: null,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          messageId: message.id,
+          text: message.text,
+          attachments: [],
+        } as const;
+        // The timeline shows turn items, so each message gets one; the message is what members read.
         const stored = yield* eventSink.write({
           events: [
             {
@@ -419,6 +441,22 @@ export const layer = Layer.effect(
                 createdAt: now,
                 updatedAt: now,
               },
+            },
+            {
+              id: yield* ids.allocate.event({ threadId }),
+              type: "turn-item.updated",
+              threadId,
+              occurredAt: now,
+              payload:
+                message.role === "user"
+                  ? {
+                      ...itemFields,
+                      type: "user_message",
+                      inputIntent: "turn_start",
+                      createdBy: message.createdBy,
+                      creationSource: message.creationSource,
+                    }
+                  : { ...itemFields, type: "assistant_message", streaming: false },
             },
           ],
         });

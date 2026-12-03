@@ -14,6 +14,7 @@ import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadShell,
+  type OrchestrationV2TurnItem,
   ProjectId,
   ProviderInstanceId,
   RunId,
@@ -61,6 +62,7 @@ const makeWorld = Effect.gen(function* () {
   const turns = yield* Queue.unbounded<Turn>();
   const posted = yield* Queue.unbounded<OrchestrationV2ConversationMessage>();
   const notices = yield* Queue.unbounded<string>();
+  const timeline: Array<OrchestrationV2TurnItem> = [];
   let sequence = 0;
 
   const addShell = (
@@ -176,6 +178,7 @@ const makeWorld = Effect.gen(function* () {
     write: (input) =>
       Effect.gen(function* () {
         for (const event of input.events) {
+          if (event.type === "turn-item.updated") timeline.push(event.payload);
           if (event.type !== "message.updated") continue;
           const list = (messages.get(event.threadId) ?? []).filter(
             (message) => message.id !== event.payload.id,
@@ -213,7 +216,18 @@ const makeWorld = Effect.gen(function* () {
       ),
     ),
   );
-  return { shells, messages, dispatched, launches, turns, posted, notices, layer, addShell };
+  return {
+    shells,
+    messages,
+    dispatched,
+    launches,
+    turns,
+    posted,
+    notices,
+    timeline,
+    layer,
+    addShell,
+  };
 });
 
 const withState = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -335,6 +349,23 @@ it.effect("answers @-mentions one member at a time, each seeing the replies befo
       expect(second.text).toContain('<bot name="Bo">\nMonday: tests. @Ada take Tuesday.\n</bot>');
       yield* second.answer("Tuesday: docs.");
       expect((yield* Queue.take(world.posted)).text).toBe("**Ada**\n\nTuesday: docs.");
+
+      // The timeline shows turn items, so every message in the chat has one.
+      expect(
+        world.timeline.map((item) =>
+          item.type === "user_message" || item.type === "assistant_message"
+            ? { type: item.type, runId: item.runId, text: item.text }
+            : item.type,
+        ),
+      ).toEqual([
+        { type: "user_message", runId: null, text: "@Bo and @Ada, plan the week" },
+        {
+          type: "assistant_message",
+          runId: null,
+          text: "**Bo**\n\nMonday: tests. @Ada take Tuesday.",
+        },
+        { type: "assistant_message", runId: null, text: "**Ada**\n\nTuesday: docs." },
+      ]);
 
       // Members answer in auto from their own threads, which the group file remembers.
       expect(world.launches.map((launch) => launch.runtimeMode)).toEqual(["auto", "auto"]);
