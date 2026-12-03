@@ -6646,6 +6646,10 @@
   "26a8e439cedbce61": "Läser in arkivet...",
   "ad6b9176ff14447e": "Arbete pågår fortfarande i den här tråden. Du kan byta bot när det är klart.",
   "d2b07efca053bbc2": "Det gick inte att byta bot",
+  "8ff17f65dd561b9c": [
+    ["name"],
+    " är privat, och en privat bots trådar körs inte med full åtkomst. Byt först den här tråden till Auto eller lägre."
+  ],
   "1eab148610f26116": ["Bot: ", ["name"]],
   "e895bee1f7ccac6f": "Välj en bot",
   "60ded297b49d7a22": "Arbeta som",
@@ -9353,7 +9357,7 @@
   "ca946920902f1ffb": "Fasta regler som skickas med varje tur, till exempel sådant den aldrig får göra.",
   "87a4cf18f614aafa": "Primär bot",
   "7bd1e39be9dc06e2": "Bara en bot kan vara primär. Om du gör den här primär tas markeringen bort från de andra.",
-  "2dd4f087dad895cc": "Hindrar andra bottar från att läsa den här botens trådar och minne. Kommer i en senare version.",
+  "470bd68d12f9b48f": "Andra bottar kan inte läsa dess trådar via T3-verktyg, och dess trådar körs aldrig med full åtkomst. Ett skal kan fortfarande nå dess filer.",
   "8b171685b07d9ad4": "Fakta som boten sparat, som du kan läsa, ändra och ta bort.",
   "e6ed2d60342d8ba9": "Öppna minnet",
   "6fbb816eb0f0944c": "Spara bot",

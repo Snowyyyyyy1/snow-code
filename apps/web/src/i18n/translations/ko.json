@@ -8646,6 +8646,10 @@
   "270f946b0b1a240b": "알림 세부 정보 표시",
   "6088a58ddd9117da": "경고 닫기",
   "d2b07efca053bbc2": "Could not change the bot",
+  "8ff17f65dd561b9c": [
+    ["name"],
+    "은(는) 비공개입니다. 비공개 bot의 스레드는 전체 액세스로 실행되지 않습니다. 먼저 이 스레드를 자동 이하로 바꾸세요."
+  ],
   "1eab148610f26116": ["Bot: ", ["name"]],
   "e895bee1f7ccac6f": "Pick a bot",
   "d32b66e58a2ce457": "Work as",
@@ -14683,7 +14687,7 @@
   "fdd84b7633150ae6": "Rules",
   "ca946920902f1ffb": "Standing rules sent with every turn, such as things it must never do.",
   "7bd1e39be9dc06e2": "One bot can be primary. Making this one primary clears the others.",
-  "2dd4f087dad895cc": "Keeps other bots from reading this bot's threads and memory. Coming in a later version.",
+  "470bd68d12f9b48f": "다른 bot은 T3 도구로 이 bot의 스레드를 읽을 수 없고, 이 bot의 스레드는 전체 액세스로 실행되지 않습니다. 셸에서는 여전히 파일에 접근할 수 있습니다.",
   "d456651c57cd4062": "Empty: the bot's new threads use the default model.",
   "bead04ca03406f27": "New threads use the first available model, in this order.",
   "72712ed9f355e6eb": ["Move model ", ["number"], " up"],

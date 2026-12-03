@@ -573,9 +573,11 @@ function BotEditorDialog({
             <SwitchField
               id="bot-private"
               label={gt`Private`}
-              description={gt`Keeps other bots from reading this bot's threads and memory. Coming in a later version.`}
-              checked={bot.private}
-              disabled
+              description={gt`Other bots can't read its threads through T3 tools, and its threads never run in full access. A shell can still reach its files.`}
+              checked={draft.private}
+              onCheckedChange={(isPrivate) =>
+                setDraft((current) => ({ ...current, private: isPrivate }))
+              }
             />
             <BotScheduledTasksField environmentId={environmentId} botId={bot.id} />
             <div className="flex items-center justify-between gap-4">
