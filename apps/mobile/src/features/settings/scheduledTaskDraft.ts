@@ -1,11 +1,15 @@
-import { isWebhookDedupeTemplate, scheduledTaskThreadMode } from "@t3tools/contracts";
+import {
+  GITLAB_WEBHOOK_PRESET,
+  isWebhookDedupeTemplate,
+  scheduledTaskThreadMode,
+} from "@t3tools/contracts";
 import type {
+  BotId,
   ModelSelection,
   ServerConfig,
   ProjectId,
   RuntimeMode,
   ScheduledTask,
-  ScheduledTaskCronSchedule,
   ScheduledTaskThreadMode,
   ScheduledTaskUpsertSchedule,
   ScheduledTaskWebhookSignature,
@@ -14,6 +18,11 @@ import type {
 
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
 import {
+  cronScheduleFromFields,
+  DEFAULT_CRON_EXPRESSION,
+} from "@t3tools/client-runtime/scheduled-task-cron";
+import {
+  DEFAULT_WEBHOOK_PROMPT,
   parseMaxDeliveryAge,
   parseWebhookFilterDrafts,
   webhookFilterDrafts,
@@ -55,14 +64,18 @@ export function scheduledTaskDefaultModel(
 
 export type ScheduleDraft = {
   readonly mode: "fixed_time" | "once" | "interval" | "webhook" | "cron";
-  /** The form cannot edit a cron schedule yet, so a save sends the stored one back. */
-  readonly cron?: ScheduledTaskCronSchedule;
+  /** Five fields, such as `0 9 * * 1-5`. */
+  readonly cronExpression: string;
+  /** IANA zone; empty runs in the server's zone. */
+  readonly cronTimeZone: string;
   readonly timeOfDay: string;
   /** ISO time for a one-time run. Empty until the user picks the "Once" mode. */
   readonly runAt: string;
   readonly weekdays: ReadonlyArray<number>;
   readonly intervalMinutes: string;
   readonly signature: ScheduledTaskWebhookSignature | null;
+  /** A new signing secret. Empty keeps the stored one. */
+  readonly signatureSecret: string;
   readonly maxDeliveryAgeMinutes: string;
   readonly replayKey: string;
   readonly coalesceKey: string;
@@ -78,7 +91,10 @@ export const DEFAULT_SCHEDULE: ScheduleDraft = {
   runAt: "",
   weekdays: [1, 2, 3, 4, 5],
   intervalMinutes: "15",
+  cronExpression: DEFAULT_CRON_EXPRESSION,
+  cronTimeZone: "",
   signature: null,
+  signatureSecret: "",
   maxDeliveryAgeMinutes: "",
   replayKey: "",
   coalesceKey: "",
@@ -90,7 +106,12 @@ export const DEFAULT_SCHEDULE: ScheduleDraft = {
 export function scheduleDraftForTask(task: Pick<ScheduledTask, "schedule">): ScheduleDraft {
   switch (task.schedule.type) {
     case "cron":
-      return { ...DEFAULT_SCHEDULE, mode: "cron", cron: task.schedule };
+      return {
+        ...DEFAULT_SCHEDULE,
+        mode: "cron",
+        cronExpression: task.schedule.expression,
+        cronTimeZone: task.schedule.timeZone ?? "",
+      };
     case "fixed_time":
       return {
         ...DEFAULT_SCHEDULE,
@@ -133,7 +154,11 @@ export function parseIntervalMinutes(value: string): number {
 }
 
 export function scheduleFromDraft(draft: ScheduleDraft): ScheduledTaskUpsertSchedule | null {
-  if (draft.mode === "cron") return draft.cron ?? null;
+  if (draft.mode === "cron")
+    return cronScheduleFromFields({
+      expression: draft.cronExpression,
+      timeZone: draft.cronTimeZone,
+    });
   if (draft.mode === "webhook") {
     const maxDeliveryAgeMinutes = parseMaxDeliveryAge(draft.maxDeliveryAgeMinutes);
     if (maxDeliveryAgeMinutes === undefined) return null;
@@ -152,9 +177,10 @@ export function scheduleFromDraft(draft: ScheduleDraft): ScheduledTaskUpsertSche
       return null;
     const parsedFilters = parseWebhookFilterDrafts(draft.filters);
     if (!("filters" in parsedFilters)) return null;
-    // No secret is sent, so the server keeps the stored one.
+    const secret = draft.signatureSecret.trim();
     return {
       type: "webhook",
+      // Without a new secret the server keeps the stored one.
       signature:
         draft.signature === null
           ? null
@@ -162,6 +188,7 @@ export function scheduleFromDraft(draft: ScheduleDraft): ScheduledTaskUpsertSche
               header: draft.signature.header,
               encoding: draft.signature.encoding,
               prefix: draft.signature.prefix,
+              ...(secret ? { secret } : {}),
             },
       maxDeliveryAgeMinutes,
       ...(replayKey || coalesceKey || coalesceWindowSeconds !== undefined
@@ -220,6 +247,8 @@ export type ScheduledTaskDraft = {
   readonly enabled: boolean;
   readonly startFromOrigin: boolean;
   readonly runtimeMode: RuntimeMode;
+  /** The bot the task belongs to: new threads carry its tag and use its model chain. */
+  readonly botId: BotId | null;
 };
 
 function draftSignature(draft: ScheduledTaskDraft): string {
@@ -238,6 +267,10 @@ function draftSignature(draft: ScheduledTaskDraft): string {
     draft.schedule.runAt,
     [...draft.schedule.weekdays].sort((a, b) => a - b),
     draft.schedule.intervalMinutes,
+    draft.schedule.cronExpression,
+    draft.schedule.cronTimeZone,
+    draft.schedule.signature,
+    draft.schedule.signatureSecret,
     draft.schedule.maxDeliveryAgeMinutes,
     draft.schedule.replayKey,
     draft.schedule.coalesceKey,
@@ -250,6 +283,7 @@ function draftSignature(draft: ScheduledTaskDraft): string {
     draft.enabled,
     draft.startFromOrigin,
     draft.runtimeMode,
+    draft.botId,
   ]);
 }
 
@@ -312,6 +346,7 @@ export function createDraft(
     enabled: true,
     startFromOrigin: true,
     runtimeMode: "full-access",
+    botId: null,
   };
 }
 
@@ -338,5 +373,49 @@ export function editDraft(task: ScheduledTask): ScheduledTaskDraft {
         ? (task.workspaceStrategy.startFromOrigin ?? false)
         : true,
     runtimeMode: task.runtimeMode,
+    botId: task.botId ?? null,
+  };
+}
+
+const sameSignature = (
+  left: ScheduledTaskWebhookSignature | null,
+  right: ScheduledTaskWebhookSignature | null,
+) =>
+  left === right ||
+  (left !== null &&
+    right !== null &&
+    left.header === right.header &&
+    left.encoding === right.encoding &&
+    left.prefix === right.prefix);
+
+/**
+ * True once this form changed the opened task's signature or secret. Until then a save sends
+ * the live task's signature, so an edit made on another client survives.
+ */
+export function webhookSignatureEdited(draft: ScheduledTaskDraft): boolean {
+  const saved = draft.task?.schedule.type === "webhook" ? draft.task.schedule.signature : null;
+  return (
+    draft.schedule.signatureSecret.trim() !== "" || !sameSignature(draft.schedule.signature, saved)
+  );
+}
+
+export const GITLAB_WEBHOOK_SIGNATURE: ScheduledTaskWebhookSignature =
+  GITLAB_WEBHOOK_PRESET.signature;
+
+export function isGitLabWebhookSignature(signature: ScheduledTaskWebhookSignature | null): boolean {
+  return sameSignature(signature, GITLAB_WEBHOOK_SIGNATURE);
+}
+
+/** GitLab's token header, its merge request and issue filters, and its prompt over a default one. */
+export function applyGitLabWebhookPreset(draft: ScheduledTaskDraft): ScheduledTaskDraft {
+  const promptIsDefault = !draft.prompt.trim() || draft.prompt === DEFAULT_WEBHOOK_PROMPT;
+  return {
+    ...draft,
+    prompt: promptIsDefault ? GITLAB_WEBHOOK_PRESET.prompt : draft.prompt,
+    schedule: {
+      ...draft.schedule,
+      signature: GITLAB_WEBHOOK_SIGNATURE,
+      filters: webhookFilterDrafts(GITLAB_WEBHOOK_PRESET.filters),
+    },
   };
 }
