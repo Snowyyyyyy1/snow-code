@@ -146,9 +146,13 @@ bot 资料里有一条有序的"provider + 模型"列表，在设置页编辑。
 
 所有 bot 都属于同一个用户，隔离的目的是 bot 之间互不看到对方的内容，不防外人。
 
-- 默认：`recall` 和记忆工具只查自己的，人设不串味。用户明确要求时，bot 可以用通用工具（`t3_thread_search`、`t3_thread_read`）看别的线程。
-- 私密 bot：每个 bot 有一个"私密"开关，默认关。打开后，其他 bot 线程里的 `recall`、记忆工具和读线程工具都拒绝读它的内容，它自己也只能读自己的。
-- 工具层的拦截挡不住有 shell 的 agent：full-access 模式下它可以直接读 statev2.sqlite。所以私密 bot 默认不给 full-access。
+- 默认：`recall`、记忆工具和技能目录只查自己的，人设不串味。用户明确要求时，bot 可以用通用工具（`t3_thread_search`、`t3_thread_read`）看别的线程。
+- 私密 bot：每个 bot 有一个"私密"开关，默认关。打开后，别的 bot 线程调用通用读线程工具（`t3_thread_read`、`t3_thread_search`、`t3_thread_list`、`t3_thread_wait` 等）时，它的线程按"不存在"处理。过滤在服务端的一个函数里（`apps/server/src/bots/privateBots.ts`），按调用线程和目标线程的 `bot:` 标签判断。它自己的线程照常能读别的 bot 的非私密线程。
+- 私密 bot 的线程不跑 full-access：
+  - 新线程（主线程、定时任务新开的线程、`t3_thread_launch`、`delegate_task`、`create_threads`）启动时降到 Auto。这些路径没有人在场，降级比失败好。
+  - 用户的命令会让它的线程处在 full-access 时，服务端拒绝：给 full-access 线程选私密 bot、把私密 bot 的线程切到 full-access、直接建带私密 bot 标签的 full-access 线程。拒绝而不是降级，因为模式和 bot 都是用户刚选的，一条命令不能悄悄改另一个。
+- 这层拦截只在 T3 工具层。有 shell 的 agent 可以直接读 statev2.sqlite 和别的 bot 的目录；Auto 模式也可能读工作区外的文件（Codex 的 workspace-write 沙箱可以读）。不给私密 bot full-access 只限制它自己能做什么，挡不住别的 bot 用 shell 读它的数据。
+- 已知缺口：把一个已有 full-access 线程的 bot 改成私密时，那些线程不会自动降级。
 - 不绑 bot 的普通线程和 App 界面不受隔离影响。
 - Cindy 在 2026-11-08 删掉了伙伴专属权限。我们保留私密开关，因为用户明确要 bot 之间互不可见。
 
@@ -221,7 +225,7 @@ bot 处理完事件，结果留在线程里，手机推送带 bot 的名字和�
 
 - 子任务和新开线程的运行模式不超过调用方。
 - 低模式会话不能写入高模式线程。
-- `recall`、记忆工具的范围和私密 bot 的拦截由服务端判断，不靠提示词。
+- `recall`、记忆工具的范围、私密 bot 的读线程拦截和它的 full-access 限制由服务端判断，不靠提示词。私密拦截只在工具层，见"bot 之间的隔离"。
 - 按工具的权限规则由服务端执行。
 - 定时任务的运行次数上限由服务端执行。
 - 三期起：渠道账号白名单由服务端执行；渠道 token 只存在服务端。
