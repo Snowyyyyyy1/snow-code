@@ -16,6 +16,17 @@ const BOT_RULES_MAX_LENGTH = 12_000;
 export const BotId = TrimmedNonEmptyString.check(Schema.isUUID()).pipe(Schema.brand("BotId"));
 export type BotId = typeof BotId.Type;
 
+// A thread's bot is the thread tag `bot:<id>`; a thread carries at most one.
+const BOT_THREAD_TAG_PREFIX = "bot:";
+
+export const botThreadTag = (botId: BotId): string => `${BOT_THREAD_TAG_PREFIX}${botId}`;
+
+export const isBotThreadTag = (tag: string): boolean => tag.startsWith(BOT_THREAD_TAG_PREFIX);
+
+/** The tags a new thread copies from the thread that started it: its bot and nothing else. */
+export const inheritedThreadTags = (tags: ReadonlyArray<string> | undefined): Array<string> =>
+  (tags ?? []).filter(isBotThreadTag);
+
 const BotDisplayName = TrimmedNonEmptyString.check(Schema.isMaxLength(BOT_DISPLAY_NAME_MAX_LENGTH));
 const BotPersona = Schema.String.check(Schema.isMaxLength(BOT_PERSONA_MAX_LENGTH));
 const BotRules = Schema.String.check(Schema.isMaxLength(BOT_RULES_MAX_LENGTH));
