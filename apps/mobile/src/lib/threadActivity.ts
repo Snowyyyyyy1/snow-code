@@ -462,13 +462,6 @@ export function isSecretRequestActivityGroup(entry: ThreadFeedActivityGroup): bo
   );
 }
 
-export function isFeedbackRequestActivityGroup(entry: ThreadFeedActivityGroup): boolean {
-  return (
-    entry.activities.length === 1 &&
-    entry.activities[0]?.projectedItem.item.type === "feedback_request"
-  );
-}
-
 export function isHandoffRequestActivityGroup(entry: ThreadFeedActivityGroup): boolean {
   return (
     entry.activities.length === 1 &&
@@ -524,7 +517,6 @@ function itemIsProminent(item: OrchestrationV2TurnItem): boolean {
     item.type === "system_notice" ||
     item.type === "proposed_plan" ||
     item.type === "secret_request" ||
-    item.type === "feedback_request" ||
     item.type === "handoff_request" ||
     item.type === "link_request"
   );
@@ -619,6 +611,7 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
     case "approval_request":
       return item.requestKind === "permission" ? "lock" : "message";
     case "user_input_request":
+    case "feedback_request":
     case "user_message":
     case "assistant_message":
       return "message";
@@ -648,8 +641,6 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
       return "zap";
     case "secret_request":
       return "lock";
-    case "feedback_request":
-      return "message";
     case "handoff_request":
       return "computer";
     case "link_request":
@@ -730,10 +721,10 @@ function itemSummary(
       return resolve(msg("Thread created"));
     case "secret_request":
       return item.label;
-    case "feedback_request":
-      return resolve(msg("Feedback for the T3 team"));
     case "handoff_request":
       return resolve(msg("Move this thread"));
+    case "feedback_request":
+      return "";
     case "link_request":
       return resolve(msg`Link ${{ target: linkRequestTargetName(item, resolve) }}`);
     case "dynamic_tool": {
@@ -810,7 +801,7 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: MessageResolver): s
     case "link_request":
       return item.reason || null;
     case "feedback_request":
-      return item.preview.subject;
+      return null;
     case "handoff_request":
       return item.acceptedLabel ?? item.label ?? null;
     case "subagent":
@@ -2669,6 +2660,7 @@ export function buildThreadFeed(
       foldedAnswerRunIdByMessageId.get(item.messageId) === item.runId
     )
       continue;
+    if (item.type === "feedback_request") continue;
     if (
       item.type === "run_interrupt_request" ||
       (item.type === "run_interrupt_result" &&

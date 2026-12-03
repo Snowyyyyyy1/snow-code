@@ -120,78 +120,10 @@
     ["variable"],
     " on the server."
   ],
-  "a279312cbf1d834e": "Waiting in the original thread",
-  "ba8d5d38bac36bdf": "Sent",
-  "d9fb5f81e4193e31": "Not sent",
-  "f41c35d5ff8f3efe": "Closed without sending",
-  "d71f604a01deec35": "Bug",
-  "000365af57580164": "Confusing",
-  "a76918a50ac00025": "Missing capability",
-  "394b8854a9fa8262": "Wrong docs",
-  "1ba73c78066f8f9d": "Other",
-  "9dcc6e2b130570c0": "Kind",
-  "54fd6e1ac343fa04": "About",
-  "4f7ce0311aa2eebb": "Expected",
-  "1e2bc318e2c6a87e": "Happened",
-  "5c8950f0d328c8dd": "Did instead",
-  "e8dda92caec01b81": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["speaker"], " · ", ["count"], " character"],
-        "other": [["speaker"], " · ", ["count"], " characters"]
-      }
-    ]
-  ],
-  "aafff7419638bdb2": "You",
-  "a0ad371da6de2f3a": "Agent",
-  "0138afc38349e6f1": ["Turn ", ["turn"], " · ", ["what"]],
-  "002e57c78faf6dad": [
-    "Outline of ",
-    [
-      "turns",
-      "plural",
-      {
-        "one": [["turns"], " recent turn"],
-        "other": [["turns"], " recent turns"]
-      }
-    ],
-    ", ",
-    [
-      "textTurns",
-      "plural",
-      {
-        "=0": "no message text",
-        "one": "message text of the last turn",
-        "other": ["message text of the last ", ["textTurns"], " turns"]
-      }
-    ],
-    [
-      "truncated",
-      "select",
-      {
-        "other": "",
-        "yes": ", shortened to fit"
-      }
-    ]
-  ],
-  "3f8711cdeceda043": [
-    "Adds the text of your messages and the agent's replies in the last ",
-    [
-      "textTurns",
-      "plural",
-      {
-        "one": "turn",
-        "other": [["textTurns"], " turns"]
-      }
-    ],
-    "."
-  ],
-  "064af21492c230de": "Could not send your answer. Try again.",
   "d07e2b7e8fb4477a": "The file could not be loaded. Reconnect and try again.",
   "efae3b7c2acd13c8": "Preview cancelled.",
   "3e707505cd7d6d4c": "Streaming file previews are unavailable in this runtime.",
+  "a279312cbf1d834e": "Waiting in the original thread",
   "f2fb5b61a63f3149": "Accepted",
   "883d489d2c10e9c0": ["Accepted for ", ["machine"]],
   "9438f05ee269d191": "Declined",
@@ -6253,6 +6185,7 @@
     ]
   ],
   "e45dcf348dd8213e": "This connection cannot change threads.",
+  "4cf9f622f256004d": "Workspace folder missing",
   "4a57287a5c4bd4c6": "Preparing machine",
   "0d6d366bbbfd7ebe": "Rewinding conversation",
   "5fe8a6634a3529f6": "Sending feedback",
@@ -6337,6 +6270,9 @@
   "e4bcec8832791e02": "Failed to open project",
   "2ec3448d40aa5a90": "Cannot add project",
   "5082405bb2a3d920": "This connection cannot add projects.",
+  "fcd156036dc2d6e9": "Could not change the workspace.",
+  "a4c53bf5d0a7ed47": "Project folder updated",
+  "89b07083f1587c13": "Thread workspace updated",
   "e6aeb62f76f62ea7": "Repository name incomplete",
   "981cff7e9d5799b3": "Repository lookup failed",
   "24f2dbfdf9fed41a": "Clone unavailable",
@@ -6349,6 +6285,8 @@
   "ad9786acbc987855": "Create private repository",
   "6e384a750c45e36f": ["Create private repository on ", ["host"]],
   "8fba2e6a4e322633": ["Your ", ["host"], " account"],
+  "e7bd97e7e42f893c": "Choose a workspace folder",
+  "39db243430e8a76e": "Use folder",
   "afeb64b247fd2852": "Create & Clone",
   "5af4328e261126f1": "Clone",
   "81afb4e119ef782b": "Create & Add",
@@ -6359,6 +6297,7 @@
   "e830dd7964291ac8": "Update the server to enable it.",
   "e42d269c5e4530d6": "Unable to run command",
   "e0e454ea066773e1": "An unexpected error occurred.",
+  "58dcadb35e8e5fce": "Choose a folder on the thread's machine.",
   "cf90179b9f9ca510": "Could not add WSL project",
   "8d2f1c8737f1706f": "Start the matching WSL backend, then choose the folder again.",
   "8d74df14454ea6d5": "Choose a folder in the environment the repository is cloned into.",
@@ -6366,6 +6305,7 @@
   "50438f6f8c6a1bfd": "Create",
   "034129c5fe38c1ab": ["Create (", ["shortcut"], ")"],
   "b3c32a92bdd14224": [["action"], " (Enter)"],
+  "3d7f0127e2fee356": "Saving…",
   "3de978c3bdd21ee5": "Cloning",
   "a43f59dc4c63b58f": "Toggle",
   "31b2ff2fd55d999b": "Select",
@@ -8187,6 +8127,7 @@
   "3c857a9759c68dc6": "Regenerating…",
   "a63790d180d14271": "Regenerate title",
   "9d28d58651b90271": "Mark unread",
+  "37217296b2d03faf": "Move to project…",
   "73b1134b02efda15": "Continue on another machine…",
   "c3f232dde5df8094": "Show all projects",
   "67e4f470a455ad23": ["Filter by ", ["project"]],
@@ -8731,7 +8672,6 @@
   "8911e168161fd65e": "Desktop WSL state is unavailable.",
   "540fd44cfe628730": "Failed to load WSL state.",
   "857a246a038cdef7": "The project did not appear in the desktop app.",
-  "408c27891222a45e": [["organization"], " turned off product usage data."],
   "004b2b37fbbf025e": ["Managed by ", ["organization"], "."],
   "32fc030f2962f0cf": "Connect to this server to check releases.",
   "14cba9a2080ebbc9": "This server does not support registry lookups. Update it before switching tracks.",
@@ -9353,13 +9293,6 @@
   "2b36dc7c5be8ad4e": "Next media",
   "49e543f73bb88d18": "Reconnect to this environment and open the media again.",
   "d6b607cda6d4b09c": "The environment returned an invalid media URL.",
-  "40a7e6fe2f6fce24": "Feedback for the T3 team",
-  "4e0710d19dfc2e7e": "Send this report to the T3 team?",
-  "87d0ae0723ba75d1": "This is everything that leaves your machine. Nothing is sent unless you press Send.",
-  "bf19826f81484328": "Include the conversation",
-  "ddb7e6f8ce99e657": "Only someone who can run agents on this machine can send or decline it.",
-  "03c1eb603c112f47": "Don't send",
-  "653405e4ed498d9f": "Send",
   "a74ff7b09cc64019": [
     [
       "count",
@@ -9399,6 +9332,7 @@
   "abd89e9eefedf11b": "Done",
   "18d166056c1ab6ff": "Stop sharing",
   "7a2d510eac9e4587": "Guest link expired",
+  "653405e4ed498d9f": "Send",
   "fd895c390f33d87d": "Move this thread",
   "a43197fc01c3931b": "The thread could not be moved.",
   "f8aff030f772cdeb": "Machine to continue on",
@@ -10417,6 +10351,20 @@
   ],
   "92347683e33e9f02": "Forward to this machine, for any app here",
   "3c7763243445b28d": "Stop server",
+  "98221e86b713e652": "Checking…",
+  "82bae19370780d87": "Check again",
+  "16a8dea865f34121": "Destination project",
+  "0ee67c40e79362f8": "Workspace folder missing",
+  "32cfc1bf9dd250a7": "Change project folder",
+  "23e7449cfd05fb45": "Choose folder",
+  "9f7c800f44d9f94c": "Continue without project",
+  "8c9cb890056dbc1b": "Move thread to project",
+  "2df76011417604dd": "This thread will continue in an empty folder. Its conversation stays here.",
+  "9ed416604a3e6a5f": "The conversation stays with the thread. Files stay in their current folder.",
+  "6837963e9a802a65": "Current folder",
+  "cf13d3cec58613fb": "No project",
+  "7ac4455553fe632a": "Continue",
+  "dbdefddd97dbdbac": "Move thread",
   "2eb5dc55455e0d27": "(empty response)",
   "afe99176d9110617": "Fork from this response",
   "11fc20f20336b19a": "Reply to this response",
@@ -11344,7 +11292,6 @@
   "0ed43d49be8a8631": "Relay status unavailable",
   "2972f2817ea47c52": "Connecting…",
   "8ac7383058617d75": "Available",
-  "98221e86b713e652": "Checking…",
   "4e2581faaf504db5": "Checking relay status",
   "26f1c8878ff5e122": "Adding…",
   "b7839c9072cf0aa7": "Add route",
@@ -11455,7 +11402,6 @@
     ". T3 Code passes your response to the local SSH process and keeps it in memory to reuse for this host. T3 Code does not write it to disk."
   ],
   "1c26f62937f27d39": "SSH keys may replace a password, but your server can still require a verification code.",
-  "7ac4455553fe632a": "Continue",
   "542ef10ed251b050": "Fold command timed out.",
   "f3e4e502366e1243": "Could not change fold posture.",
   "0529864c1b04faee": "Android fold controls",
@@ -11577,13 +11523,11 @@
   "fe07417ad744e88c": "Agent access",
   "aef0117743a4cfda": "Enable device hub",
   "3e49cb6102c735e1": "Allow agents to control devices",
-  "3d7f0127e2fee356": "Saving…",
   "bb13948928f4ce11": "Installing…",
   "f2a8281b4b9a0ea7": "Installing device hub…",
   "6167b12a3a0fa3de": "Starting device hub…",
   "ddca2d2d63ab2f5e": "Updating device hub…",
   "c56f3a08b145b57d": "Device hub is ready.",
-  "82bae19370780d87": "Check again",
   "991c8c9cf2049469": "Installing agent tools…",
   "d29cec697cb73237": "Starting agent tools…",
   "ac676312546f0910": "Updating agent access…",
@@ -12170,6 +12114,7 @@
   "d498e8e9a32fe62b": "Could not reach the server.",
   "0f6d03b1323bca27": "Something went wrong. Try again.",
   "7227c80299491e90": "Sent",
+  "d9fb5f81e4193e31": "Not sent",
   "480022a9b9a61408": "This link has ended or is not valid",
   "514428a5026a2e75": "Ask the owner for a new link. Each link works in one browser.",
   "df5572b5037fcc00": "This link has ended",
@@ -12650,26 +12595,6 @@
   ],
   "216ab7514aea1d61": "Start without an agent",
   "501ce2d99da8bfd1": "Set up one agent to start.",
-  "b089e0792d542bed": [
-    "T3 Code collects pseudonymous product usage data to improve the app. To opt out, see the",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "privacy policy"
-    },
-    "."
-  ],
-  "b33f35083757b42c": [
-    "See the",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "privacy policy"
-    },
-    "."
-  ],
   "f77d000c0710f066": "Turn on",
   "4ed27bf946e504db": "Set up",
   "d45aa3e45e1f98e3": [
@@ -16857,12 +16782,6 @@
   "d3866ead082d14e5": "Add keybinding",
   "d4345c90894a3220": "Open keybindings.json",
   "e56a8d51219efaa0": "No keybindings match your search.",
-  "30744965b7824336": "Off",
-  "67b629d0f2dcabdb": "When I ask",
-  "7649181bd2173f19": "Automatic",
-  "a0027242afc82925": "Agents send no feedback to the T3 team.",
-  "a5660eb857f3a3e2": "When you ask, agents show you a short report about T3 Code and send it to the T3 team if you approve.",
-  "f3bab99c3035d8e4": "Agents also report T3 Code problems they hit on their own, such as a T3 tool that failed.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Group sidebar threads into project folders. Pinned threads stay on top, and Snoozed and Settled stay below the folders.",
   "ccc1e5c173b087a2": "Boring sidebar (group by project)",
@@ -16882,8 +16801,6 @@
   "a9a30551ce8c448f": "Simlock device hosts",
   "852caba091be79ab": "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
   "eaa192350a5a77de": "Fast worktree checkout",
-  "c883c4e2a030429c": "The selected machines use different agent feedback modes.",
-  "81db114dcfa23e26": "Agent feedback",
   "ec7623deed751c05": [
     "Share a thread with a guest who watches it live in a browser and sends messages you approve. Needs T3 Connect: sign in and link this machine in",
     " ",
@@ -17270,6 +17187,7 @@
   "1381f649a54865d2": "Name",
   "82b10d50406f35b8": "The shared name for this project group in the sidebar and thread lists.",
   "5c0bce378e4ca231": "Reset project name to default",
+  "7649181bd2173f19": "Automatic",
   "6776ca527dd2a19f": "Reset project icon to default",
   "5529e66f8d55eb10": "Choose a project icon",
   "93e0eb836924340b": "Choose a project icon file",
@@ -18510,8 +18428,7 @@
   ],
   "f21837892a7c1322": "See your agents, import projects, and set up your phone.",
   "4caaafb5bd6e5556": "Legal",
-  "3f03f3e80b3c8c28": "How we handle your data, including the pseudonymous product usage data T3 Code collects.",
-  "839480a750be0623": ["How we handle your data. ", ["telemetryOff"]],
+  "e36a9e484510a94c": "How we handle your data.",
   "54519fa37a8ba2b2": "Notices for dependencies, assets, and optional tools used by T3 Code.",
   "e39a57514be028e9": "Review",
   "7c0512387c3a42ea": "Stable",
@@ -19436,6 +19353,7 @@
   "a086e2c3cf2cb8b4": "Keep this project's worktrees until you delete them manually.",
   "aefb897336d83a00": "Use these rules for this project.",
   "4b79ca149209a529": "Use each machine's worktree cleanup settings.",
+  "30744965b7824336": "Off",
   "7d8ffe2859155d11": "Custom",
   "152b32038c047f5d": "Delete worktrees with deleted threads",
   "b56e53355a6f79d5": "Remove unused worktrees when active or archived threads are deleted. Worktrees with local changes are kept.",
@@ -20386,10 +20304,9 @@
   "85f5f7c3376675f8": "Welcome page",
   "52cc0414cbdbfbcf": "onboarding setup first run getting started agents import projects",
   "c3bdc69d53bbc007": "Privacy policy",
-  "0c46d104588a93ed": "telemetry analytics usage data tracking legal opt out",
+  "45da342cdc26b192": "privacy policy legal",
   "4a235d1b7925d25e": "OTel OTLP telemetry export endpoints logs traces metrics Grafana",
   "ed563ada609c0b4a": "logs traces processes resource history failures spans cpu memory",
-  "6d39b0ef101b8992": "report bug problem t3 team send feedback agents tools automatic when i ask",
   "5201b8c26ff58c79": "keyboard shortcuts hotkeys commands bindings json",
   "fd99201d73f2bd1d": "window capture screenshot",
   "e3a45cb8f4591ace": "Include app text",
@@ -21398,6 +21315,7 @@
   "28b61d66af6934a2": "Cache read",
   "8a51da6d48b38844": "Cache write",
   "0d0ebe731397aaf5": "Output",
+  "1ba73c78066f8f9d": "Other",
   "d1d1a52cef61e4ec": "Standard",
   "713e62905a105d79": "Fast",
   "b451c62a2d45932a": "Ultrafast",
@@ -21917,24 +21835,5 @@
   "8a7fde7c3ead39fc": "Review guide ready",
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
-  "f105ebba00bd4f07": "Could not start a review guide",
-  "4cf9f622f256004d": "Workspace folder missing",
-  "fcd156036dc2d6e9": "Could not change the workspace.",
-  "a4c53bf5d0a7ed47": "Project folder updated",
-  "89b07083f1587c13": "Thread workspace updated",
-  "e7bd97e7e42f893c": "Choose a workspace folder",
-  "39db243430e8a76e": "Use folder",
-  "58dcadb35e8e5fce": "Choose a folder on the thread's machine.",
-  "37217296b2d03faf": "Move to project…",
-  "16a8dea865f34121": "Destination project",
-  "0ee67c40e79362f8": "Workspace folder missing",
-  "32cfc1bf9dd250a7": "Change project folder",
-  "23e7449cfd05fb45": "Choose folder",
-  "9f7c800f44d9f94c": "Continue without project",
-  "8c9cb890056dbc1b": "Move thread to project",
-  "2df76011417604dd": "This thread will continue in an empty folder. Its conversation stays here.",
-  "9ed416604a3e6a5f": "The conversation stays with the thread. Files stay in their current folder.",
-  "6837963e9a802a65": "Current folder",
-  "cf13d3cec58613fb": "No project",
-  "dbdefddd97dbdbac": "Move thread"
+  "f105ebba00bd4f07": "Could not start a review guide"
 }

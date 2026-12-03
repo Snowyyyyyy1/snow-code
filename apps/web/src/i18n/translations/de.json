@@ -139,78 +139,10 @@
     ["variable"],
     " auf dem Server."
   ],
-  "a279312cbf1d834e": "Wartet im ursprünglichen Thread",
-  "ba8d5d38bac36bdf": "Gesendet",
-  "d9fb5f81e4193e31": "Nicht gesendet",
-  "f41c35d5ff8f3efe": "Ohne Senden geschlossen",
-  "d71f604a01deec35": "Fehler",
-  "000365af57580164": "Unverständlich",
-  "a76918a50ac00025": "Fehlende Funktion",
-  "394b8854a9fa8262": "Falsche Dokumentation",
-  "1ba73c78066f8f9d": "Sonstiges",
-  "9dcc6e2b130570c0": "Art",
-  "54fd6e1ac343fa04": "Betreff",
-  "4f7ce0311aa2eebb": "Erwartet",
-  "1e2bc318e2c6a87e": "Tatsächlich passiert",
-  "5c8950f0d328c8dd": "Stattdessen getan",
-  "e8dda92caec01b81": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["speaker"], " · ", ["count"], " Zeichen"],
-        "other": [["speaker"], " · ", ["count"], " Zeichen"]
-      }
-    ]
-  ],
-  "aafff7419638bdb2": "Du",
-  "a0ad371da6de2f3a": "Agent",
-  "0138afc38349e6f1": ["Runde ", ["turn"], " · ", ["what"]],
-  "002e57c78faf6dad": [
-    "Übersicht über ",
-    [
-      "turns",
-      "plural",
-      {
-        "one": [["turns"], " letzte Runde"],
-        "other": [["turns"], " letzte Runden"]
-      }
-    ],
-    ", ",
-    [
-      "textTurns",
-      "plural",
-      {
-        "=0": "ohne Nachrichtentext",
-        "one": "mit dem Nachrichtentext der letzten Runde",
-        "other": ["mit den Nachrichtentexten der letzten ", ["textTurns"], " Runden"]
-      }
-    ],
-    [
-      "truncated",
-      "select",
-      {
-        "other": "",
-        "yes": ", passend gekürzt"
-      }
-    ]
-  ],
-  "3f8711cdeceda043": [
-    "Fügt den Text deiner Nachrichten und der Antworten des Agenten aus ",
-    [
-      "textTurns",
-      "plural",
-      {
-        "one": "der letzten Runde",
-        "other": ["den letzten ", ["textTurns"], " Runden"]
-      }
-    ],
-    " hinzu."
-  ],
-  "064af21492c230de": "Deine Antwort konnte nicht gesendet werden. Versuche es erneut.",
   "d07e2b7e8fb4477a": "Die Datei konnte nicht geladen werden. Verbinde dich erneut und versuch es noch einmal.",
   "efae3b7c2acd13c8": "Vorschau abgebrochen.",
   "3e707505cd7d6d4c": "Streamende Dateivorschauen sind in dieser Laufzeitumgebung nicht verfügbar.",
+  "a279312cbf1d834e": "Wartet im ursprünglichen Thread",
   "f2fb5b61a63f3149": "Angenommen",
   "883d489d2c10e9c0": ["Für ", ["machine"], " angenommen"],
   "9438f05ee269d191": "Abgelehnt",
@@ -6456,6 +6388,7 @@
     ]
   ],
   "e45dcf348dd8213e": "Diese Verbindung kann keine Threads ändern.",
+  "4cf9f622f256004d": "Arbeitsordner fehlt",
   "4a57287a5c4bd4c6": "Rechner wird vorbereitet",
   "0d6d366bbbfd7ebe": "Unterhaltung wird zurückgespult",
   "5fe8a6634a3529f6": "Feedback wird gesendet",
@@ -6540,6 +6473,9 @@
   "e4bcec8832791e02": "Projekt konnte nicht geöffnet werden",
   "2ec3448d40aa5a90": "Projekt kann nicht hinzugefügt werden",
   "5082405bb2a3d920": "Diese Verbindung kann keine Projekte hinzufügen.",
+  "fcd156036dc2d6e9": "Der Arbeitsordner konnte nicht geändert werden.",
+  "a4c53bf5d0a7ed47": "Projektordner aktualisiert",
+  "89b07083f1587c13": "Arbeitsordner des Threads aktualisiert",
   "e6aeb62f76f62ea7": "Repository-Name unvollständig",
   "981cff7e9d5799b3": "Repository-Suche fehlgeschlagen",
   "24f2dbfdf9fed41a": "Klonen nicht verfügbar",
@@ -6552,6 +6488,8 @@
   "ad9786acbc987855": "Privates Repository erstellen",
   "6e384a750c45e36f": ["Privates Repository auf ", ["host"], " erstellen"],
   "8fba2e6a4e322633": ["Dein ", ["host"], "-Konto"],
+  "e7bd97e7e42f893c": "Arbeitsordner auswählen",
+  "39db243430e8a76e": "Ordner verwenden",
   "afeb64b247fd2852": "Erstellen & klonen",
   "5af4328e261126f1": "Klonen",
   "81afb4e119ef782b": "Erstellen & hinzufügen",
@@ -6562,6 +6500,7 @@
   "e830dd7964291ac8": "Aktualisiere den Server, um sie zu aktivieren.",
   "e42d269c5e4530d6": "Befehl kann nicht ausgeführt werden",
   "e0e454ea066773e1": "Ein unerwarteter Fehler ist aufgetreten.",
+  "58dcadb35e8e5fce": "Wähle einen Ordner auf dem Rechner des Threads.",
   "cf90179b9f9ca510": "WSL-Projekt konnte nicht hinzugefügt werden",
   "8d2f1c8737f1706f": "Starte das passende WSL-Backend und wähle den Ordner dann erneut.",
   "8d74df14454ea6d5": "Wähle einen Ordner in der Umgebung, in die das Repository geklont wird.",
@@ -6569,6 +6508,7 @@
   "50438f6f8c6a1bfd": "Erstellen",
   "034129c5fe38c1ab": ["Erstellen (", ["shortcut"], ")"],
   "b3c32a92bdd14224": [["action"], " (Enter)"],
+  "3d7f0127e2fee356": "Wird gespeichert…",
   "3de978c3bdd21ee5": "Wird geklont",
   "a43f59dc4c63b58f": "Umschalten",
   "31b2ff2fd55d999b": "Auswählen",
@@ -8391,6 +8331,7 @@
   "3c857a9759c68dc6": "Wird neu erzeugt…",
   "a63790d180d14271": "Titel neu erzeugen",
   "9d28d58651b90271": "Als ungelesen markieren",
+  "37217296b2d03faf": "In ein Projekt verschieben…",
   "73b1134b02efda15": "Auf einem anderen Rechner fortsetzen…",
   "c3f232dde5df8094": "Alle Projekte anzeigen",
   "67e4f470a455ad23": ["Nach ", ["project"], " filtern"],
@@ -8963,7 +8904,6 @@
   "8911e168161fd65e": "Der WSL-Status des Desktops ist nicht verfügbar.",
   "540fd44cfe628730": "Der WSL-Status konnte nicht geladen werden.",
   "857a246a038cdef7": "Das Projekt ist nicht in der Desktop-App erschienen.",
-  "408c27891222a45e": [["organization"], " hat Produktnutzungsdaten deaktiviert."],
   "004b2b37fbbf025e": ["Verwaltet von ", ["organization"], "."],
   "32fc030f2962f0cf": "Verbinde dich mit diesem Server, um nach Releases zu suchen.",
   "14cba9a2080ebbc9": "Dieser Server unterstützt keine Registry-Abfragen. Aktualisiere ihn, bevor du den Kanal wechselst.",
@@ -9602,13 +9542,6 @@
   "2b36dc7c5be8ad4e": "Nächstes Medium",
   "49e543f73bb88d18": "Verbinde dich erneut mit dieser Umgebung und öffne das Medium noch einmal.",
   "d6b607cda6d4b09c": "Die Umgebung hat eine ungültige Medien-URL zurückgegeben.",
-  "40a7e6fe2f6fce24": "Feedback für das T3-Team",
-  "4e0710d19dfc2e7e": "Diesen Bericht an das T3-Team senden?",
-  "87d0ae0723ba75d1": "Das ist alles, was deinen Rechner verlässt. Erst wenn du auf Senden klickst, wird etwas gesendet.",
-  "bf19826f81484328": "Unterhaltung mitsenden",
-  "ddb7e6f8ce99e657": "Nur wer auf diesem Rechner Agenten ausführen kann, kann den Bericht senden oder ablehnen.",
-  "03c1eb603c112f47": "Nicht senden",
-  "653405e4ed498d9f": "Senden",
   "a74ff7b09cc64019": [
     [
       "count",
@@ -9648,6 +9581,7 @@
   "abd89e9eefedf11b": "Fertig",
   "18d166056c1ab6ff": "Freigabe beenden",
   "7a2d510eac9e4587": "Gastlink abgelaufen",
+  "653405e4ed498d9f": "Senden",
   "fd895c390f33d87d": "Diesen Thread verschieben",
   "a43197fc01c3931b": "Der Thread konnte nicht verschoben werden.",
   "f8aff030f772cdeb": "Rechner, auf dem fortgesetzt wird",
@@ -10712,6 +10646,20 @@
   ],
   "92347683e33e9f02": "An diesen Rechner weiterleiten, für jede App hier",
   "3c7763243445b28d": "Server stoppen",
+  "98221e86b713e652": "Wird geprüft…",
+  "82bae19370780d87": "Erneut prüfen",
+  "16a8dea865f34121": "Zielprojekt",
+  "0ee67c40e79362f8": "Arbeitsordner fehlt",
+  "32cfc1bf9dd250a7": "Projektordner ändern",
+  "23e7449cfd05fb45": "Ordner auswählen",
+  "9f7c800f44d9f94c": "Ohne Projekt fortfahren",
+  "8c9cb890056dbc1b": "Thread in ein Projekt verschieben",
+  "2df76011417604dd": "Dieser Thread wird in einem leeren Ordner fortgesetzt. Der Gesprächsverlauf bleibt erhalten.",
+  "9ed416604a3e6a5f": "Der Gesprächsverlauf bleibt im Thread. Die Dateien bleiben in ihrem aktuellen Ordner.",
+  "6837963e9a802a65": "Aktueller Ordner",
+  "cf13d3cec58613fb": "Kein Projekt",
+  "7ac4455553fe632a": "Weiter",
+  "dbdefddd97dbdbac": "Thread verschieben",
   "2eb5dc55455e0d27": "(leere Antwort)",
   "afe99176d9110617": "Ab dieser Antwort forken",
   "11fc20f20336b19a": "Auf diese Antwort antworten",
@@ -11657,7 +11605,6 @@
   "0ed43d49be8a8631": "Relay-Status nicht verfügbar",
   "2972f2817ea47c52": "Verbinde…",
   "8ac7383058617d75": "Verfügbar",
-  "98221e86b713e652": "Wird geprüft…",
   "4e2581faaf504db5": "Relay-Status wird geprüft",
   "26f1c8878ff5e122": "Wird hinzugefügt…",
   "b7839c9072cf0aa7": "Route hinzufügen",
@@ -11768,7 +11715,6 @@
     " verlangt. T3 Code gibt deine Antwort an den lokalen SSH-Prozess weiter und hält sie im Arbeitsspeicher, um sie für diesen Host wiederzuverwenden. T3 Code schreibt sie nicht auf die Festplatte."
   ],
   "1c26f62937f27d39": "SSH-Schlüssel können ein Passwort ersetzen, aber dein Server kann trotzdem einen Verifizierungscode verlangen.",
-  "7ac4455553fe632a": "Weiter",
   "542ef10ed251b050": "Zeitüberschreitung beim Faltbefehl.",
   "f3e4e502366e1243": "Faltzustand konnte nicht geändert werden.",
   "0529864c1b04faee": "Android-Faltsteuerung",
@@ -11896,13 +11842,11 @@
   "fe07417ad744e88c": "Agentenzugriff",
   "aef0117743a4cfda": "Geräte-Hub aktivieren",
   "3e49cb6102c735e1": "Agenten die Steuerung von Geräten erlauben",
-  "3d7f0127e2fee356": "Wird gespeichert…",
   "bb13948928f4ce11": "Wird installiert…",
   "f2a8281b4b9a0ea7": "Geräte-Hub wird installiert…",
   "6167b12a3a0fa3de": "Geräte-Hub wird gestartet…",
   "ddca2d2d63ab2f5e": "Geräte-Hub wird aktualisiert…",
   "c56f3a08b145b57d": "Der Geräte-Hub ist bereit.",
-  "82bae19370780d87": "Erneut prüfen",
   "991c8c9cf2049469": "Agenten-Tools werden installiert…",
   "d29cec697cb73237": "Agenten-Tools werden gestartet…",
   "ac676312546f0910": "Agentenzugriff wird aktualisiert…",
@@ -12497,6 +12441,7 @@
   "d498e8e9a32fe62b": "Der Server ist nicht erreichbar.",
   "0f6d03b1323bca27": "Etwas ist schiefgelaufen. Versuche es erneut.",
   "7227c80299491e90": "Gesendet",
+  "d9fb5f81e4193e31": "Nicht gesendet",
   "480022a9b9a61408": "Dieser Link ist abgelaufen oder ungültig",
   "514428a5026a2e75": "Bitte den Besitzer um einen neuen Link. Jeder Link funktioniert in einem Browser.",
   "df5572b5037fcc00": "Dieser Link ist abgelaufen",
@@ -12996,26 +12941,6 @@
   ],
   "216ab7514aea1d61": "Ohne Agenten starten",
   "501ce2d99da8bfd1": "Richte einen Agenten ein, um zu starten.",
-  "b089e0792d542bed": [
-    "T3 Code erfasst pseudonyme Produktnutzungsdaten, um die App zu verbessern. Wie du widersprichst, steht in der",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "Datenschutzerklärung"
-    },
-    "."
-  ],
-  "b33f35083757b42c": [
-    "Siehe",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "Datenschutzerklärung"
-    },
-    "."
-  ],
   "f77d000c0710f066": "Aktivieren",
   "4ed27bf946e504db": "Einrichten",
   "d45aa3e45e1f98e3": [
@@ -17136,12 +17061,6 @@
   "d3866ead082d14e5": "Tastenkürzel hinzufügen",
   "d4345c90894a3220": "keybindings.json öffnen",
   "e56a8d51219efaa0": "Keine Tastenkürzel entsprechen deiner Suche.",
-  "30744965b7824336": "Aus",
-  "67b629d0f2dcabdb": "Wenn ich darum bitte",
-  "7649181bd2173f19": "Automatisch",
-  "a0027242afc82925": "Agenten senden kein Feedback an das T3-Team.",
-  "a5660eb857f3a3e2": "Wenn du darum bittest, zeigen Agenten dir einen kurzen Bericht über T3 Code und senden ihn mit deiner Zustimmung an das T3-Team.",
-  "f3bab99c3035d8e4": "Agenten melden auch selbstständig Probleme mit T3 Code, auf die sie stoßen, etwa ein fehlgeschlagenes T3-Tool.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Threads in der Seitenleiste in Projektordnern gruppieren. Angeheftete Threads bleiben oben, Zurückgestellte und Erledigte bleiben unter den Ordnern.",
   "ccc1e5c173b087a2": "Schlichte Seitenleiste (nach Projekt gruppieren)",
@@ -17161,8 +17080,6 @@
   "a9a30551ce8c448f": "Simlock-Geräte-Hosts",
   "852caba091be79ab": "Auf einem Mac neue Worktrees aus einem im T3-Home-Ordner zwischengespeicherten Checkout klonen, statt jede Datei zu schreiben. Verwendet den normalen Git-Checkout, wenn das nicht geht. Beim Ausschalten wird der Cache gelöscht.",
   "eaa192350a5a77de": "Schneller Worktree-Checkout",
-  "c883c4e2a030429c": "Die ausgewählten Rechner verwenden unterschiedliche Modi für Agenten-Feedback.",
-  "81db114dcfa23e26": "Agenten-Feedback",
   "ec7623deed751c05": [
     "Teile einen Thread mit einem Gast, der ihn live im Browser verfolgt und Nachrichten sendet, die du genehmigst. Erfordert T3 Connect: Melde dich an und verknüpfe diesen Rechner unter",
     " ",
@@ -17557,6 +17474,7 @@
   "1381f649a54865d2": "Name",
   "82b10d50406f35b8": "Der gemeinsame Name dieser Projektgruppe in der Seitenleiste und in Thread-Listen.",
   "5c0bce378e4ca231": "Projektname auf Standard zurücksetzen",
+  "7649181bd2173f19": "Automatisch",
   "6776ca527dd2a19f": "Projektsymbol auf Standard zurücksetzen",
   "5529e66f8d55eb10": "Projektsymbol auswählen",
   "93e0eb836924340b": "Datei für Projektsymbol auswählen",
@@ -18787,8 +18705,7 @@
   ],
   "f21837892a7c1322": "Sieh deine Agenten, importiere Projekte und richte dein Smartphone ein.",
   "4caaafb5bd6e5556": "Rechtliches",
-  "3f03f3e80b3c8c28": "Wie wir mit deinen Daten umgehen, einschließlich der pseudonymen Produktnutzungsdaten, die T3 Code erfasst.",
-  "839480a750be0623": ["Wie wir mit deinen Daten umgehen. ", ["telemetryOff"]],
+  "e36a9e484510a94c": "How we handle your data.",
   "54519fa37a8ba2b2": "Hinweise zu Abhängigkeiten, Assets und optionalen Tools, die T3 Code verwendet.",
   "e39a57514be028e9": "Review",
   "7c0512387c3a42ea": "Stable",
@@ -19724,6 +19641,7 @@
   "a086e2c3cf2cb8b4": "Die Worktrees dieses Projekts behalten, bis du sie manuell löschst.",
   "aefb897336d83a00": "Diese Regeln für dieses Projekt verwenden.",
   "4b79ca149209a529": "Die Worktree-Bereinigungseinstellungen jedes Rechners verwenden.",
+  "30744965b7824336": "Aus",
   "7d8ffe2859155d11": "Benutzerdefiniert",
   "152b32038c047f5d": "Worktrees gelöschter Threads löschen",
   "b56e53355a6f79d5": "Ungenutzte Worktrees entfernen, wenn aktive oder archivierte Threads gelöscht werden. Worktrees mit lokalen Änderungen bleiben erhalten.",
@@ -20712,10 +20630,9 @@
   "85f5f7c3376675f8": "Willkommensseite",
   "52cc0414cbdbfbcf": "onboarding einrichtung erster start erste schritte agenten import projekte",
   "c3bdc69d53bbc007": "Datenschutzerklärung",
-  "0c46d104588a93ed": "telemetrie analyse nutzungsdaten tracking rechtliches deaktivieren",
+  "45da342cdc26b192": "privacy policy legal",
   "4a235d1b7925d25e": "OTel OTLP telemetrie export endpunkte logs traces metriken Grafana",
   "ed563ada609c0b4a": "logs traces prozesse ressourcenverlauf fehler spans cpu speicher",
-  "6d39b0ef101b8992": "bericht fehler problem t3 team senden feedback agenten tools automatisch wenn ich darum bitte",
   "5201b8c26ff58c79": "tastenkürzel hotkeys befehle tastenzuweisungen json",
   "fd99201d73f2bd1d": "fenster aufnahme bildschirmfoto",
   "e3a45cb8f4591ace": "App-Text einbeziehen",
@@ -21751,6 +21668,7 @@
   "28b61d66af6934a2": "Cache-Lesen",
   "8a51da6d48b38844": "Cache-Schreiben",
   "0d0ebe731397aaf5": "Ausgabe",
+  "1ba73c78066f8f9d": "Sonstiges",
   "d1d1a52cef61e4ec": "Standard",
   "713e62905a105d79": "Schnell",
   "b451c62a2d45932a": "Ultraschnell",
@@ -22275,24 +22193,5 @@
   "8a7fde7c3ead39fc": "Review-Leitfaden bereit",
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
-  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
-  "4cf9f622f256004d": "Arbeitsordner fehlt",
-  "fcd156036dc2d6e9": "Der Arbeitsordner konnte nicht geändert werden.",
-  "a4c53bf5d0a7ed47": "Projektordner aktualisiert",
-  "89b07083f1587c13": "Arbeitsordner des Threads aktualisiert",
-  "e7bd97e7e42f893c": "Arbeitsordner auswählen",
-  "39db243430e8a76e": "Ordner verwenden",
-  "58dcadb35e8e5fce": "Wähle einen Ordner auf dem Rechner des Threads.",
-  "37217296b2d03faf": "In ein Projekt verschieben…",
-  "16a8dea865f34121": "Zielprojekt",
-  "0ee67c40e79362f8": "Arbeitsordner fehlt",
-  "32cfc1bf9dd250a7": "Projektordner ändern",
-  "23e7449cfd05fb45": "Ordner auswählen",
-  "9f7c800f44d9f94c": "Ohne Projekt fortfahren",
-  "8c9cb890056dbc1b": "Thread in ein Projekt verschieben",
-  "2df76011417604dd": "Dieser Thread wird in einem leeren Ordner fortgesetzt. Der Gesprächsverlauf bleibt erhalten.",
-  "9ed416604a3e6a5f": "Der Gesprächsverlauf bleibt im Thread. Die Dateien bleiben in ihrem aktuellen Ordner.",
-  "6837963e9a802a65": "Aktueller Ordner",
-  "cf13d3cec58613fb": "Kein Projekt",
-  "dbdefddd97dbdbac": "Thread verschieben"
+  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden"
 }

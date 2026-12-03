@@ -130,78 +130,10 @@
     ["variable"],
     " en el servidor."
   ],
-  "a279312cbf1d834e": "En espera en el hilo original",
-  "ba8d5d38bac36bdf": "Enviado",
-  "d9fb5f81e4193e31": "No enviado",
-  "f41c35d5ff8f3efe": "Cerrado sin enviar",
-  "d71f604a01deec35": "Error",
-  "000365af57580164": "Confuso",
-  "a76918a50ac00025": "Función ausente",
-  "394b8854a9fa8262": "Documentación incorrecta",
-  "1ba73c78066f8f9d": "Otros",
-  "9dcc6e2b130570c0": "Tipo",
-  "54fd6e1ac343fa04": "Asunto",
-  "4f7ce0311aa2eebb": "Resultado esperado",
-  "1e2bc318e2c6a87e": "Lo que ocurrió",
-  "5c8950f0d328c8dd": "Alternativa utilizada",
-  "e8dda92caec01b81": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["speaker"], " · ", ["count"], " carácter"],
-        "other": [["speaker"], " · ", ["count"], " caracteres"]
-      }
-    ]
-  ],
-  "aafff7419638bdb2": "Tú",
-  "a0ad371da6de2f3a": "Agente",
-  "0138afc38349e6f1": ["Turno ", ["turn"], " · ", ["what"]],
-  "002e57c78faf6dad": [
-    "Resumen de ",
-    [
-      "turns",
-      "plural",
-      {
-        "one": [["turns"], " turno reciente"],
-        "other": [["turns"], " turnos recientes"]
-      }
-    ],
-    ", ",
-    [
-      "textTurns",
-      "plural",
-      {
-        "=0": "sin texto de mensajes",
-        "one": "con el texto de los mensajes del último turno",
-        "other": ["con el texto de los mensajes de los últimos ", ["textTurns"], " turnos"]
-      }
-    ],
-    [
-      "truncated",
-      "select",
-      {
-        "other": "",
-        "yes": ", acortado para ajustarse"
-      }
-    ]
-  ],
-  "3f8711cdeceda043": [
-    "Añade el texto de tus mensajes y de las respuestas del agente en ",
-    [
-      "textTurns",
-      "plural",
-      {
-        "one": "el último turno",
-        "other": ["los últimos ", ["textTurns"], " turnos"]
-      }
-    ],
-    "."
-  ],
-  "064af21492c230de": "No se pudo enviar tu respuesta. Inténtalo de nuevo.",
   "d07e2b7e8fb4477a": "No se pudo cargar el archivo. Vuelve a conectarte e inténtalo de nuevo.",
   "efae3b7c2acd13c8": "Vista previa cancelada.",
   "3e707505cd7d6d4c": "Las vistas previas de archivos en streaming no están disponibles en este entorno de ejecución.",
+  "a279312cbf1d834e": "En espera en el hilo original",
   "f2fb5b61a63f3149": "Aceptado",
   "883d489d2c10e9c0": ["Aceptado para ", ["machine"]],
   "9438f05ee269d191": "Rechazado",
@@ -6382,6 +6314,7 @@
     ]
   ],
   "e45dcf348dd8213e": "Esta conexión no puede cambiar hilos.",
+  "4cf9f622f256004d": "Falta la carpeta de trabajo",
   "4a57287a5c4bd4c6": "Preparando la máquina",
   "0d6d366bbbfd7ebe": "Volviendo atrás en la conversación",
   "5fe8a6634a3529f6": "Enviando comentarios",
@@ -6466,6 +6399,9 @@
   "e4bcec8832791e02": "No se pudo abrir el proyecto",
   "2ec3448d40aa5a90": "No se puede añadir el proyecto",
   "5082405bb2a3d920": "Esta conexión no puede añadir proyectos.",
+  "fcd156036dc2d6e9": "No se pudo cambiar el espacio de trabajo.",
+  "a4c53bf5d0a7ed47": "Carpeta del proyecto actualizada",
+  "89b07083f1587c13": "Espacio de trabajo del hilo actualizado",
   "e6aeb62f76f62ea7": "Nombre del repositorio incompleto",
   "981cff7e9d5799b3": "Falló la búsqueda del repositorio",
   "24f2dbfdf9fed41a": "Clonación no disponible",
@@ -6478,6 +6414,8 @@
   "ad9786acbc987855": "Crear repositorio privado",
   "6e384a750c45e36f": ["Crear repositorio privado en ", ["host"]],
   "8fba2e6a4e322633": ["Tu cuenta de ", ["host"]],
+  "e7bd97e7e42f893c": "Elegir una carpeta de trabajo",
+  "39db243430e8a76e": "Usar esta carpeta",
   "afeb64b247fd2852": "Crear y clonar",
   "5af4328e261126f1": "Clonar",
   "81afb4e119ef782b": "Crear y añadir",
@@ -6488,6 +6426,7 @@
   "e830dd7964291ac8": "Actualiza el servidor para activarla.",
   "e42d269c5e4530d6": "No se puede ejecutar el comando",
   "e0e454ea066773e1": "Se produjo un error inesperado.",
+  "58dcadb35e8e5fce": "Elige una carpeta en el equipo del hilo.",
   "cf90179b9f9ca510": "No se pudo añadir el proyecto de WSL",
   "8d2f1c8737f1706f": "Inicia el backend de WSL correspondiente y vuelve a elegir la carpeta.",
   "8d74df14454ea6d5": "Elige una carpeta del entorno en el que se clona el repositorio.",
@@ -6495,6 +6434,7 @@
   "50438f6f8c6a1bfd": "Crear",
   "034129c5fe38c1ab": ["Crear (", ["shortcut"], ")"],
   "b3c32a92bdd14224": [["action"], " (Enter)"],
+  "3d7f0127e2fee356": "Guardando…",
   "3de978c3bdd21ee5": "Clonando",
   "a43f59dc4c63b58f": "Alternar",
   "31b2ff2fd55d999b": "Seleccionar",
@@ -8337,6 +8277,7 @@
   "3c857a9759c68dc6": "Regenerando…",
   "a63790d180d14271": "Regenerar título",
   "9d28d58651b90271": "Marcar como no leído",
+  "37217296b2d03faf": "Mover a un proyecto…",
   "73b1134b02efda15": "Continuar en otra máquina…",
   "c3f232dde5df8094": "Mostrar todos los proyectos",
   "67e4f470a455ad23": ["Filtrar por ", ["project"]],
@@ -8874,7 +8815,6 @@
   "8911e168161fd65e": "El estado de WSL del escritorio no está disponible.",
   "540fd44cfe628730": "No se pudo cargar el estado de WSL.",
   "857a246a038cdef7": "El proyecto no apareció en la app de escritorio.",
-  "408c27891222a45e": [["organization"], " desactivó los datos de uso del producto."],
   "004b2b37fbbf025e": ["Gestionado por ", ["organization"], "."],
   "32fc030f2962f0cf": "Conéctate a este servidor para comprobar las versiones.",
   "14cba9a2080ebbc9": "Este servidor no permite consultas al registro. Actualízalo antes de cambiar de canal.",
@@ -9508,13 +9448,6 @@
   "2b36dc7c5be8ad4e": "Elemento siguiente",
   "49e543f73bb88d18": "Vuelve a conectarte a este entorno y abre de nuevo el contenido.",
   "d6b607cda6d4b09c": "El entorno devolvió una URL de contenido no válida.",
-  "40a7e6fe2f6fce24": "Comentarios para el equipo de T3",
-  "4e0710d19dfc2e7e": "¿Enviar este informe al equipo de T3?",
-  "87d0ae0723ba75d1": "Esto es todo lo que sale de tu máquina. No se envía nada hasta que pulses Enviar.",
-  "bf19826f81484328": "Incluir la conversación",
-  "ddb7e6f8ce99e657": "Solo quien pueda ejecutar agentes en esta máquina puede enviarlo o rechazarlo.",
-  "03c1eb603c112f47": "No enviar",
-  "653405e4ed498d9f": "Enviar",
   "a74ff7b09cc64019": [
     [
       "count",
@@ -9554,6 +9487,7 @@
   "abd89e9eefedf11b": "Listo",
   "18d166056c1ab6ff": "Dejar de compartir",
   "7a2d510eac9e4587": "El enlace de invitado caducó",
+  "653405e4ed498d9f": "Enviar",
   "fd895c390f33d87d": "Mover este hilo",
   "a43197fc01c3931b": "No se pudo mover el hilo.",
   "f8aff030f772cdeb": "Máquina en la que continuar",
@@ -10574,6 +10508,20 @@
   ],
   "92347683e33e9f02": "Reenviar a este equipo, para cualquier app aquí",
   "3c7763243445b28d": "Detener servidor",
+  "98221e86b713e652": "Comprobando…",
+  "82bae19370780d87": "Volver a comprobar",
+  "16a8dea865f34121": "Proyecto de destino",
+  "0ee67c40e79362f8": "Falta la carpeta de trabajo",
+  "32cfc1bf9dd250a7": "Cambiar la carpeta del proyecto",
+  "23e7449cfd05fb45": "Elegir carpeta",
+  "9f7c800f44d9f94c": "Continuar sin proyecto",
+  "8c9cb890056dbc1b": "Mover el hilo a un proyecto",
+  "2df76011417604dd": "Este hilo continuará en una carpeta vacía. La conversación se queda aquí.",
+  "9ed416604a3e6a5f": "La conversación sigue en el hilo. Los archivos se quedan en su carpeta actual.",
+  "6837963e9a802a65": "Carpeta actual",
+  "cf13d3cec58613fb": "Sin proyecto",
+  "7ac4455553fe632a": "Continuar",
+  "dbdefddd97dbdbac": "Mover hilo",
   "2eb5dc55455e0d27": "(respuesta vacía)",
   "afe99176d9110617": "Bifurcar desde esta respuesta",
   "11fc20f20336b19a": "Responder a esta respuesta",
@@ -11526,7 +11474,6 @@
   "0ed43d49be8a8631": "Estado del relay no disponible",
   "2972f2817ea47c52": "Conectando…",
   "8ac7383058617d75": "Disponible",
-  "98221e86b713e652": "Comprobando…",
   "4e2581faaf504db5": "Comprobando el estado del relay",
   "26f1c8878ff5e122": "Añadiendo…",
   "b7839c9072cf0aa7": "Añadir ruta",
@@ -11637,7 +11584,6 @@
     ". T3 Code pasa tu respuesta al proceso SSH local y la mantiene en memoria para reutilizarla con este host. T3 Code no la escribe en el disco."
   ],
   "1c26f62937f27d39": "Las claves SSH pueden sustituir a una contraseña, pero tu servidor puede seguir pidiendo un código de verificación.",
-  "7ac4455553fe632a": "Continuar",
   "542ef10ed251b050": "Se agotó el tiempo del comando de plegado.",
   "f3e4e502366e1243": "No se pudo cambiar la postura de plegado.",
   "0529864c1b04faee": "Controles de plegado de Android",
@@ -11770,13 +11716,11 @@
   "fe07417ad744e88c": "Acceso de los agentes",
   "aef0117743a4cfda": "Activar el device hub",
   "3e49cb6102c735e1": "Permitir que los agentes controlen dispositivos",
-  "3d7f0127e2fee356": "Guardando…",
   "bb13948928f4ce11": "Instalando…",
   "f2a8281b4b9a0ea7": "Instalando el device hub…",
   "6167b12a3a0fa3de": "Iniciando el device hub…",
   "ddca2d2d63ab2f5e": "Actualizando el device hub…",
   "c56f3a08b145b57d": "El device hub está listo.",
-  "82bae19370780d87": "Volver a comprobar",
   "991c8c9cf2049469": "Instalando herramientas del agente…",
   "d29cec697cb73237": "Iniciando herramientas del agente…",
   "ac676312546f0910": "Actualizando el acceso de los agentes…",
@@ -12363,6 +12307,7 @@
   "d498e8e9a32fe62b": "No se pudo acceder al servidor.",
   "0f6d03b1323bca27": "Algo salió mal. Vuelve a intentarlo.",
   "7227c80299491e90": "Enviado",
+  "d9fb5f81e4193e31": "No enviado",
   "480022a9b9a61408": "Este enlace terminó o no es válido",
   "514428a5026a2e75": "Pide un enlace nuevo al propietario. Cada enlace funciona en un navegador.",
   "df5572b5037fcc00": "Este enlace terminó",
@@ -12862,26 +12807,6 @@
   ],
   "216ab7514aea1d61": "Empezar sin agente",
   "501ce2d99da8bfd1": "Configura un agente para empezar.",
-  "b089e0792d542bed": [
-    "T3 Code recopila datos de uso del producto seudonimizados para mejorar la app. Para desactivarlo, consulta la",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "política de privacidad"
-    },
-    "."
-  ],
-  "b33f35083757b42c": [
-    "Consulta la",
-    " ",
-    {
-      "t": "a",
-      "i": 1,
-      "c": "política de privacidad"
-    },
-    "."
-  ],
   "f77d000c0710f066": "Activar",
   "4ed27bf946e504db": "Configurar",
   "d45aa3e45e1f98e3": [
@@ -17051,12 +16976,6 @@
   "d3866ead082d14e5": "Añadir atajo de teclado",
   "d4345c90894a3220": "Abrir keybindings.json",
   "e56a8d51219efaa0": "Ningún atajo de teclado coincide con tu búsqueda.",
-  "30744965b7824336": "Desactivado",
-  "67b629d0f2dcabdb": "Cuando lo pida",
-  "7649181bd2173f19": "Automático",
-  "a0027242afc82925": "Los agentes no envían comentarios al equipo de T3.",
-  "a5660eb857f3a3e2": "Cuando lo pides, los agentes te muestran un breve informe sobre T3 Code y lo envían al equipo de T3 si lo apruebas.",
-  "f3bab99c3035d8e4": "Los agentes también informan por su cuenta de los problemas que encuentran en T3 Code, como una herramienta de T3 que falla.",
   "9d32746c0e493ffb": "Beta",
   "305873990baf4738": "Agrupa los hilos de la barra lateral en carpetas de proyecto. Los hilos fijados quedan arriba, y Pospuestos y Resueltos quedan debajo de las carpetas.",
   "ccc1e5c173b087a2": "Barra lateral simple (agrupar por proyecto)",
@@ -17076,8 +16995,6 @@
   "a9a30551ce8c448f": "Hosts de dispositivos Simlock",
   "852caba091be79ab": "En un Mac, clona los nuevos worktrees desde un checkout en caché en la carpeta de inicio de T3 en lugar de escribir cada archivo. Usa el checkout normal de Git cuando no puede. Al desactivarlo se elimina la caché.",
   "eaa192350a5a77de": "Checkout rápido de worktrees",
-  "c883c4e2a030429c": "Las máquinas seleccionadas usan distintos modos de comentarios de agentes.",
-  "81db114dcfa23e26": "Comentarios de agentes",
   "ec7623deed751c05": [
     "Comparte un hilo con un invitado que lo ve en directo en un navegador y envía mensajes que tú apruebas. Requiere T3 Connect: inicia sesión y vincula esta máquina en",
     " ",
@@ -17480,6 +17397,7 @@
   "1381f649a54865d2": "Nombre",
   "82b10d50406f35b8": "El nombre compartido de este grupo de proyectos en la barra lateral y en las listas de hilos.",
   "5c0bce378e4ca231": "Restablecer el nombre del proyecto al valor predeterminado",
+  "7649181bd2173f19": "Automático",
   "6776ca527dd2a19f": "Restablecer el icono del proyecto al valor predeterminado",
   "5529e66f8d55eb10": "Elige un icono para el proyecto",
   "93e0eb836924340b": "Elige un archivo de icono para el proyecto",
@@ -18728,8 +18646,7 @@
   ],
   "f21837892a7c1322": "Consulta tus agentes, importa proyectos y configura tu teléfono.",
   "4caaafb5bd6e5556": "Legal",
-  "3f03f3e80b3c8c28": "Cómo tratamos tus datos, incluidos los datos de uso del producto seudonimizados que recopila T3 Code.",
-  "839480a750be0623": ["Cómo tratamos tus datos. ", ["telemetryOff"]],
+  "e36a9e484510a94c": "How we handle your data.",
   "54519fa37a8ba2b2": "Avisos de las dependencias, recursos y herramientas opcionales que usa T3 Code.",
   "e39a57514be028e9": "Revisar",
   "7c0512387c3a42ea": "Estable",
@@ -19658,6 +19575,7 @@
   "a086e2c3cf2cb8b4": "Conserva los worktrees de este proyecto hasta que los elimines manualmente.",
   "aefb897336d83a00": "Usa estas reglas para este proyecto.",
   "4b79ca149209a529": "Usa los ajustes de limpieza de worktrees de cada máquina.",
+  "30744965b7824336": "Desactivado",
   "7d8ffe2859155d11": "Personalizado",
   "152b32038c047f5d": "Eliminar los worktrees de hilos eliminados",
   "b56e53355a6f79d5": "Quita los worktrees sin uso cuando se eliminan hilos activos o archivados. Se conservan los worktrees con cambios locales.",
@@ -20630,10 +20548,9 @@
   "85f5f7c3376675f8": "Página de bienvenida",
   "52cc0414cbdbfbcf": "bienvenida configuración primer inicio primeros pasos agentes importar proyectos",
   "c3bdc69d53bbc007": "Política de privacidad",
-  "0c46d104588a93ed": "telemetría analítica datos de uso seguimiento legal desactivar",
+  "45da342cdc26b192": "privacy policy legal",
   "4a235d1b7925d25e": "OTel OTLP telemetría exportar endpoints registros trazas métricas Grafana",
   "ed563ada609c0b4a": "registros trazas procesos historial de recursos fallos spans cpu memoria",
-  "6d39b0ef101b8992": "informe error problema t3 equipo enviar comentarios agentes herramientas automático cuando lo pida",
   "5201b8c26ff58c79": "atajos de teclado teclas rápidas comandos combinaciones json",
   "fd99201d73f2bd1d": "ventana captura captura de pantalla",
   "e3a45cb8f4591ace": "Incluir el texto de la app",
@@ -21669,6 +21586,7 @@
   "28b61d66af6934a2": "Lectura de caché",
   "8a51da6d48b38844": "Escritura de caché",
   "0d0ebe731397aaf5": "Salida",
+  "1ba73c78066f8f9d": "Otros",
   "d1d1a52cef61e4ec": "Estándar",
   "713e62905a105d79": "Rápida",
   "b451c62a2d45932a": "Ultrarrápida",
@@ -22207,24 +22125,5 @@
   "8a7fde7c3ead39fc": "Guía de revisión lista",
   "6d7f7e9d1c304fbf": "Falló la guía de revisión",
   "3c0251c48f1b09b1": "Abrir guía",
-  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión",
-  "4cf9f622f256004d": "Falta la carpeta de trabajo",
-  "fcd156036dc2d6e9": "No se pudo cambiar el espacio de trabajo.",
-  "a4c53bf5d0a7ed47": "Carpeta del proyecto actualizada",
-  "89b07083f1587c13": "Espacio de trabajo del hilo actualizado",
-  "e7bd97e7e42f893c": "Elegir una carpeta de trabajo",
-  "39db243430e8a76e": "Usar esta carpeta",
-  "58dcadb35e8e5fce": "Elige una carpeta en el equipo del hilo.",
-  "37217296b2d03faf": "Mover a un proyecto…",
-  "16a8dea865f34121": "Proyecto de destino",
-  "0ee67c40e79362f8": "Falta la carpeta de trabajo",
-  "32cfc1bf9dd250a7": "Cambiar la carpeta del proyecto",
-  "23e7449cfd05fb45": "Elegir carpeta",
-  "9f7c800f44d9f94c": "Continuar sin proyecto",
-  "8c9cb890056dbc1b": "Mover el hilo a un proyecto",
-  "2df76011417604dd": "Este hilo continuará en una carpeta vacía. La conversación se queda aquí.",
-  "9ed416604a3e6a5f": "La conversación sigue en el hilo. Los archivos se quedan en su carpeta actual.",
-  "6837963e9a802a65": "Carpeta actual",
-  "cf13d3cec58613fb": "Sin proyecto",
-  "dbdefddd97dbdbac": "Mover hilo"
+  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión"
 }

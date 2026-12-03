@@ -571,7 +571,6 @@ it.effect("requires access management to answer a link request", () =>
 );
 
 it.effect.each([
-  WS_METHODS.agentFeedbackAnswerRequest,
   WS_METHODS.threadHandoffStart,
   WS_METHODS.threadHandoffCancel,
   WS_METHODS.threadHandoffAdopt,

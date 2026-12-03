@@ -170,18 +170,6 @@ it.effect("t3_environment_read tells agents how loaded the machine is", () =>
   ),
 );
 
-it("keeps agent feedback out of the preferences agents read and write", () => {
-  expect(
-    EnvironmentHandlers.preferences({
-      ...DEFAULT_SERVER_SETTINGS,
-      agentFeedback: { mode: "auto" },
-    }),
-  ).not.toHaveProperty("agentFeedback");
-  expect(
-    Object.keys(EnvironmentToolkit.tools.t3_environment_preferences_update.parametersSchema.fields),
-  ).not.toContain("agentFeedback");
-});
-
 it.effect("t3_mcp_server_update saves a secretRef as a secret and never shows it back", () => {
   const ref = SecretRef.make("secret-ref:linear");
   const clientRef = SecretRef.make("secret-ref:linear-client");
