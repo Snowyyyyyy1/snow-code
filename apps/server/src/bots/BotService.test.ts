@@ -4,9 +4,12 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   type BotId,
   botThreadTag,
+  CommandId,
   type OrchestrationV2ServerCommand,
   ProjectId,
+  MessageId,
   ProviderInstanceId,
+  RunId,
   type ScheduledTask,
   type ScheduledTaskId,
   type ScheduledTaskUpsertInput,
@@ -32,6 +35,7 @@ import * as BotTidy from "./BotTidy.ts";
 
 const SCRATCH_PROJECT = ProjectId.make("project:scratch");
 const MAIN_THREAD = ThreadId.make("thread:bot-main");
+const FIRST_RUN = RunId.make("run:first");
 const DEFAULT_MODEL = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
 
 interface Harness {
@@ -97,7 +101,10 @@ const withService = <A, E>(
       Layer.mock(ThreadLaunchService.ThreadLaunchService)({
         launch: (input) =>
           Ref.update(harness.launches, (all) => [...all, input]).pipe(
-            Effect.as({ threadId: MAIN_THREAD } as never),
+            Effect.as({
+              threadId: MAIN_THREAD,
+              projection: { runs: input.initialMessage === undefined ? [] : [{ id: FIRST_RUN }] },
+            } as never),
           ),
       }),
       Layer.mock(ThreadManagementService.ThreadManagementService)({
@@ -200,6 +207,62 @@ describe("BotService", () => {
               "Skipped retired (gone): provider instance gone does not exist.\nUsing claude-haiku-5-5 (claudeAgent).",
           },
         ]);
+      }),
+    ),
+  );
+
+  it.effect("launches another thread as the bot, with its tag, workspace, chain and message", () =>
+    withService(({ launches, notices }) =>
+      Effect.gen(function* () {
+        const service = yield* BotService.BotService;
+        const { botsDir } = yield* ServerConfig.ServerConfig;
+        const path = yield* Path.Path;
+        const bot = yield* service.create({
+          displayName: "Critic",
+          modelChain: [
+            { instanceId: ProviderInstanceId.make("gone"), model: "retired" },
+            { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" },
+          ],
+        });
+        const initialMessage = {
+          messageId: MessageId.make("message:question"),
+          senderThreadId: ThreadId.make("thread:asker"),
+          text: "Is this sound?",
+          attachments: [],
+        };
+        const launched = yield* service.launchThread({
+          bot,
+          commandId: CommandId.make("command:consult"),
+          title: "Scout asks Critic",
+          runtimeMode: "auto-accept-edits",
+          interactionMode: "plan",
+          initialMessage,
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        assert.deepEqual(launched, {
+          threadId: MAIN_THREAD,
+          projectId: SCRATCH_PROJECT,
+          runId: FIRST_RUN,
+        });
+        assert.deepInclude((yield* Ref.get(launches)).at(-1), {
+          commandId: CommandId.make("command:consult"),
+          projectId: SCRATCH_PROJECT,
+          title: "Scout asks Critic",
+          runtimeMode: "auto-accept-edits",
+          interactionMode: "plan",
+          tags: [botThreadTag(bot.id)],
+          workspaceStrategy: {
+            type: "existing_worktree",
+            worktreePath: path.join(botsDir, bot.id, "workspace"),
+          },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" },
+          initialMessage,
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        // Once for the main thread, once for this one.
+        assert.lengthOf(yield* Ref.get(notices), 2);
       }),
     ),
   );
