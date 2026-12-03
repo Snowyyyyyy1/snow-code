@@ -157,7 +157,7 @@ bot 资料里有一条有序的"provider + 模型"列表，在设置页编辑。
   - 新线程（主线程、定时任务新开的线程、`t3_thread_launch`、`delegate_task`、`create_threads`）启动时降到 Auto。这些路径没有人在场，降级比失败好。
   - 用户的命令会让它的线程处在 full-access 时，服务端拒绝：给 full-access 线程选私密 bot、把私密 bot 的线程切到 full-access、直接建带私密 bot 标签的 full-access 线程。拒绝而不是降级，因为模式和 bot 都是用户刚选的，一条命令不能悄悄改另一个。
 - 这层拦截只在 T3 工具层。有 shell 的 agent 可以直接读 statev2.sqlite 和别的 bot 的目录；Auto 模式也可能读工作区外的文件（Codex 的 workspace-write 沙箱可以读）。不给私密 bot full-access 只限制它自己能做什么，挡不住别的 bot 用 shell 读它的数据。
-- 已知缺口：把一个已有 full-access 线程的 bot 改成私密时，那些线程不会自动降级。
+- 把一个 bot 改成私密时，它已有的 full-access 线程（含归档的）降到 Auto。正在跑后台工作的线程会拒绝切换，这些线程保持原样，并在 bot 主线程里留一条提示列出它们，由用户在它们结束后手动切换。
 - 不绑 bot 的普通线程和 App 界面不受隔离影响。
 - Cindy 在 2026-11-08 删掉了伙伴专属权限。我们保留私密开关，因为用户明确要 bot 之间互不可见。
 
