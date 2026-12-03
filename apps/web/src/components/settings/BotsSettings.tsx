@@ -1,10 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { moveModelChainEntry } from "@t3tools/client-runtime/bots";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import {
   BOT_MEMORY_TYPES,
   type Bot,
@@ -74,7 +71,10 @@ import {
   botToDraft,
   botUpdateFromDraft,
   emptyBotMemoryDraft,
+  failureMessage,
 } from "./botsSettings.logic";
+import { BotGroupsSection } from "./BotGroupsSettings";
+import { BotImportSection } from "./BotImportSettings";
 import { scheduledTaskDefaultModel } from "./scheduledTasksSettings.logic";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { useSearchableSetting } from "./settingsSearch";
@@ -91,11 +91,6 @@ const MEMORY_TYPE_LABELS: Record<BotMemoryType, string | Msg> = {
   project: msg({ context: "bot memory type" })`Project`,
   reference: msg({ context: "bot memory type: pointers to outside resources" })`Reference`,
 };
-
-function failureMessage(result: Parameters<typeof squashAtomCommandFailure>[0]) {
-  const error = squashAtomCommandFailure(result);
-  return error instanceof Error ? error.message : String(error);
-}
 
 function reportFailure(title: string, description: string) {
   toastManager.add(stackedThreadToast({ type: "error", title, description }));
@@ -193,6 +188,12 @@ export function BotsSettings() {
           ))
         )}
       </SettingsSection>
+      {environmentId !== null && bots !== null && bots.length > 0 ? (
+        <>
+          <BotGroupsSection environmentId={environmentId} bots={bots} canWrite={canWrite} />
+          <BotImportSection environmentId={environmentId} bots={bots} canWrite={canWrite} />
+        </>
+      ) : null}
       {creating && environmentId !== null ? (
         <BotCreateDialog
           environmentId={environmentId}

@@ -1149,6 +1149,18 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("bot persona rules memory avatar model chain assistant")],
   },
   {
+    id: "bot-groups",
+    title: msg("Bot group chats"),
+    to: "/settings/bots",
+    searchTerms: [msg("bot group chat members mention round robin")],
+  },
+  {
+    id: "bot-import",
+    title: msg("Import into a bot"),
+    to: "/settings/bots",
+    searchTerms: [msg("bot import cindy teammate nowledge mem memories export")],
+  },
+  {
     id: "scheduled-tasks",
     title: msg("Scheduled tasks"),
     to: "/settings/scheduled-tasks",
