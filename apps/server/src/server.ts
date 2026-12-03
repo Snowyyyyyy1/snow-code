@@ -120,7 +120,10 @@ import * as PreviewBrowser from "./preview/PreviewBrowser.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
+import * as BotService from "./bots/BotService.ts";
 import * as BotStore from "./bots/BotStore.ts";
+import * as BotThreads from "./bots/BotThreads.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Keybindings from "./keybindings.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServerOwnership from "./serverOwnership.ts";
@@ -669,6 +672,12 @@ const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
       Layer.provide(RuntimeLayer.layerProjectService),
     ),
   ),
+  // Scheduled tasks read it when present; BotService above the runtime uses the same one.
+  Layer.provideMerge(
+    BotThreads.layer.pipe(
+      Layer.provide(Layer.merge(RuntimeLayer.layerEventSink, IdAllocator.layer)),
+    ),
+  ),
 );
 
 const layerOrchestrationApplication = Layer.merge(
@@ -782,6 +791,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerProviderInstallationRefresh,
   ProviderInstallation.layer,
   ReplayMarkers.layer,
+  BotService.layer,
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
 ).pipe(
   Layer.provideMerge(layerOrchestrationApplication),

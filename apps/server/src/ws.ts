@@ -123,6 +123,7 @@ import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
+import * as BotService from "./bots/BotService.ts";
 import * as BotStore from "./bots/BotStore.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
@@ -1432,6 +1433,7 @@ export const layerWsRpc = (
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
       const botStore = yield* BotStore.BotStore;
+      const botService = yield* BotService.BotService;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
@@ -2383,9 +2385,11 @@ export const layerWsRpc = (
         [WS_METHODS.botsSubscribe]: (_input) =>
           botStore.streamChanges.pipe(Stream.map((bots) => ({ bots }))),
         [WS_METHODS.botsGet]: (input) => Effect.map(botStore.get(input.id), (bot) => ({ bot })),
-        [WS_METHODS.botsCreate]: (input) => Effect.map(botStore.create(input), (bot) => ({ bot })),
+        [WS_METHODS.botsCreate]: (input) =>
+          Effect.map(botService.create(input), (bot) => ({ bot })),
         [WS_METHODS.botsUpdate]: (input) => Effect.map(botStore.update(input), (bot) => ({ bot })),
-        [WS_METHODS.botsDelete]: (input) => Effect.as(botStore.delete(input.id), { id: input.id }),
+        [WS_METHODS.botsDelete]: (input) =>
+          Effect.as(botService.delete(input.id), { id: input.id }),
         [WS_METHODS.guestShareCreate]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(guestShares.create(input)),
