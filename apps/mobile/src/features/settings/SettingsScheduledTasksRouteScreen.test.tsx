@@ -145,6 +145,7 @@ vi.mock("../../state/query", () => ({
   useEnvironmentQuery: () => ({ data: { tasks: mocks.tasks, threads: [] } }),
 }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.upsert }));
+vi.mock("../../state/bots", () => ({ useEnvironmentBots: () => [] }));
 vi.mock("../../state/queries", () => ({
   usePaginatedBranches: () => ({ refs: [], data: null, error: null }),
 }));

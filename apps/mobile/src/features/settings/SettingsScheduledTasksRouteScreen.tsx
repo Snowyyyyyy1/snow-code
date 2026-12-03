@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import { readEnvironmentScope } from "../../state/session";
 import type {
+  BotId,
   EnvironmentId,
   ProjectId,
   ScheduledTask,
@@ -42,6 +43,10 @@ import {
 } from "@t3tools/client-runtime/scheduled-task-webhook";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
+import {
+  cronPreviewRuns,
+  DEFAULT_CRON_EXPRESSION,
+} from "@t3tools/client-runtime/scheduled-task-cron";
 import type { MessageResolver } from "../../i18n/messages";
 import { useRef, useState, type ReactNode } from "react";
 import { useFocusEffect, useNavigation, usePreventRemove } from "@react-navigation/native";
@@ -79,14 +84,19 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 import {
+  applyGitLabWebhookPreset,
   changeDraftProject,
   editDraft,
+  isGitLabWebhookSignature,
   parseIntervalMinutes,
   scheduledTaskDefaultModel,
   scheduleFromDraft,
   unbindDraftFromThread,
+  webhookSignatureEdited,
   type ScheduledTaskDraft as Draft,
 } from "./scheduledTaskDraft";
+import { useEnvironmentBots } from "../../state/bots";
+import { BotAvatar } from "../bots/BotAvatar";
 import { settingsTargetsForProject } from "./settings-environment-filter.logic";
 import {
   useScheduledTaskDestinationLabel,
@@ -212,6 +222,7 @@ function FormField(props: {
   readonly disabled?: boolean;
   readonly placeholder?: string;
   readonly borderTop?: boolean;
+  readonly secure?: boolean;
 }) {
   return (
     <View
@@ -225,6 +236,9 @@ function FormField(props: {
         value={props.value}
         readOnly={props.disabled}
         onChangeText={props.onChange}
+        secureTextEntry={props.secure}
+        autoCapitalize={props.secure ? "none" : undefined}
+        autoCorrect={props.secure ? false : undefined}
         textAlignVertical="center"
         keyboardType={props.keyboardType}
         placeholder={props.placeholder}
@@ -791,6 +805,7 @@ function TaskForm({
     tasks.data !== null &&
     !tasks.data.tasks.some((task) => task.id === draft.task?.id);
   const runAtZone = scheduleTimeZoneLabel(tasks.data?.timeZone);
+  const liveWebhookTask = tasks.data?.tasks.find((task) => task.id === draft.task?.id) ?? null;
   const environmentUnavailable = !availableTargets.some(
     (target) => target.environmentId === environmentId,
   );
@@ -822,7 +837,9 @@ function TaskForm({
     // Preserve signatures edited on other clients by sending the task's current value.
     const liveTask = tasks.data?.tasks.find((task) => task.id === draft.task?.id);
     const schedule = scheduleFromDraft(
-      draft.schedule.mode === "webhook" && liveTask?.schedule.type === "webhook"
+      draft.schedule.mode === "webhook" &&
+        liveTask?.schedule.type === "webhook" &&
+        !webhookSignatureEdited(draft)
         ? { ...draft.schedule, signature: liveTask.schedule.signature }
         : draft.schedule,
     );
@@ -846,6 +863,22 @@ function TaskForm({
     const parsedFilters = parseWebhookFilterDrafts(draft.schedule.filters, m);
     if (draft.schedule.mode === "webhook" && "error" in parsedFilters) {
       Dialog.alert(gt`Invalid filter`, parsedFilters.error);
+      return;
+    }
+    if (
+      draft.schedule.mode === "webhook" &&
+      draft.schedule.signature !== null &&
+      !draft.schedule.signatureSecret.trim() &&
+      !(liveTask?.schedule.type === "webhook" && liveTask.webhook?.hasSecret)
+    ) {
+      Dialog.alert(gt`Secret token required`, gt`Enter the token the sender puts in its requests.`);
+      return;
+    }
+    if (draft.schedule.mode === "cron" && schedule === null) {
+      Dialog.alert(
+        gt`Invalid cron schedule`,
+        gt`Enter five fields, such as 0 9 * * 1-5, and an IANA time zone, such as Europe/Berlin.`,
+      );
       return;
     }
     if (draft.schedule.mode === "webhook" && schedule === null) {
@@ -898,6 +931,7 @@ function TaskForm({
       runtimeMode:
         clampManagedRuntimeMode(config?.managedPolicy, draft.runtimeMode) ?? draft.runtimeMode,
       interactionMode: draft.task?.interactionMode ?? "default",
+      botId: draft.botId,
       creationSource: draft.task?.creationSource ?? "mobile",
     };
     submissionPending.current = true;
@@ -1024,6 +1058,12 @@ function TaskForm({
             disabled={
               saving || dictationPending || environmentUnavailable || draft.threadId !== null
             }
+          />
+          <ScheduledTaskBotRow
+            environmentId={environmentId}
+            botId={draft.botId}
+            disabled={saving || dictationPending}
+            onChange={(botId) => setDraft((current) => ({ ...current, botId }))}
           />
         </SettingsSection>
 
@@ -1155,6 +1195,7 @@ function TaskForm({
                     ]
                   : []),
                 { value: "interval", label: gt`Interval` },
+                { value: "cron", label: gt({ context: "schedule type: a cron expression" })`Cron` },
                 ...(webhookDenial === undefined || draft.schedule.mode === "webhook"
                   ? [{ value: "webhook" as const, label: gt`On webhook` }]
                   : []),
@@ -1327,12 +1368,7 @@ function TaskForm({
               <WebhookScheduleDetails
                 environmentId={environmentId}
                 // Use the live row for rotated URLs; hide the URL once a loaded list no longer contains the task.
-                task={
-                  tasks.data
-                    ? (tasks.data.tasks.find((task) => task.id === draft.task?.id) ?? null)
-                    : draft.task
-                }
-                signatureConfigured={draft.schedule.signature !== null}
+                task={tasks.data ? liveWebhookTask : draft.task}
                 disabled={!canOperate || saving || environmentUnavailable}
               />
               <FormField
@@ -1348,6 +1384,15 @@ function TaskForm({
                     schedule: { ...current.schedule, maxDeliveryAgeMinutes },
                   }))
                 }
+              />
+              <WebhookSignatureRows
+                draft={draft}
+                hasSavedSecret={
+                  liveWebhookTask?.schedule.type === "webhook" &&
+                  liveWebhookTask.webhook?.hasSecret === true
+                }
+                disabled={saving}
+                setDraft={setDraft}
               />
               <WebhookFilterRows
                 filters={draft.schedule.filters}
@@ -1409,6 +1454,19 @@ function TaskForm({
                 </T>
               </Text>
             </>
+          ) : draft.schedule.mode === "cron" ? (
+            <CronScheduleFields
+              expression={draft.schedule.cronExpression}
+              timeZone={draft.schedule.cronTimeZone}
+              serverTimeZone={tasks.data?.timeZone}
+              disabled={saving}
+              onChange={(patch) =>
+                setDraft((current) => ({
+                  ...current,
+                  schedule: { ...current.schedule, ...patch },
+                }))
+              }
+            />
           ) : (
             <>
               <FormField
@@ -1476,15 +1534,190 @@ function TaskForm({
   );
 }
 
+// Bot ids are UUIDs, so this never names one.
+const NO_BOT = "none";
+
+function ScheduledTaskBotRow(props: {
+  readonly environmentId: EnvironmentId;
+  readonly botId: BotId | null;
+  readonly disabled: boolean;
+  readonly onChange: (botId: BotId | null) => void;
+}) {
+  const gt = useGT();
+  const bots = useEnvironmentBots(props.environmentId);
+  if (bots === null || (bots.length === 0 && props.botId === null)) return null;
+  const selected = bots.find((bot) => bot.id === props.botId);
+  return (
+    <>
+      <SelectRow
+        label={gt`Bot`}
+        borderTop
+        value={selected ? selected.displayName : props.botId ? gt`Deleted bot` : gt`No bot`}
+        valueIcon={
+          selected ? (
+            <BotAvatar avatar={selected.avatar} displayName={selected.displayName} size={20} />
+          ) : undefined
+        }
+        actions={
+          props.disabled
+            ? []
+            : [
+                {
+                  id: NO_BOT,
+                  title: gt`No bot`,
+                  state: props.botId === null ? ("on" as const) : undefined,
+                },
+                ...bots.map((bot) => ({
+                  id: bot.id,
+                  title: bot.displayName,
+                  state: bot.id === props.botId ? ("on" as const) : undefined,
+                })),
+              ]
+        }
+        onSelect={(id) => props.onChange(bots.find((bot) => bot.id === id)?.id ?? null)}
+      />
+      <Text className="px-4 pb-3 text-sm text-foreground-muted">
+        <T>
+          New threads carry the bot and use its model chain. A continuing task posts to the thread
+          you pick.
+        </T>
+      </Text>
+    </>
+  );
+}
+
+function CronScheduleFields(props: {
+  readonly expression: string;
+  readonly timeZone: string;
+  readonly serverTimeZone: string | undefined;
+  readonly disabled: boolean;
+  readonly onChange: (patch: { cronExpression?: string; cronTimeZone?: string }) => void;
+}) {
+  const gt = useGT();
+  const locale = useLocale();
+  const [openedAt] = useState(Date.now);
+  const runs = cronPreviewRuns(
+    { expression: props.expression, timeZone: props.timeZone },
+    props.serverTimeZone,
+    openedAt,
+  );
+  const zone = props.timeZone.trim() || props.serverTimeZone;
+  // A preview exists only for a zone the schema accepted, so the formatter can take it.
+  const formatter =
+    runs === null
+      ? null
+      : new Intl.DateTimeFormat(locale, {
+          dateStyle: "medium",
+          timeStyle: "short",
+          ...(zone ? { timeZone: zone } : {}),
+        });
+  return (
+    <>
+      <FormField
+        label={gt`Expression (minute hour day month weekday)`}
+        value={props.expression}
+        placeholder={DEFAULT_CRON_EXPRESSION}
+        disabled={props.disabled}
+        borderTop
+        onChange={(cronExpression) => props.onChange({ cronExpression })}
+      />
+      <FormField
+        label={gt`Time zone (optional)`}
+        value={props.timeZone}
+        placeholder={props.serverTimeZone}
+        disabled={props.disabled}
+        borderTop
+        onChange={(cronTimeZone) => props.onChange({ cronTimeZone })}
+      />
+      <Text
+        className={
+          runs === null
+            ? "px-4 pb-3 text-sm text-danger-foreground"
+            : "px-4 pb-3 text-sm text-foreground-muted"
+        }
+      >
+        {runs === null || formatter === null
+          ? gt`Enter five fields, such as 0 9 * * 1-5, and an IANA time zone, such as Europe/Berlin.`
+          : gt`Next runs: ${{ runs: runs.map((run) => formatter.format(run)).join(" · ") }}`}
+      </Text>
+    </>
+  );
+}
+
+function WebhookSignatureRows(props: {
+  readonly draft: Draft;
+  readonly hasSavedSecret: boolean;
+  readonly disabled: boolean;
+  readonly setDraft: (update: (current: Draft) => Draft) => void;
+}) {
+  const gt = useGT();
+  const signature = props.draft.schedule.signature;
+  const gitLab = isGitLabWebhookSignature(signature);
+  return (
+    <View className="gap-2 border-t border-border-subtle px-4 py-3">
+      <Text textRole="body" className="text-foreground">
+        {gt`Signature check`}
+      </Text>
+      <Text className="text-sm text-foreground-muted">
+        {signature === null
+          ? gt`Off. Any request to the URL runs the task.`
+          : gitLab
+            ? gt`GitLab token: requests must send the secret token in the X-Gitlab-Token header.`
+            : gt`Signature check configured on desktop/web.`}
+      </Text>
+      {gitLab ? (
+        <View className="-mx-4">
+          <FormField
+            label={gt`Secret token`}
+            value={props.draft.schedule.signatureSecret}
+            placeholder={props.hasSavedSecret ? gt`Keep the saved token` : gt`Required`}
+            disabled={props.disabled}
+            secure
+            onChange={(signatureSecret) =>
+              props.setDraft((current) => ({
+                ...current,
+                schedule: { ...current.schedule, signatureSecret },
+              }))
+            }
+          />
+        </View>
+      ) : null}
+      <View className="flex-row flex-wrap gap-2">
+        {gitLab ? null : (
+          <Button
+            size="compact"
+            tone="secondary"
+            label={gt`GitLab preset`}
+            disabled={props.disabled}
+            onPress={() => props.setDraft(applyGitLabWebhookPreset)}
+          />
+        )}
+        {signature === null ? null : (
+          <Button
+            size="compact"
+            tone="secondary"
+            label={gt`Turn off signature check`}
+            disabled={props.disabled}
+            onPress={() =>
+              props.setDraft((current) => ({
+                ...current,
+                schedule: { ...current.schedule, signature: null, signatureSecret: "" },
+              }))
+            }
+          />
+        )}
+      </View>
+    </View>
+  );
+}
+
 function WebhookScheduleDetails({
   environmentId,
   task,
-  signatureConfigured,
   disabled,
 }: {
   readonly environmentId: EnvironmentId;
   readonly task: ScheduledTask | null;
-  readonly signatureConfigured: boolean;
   readonly disabled: boolean;
 }) {
   const gt = useGT();
@@ -1557,11 +1790,6 @@ function WebhookScheduleDetails({
           />
         </>
       )}
-      {signatureConfigured ? (
-        <Text className="text-sm text-foreground-muted">
-          <T>Signature check configured on desktop/web.</T>
-        </Text>
-      ) : null}
     </View>
   );
 }
