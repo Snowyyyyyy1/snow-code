@@ -250,3 +250,73 @@ export const BotTelegramTokenStatus = Schema.Struct({
   tokenSet: Schema.Boolean,
 });
 export type BotTelegramTokenStatus = typeof BotTelegramTokenStatus.Type;
+
+// The id names the group's file on disk, so it must never carry a path separator.
+export const BotGroupId = TrimmedNonEmptyString.check(Schema.isUUID()).pipe(
+  Schema.brand("BotGroupId"),
+);
+export type BotGroupId = typeof BotGroupId.Type;
+
+// A group chat's thread carries `bot-group:<id>` and no `bot:` tag; its members speak from their own threads.
+const BOT_GROUP_THREAD_TAG_PREFIX = "bot-group:";
+
+export const botGroupThreadTag = (groupId: BotGroupId): string =>
+  `${BOT_GROUP_THREAD_TAG_PREFIX}${groupId}`;
+
+/** `mention`: only @-named members answer. `round-robin`: @-named members, else the next in turn. */
+export const BotGroupMode = Schema.Literals(["mention", "round-robin"]);
+export type BotGroupMode = typeof BotGroupMode.Type;
+
+const BOT_GROUP_MIN_MEMBERS = 2;
+const BOT_GROUP_MAX_MEMBERS = 8;
+
+const BotGroupMembers = Schema.Array(BotId).check(
+  Schema.isMinLength(BOT_GROUP_MIN_MEMBERS),
+  Schema.isMaxLength(BOT_GROUP_MAX_MEMBERS),
+);
+
+export const BotGroup = Schema.Struct({
+  id: BotGroupId,
+  title: BotDisplayName,
+  threadId: ThreadId,
+  /** In speaking order for round-robin. */
+  members: BotGroupMembers,
+  mode: BotGroupMode,
+  /** The thread each member answers the group from, made when it first speaks. */
+  memberThreads: Schema.Record(BotId, ThreadId),
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type BotGroup = typeof BotGroup.Type;
+
+export const BotGroupListInput = Schema.Struct({});
+export type BotGroupListInput = typeof BotGroupListInput.Type;
+
+export const BotGroupListResult = Schema.Struct({
+  groups: ForwardCompatibleArray(BotGroup),
+});
+export type BotGroupListResult = typeof BotGroupListResult.Type;
+
+export const BotGroupCreateInput = Schema.Struct({
+  title: BotDisplayName,
+  members: BotGroupMembers,
+  mode: BotGroupMode,
+});
+export type BotGroupCreateInput = typeof BotGroupCreateInput.Type;
+
+/** Absent fields keep their stored value; `members` replaces the whole list. */
+export const BotGroupUpdateInput = Schema.Struct({
+  id: BotGroupId,
+  members: Schema.optionalKey(BotGroupMembers),
+  mode: Schema.optionalKey(BotGroupMode),
+});
+export type BotGroupUpdateInput = typeof BotGroupUpdateInput.Type;
+
+export const BotGroupDeleteInput = Schema.Struct({ id: BotGroupId });
+export type BotGroupDeleteInput = typeof BotGroupDeleteInput.Type;
+
+export const BotGroupMutationResult = Schema.Struct({ group: BotGroup });
+export type BotGroupMutationResult = typeof BotGroupMutationResult.Type;
+
+export const BotGroupDeleteResult = Schema.Struct({ id: BotGroupId });
+export type BotGroupDeleteResult = typeof BotGroupDeleteResult.Type;

@@ -125,6 +125,7 @@ import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as BotImport from "./bots/BotImport.ts";
 import * as BotMemoryStore from "./bots/BotMemoryStore.ts";
+import * as BotGroups from "./bots/BotGroups.ts";
 import * as BotService from "./bots/BotService.ts";
 import * as TelegramChannel from "./bots/channels/TelegramChannel.ts";
 import * as BotStore from "./bots/BotStore.ts";
@@ -1440,6 +1441,7 @@ export const layerWsRpc = (
       const botMemories = yield* BotMemoryStore.BotMemoryStore;
       const botImport = yield* BotImport.BotImport;
       const botService = yield* BotService.BotService;
+      const botGroups = yield* BotGroups.BotGroups;
       const telegramChannel = yield* TelegramChannel.TelegramChannel;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
@@ -2029,16 +2031,26 @@ export const layerWsRpc = (
                     Effect.andThen(
                       command.type === "prepared-run.retry"
                         ? threadLaunch.retryPreparation(command)
-                        : ThreadMessageIntake.dispatchCommand(
-                            ThreadManagementService.withCreationProvenance(command, {
-                              createdBy: "user",
-                              creationSource:
-                                "creationSource" in command ? command.creationSource : "web",
-                            }),
-                            {
-                              managesProviders:
-                                currentSession.scopes.includes(AuthProvidersManageScope),
-                            },
+                        : // A group chat's thread runs no provider; its members answer instead.
+                          (command.type === "message.dispatch"
+                            ? botGroups.postOwnerMessage(command)
+                            : Effect.succeed(null)
+                          ).pipe(
+                            Effect.filterOrElse(
+                              (posted) => posted !== null,
+                              () =>
+                                ThreadMessageIntake.dispatchCommand(
+                                  ThreadManagementService.withCreationProvenance(command, {
+                                    createdBy: "user",
+                                    creationSource:
+                                      "creationSource" in command ? command.creationSource : "web",
+                                  }),
+                                  {
+                                    managesProviders:
+                                      currentSession.scopes.includes(AuthProvidersManageScope),
+                                  },
+                                ),
+                            ),
                           ),
                     ),
                     Effect.provide(intakeContext),
@@ -2416,6 +2428,14 @@ export const layerWsRpc = (
         [WS_METHODS.botsImportNowledge]: (input) => botImport.importNowledge(input),
         [WS_METHODS.botsTelegramTokenGet]: (input) => telegramChannel.tokenStatus(input.id),
         [WS_METHODS.botsTelegramTokenSet]: (input) => telegramChannel.setToken(input),
+        [WS_METHODS.botsGroupsList]: (_input) =>
+          Effect.map(botGroups.list, (groups) => ({ groups })),
+        [WS_METHODS.botsGroupsCreate]: (input) =>
+          Effect.map(botGroups.create(input), (group) => ({ group })),
+        [WS_METHODS.botsGroupsUpdate]: (input) =>
+          Effect.map(botGroups.update(input), (group) => ({ group })),
+        [WS_METHODS.botsGroupsDelete]: (input) =>
+          Effect.as(botGroups.delete(input.id), { id: input.id }),
         [WS_METHODS.guestShareCreate]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(guestShares.create(input)),
