@@ -2249,6 +2249,7 @@ it.effect("pauses a webhook task that goes over its hourly run limit", () =>
   ).pipe(
     Effect.provideService(ScheduledTaskService.ScheduledTaskRunLimits, {
       perTaskPerHour: 2,
+      perBotPerHour: 100,
       globalPerHour: 300,
     }),
   ),

@@ -1,4 +1,6 @@
 import {
+  BotId,
+  botThreadTag,
   CommandId,
   MessageId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -50,6 +52,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as BotThreads from "../bots/BotThreads.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
@@ -145,20 +148,24 @@ export class ScheduledTaskWebhookOrigin extends Context.Reference<Effect.Effect<
   },
 ) {}
 
-/** Runs a task, and all tasks together, may start in any hour, whatever starts them. */
+/** Runs a task, one bot's tasks, and all tasks may start in any hour, whatever starts them. */
 export class ScheduledTaskRunLimits extends Context.Reference<{
   readonly perTaskPerHour: number;
+  readonly perBotPerHour: number;
   readonly globalPerHour: number;
 }>("t3/scheduledTasks/ScheduledTaskRunLimits", {
-  defaultValue: () => ({ perTaskPerHour: 200, globalPerHour: 300 }),
+  defaultValue: () => ({ perTaskPerHour: 200, perBotPerHour: 100, globalPerHour: 300 }),
 }) {}
 
 interface RunStarts {
   readonly all: ReadonlyArray<number>;
   readonly byTask: ReadonlyMap<ScheduledTaskId, ReadonlyArray<number>>;
+  readonly byBot: ReadonlyMap<BotId, ReadonlyArray<number>>;
 }
 
-const withoutKey = <V>(map: ReadonlyMap<ScheduledTaskId, V>, id: ScheduledTaskId) => {
+type PausableTask = Pick<ScheduledTask, "id" | "createdAt" | "title" | "botId">;
+
+const withoutKey = <K, V>(map: ReadonlyMap<K, V>, id: K) => {
   if (!map.has(id)) return map;
   const next = new Map(map);
   next.delete(id);
@@ -228,6 +235,16 @@ const decodeWorkspaceStrategyJson = Schema.decodeUnknownEffect(
 const decodeModelSelectionJson = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ScheduledTask.fields.modelSelection),
 );
+// The owning bot rides in the workspace strategy's JSON: a column of its own needs a migration.
+const decodeOwnerJson = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ botId: Schema.optional(BotId) })),
+);
+const workspaceStrategyJson = (task: Pick<ScheduledTask, "workspaceStrategy" | "botId">) =>
+  JSON.stringify(
+    task.botId === undefined
+      ? task.workspaceStrategy
+      : { ...task.workspaceStrategy, botId: task.botId },
+  );
 const HeadersJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.String));
 const MissingFieldsJson = Schema.fromJsonString(Schema.Array(Schema.String));
 const decodeHeadersJson = Schema.decodeUnknownOption(HeadersJson);
@@ -439,6 +456,7 @@ const decodeRow = Effect.fnUntraced(
     const webhook = schedule.type === "webhook" ? webhookEndpoint(row, origin) : undefined;
     const workspaceStrategy = yield* decodeWorkspaceStrategyJson(row.workspace_strategy_json);
     const modelSelection = yield* decodeModelSelectionJson(row.model_selection_json);
+    const botId = Option.getOrUndefined(decodeOwnerJson(row.workspace_strategy_json))?.botId;
     return yield* decodeTask({
       id: row.task_id,
       title: row.title,
@@ -462,6 +480,7 @@ const decodeRow = Effect.fnUntraced(
       lastRunError: row.last_run_error,
       runCount: row.run_count,
       ...(webhook === undefined ? {} : { webhook }),
+      ...(botId === undefined ? {} : { botId }),
     });
   },
   (effect, row, _origin?) =>
@@ -525,6 +544,8 @@ export const layer = Layer.effect(
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     const runLimits = yield* ScheduledTaskRunLimits;
+    // Optional so hosts without bots, tests included, build the service without one.
+    const botThreads = Option.getOrUndefined(yield* Effect.serviceOption(BotThreads.BotThreads));
     // A folder that is not a Git repository, Scratch included, cannot hold a worktree.
     // Checked at fire time too: rows saved before this fallback, or whose folder has
     // since stopped being a repository, still carry a worktree strategy. Selected tracked
@@ -567,7 +588,7 @@ export const layer = Layer.effect(
     >(new Map());
     const activeRuns = yield* Ref.make<ReadonlySet<ScheduledTaskId>>(new Set());
     // Kept in memory: a restart forgets them, as it forgets the webhook rate windows.
-    const runStarts = yield* Ref.make<RunStarts>({ all: [], byTask: new Map() });
+    const runStarts = yield* Ref.make<RunStarts>({ all: [], byTask: new Map(), byBot: new Map() });
     const failureStreaks = yield* Ref.make<ReadonlyMap<ScheduledTaskId, number>>(new Map());
     const cappedDeferrals = yield* Ref.make<ReadonlyMap<ScheduledTaskId, number>>(new Map());
     // Notifications re-emit the full list; slow subscribers need only the newest dirty signal.
@@ -738,7 +759,7 @@ export const layer = Layer.effect(
           ${task.projectId},
           ${task.threadId},
           ${scheduledTaskThreadMode(task)},
-          ${JSON.stringify(task.workspaceStrategy)},
+          ${workspaceStrategyJson(task)},
           ${JSON.stringify(task.modelSelection)},
           ${task.runtimeMode},
           ${task.interactionMode},
@@ -906,9 +927,26 @@ export const layer = Layer.effect(
         ),
     );
 
+    /** A bot reads its main thread, so a paused bot task says why there. */
+    const explainPause = Effect.fn("ScheduledTaskService.explainPause")(function* (
+      task: PausableTask,
+      reason: string,
+      pausedAtIso: string,
+    ) {
+      if (botThreads === undefined || task.botId === undefined) return;
+      const mainThreadId = (yield* botThreads.get(task.botId))?.mainThreadId;
+      if (mainThreadId == null) return;
+      yield* botThreads.postNotice({
+        threadId: mainThreadId,
+        key: `task-paused:${task.id}:${pausedAtIso}`,
+        title: "Scheduled task paused",
+        message: `"${task.title}" is paused. ${reason}`,
+      });
+    });
+
     // A run that is still going keeps its own status; it records its outcome over this one.
     const pauseTask = Effect.fn("ScheduledTaskService.pauseTask")(
-      function* (task: Pick<ScheduledTask, "id" | "createdAt">, reason: string) {
+      function* (task: PausableTask, reason: string) {
         const now = yield* localNow;
         const paused = yield* sql`
           UPDATE scheduled_tasks
@@ -925,6 +963,7 @@ export const layer = Layer.effect(
         if (paused.length === 0) return;
         yield* Effect.logWarning("Paused schedule task", { taskId: task.id, reason });
         yield* notifyChanged;
+        yield* explainPause(task, reason, iso(now));
       },
       (effect, task) =>
         effect.pipe(
@@ -935,7 +974,7 @@ export const layer = Layer.effect(
     );
 
     const recordFailedRun = Effect.fn("ScheduledTaskService.recordFailedRun")(function* (
-      task: Pick<ScheduledTask, "id" | "createdAt">,
+      task: PausableTask,
       error: string,
     ) {
       const streak = yield* Ref.modify(failureStreaks, (streaks) => {
@@ -962,16 +1001,27 @@ export const layer = Layer.effect(
       );
 
     /** Sliding one-hour windows of run starts; returns the limit a start would cross. */
-    const takeRunSlot = (id: ScheduledTaskId, nowMs: number) =>
-      Ref.modify(runStarts, (starts): readonly ["task" | "global" | null, RunStarts] => {
+    const takeRunSlot = (task: Pick<ScheduledTask, "id" | "botId">, nowMs: number) =>
+      Ref.modify(runStarts, (starts): readonly ["task" | "bot" | "global" | null, RunStarts] => {
         const recent = (times: ReadonlyArray<number>) => times.filter((at) => nowMs - at < HOUR_MS);
         const all = recent(starts.all);
-        const task = recent(starts.byTask.get(id) ?? []);
-        if (task.length >= runLimits.perTaskPerHour) return ["task", starts];
+        const own = recent(starts.byTask.get(task.id) ?? []);
+        const bot = task.botId === undefined ? [] : recent(starts.byBot.get(task.botId) ?? []);
+        if (own.length >= runLimits.perTaskPerHour) return ["task", starts];
+        if (task.botId !== undefined && bot.length >= runLimits.perBotPerHour) {
+          return ["bot", starts];
+        }
         if (all.length >= runLimits.globalPerHour) return ["global", starts];
         return [
           null,
-          { all: [...all, nowMs], byTask: new Map(starts.byTask).set(id, [...task, nowMs]) },
+          {
+            all: [...all, nowMs],
+            byTask: new Map(starts.byTask).set(task.id, [...own, nowMs]),
+            byBot:
+              task.botId === undefined
+                ? starts.byBot
+                : new Map(starts.byBot).set(task.botId, [...bot, nowMs]),
+          },
         ];
       });
 
@@ -1025,7 +1075,7 @@ export const layer = Layer.effect(
     // task whose turn completed at or after its runAt is spent, so it is removed; its
     // thread stays. A paused task always has a NULL next_run_at, so that alone proves nothing.
     const recordRunOutcome = Effect.fn("ScheduledTaskService.recordRunOutcome")(function* (
-      task: Pick<ScheduledTask, "id" | "createdAt">,
+      task: PausableTask,
       startedAtIso: string,
       threadId: ThreadId,
       messageId: MessageId,
@@ -1147,17 +1197,21 @@ export const layer = Layer.effect(
         ) {
           return { task: active, threadId: null, dispatchFailed: false };
         }
+        const threadMode = scheduledTaskThreadMode(active);
+        // A deleted bot leaves its tasks to run as plain ones.
+        const bot =
+          botThreads === undefined || active.botId === undefined
+            ? null
+            : yield* botThreads.get(active.botId);
+        // A bot's one-thread task with no thread of its own runs in the bot's main thread.
+        const targetThreadId =
+          active.threadId ?? (threadMode === "new_thread" ? null : (bot?.mainThreadId ?? null));
         // A thread that stays busy would otherwise collect one copy of the
         // prompt per interval. A failed read falls through to the normal send.
-        if (
-          trigger === "scheduled" &&
-          active.schedule.type !== "once" &&
-          active.threadId !== null
-        ) {
-          const occurrence = yield* queuedOccurrence(
-            active.id,
-            ThreadId.make(active.threadId),
-          ).pipe(Effect.orElseSucceed(() => null));
+        if (trigger === "scheduled" && active.schedule.type !== "once" && targetThreadId !== null) {
+          const occurrence = yield* queuedOccurrence(active.id, ThreadId.make(targetThreadId)).pipe(
+            Effect.orElseSucceed(() => null),
+          );
           if (occurrence !== null) {
             yield* rescheduleMissedRun(
               active,
@@ -1183,18 +1237,20 @@ export const layer = Layer.effect(
           if (reason !== null) return yield* new WebhookDeliverySkipped({ reason });
         }
 
-        const limit = yield* takeRunSlot(active.id, DateTime.toEpochMillis(startedAt));
+        const limit = yield* takeRunSlot(active, DateTime.toEpochMillis(startedAt));
         if (limit !== null) {
           const limitReason =
             limit === "task"
               ? `This task reached its limit of ${runLimits.perTaskPerHour} runs an hour.`
-              : `Schedule tasks reached the server's limit of ${runLimits.globalPerHour} runs an hour.`;
+              : limit === "bot"
+                ? `This bot's tasks reached their limit of ${runLimits.perBotPerHour} runs an hour.`
+                : `Schedule tasks reached the server's limit of ${runLimits.globalPerHour} runs an hour.`;
           if (trigger === "scheduled") {
             yield* deferCappedRun(active, startedAt, limitReason);
             return { task: active, threadId: null, dispatchFailed: false };
           }
           if (webhook === undefined) return yield* taskError(limitReason, { taskId: active.id });
-          if (limit === "task") yield* pauseTask(active, `Paused. ${limitReason}`);
+          if (limit !== "global") yield* pauseTask(active, `Paused. ${limitReason}`);
           return yield* new WebhookDeliverySkipped({ reason: limitReason });
         }
         yield* Ref.update(cappedDeferrals, (counts) => withoutKey(counts, active.id));
@@ -1224,7 +1280,19 @@ export const layer = Layer.effect(
         const commandId = CommandId.make(`scheduled-task:${fireKey}`);
         const messageId = MessageId.make(`scheduled-task-message:${fireKey}`);
         const prompt = webhook?.prompt ?? active.prompt;
-        const threadMode = scheduledTaskThreadMode(active);
+        const botLaunch =
+          bot === null || botThreads === undefined || targetThreadId !== null
+            ? null
+            : {
+                tags: [botThreadTag(bot.id)],
+                pick: yield* botThreads.pickModel({
+                  chain: bot.modelChain,
+                  projectId: active.projectId,
+                  fallback: active.modelSelection,
+                }),
+              };
+        const fallbackNotice =
+          botLaunch === null ? null : BotThreads.modelFallbackNotice(botLaunch.pick);
 
         // A bound thread can move to another project (No project to a project) while
         // this fires. Follow it; one move needs at most two retries. Same ids replay safely.
@@ -1265,7 +1333,7 @@ export const layer = Layer.effect(
 
         // Capture defects and interrupts too so dispatch failures still reach markCompleted.
         const result =
-          active.threadId === null
+          targetThreadId === null
             ? yield* Effect.exit(
                 resolveWorkspaceStrategy(active.projectId, active.workspaceStrategy).pipe(
                   Effect.flatMap((workspaceStrategy) =>
@@ -1274,7 +1342,8 @@ export const layer = Layer.effect(
                       projectId: active.projectId,
                       title: active.title,
                       titleRenamed: true,
-                      modelSelection: active.modelSelection,
+                      modelSelection: botLaunch?.pick.selection ?? active.modelSelection,
+                      ...(botLaunch === null ? {} : { tags: botLaunch.tags }),
                       runtimeMode: active.runtimeMode,
                       interactionMode: active.interactionMode,
                       workspaceStrategy,
@@ -1290,6 +1359,16 @@ export const layer = Layer.effect(
                   ),
                   Effect.map((launched) => launched.threadId),
                   Effect.tap((threadId) =>
+                    fallbackNotice === null || botThreads === undefined
+                      ? Effect.void
+                      : botThreads.postNotice({
+                          threadId,
+                          key: `model-fallback:${fireKey}`,
+                          title: "Model fallback",
+                          message: fallbackNotice,
+                        }),
+                  ),
+                  Effect.tap((threadId) =>
                     threadMode === "new_thread" ? Effect.void : bindThread(active, threadId),
                   ),
                 ),
@@ -1297,8 +1376,8 @@ export const layer = Layer.effect(
             : yield* Effect.exit(
                 // The stored selection only seeds fresh threads. A bound run
                 // follows the thread's current provider, so it passes none.
-                sendBound(ThreadId.make(active.threadId), active.projectId, 2).pipe(
-                  Effect.as(ThreadId.make(active.threadId)),
+                sendBound(ThreadId.make(targetThreadId), active.projectId, 2).pipe(
+                  Effect.as(ThreadId.make(targetThreadId)),
                 ),
               );
 
@@ -1758,6 +1837,7 @@ export const layer = Layer.effect(
         input.projectId,
         input.workspaceStrategy,
       );
+      const botId = input.botId === undefined ? existingTask?.botId : input.botId;
       const scheduleUnchanged =
         existingTask !== null &&
         existingTask.enabled === input.enabled &&
@@ -1788,6 +1868,7 @@ export const layer = Layer.effect(
         lastRunStatus: existingTask?.lastRunStatus ?? "never",
         lastRunError: existingTask?.lastRunError ?? null,
         runCount: existingTask?.runCount ?? 0,
+        ...(botId == null ? {} : { botId }),
       };
       if (input.enabled && existingTask?.enabled !== true) yield* forgetRunHealth(id);
       yield* saveTask(
