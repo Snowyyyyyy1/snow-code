@@ -1,13 +1,19 @@
+import * as Cron from "effect/Cron";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { isListedThreadLineage, isWebhookDedupeTemplate } from "@t3tools/contracts";
+import {
+  GITLAB_WEBHOOK_PRESET,
+  isListedThreadLineage,
+  isWebhookDedupeTemplate,
+} from "@t3tools/contracts";
 import {
   EnvironmentId,
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   type ProjectId,
   ScheduledTaskId,
   type ScheduledTask,
-  type ScheduledTaskCronSchedule,
+  ScheduledTaskCronSchedule,
   type ScheduledTaskSchedule,
   type ScheduledTaskThreadMode,
   type ScheduledTaskUpsertSchedule,
@@ -21,6 +27,7 @@ import {
 } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
+  DEFAULT_WEBHOOK_PROMPT,
   parseMaxDeliveryAge,
   parseWebhookFilterDrafts,
   webhookFilterDrafts,
@@ -135,8 +142,12 @@ export interface DraftState {
   readonly prompt: string;
   readonly enabled: boolean;
   readonly scheduleMode: ScheduleMode;
-  /** The form cannot edit a cron schedule yet, so a save sends the stored one back. */
-  readonly savedCron?: ScheduledTaskCronSchedule;
+  /** Five fields, such as `0 9 * * 1-5`. */
+  readonly cronExpression: string;
+  /** IANA zone; empty runs in the server's zone. */
+  readonly cronTimeZone: string;
+  /** The owning bot's id, or empty for none. */
+  readonly botId: string;
   readonly intervalMinutes: string;
   readonly timeOfDay: string;
   /** Local date and time as a `datetime-local` input value, such as 2026-11-02T15:00. */
@@ -197,6 +208,25 @@ export function scheduleDraftErrors(draft: DraftState, resolve: MessageResolver 
   }
   if (draft.scheduleMode === "fixed" && !draft.timeOfDay)
     return invalidRunTime(resolve(msg("Pick a time.")));
+  if (draft.scheduleMode === "cron") {
+    if (Result.isFailure(cronFieldsResult(draft.cronExpression)))
+      return [
+        {
+          title: resolve(msg("Invalid cron expression")),
+          description: resolve(msg("Enter five fields, such as 0 9 * * 1-5.")),
+        },
+      ];
+    if (cronScheduleFromDraft(draft) === null)
+      return [
+        {
+          title: resolve(msg("Unknown time zone")),
+          description: resolve(
+            msg("Enter an IANA time zone, such as Europe/Berlin, or leave it blank."),
+          ),
+        },
+      ];
+    return [];
+  }
   if (draft.scheduleMode !== "webhook") return [];
   if (parseMaxDeliveryAge(draft.maxDeliveryAgeMinutes) === undefined)
     return [
@@ -254,9 +284,77 @@ export function webhookDeliveryLabel(
   return label ? resolve(label) : delivery.outcome.replaceAll("_", " ");
 }
 
+export const DEFAULT_CRON_EXPRESSION = "0 9 * * 1-5";
+
+const decodeCronSchedule = Schema.decodeUnknownOption(ScheduledTaskCronSchedule);
+
+function cronFieldsResult(expression: string) {
+  const trimmed = expression.trim();
+  return trimmed.split(/\s+/).length === 5 ? Cron.parse(trimmed) : Result.fail(null);
+}
+
+/** The draft's cron schedule, checked with the server's schema, or null when it would not save. */
+function cronScheduleFromDraft(
+  draft: Pick<DraftState, "cronExpression" | "cronTimeZone">,
+): ScheduledTaskCronSchedule | null {
+  const timeZone = draft.cronTimeZone.trim();
+  return Option.getOrNull(
+    decodeCronSchedule({
+      type: "cron",
+      expression: draft.cronExpression.trim(),
+      ...(timeZone ? { timeZone } : {}),
+    }),
+  );
+}
+
+/**
+ * The next runs of a cron draft, for a preview. Null when the expression or zone is invalid.
+ * A run that falls in a skipped daylight-saving hour may differ from the server's by that hour.
+ */
+export function cronPreviewRuns(
+  draft: Pick<DraftState, "cronExpression" | "cronTimeZone">,
+  serverTimeZone: string | undefined,
+  fromMs: number,
+  count = 3,
+): ReadonlyArray<Date> | null {
+  const schedule = cronScheduleFromDraft(draft);
+  if (schedule === null) return null;
+  const parsed = Cron.parse(schedule.expression, schedule.timeZone ?? serverTimeZone ?? "UTC", {
+    onDstOverlap: "later",
+  });
+  if (Result.isFailure(parsed)) return null;
+  const runs: Date[] = [];
+  let from = fromMs;
+  while (runs.length < count) {
+    const next = Cron.next(parsed.success, from);
+    runs.push(next);
+    from = next.getTime();
+  }
+  return runs;
+}
+
+export type WebhookPreset = "github" | "gitlab";
+
+/** Fills the signature fields for a forge. GitLab also gets its event filters and prompt. */
+export function applyWebhookPreset(draft: DraftState, preset: WebhookPreset): DraftState {
+  if (preset === "github") {
+    return { ...draft, signatureEnabled: true, ...WEBHOOK_SIGNATURE_DEFAULTS };
+  }
+  const promptIsDefault = !draft.prompt.trim() || draft.prompt === DEFAULT_WEBHOOK_PROMPT;
+  return {
+    ...draft,
+    signatureEnabled: true,
+    signatureHeader: GITLAB_WEBHOOK_PRESET.signature.header,
+    signatureEncoding: GITLAB_WEBHOOK_PRESET.signature.encoding,
+    signaturePrefix: GITLAB_WEBHOOK_PRESET.signature.prefix,
+    filters: webhookFilterDrafts(GITLAB_WEBHOOK_PRESET.filters),
+    prompt: promptIsDefault ? GITLAB_WEBHOOK_PRESET.prompt : draft.prompt,
+  };
+}
+
 export function scheduleFromDraft(draft: DraftState): ScheduledTaskUpsertSchedule | null {
   if (scheduleDraftErrors(draft).length > 0) return null;
-  if (draft.scheduleMode === "cron") return draft.savedCron ?? null;
+  if (draft.scheduleMode === "cron") return cronScheduleFromDraft(draft);
   if (draft.scheduleMode === "once") {
     const saved = draft.savedRunAt ? new Date(draft.savedRunAt) : null;
     if (saved !== null && toDateTimeLocalValue(saved) === draft.runAt)
@@ -337,7 +435,9 @@ export function taskToDraft(task: ScheduledTask): DraftState {
     prompt: task.prompt,
     enabled: task.enabled,
     scheduleMode: schedule.type === "fixed_time" ? "fixed" : schedule.type,
-    ...(schedule.type === "cron" ? { savedCron: schedule } : {}),
+    cronExpression: schedule.type === "cron" ? schedule.expression : DEFAULT_CRON_EXPRESSION,
+    cronTimeZone: schedule.type === "cron" ? (schedule.timeZone ?? "") : "",
+    botId: task.botId ?? "",
     intervalMinutes:
       schedule.type === "interval" ? String(Math.max(1, schedule.everyMs / 60_000)) : "15",
     // A time input shows nothing for an unpadded hour such as 9:05, which agents may save.

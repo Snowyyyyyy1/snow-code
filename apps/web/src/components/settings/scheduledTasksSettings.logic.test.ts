@@ -4,6 +4,8 @@ import {
   DEFAULT_SERVER_SETTINGS,
   type ServerConfig,
   ProviderInstanceId,
+  BotId,
+  GITLAB_WEBHOOK_PRESET,
   ScheduledTaskId,
   type ScheduledTask,
   ThreadId,
@@ -18,7 +20,10 @@ import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope"
 
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import {
+  applyWebhookPreset,
   changeDraftProject,
+  cronPreviewRuns,
+  scheduleDraftErrors,
   scheduledTaskDefaultModel,
   defaultScheduledTaskProjectId,
   matchesScheduledTaskScope,
@@ -265,6 +270,58 @@ describe("one-time scheduled tasks", () => {
   });
 });
 
+describe("cron scheduled tasks", () => {
+  const cronTask: ScheduledTask = {
+    ...legacyTask,
+    schedule: { type: "cron", expression: "30 8 * * 1-5", timeZone: "Europe/Berlin" },
+  };
+
+  it("round-trips the expression and zone, and leaves the zone out when blank", () => {
+    const draft = taskToDraft(cronTask);
+    expect(scheduleFromDraft(draft)).toEqual(cronTask.schedule);
+    expect(
+      scheduleFromDraft({ ...draft, cronExpression: " 0 9 * * * ", cronTimeZone: " " }),
+    ).toEqual({ type: "cron", expression: "0 9 * * *" });
+  });
+
+  it("rejects expressions the server would reject, and unknown zones", () => {
+    const draft = taskToDraft(cronTask);
+    for (const cronExpression of ["0 9 * *", "0 0 9 * * *", "61 9 * * *"]) {
+      expect(scheduleFromDraft({ ...draft, cronExpression })).toBeNull();
+      expect(scheduleDraftErrors({ ...draft, cronExpression })[0]?.title).toBe(
+        "Invalid cron expression",
+      );
+    }
+    expect(scheduleDraftErrors({ ...draft, cronTimeZone: "Mars/Olympus" })[0]?.title).toBe(
+      "Unknown time zone",
+    );
+  });
+
+  it("previews the next runs in the task's zone, else the server's", () => {
+    const from = Date.parse("2026-12-04T06:00:00.000Z"); // Friday
+    const draft = taskToDraft(cronTask);
+    expect(cronPreviewRuns(draft, "UTC", from)?.map((run) => run.toISOString())).toEqual([
+      "2026-12-04T07:30:00.000Z",
+      "2026-12-07T07:30:00.000Z",
+      "2026-12-08T07:30:00.000Z",
+    ]);
+    expect(
+      cronPreviewRuns({ ...draft, cronTimeZone: "" }, "UTC", from, 1)?.map((run) =>
+        run.toISOString(),
+      ),
+    ).toEqual(["2026-12-04T08:30:00.000Z"]);
+    expect(cronPreviewRuns({ ...draft, cronExpression: "nope" }, "UTC", from)).toBeNull();
+  });
+});
+
+describe("scheduled task bot owner", () => {
+  it("reads the stored owner and treats a missing one as none", () => {
+    const botId = BotId.make("00000000-0000-4000-8000-000000000001");
+    expect(taskToDraft({ ...legacyTask, botId }).botId).toBe(botId);
+    expect(taskToDraft(legacyTask).botId).toBe("");
+  });
+});
+
 describe("webhook scheduled tasks", () => {
   const signature = { header: "x-signature", encoding: "base64", prefix: "" } as const;
   const webhookTask: ScheduledTask = {
@@ -501,4 +558,41 @@ it("shows schedule times in the Time format setting", () => {
     }).format(runAt);
     expect(scheduleLabel(once, hour12 ? "12-hour" : "24-hour")).toBe(`Once, ${dateTime}`);
   }
+});
+
+describe("webhook presets", () => {
+  const draft = taskToDraft({ ...legacyTask, schedule: { type: "webhook", signature: null } });
+
+  it("fills GitLab's token header, event filters and prompt", () => {
+    const gitlab = applyWebhookPreset(draft, "gitlab");
+    expect(gitlab).toMatchObject({
+      signatureEnabled: true,
+      signatureHeader: "x-gitlab-token",
+      signatureEncoding: "token",
+      signaturePrefix: "",
+    });
+    expect(scheduleFromDraft({ ...gitlab, signatureSecret: "s3cret" })).toMatchObject({
+      signature: { header: "x-gitlab-token", encoding: "token", prefix: "", secret: "s3cret" },
+      filters: GITLAB_WEBHOOK_PRESET.filters,
+    });
+  });
+
+  it("keeps a prompt the user wrote", () => {
+    expect(applyWebhookPreset({ ...draft, prompt: "Triage it" }, "gitlab").prompt).toBe(
+      "Triage it",
+    );
+    expect(applyWebhookPreset({ ...draft, prompt: "" }, "gitlab").prompt).toBe(
+      GITLAB_WEBHOOK_PRESET.prompt,
+    );
+  });
+
+  it("switches back to GitHub's HMAC signature", () => {
+    const github = applyWebhookPreset(applyWebhookPreset(draft, "gitlab"), "github");
+    expect(github).toMatchObject({
+      signatureEnabled: true,
+      signatureHeader: "x-hub-signature-256",
+      signatureEncoding: "hex",
+      signaturePrefix: "sha256=",
+    });
+  });
 });
