@@ -2139,6 +2139,18 @@ export function createServerEnvironmentAtoms<R, E>(
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),
+    importCindyBot: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:import-cindy",
+      tag: WS_METHODS.botsImportCindy,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    importNowledgeBot: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:import-nowledge",
+      tag: WS_METHODS.botsImportNowledge,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
     answerWorkflowQuestion: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:workflows:answer",
       tag: WS_METHODS.workflowsAnswer,
