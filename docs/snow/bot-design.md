@@ -193,12 +193,13 @@ bot 处理完事件，结果留在线程里，手机推送带 bot 的名字和�
 
 ## 聊天渠道（三期）
 
-通用渠道接口在 `apps/server/src/bots/channels/`，跑在服务端进程里，不走外部 gateway。第一个平台是 Telegram：Bot API 长轮询（`getUpdates`），只收私聊里的文字、图片和文件。Cindy 的实现（`apps/desktop/src/main/im/`）可作其他平台的参考。
+通用渠道接口在 `apps/server/src/bots/channels/`，跑在服务端进程里，不走外部 gateway。第一个平台是 Telegram：Bot API 长轮询（`getUpdates`），只收私聊里的文字、图片、文件和语音消息。Cindy 的实现（`apps/desktop/src/main/im/`）可作其他平台的参考。
 
 - 配置：bot 上的 `channels.telegram { enabled, ownerUserIds }`。bot token 存成服务端 secret，不进 `bot.json`，也不发给客户端；`bots.telegramToken.set` / `.get` 只读写"是否已设置"，要 `settings:write`。bot 的创建、修改、删除和 token 变化都会启动、重启或停止它的轮询；删除 bot 时一起删掉 token。
 - 入站：只认 `ownerUserIds` 里的账号，其余丢弃并记日志。消息发进 bot 的主线程，标成主人发的（`createdBy: "user"`），`recall` 能检索到。命令 id 是 `channel:<平台>:<bot id>:<会话 id>:<消息 id>`，已有回执的重投递直接跳过，不会重复回复。
 - 主线程忙时排队（沿用 T3 的 queue 语义）：每条消息有自己的一轮、自己的回复，正在跑的那轮不被打断。不用 steer，因为并入当前轮后一条回复对不上一条消息。
 - 附件（四期）：主人的图片和文件经 `getFile` 下载，存成主线程的附件，随这条消息排队；图片说明作为正文。大小上限沿用 T3 的附件上限，并受 Telegram 的下载上限约束；超过就回一句拒绝，不下载。陌生人的文件从不下载。
+- 语音消息（四期）：主人的语音消息（以及 Ogg Opus 格式的音频文件）转写成文字，正文前加 `[voice note]`，像文字消息一样排队；原音频不存附件。转写走这台服务端：装了本地模型就用本地，否则用已保存的 OpenAI 或 xAI key。Settings → Voice 里选的本地或云端存在各设备上，服务端读不到，所以有本地模型时音频不出这台机器。都没配置时回一句，让主人去 Settings → Voice 设置，不下载。超过 5 分钟（转写服务的上限）不下载，回一句拒绝。本地模型同一时刻只转写一段，忙时退避重试约 15 秒，仍忙就回一句。没听到字也回一句。OGG/Opus 用纯 WASM 的 `opus-decoder` 解码成 16 kHz，随服务端打包。
 - 出站：这条消息那一轮的最后一条 assistant 回复发回原会话，超过 4096 字符按行拆分；回复正文恰好是 `NO_REPLY` 时不发送。这一轮跑着时显示"正在输入"。这一轮 assistant 消息上的附件随后用 `sendPhoto` / `sendDocument` 发出；不扫描工作目录。
 - 渠道内批准（四期）：主线程的批准和提问、它委派子任务的批准，以带按钮的消息发给每个主人。子任务的提问不发，`DelegatedTaskQuestionReactor` 已经交给 bot。按钮走 app 用的同一条 `runtime-request.respond` 命令，只认主人。已在别处回答的请求，按下只提示并去掉按钮。只有一个单选问题时给选项按钮；多个问题、多选或无选项时只发说明，到 T3 Code 里回答。按钮数据是请求的短哈希；重启后在主线程里按哈希找回仍在等待的请求。
 - 还没做：子任务完成叫醒和定时任务的回复不转发；服务端在一轮中途重启时，这一轮的回复丢失。
@@ -219,7 +220,9 @@ bot 处理完事件，结果留在线程里，手机推送带 bot 的名字和�
 
 ## 语音（四期）
 
-和 bot 实时语音通话，每个 bot 有自己的声音和语速；通话内容进 bot 的主线程，通话中要求的文字产出写进线程。
+和 bot 实时语音通话，每个 bot 有自己的声音和语速；通话内容进 bot 的主线程，通话中要求的文字产出写进线程。还没做。
+
+已做的只有入站：Telegram 语音消息转写后发给 bot（见"聊天渠道"）。用语音回复（TTS）和实时通话都还没做。
 
 ## 删除 bot
 
