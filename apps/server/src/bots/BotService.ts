@@ -7,6 +7,7 @@ import {
   type BotUpdateInput,
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
+  isRuntimeModeAbove,
   type ProjectId,
   type RuntimeMode,
   ThreadId,
@@ -25,6 +26,7 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as BotStore from "./BotStore.ts";
 import * as BotThreads from "./BotThreads.ts";
+import { PRIVATE_BOT_MAX_RUNTIME_MODE } from "./privateBots.ts";
 
 export const BOT_MAIN_THREAD_RUNTIME_MODE: RuntimeMode = "auto";
 
@@ -33,7 +35,11 @@ export class BotService extends Context.Service<
   {
     /** Creates the bot and its main thread in its workspace; a bot whose thread fails is removed. */
     readonly create: (input: BotCreateInput) => Effect.Effect<Bot, BotError>;
-    /** A bot that becomes primary gets its daily proposal task first, so a failed one saves nothing. */
+    /**
+     * A bot that becomes primary gets its daily proposal task first, so a failed one saves nothing.
+     * A bot that becomes private moves its threads above auto down to auto. A thread that refuses,
+     * because it is running work, stays as it is and is named in a notice in the bot's main thread.
+     */
     readonly update: (input: BotUpdateInput) => Effect.Effect<Bot, BotError>;
     /** Deletes the bot's tasks and files and untags its threads, archived ones too; threads stay. */
     readonly delete: (id: BotId) => Effect.Effect<void, BotError>;
@@ -162,23 +168,76 @@ export const layer = Layer.effect(
       },
     );
 
-    const update: BotService["Service"]["update"] = Effect.fn("BotService.update")(
-      function* (input) {
-        if (input.primary === true) {
-          const before = yield* botStore.get(input.id);
-          if (!before.primary) {
-            yield* ensureProposalTask(
-              { ...before, modelChain: input.modelChain ?? before.modelChain },
-              yield* scratchProject,
-            );
-          }
-        }
-        return yield* botStore.update(input);
-      },
-    );
-
     const failed = (message: string, botId: BotId) => (cause: unknown) =>
       new BotError({ message, botId, cause });
+
+    const taggedThreads = (id: BotId) =>
+      sql<{
+        readonly threadId: string;
+        readonly title: string;
+        readonly runtimeMode: RuntimeMode;
+      }>`
+        SELECT DISTINCT t.thread_id AS "threadId", t.title, t.runtime_mode AS "runtimeMode"
+        FROM orchestration_v2_projection_threads AS t
+        JOIN json_each(t.payload_json, '$.tags') AS tag
+        WHERE t.deleted_at IS NULL AND tag.value = ${botThreadTag(id)}
+      `.pipe(
+        NodeSqliteClient.readOnly,
+        Effect.mapError(failed("The bot's threads could not be read.", id)),
+      );
+
+    const leaveFullAccess = Effect.fn("BotService.leaveFullAccess")(function* (bot: Bot) {
+      const above = (yield* taggedThreads(bot.id)).filter((thread) =>
+        isRuntimeModeAbove(thread.runtimeMode, PRIVATE_BOT_MAX_RUNTIME_MODE),
+      );
+      const stuck = (yield* Effect.forEach(above, (thread) =>
+        threads
+          .dispatch({
+            type: "thread.runtime-mode.set",
+            commandId: CommandId.make(`bot-private:${bot.id}:${thread.threadId}:${bot.updatedAt}`),
+            threadId: ThreadId.make(thread.threadId),
+            runtimeMode: PRIVATE_BOT_MAX_RUNTIME_MODE,
+          })
+          .pipe(
+            Effect.as([]),
+            Effect.catch((cause) =>
+              Effect.logWarning("A private bot's thread stayed in full access", {
+                botId: bot.id,
+                threadId: thread.threadId,
+                cause,
+              }).pipe(Effect.as([thread])),
+            ),
+          ),
+      )).flat();
+      if (stuck.length === 0 || bot.mainThreadId === null) return;
+      yield* botThreads.postNotice({
+        threadId: bot.mainThreadId,
+        key: `private-full-access:${bot.updatedAt}`,
+        title: "Threads still in full access",
+        message: [
+          `${bot.displayName} is private now, but these threads were running work and stayed in full access:`,
+          ...stuck.map((thread) => `- ${thread.title}`),
+          "Switch each one to Auto or lower when it finishes.",
+        ].join("\n"),
+      });
+    });
+
+    const update: BotService["Service"]["update"] = Effect.fn("BotService.update")(
+      function* (input) {
+        const before =
+          input.primary === true || input.private === true ? yield* botStore.get(input.id) : null;
+        if (input.primary === true && before?.primary === false) {
+          yield* ensureProposalTask(
+            { ...before, modelChain: input.modelChain ?? before.modelChain },
+            yield* scratchProject,
+          );
+        }
+        const saved = yield* botStore.update(input);
+        // Saved first, so no user command can put a thread back in full access while this runs.
+        if (input.private === true && before?.private === false) yield* leaveFullAccess(saved);
+        return saved;
+      },
+    );
 
     const deleteBot: BotService["Service"]["delete"] = Effect.fn("BotService.delete")(
       function* (id) {
@@ -193,15 +252,7 @@ export const layer = Layer.effect(
           { discard: true },
         ).pipe(Effect.mapError(failed("The bot's scheduled tasks could not be deleted.", id)));
 
-        const tagged = yield* sql<{ readonly threadId: string }>`
-          SELECT DISTINCT t.thread_id AS "threadId"
-          FROM orchestration_v2_projection_threads AS t
-          JOIN json_each(t.payload_json, '$.tags') AS tag
-          WHERE t.deleted_at IS NULL AND tag.value = ${botThreadTag(id)}
-        `.pipe(
-          NodeSqliteClient.readOnly,
-          Effect.mapError(failed("The bot's threads could not be read.", id)),
-        );
+        const tagged = yield* taggedThreads(id);
         yield* Effect.forEach(
           tagged,
           ({ threadId }) =>

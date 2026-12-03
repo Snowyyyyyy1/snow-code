@@ -7,6 +7,7 @@ import {
   type OrchestrationV2ServerCommand,
   ProjectId,
   ProviderInstanceId,
+  type RuntimeMode,
   type ScheduledTask,
   type ScheduledTaskId,
   type ScheduledTaskUpsertInput,
@@ -21,6 +22,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import { OrchestratorDispatchError } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
@@ -32,6 +34,7 @@ import * as BotThreads from "./BotThreads.ts";
 const SCRATCH_PROJECT = ProjectId.make("project:scratch");
 const MAIN_THREAD = ThreadId.make("thread:bot-main");
 const DEFAULT_MODEL = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+const BUSY_THREAD = ThreadId.make("thread:busy");
 
 interface Harness {
   readonly launches: Ref.Ref<ReadonlyArray<ThreadLaunchService.ThreadLaunchInput>>;
@@ -101,9 +104,17 @@ const withService = <A, E>(
       }),
       Layer.mock(ThreadManagementService.ThreadManagementService)({
         dispatch: (command) =>
-          Ref.update(harness.commands, (all) => [...all, command]).pipe(
-            Effect.as({ storedEvents: [] } as never),
-          ),
+          "threadId" in command && command.threadId === BUSY_THREAD
+            ? Effect.fail(
+                new OrchestratorDispatchError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  cause: "The current session is still running background agents or commands.",
+                }),
+              )
+            : Ref.update(harness.commands, (all) => [...all, command]).pipe(
+                Effect.as({ storedEvents: [] } as never),
+              ),
       }),
       Layer.mock(ScheduledTaskService.ScheduledTaskService)({
         list: () => Ref.get(harness.tasks).pipe(Effect.map((tasks) => ({ tasks }) as never)),
@@ -138,6 +149,8 @@ const insertThread = (input: {
   readonly tags: ReadonlyArray<string>;
   readonly archived?: boolean;
   readonly deleted?: boolean;
+  readonly runtimeMode?: RuntimeMode;
+  readonly title?: string;
 }) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -147,7 +160,8 @@ const insertThread = (input: {
         thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
         created_at, updated_at, archived_at, deleted_at, payload_json
       ) VALUES (
-        ${input.id}, 'project:any', 'Thread', 'codex', 'auto', 'default', ${at}, ${at},
+        ${input.id}, 'project:any', ${input.title ?? "Thread"}, 'codex',
+        ${input.runtimeMode ?? "auto"}, 'default', ${at}, ${at},
         ${input.archived ? at : null}, ${input.deleted ? at : null},
         ${JSON.stringify({ tags: input.tags })}
       )
@@ -325,5 +339,68 @@ describe("BotService", () => {
         );
       }),
     ),
+  );
+  it.effect(
+    "a bot made private moves its full-access threads to auto and names the busy ones",
+    () =>
+      withService(({ commands, notices }) =>
+        Effect.gen(function* () {
+          const service = yield* BotService.BotService;
+          const bot = yield* service.create({ displayName: "Scout" });
+          const other = yield* service.create({ displayName: "Other" });
+          const tag = botThreadTag(bot.id);
+          yield* insertThread({ id: "thread:full", tags: [tag], runtimeMode: "full-access" });
+          yield* insertThread({
+            id: "thread:archived-full",
+            tags: [tag],
+            runtimeMode: "full-access",
+            archived: true,
+          });
+          yield* insertThread({
+            id: BUSY_THREAD,
+            title: "Long build",
+            tags: [tag],
+            runtimeMode: "full-access",
+          });
+          yield* insertThread({ id: "thread:auto", tags: [tag], runtimeMode: "auto" });
+          yield* insertThread({ id: "thread:ask", tags: [tag], runtimeMode: "approval-required" });
+          yield* insertThread({
+            id: "thread:other-full",
+            tags: [botThreadTag(other.id)],
+            runtimeMode: "full-access",
+          });
+          const modeChanges = Ref.get(commands).pipe(
+            Effect.map((all) =>
+              all.flatMap((command) =>
+                command.type === "thread.runtime-mode.set"
+                  ? [`${command.threadId} -> ${command.runtimeMode}`]
+                  : [],
+              ),
+            ),
+          );
+
+          const saved = yield* service.update({ id: bot.id, private: true });
+
+          assert.isTrue(saved.private);
+          assert.sameMembers(yield* modeChanges, [
+            "thread:full -> auto",
+            "thread:archived-full -> auto",
+          ]);
+          assert.deepEqual(yield* Ref.get(notices), [
+            {
+              threadId: MAIN_THREAD,
+              message: [
+                "Scout is private now, but these threads were running work and stayed in full access:",
+                "- Long build",
+                "Switch each one to Auto or lower when it finishes.",
+              ].join("\n"),
+            },
+          ]);
+
+          // Only the switch to private moves threads; saving a bot that is already private does not.
+          yield* service.update({ id: bot.id, private: true, persona: "Quiet." });
+          assert.lengthOf(yield* modeChanges, 2);
+        }),
+      ),
   );
 });

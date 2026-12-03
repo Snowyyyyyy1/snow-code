@@ -18,7 +18,7 @@ import type * as BotStore from "./BotStore.ts";
 // sandbox does). Keeping a private bot out of full access limits what that bot runs; it does not
 // stop another bot's shell from reading the private bot's data.
 
-const PRIVATE_BOT_MAX_RUNTIME_MODE: RuntimeMode = "auto";
+export const PRIVATE_BOT_MAX_RUNTIME_MODE: RuntimeMode = "auto";
 
 const NONE: ReadonlySet<BotId> = new Set();
 
