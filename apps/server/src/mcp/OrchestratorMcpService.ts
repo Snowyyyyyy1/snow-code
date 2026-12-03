@@ -7,7 +7,7 @@ import {
   type ModelSelection,
   NodeId,
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
-  threadBotId,
+  botIdFromThreadTags,
   TurnItemId,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
@@ -2536,7 +2536,7 @@ const make = Effect.gen(function* () {
       const modelSelection =
         parent?.thread.modelSelection ?? (yield* projectDefaultModelSelection(project));
       // A bot that schedules work from its own thread owns that work.
-      const callerBotId = threadBotId(parent?.thread.tags);
+      const callerBotId = botIdFromThreadTags(parent?.thread.tags) ?? null;
       const derivedTitle = promptTitle(input.prompt);
       const title =
         firstLineTitle(input.title) ?? (derivedTitle.length > 0 ? derivedTitle : "Scheduled task");

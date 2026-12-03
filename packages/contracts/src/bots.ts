@@ -1,4 +1,3 @@
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import {
@@ -23,16 +22,6 @@ const BOT_THREAD_TAG_PREFIX = "bot:";
 export const botThreadTag = (botId: BotId): string => `${BOT_THREAD_TAG_PREFIX}${botId}`;
 
 export const isBotThreadTag = (tag: string): boolean => tag.startsWith(BOT_THREAD_TAG_PREFIX);
-
-const decodeBotId = Schema.decodeUnknownOption(BotId);
-
-/** The bot a thread works as, read from its `bot:` tag; a malformed tag names no bot. */
-export const threadBotId = (tags: ReadonlyArray<string> | undefined): BotId | null => {
-  const tag = tags?.find(isBotThreadTag);
-  return tag === undefined
-    ? null
-    : Option.getOrNull(decodeBotId(tag.slice(BOT_THREAD_TAG_PREFIX.length)));
-};
 
 /** The tags a new thread copies from the thread that started it: its bot and nothing else. */
 export const inheritedThreadTags = (tags: ReadonlyArray<string> | undefined): Array<string> =>
