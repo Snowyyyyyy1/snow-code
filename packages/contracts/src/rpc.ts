@@ -479,6 +479,8 @@ import {
   BotDeleteResult,
   BotError,
   BotGetInput,
+  BotImportInput,
+  BotImportResult,
   BotListInput,
   BotListResult,
   BotMemoryDeleteInput,
@@ -712,6 +714,8 @@ export const WS_METHODS = {
   botsMemoryList: "bots.memory.list",
   botsMemoryWrite: "bots.memory.write",
   botsMemoryDelete: "bots.memory.delete",
+  botsImportCindy: "bots.import.cindy",
+  botsImportNowledge: "bots.import.nowledge",
   botsTelegramTokenGet: "bots.telegramToken.get",
   botsTelegramTokenSet: "bots.telegramToken.set",
 
@@ -2665,6 +2669,18 @@ const WsBotsMemoryDeleteRpc = Rpc.make(WS_METHODS.botsMemoryDelete, {
   error: Schema.Union([BotError, EnvironmentAuthorizationError]),
 });
 
+const WsBotsImportCindyRpc = Rpc.make(WS_METHODS.botsImportCindy, {
+  payload: BotImportInput,
+  success: BotImportResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsImportNowledgeRpc = Rpc.make(WS_METHODS.botsImportNowledge, {
+  payload: BotImportInput,
+  success: BotImportResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
 const WsBotsTelegramTokenGetRpc = Rpc.make(WS_METHODS.botsTelegramTokenGet, {
   payload: BotTelegramTokenGetInput,
   success: BotTelegramTokenStatus,
@@ -2812,6 +2828,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsMemoryListRpc,
   WsBotsMemoryWriteRpc,
   WsBotsMemoryDeleteRpc,
+  WsBotsImportCindyRpc,
+  WsBotsImportNowledgeRpc,
   WsBotsTelegramTokenGetRpc,
   WsBotsTelegramTokenSetRpc,
   WsServerReportClientActivityRpc,

@@ -120,6 +120,7 @@ import * as PreviewBrowser from "./preview/PreviewBrowser.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
+import * as BotImport from "./bots/BotImport.ts";
 import * as BotMemoryStore from "./bots/BotMemoryStore.ts";
 import * as BotRecall from "./bots/BotRecall.ts";
 import * as BotService from "./bots/BotService.ts";
@@ -818,7 +819,10 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(
     Layer.mergeAll(
       EnvironmentTheme.layer,
-      BotMemoryStore.layer.pipe(Layer.provideMerge(BotStore.layer)),
+      BotImport.layer.pipe(
+        Layer.provideMerge(BotMemoryStore.layer),
+        Layer.provideMerge(BotStore.layer),
+      ),
       BotRecall.layer,
     ),
   ),

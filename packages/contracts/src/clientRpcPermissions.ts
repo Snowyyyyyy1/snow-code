@@ -92,6 +92,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.botsDelete]: AuthSettingsWriteScope,
   [WS_METHODS.botsMemoryWrite]: AuthSettingsWriteScope,
   [WS_METHODS.botsMemoryDelete]: AuthSettingsWriteScope,
+  // Imports read a path on the server and write the bot's persona, rules and memories.
+  [WS_METHODS.botsImportCindy]: AuthSettingsWriteScope,
+  [WS_METHODS.botsImportNowledge]: AuthSettingsWriteScope,
   // A channel token is a credential, read or written under the bar that saves other secrets.
   [WS_METHODS.botsTelegramTokenGet]: AuthSettingsWriteScope,
   [WS_METHODS.botsTelegramTokenSet]: AuthSettingsWriteScope,

@@ -96,6 +96,11 @@ describe("BotMemoryStore", () => {
         );
         assert.isFalse(replaced.created);
         assert.include(yield* readIndexFile(bot.id), "Reply style: Answer in one line");
+        const taken = yield* memories
+          .write(bot.id, entry({ description: "Overwritten" }), { createOnly: true })
+          .pipe(Effect.flip);
+        assert.equal(taken.message, "Memory feedback/reply-style already exists.");
+        assert.include(yield* readIndexFile(bot.id), "Reply style: Answer in one line");
         assert.lengthOf(yield* memories.list(bot.id), 2);
 
         yield* memories.delete(bot.id, { type: "user", slug: "name" });

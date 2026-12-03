@@ -50,10 +50,14 @@ export class BotMemoryStore extends Context.Service<
     /** Ordered by type, then slug, as the index lists them. */
     readonly list: (botId: BotId) => Effect.Effect<ReadonlyArray<BotMemoryEntry>, BotError>;
     readonly read: (botId: BotId, key: BotMemoryKey) => Effect.Effect<BotMemoryEntry, BotError>;
-    /** Creates the entry or replaces the one with its type and slug, then rewrites the index. */
+    /**
+     * Creates the entry or replaces the one with its type and slug, then rewrites the index.
+     * With `createOnly`, an existing entry fails the write instead.
+     */
     readonly write: (
       botId: BotId,
       entry: BotMemoryEntry,
+      options?: { readonly createOnly?: boolean },
     ) => Effect.Effect<{ readonly entry: BotMemoryEntry; readonly created: boolean }, BotError>;
     readonly delete: (botId: BotId, key: BotMemoryKey) => Effect.Effect<void, BotError>;
     /** Case-insensitive substring match over name, description and body. */
@@ -224,7 +228,7 @@ const make = Effect.gen(function* () {
   );
 
   const write: BotMemoryStore["Service"]["write"] = Effect.fn("BotMemoryStore.write")(
-    function* (botId, entry) {
+    function* (botId, entry, options) {
       yield* requireSlug(botId, entry);
       if (!isEntry(entry)) {
         return yield* failure(
@@ -237,6 +241,8 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const current = yield* listEntries(botId);
           const created = !current.some((existing) => sameKey(existing, entry));
+          if (!created && options?.createOnly === true)
+            return yield* failure(botId, `Memory ${keyLabel(entry)} already exists.`);
           if (created && current.length >= MAX_MEMORY_ENTRIES_PER_BOT) {
             return yield* failure(
               botId,
