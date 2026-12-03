@@ -69,6 +69,8 @@ import * as PreviewControlsHandlers from "./toolkits/previewControls/handlers.ts
 import { EnvironmentToolkit } from "./toolkits/environment/tools.ts";
 import * as EnvironmentHandlers from "./toolkits/environment/handlers.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
+import * as BotsHandlers from "./toolkits/bots/handlers.ts";
+import { BotsToolkit } from "./toolkits/bots/tools.ts";
 import * as MemoryHandlers from "./toolkits/memory/handlers.ts";
 import { MemoryToolkit } from "./toolkits/memory/tools.ts";
 import * as ThemeHandlers from "./toolkits/theme/handlers.ts";
@@ -1343,6 +1345,8 @@ export const layerProjectRegistration = toolkitRegistration(ProjectToolkit, Proj
 
 export const layerMemoryToolkit = toolkitRegistration(MemoryToolkit, MemoryHandlers.layer);
 
+const layerBotsToolkit = toolkitRegistration(BotsToolkit, BotsHandlers.layer);
+
 // Reports may name any tool this server advertises, read when a report arrives.
 
 export const layerAttachmentToolkit = toolkitRegistration(
@@ -1419,6 +1423,7 @@ export const layerTools = Layer.mergeAll(
   layerHtmlToolkit,
   layerMessageToolkit,
   layerMemoryToolkit,
+  layerBotsToolkit,
 );
 
 const enabledWhenFallbackClient = {
