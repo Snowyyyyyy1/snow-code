@@ -550,6 +550,49 @@ export function awaitAttachmentUploads(imageIds: ReadonlyArray<string>): Promise
   );
 }
 
+/**
+ * Uploads one image that no composer holds, such as a bot's picture. Resolves to the pending
+ * attachment id, which a later command claims, or to the reason it failed.
+ */
+export async function uploadStandaloneImage(input: {
+  readonly environmentId: EnvironmentId;
+  readonly file: File;
+  readonly mimeType: (typeof PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES)[number];
+}): Promise<{ readonly attachmentId: string } | { readonly error: string }> {
+  const { environmentId, file, mimeType } = input;
+  if (!canOperate(environmentId)) {
+    return { error: m(msg("This connection cannot upload attachments.")) };
+  }
+  const result = await Effect.runPromise(
+    runAttachmentUploadCycle({
+      registry: appAtomRegistry,
+      createUploadUrl: attachmentEnvironment.createUploadUrl,
+      remove: attachmentEnvironment.remove,
+      environmentId,
+      upload: { name: file.name.trim() || "image", mimeType, sizeBytes: file.size },
+      resolveUploadUrl: (relativeUrl) => {
+        const connection = readPreparedConnection(environmentId);
+        return connection ? resolveAssetUrl(connection.httpBaseUrl, relativeUrl) : null;
+      },
+      transport: (url) =>
+        Effect.tryPromise({
+          try: (signal) => uploadBytes({ url, file, mimeType, signal, onProgress: () => {} }),
+          catch: attachmentUploadError,
+        }),
+    }),
+  );
+  if (result.status === "uploaded") return { attachmentId: result.attachmentId };
+  if (result.attachmentId !== null) deletePendingUpload(environmentId, result.attachmentId);
+  return {
+    error:
+      result.step === "mint"
+        ? m(msg("Upload could not start"))
+        : result.step === "resolve-url"
+          ? m(msg("Not connected"))
+          : m(msg("Upload failed")),
+  };
+}
+
 /** Revalidate ready uploads at send time; a long-lived draft can outlive server cleanup. */
 export async function refreshExpiredAttachmentUploads(input: {
   readonly environmentId: EnvironmentId;
