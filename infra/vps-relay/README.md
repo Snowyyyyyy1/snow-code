@@ -8,6 +8,8 @@ One TCP port serves everything:
 - SNI of a registered, online host: the client is spliced to an idle stream. With none idle, the relay asks the host for more on its control socket and queues the client for a bounded time.
 - Anything else (unknown name, offline host, no SNI, not TLS): the connection is closed before any byte is sent back.
 
+Webhooks reach the relay name over its own HTTPS endpoint, because the relay cannot read a host's TLS traffic. The relay holds each accepted webhook in a SQLite file until the host acks it, so a webhook survives an offline host and a relay restart.
+
 Routing looks at the SNI only, so a host's own `acme-tls/1` handshakes pass through untouched.
 
 ## Build and run
@@ -15,7 +17,7 @@ Routing looks at the SNI only, so a host's own `acme-tls/1` handshakes pass thro
 ```sh
 vp install
 cd infra/vps-relay
-vp run build                     # dist/vps-relay.mjs, one file, Node 20+
+vp run build                     # dist/vps-relay.mjs, one file, Node 22.13+ (node:sqlite)
 node dist/vps-relay.mjs secret mini.relay.example.com
 node dist/vps-relay.mjs /etc/vps-relay/config.json
 ```
@@ -29,15 +31,24 @@ node dist/vps-relay.mjs /etc/vps-relay/config.json
   "listen": { "host": "0.0.0.0", "port": 443 },
   "relayName": "relay.example.com",
   "tls": { "certFile": "relay.crt", "keyFile": "relay.key" },
+  "hooks": { "databaseFile": "hooks.sqlite" },
   "hosts": [{ "name": "mini.relay.example.com", "secretSha256": "<64 hex>" }]
 }
 ```
 
-Certificate paths are relative to the config file. Use a separate name for `relayName` rather than a host's name: cookies do not separate by port.
+Certificate and database paths are relative to the config file. `hooks` may be omitted; the database then defaults to `hooks.sqlite` beside the config.
+
+## Webhooks
+
+- `GET|POST|PUT|PATCH https://<relayName>/v1/hooks/<host>/<hookId>/<token>[?query]` stores the request and answers `202 {"queued":true,"deliveryId":"…"}`, online or offline. Path segments are kept byte-for-byte. The relay does not check the token; it keys caps and rate limits on the decoded hook id and token.
+- Refusals: `404` for an unknown host or a malformed path, `405` for other methods (HEAD included), `413` for a body over 1 MiB, `429` past 60 per hook or 600 per host a minute, `503 inbox_full` past 1000 rows, 100 per hook, or 50 MiB of bodies.
+- Rows last 24 hours. Headers that relay, transport, proxy, cookie, or trace logic owns are dropped; webhook signature headers are kept.
+- A host sends `Authorization: SnowRelay <secret>` to `GET /v1/agent/hooks?limit=N` (default and maximum 20, oldest first) and to `POST /v1/agent/hooks/<deliveryId>/ack`. A pull does not remove anything. Only an ack does, so a host that crashes before its ack gets the webhook again and dedupes by `deliveryId`.
+- The control socket sends `{"type":"hooks-pending","count":N}` when a webhook is stored for an online host, and when a host attaches with webhooks waiting. Use a separate name for `relayName` rather than a host's name: cookies do not separate by port.
 
 ## Logs
 
-JSON lines on stdout: SNI, peer address, ClientHello size, byte counts, and durations. Payload bytes and secrets are never logged.
+JSON lines on stdout: SNI, peer address, ClientHello size, byte counts, and durations. Webhook events log the host name, delivery id, method, and byte count. Payload bytes, tokens, hook ids, and secrets are never logged.
 
 ## Measure
 

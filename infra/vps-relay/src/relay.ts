@@ -18,6 +18,7 @@ import { WebSocketServer, type WebSocket } from "ws";
 
 import { ClientHelloBuffer } from "./clientHello.ts";
 import { sha256, type RelayIdentity } from "./config.ts";
+import { createHookRoutes } from "./hookRoutes.ts";
 
 const encodeAssignment = Schema.encodeSync(Schema.fromJsonString(VpsRelayStreamAssignment));
 const encodeControl = Schema.encodeSync(Schema.fromJsonString(VpsRelayControlMessage));
@@ -123,6 +124,13 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
     return match ? { _tag: "Accepted", host: match } : { _tag: "Rejected", reason: "secret" };
   };
 
+  const notifyPending = (hostName: string, count: number) => {
+    const host = hosts.get(hostName);
+    if (count === 0 || !host?.control) return;
+    host.control.socket.send(encodeControl({ type: "hooks-pending", count }));
+    log({ ev: "hooks-pending", host: hostName, count });
+  };
+
   const requestStreams = (host: HostState) => {
     const missing = host.waiting.length - host.demanded;
     if (missing <= 0 || !host.control) return;
@@ -164,6 +172,7 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
       takeOffline(host, "control-closed");
     });
     requestStreams(host);
+    notifyPending(host.name, hooks.pendingCount(host.name));
   };
 
   const offerStream = (host: HostState, socket: NodeStream.Duplex) => {
@@ -342,10 +351,27 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
     socket.once("close", onClientGone);
   };
 
+  const hooks = createHookRoutes({
+    databaseFile: options.hooks.databaseFile,
+    hostNames: new Set(hosts.keys()),
+    authorize: (request) => {
+      const auth = authenticate(request.headers.authorization);
+      if (auth._tag === "Accepted") return auth.host.name;
+      log({
+        ev: "agent-reject",
+        reason: auth.reason,
+        path: (request.url ?? "").split("?", 1)[0],
+        from: request.socket.remoteAddress ?? null,
+      });
+      return null;
+    },
+    notifyPending,
+    log,
+  });
   const publicServer = NodeNet.createServer({ allowHalfOpen: true }, acceptClient);
   const agentServer = NodeHttps.createServer(
     { key: options.tls.key, cert: options.tls.cert, minVersion: "TLSv1.3" },
-    (_request, response) => response.writeHead(404).end(),
+    (request, response) => hooks.handle(request, response),
   );
   const controlServer = new WebSocketServer({ noServer: true, maxPayload: 4096 });
   agentServer.on("upgrade", onAgentUpgrade);
@@ -366,13 +392,19 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
     }
   }, limits.keepaliveIntervalMs);
 
-  await new Promise<void>((resolve, reject) => {
-    publicServer.once("error", reject);
-    publicServer.listen(options.listen.port, options.listen.host, () => {
-      publicServer.off("error", reject);
-      resolve();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      publicServer.once("error", reject);
+      publicServer.listen(options.listen.port, options.listen.host, () => {
+        publicServer.off("error", reject);
+        resolve();
+      });
     });
-  });
+  } catch (error) {
+    clearInterval(keepalive);
+    hooks.close();
+    throw error;
+  }
   const address = publicServer.address() as NodeNet.AddressInfo;
   log({
     ev: "listen",
@@ -391,6 +423,7 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
       for (const socket of rawSockets) socket.destroy();
       controlServer.close();
       await closed;
+      hooks.close();
     },
   };
 };
