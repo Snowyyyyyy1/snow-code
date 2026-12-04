@@ -21,6 +21,7 @@ export const layerHostKeyPinTrust = Layer.succeed(
           new ConnectionBlockedError({
             reason: isHostKeyMismatch(error) ? "configuration" : "unsupported",
             hop: "device",
+            ...(isHostKeyMismatch(error) ? { failureCause: "host_key_mismatch" as const } : {}),
             detail: isHostKeyMismatch(error)
               ? m(msg("The host key changed. Pair this environment again with a new link."))
               : m(msg("This app could not start host key verification.")),
