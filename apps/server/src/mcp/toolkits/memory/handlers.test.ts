@@ -276,7 +276,7 @@ it.effect("recall searches the calling bot's threads and links each hit", () =>
   ),
 );
 
-it.effect("lists the memory tools only to threads bound to a bot", () =>
+it.effect("lists the memory tools only to threads bound to a bot, recall without a search", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const botId = "00000000-0000-4000-8000-000000000001" as BotId;
@@ -284,7 +284,9 @@ it.effect("lists the memory tools only to threads bound to a bot", () =>
         [ThreadId.make("botToken"), [botThreadTag(botId)]],
         [ThreadId.make("plainToken"), ["pinned"]],
       ]);
-      const serverLayer = McpHttpServer.layerMcpTransport(McpHttpServer.layerMemoryToolkit).pipe(
+      const serverLayer = McpHttpServer.layerMcpTransport(
+        Layer.mergeAll(McpHttpServer.layerMemoryToolkit, McpHttpServer.layerToolSearch),
+      ).pipe(
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(
           Layer.mock(McpSessionRegistry.McpSessionRegistry)({
@@ -309,11 +311,12 @@ it.effect("lists the memory tools only to threads bound to a bot", () =>
         Layer.build,
       );
       const httpClient = yield* HttpClient.HttpClient;
-      const listedTools = (token: string) =>
+      const listedTools = (token: string, exposure?: "deferred" | "deferred-proxy") =>
         Effect.gen(function* () {
           const headers = {
             accept: "application/json, text/event-stream",
             authorization: `Bearer ${token}`,
+            ...(exposure === undefined ? {} : { "t3-tool-exposure": exposure }),
           };
           const initialize = yield* httpClient.post("/mcp", {
             headers,
@@ -341,6 +344,17 @@ it.effect("lists the memory tools only to threads bound to a bot", () =>
 
       expect((yield* listedTools("botToken")).toSorted()).toEqual(MEMORY_TOOLS.toSorted());
       expect(yield* listedTools("plainToken")).toEqual([]);
+      // A deferring client lists recall without searching, in bot threads only.
+      expect((yield* listedTools("botToken", "deferred")).toSorted()).toEqual([
+        "recall",
+        "tool_search",
+      ]);
+      expect((yield* listedTools("botToken", "deferred-proxy")).toSorted()).toEqual([
+        "recall",
+        "tool_call",
+        "tool_search",
+      ]);
+      expect(yield* listedTools("plainToken", "deferred")).toEqual(["tool_search"]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
