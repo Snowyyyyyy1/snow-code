@@ -24,7 +24,8 @@ export function ThreadBotBadge({ threadRef }: { readonly threadRef: ScopedThread
         activity={activity}
         size="xs"
       />
-      {bot.displayName}
+      {/* A phone header has no room for the name, so only screen readers get it there. */}
+      <span className="max-sm:sr-only">{bot.displayName}</span>
     </SharedTooltipTrigger>
   );
 }
