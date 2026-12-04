@@ -93,7 +93,12 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as BotStore from "../bots/BotStore.ts";
-import { hiddenBotsFor, isHiddenThread, launchRuntimeModeFor } from "../bots/privateBots.ts";
+import {
+  hiddenBotsFor,
+  isHiddenScheduledTask,
+  isHiddenThread,
+  launchRuntimeModeFor,
+} from "../bots/privateBots.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
@@ -2495,10 +2500,24 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const visibleScheduledTasks = Effect.fn("OrchestratorMcpService.visibleScheduledTasks")(
+    function* (tasks: ReadonlyArray<ScheduledTask>, callerTags: ReadonlyArray<string> | undefined) {
+      const hidden = yield* hiddenBotsFor(botStore, callerTags);
+      return yield* Effect.filter(tasks, (task) =>
+        isHiddenScheduledTask(hidden, task, (threadId) =>
+          threadManagement.getThreadShell(threadId).pipe(
+            Effect.map((shell) => shell?.tags),
+            Effect.mapError(threadManagementFailure),
+          ),
+        ).pipe(Effect.map((isHidden) => !isHidden)),
+      );
+    },
+  );
+
   /**
    * A scheduled task the caller may change: one whose runs execute at modes no
    * broader than the caller's own, so editing its prompt cannot run work above
-   * the caller's limits.
+   * the caller's limits. Another bot's private task reads as missing.
    */
   const loadScheduledTask = Effect.fn("OrchestratorMcpService.loadScheduledTask")(function* (
     scheduledTaskId: ScheduledTask["id"],
@@ -2506,6 +2525,7 @@ const make = Effect.gen(function* () {
       readonly runtimeMode: RuntimeMode;
       readonly interactionMode: ProviderInteractionMode;
     },
+    callerTags: ReadonlyArray<string> | undefined,
   ): Effect.fn.Return<ScheduledTask, OrchestratorMcpFailure> {
     const { tasks } = yield* scheduledTasks
       .list()
@@ -2514,7 +2534,10 @@ const make = Effect.gen(function* () {
           failure("orchestration_error", `Could not load scheduled task: ${error.message}`),
         ),
       );
-    const task = tasks.find((candidate) => candidate.id === scheduledTaskId);
+    const [task] = yield* visibleScheduledTasks(
+      tasks.filter((candidate) => candidate.id === scheduledTaskId),
+      callerTags,
+    );
     if (task === undefined) {
       return yield* failure("task_not_found", `Scheduled task ${scheduledTaskId} was not found.`);
     }
@@ -2611,21 +2634,25 @@ const make = Effect.gen(function* () {
               failure("orchestration_error", `Could not list scheduled tasks: ${error.message}`),
             ),
           );
-        return {
-          tasks: tasks
-            .filter(
-              (task) =>
-                (projectId === undefined || task.projectId === projectId) &&
-                (input.scheduledTaskId === undefined || task.id === input.scheduledTaskId),
-            )
-            .map((task) => scheduledTaskSummary(task, false)),
-        };
+        const visible = yield* visibleScheduledTasks(
+          tasks.filter(
+            (task) =>
+              (projectId === undefined || task.projectId === projectId) &&
+              (input.scheduledTaskId === undefined || task.id === input.scheduledTaskId),
+          ),
+          parent?.thread.tags,
+        );
+        return { tasks: visible.map((task) => scheduledTaskSummary(task, false)) };
       },
     ),
     updateScheduledTask: Effect.fn("OrchestratorMcpService.updateScheduledTask")(
       function* (scope, input) {
         const { parent, limits } = yield* loadCaller(scope, ["runs"]);
-        const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
+        const existing = yield* loadScheduledTask(
+          input.scheduledTaskId,
+          limits,
+          parent?.thread.tags,
+        );
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
         if (
           input.bindToCurrentThread === true &&
@@ -2702,7 +2729,11 @@ const make = Effect.gen(function* () {
     deleteScheduledTask: Effect.fn("OrchestratorMcpService.deleteScheduledTask")(
       function* (scope, input) {
         const { parent, limits } = yield* loadCaller(scope, ["runs"]);
-        const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
+        const existing = yield* loadScheduledTask(
+          input.scheduledTaskId,
+          limits,
+          parent?.thread.tags,
+        );
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
         yield* scheduledTasks
           .delete({ id: existing.id })

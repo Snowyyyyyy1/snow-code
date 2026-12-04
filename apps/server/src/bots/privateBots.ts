@@ -7,6 +7,7 @@ import {
   type OrchestrationV2ThreadShell,
   PRIVATE_BOT_MAX_RUNTIME_MODE,
   type RuntimeMode,
+  type ScheduledTask,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -42,6 +43,20 @@ export function isHiddenThread(
   const botId = botIdFromThreadTags(tags);
   return botId !== undefined && hidden.has(botId);
 }
+
+/** A scheduled task hides with the bot that owns it and with the thread it is bound to. */
+export const isHiddenScheduledTask = <E>(
+  hidden: ReadonlySet<BotId>,
+  task: Pick<ScheduledTask, "botId" | "threadId">,
+  readTags: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<string> | undefined, E>,
+): Effect.Effect<boolean, E> =>
+  hidden.size === 0
+    ? Effect.succeed(false)
+    : task.botId !== undefined && hidden.has(task.botId)
+      ? Effect.succeed(true)
+      : task.threadId === null
+        ? Effect.succeed(false)
+        : readTags(task.threadId).pipe(Effect.map((tags) => isHiddenThread(hidden, tags)));
 
 /** Skips the store for a caller with no bot, which is every one of the user's own threads. */
 export const hiddenBotsFor = (

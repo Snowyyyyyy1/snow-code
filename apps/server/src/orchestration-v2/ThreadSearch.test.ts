@@ -1,5 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import {
+  BotId,
+  botThreadTag,
   EnvironmentId,
   EventId,
   MessageId,
@@ -79,6 +81,7 @@ const thread = (
     readonly settledAt?: DateTime.Utc;
     readonly linkedPullRequest?: ThreadLinkedPullRequest;
     readonly branchPullRequest?: ThreadLinkedPullRequest;
+    readonly tags?: ReadonlyArray<string>;
   } = {},
 ): OrchestrationV2DomainEvent => ({
   id: EventId.make(`created:${threadId}`),
@@ -123,6 +126,7 @@ const thread = (
     settledAt: overrides.settledAt ?? null,
     lastVisitedAt: null,
     deletedAt: overrides.deletedAt ?? null,
+    ...(overrides.tags === undefined ? {} : { tags: overrides.tags }),
   },
 });
 
@@ -1655,6 +1659,43 @@ it.layer(layerTest)("ThreadSearch.searchThreads", (it) => {
       assert.deepStrictEqual(
         matches.map((match) => match.threadId),
         byTitle.slice(0, 5).map((match) => match.threadId),
+      );
+    }),
+  );
+
+  it.effect("leaves a hidden bot's threads out before the limit", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const project = ProjectId.make("project:kestrel");
+      const secret = BotId.make("6f1c2a52-4c4e-4d8e-9a43-1b2f9d1c0a0a");
+      yield* createProject(project);
+      const visibleTitle = ThreadId.make("thread:kestrel-visible");
+      const visibleMessage = ThreadId.make("thread:kestrel-message");
+      yield* Effect.forEach(
+        [
+          thread(visibleTitle, project, { title: "Kestrel notes" }),
+          thread(visibleMessage, project, { title: "Unrelated" }),
+          message(visibleMessage, "kestrel-visible", "user", "a kestrel note", { minute: 1 }),
+          ...Array.from({ length: 60 }, (_, index) => {
+            const id = ThreadId.make(`thread:kestrel-secret-${index}`);
+            return [
+              thread(id, project, { title: `Kestrel ${index}`, tags: [botThreadTag(secret)] }),
+              message(id, `kestrel-secret-${index}`, "user", "kestrel again", { minute: 2 }),
+            ];
+          }).flat(),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      const { matches } = yield* search.searchThreads({
+        query: "kestrel",
+        limit: 5,
+        hiddenBots: new Set([secret]),
+      });
+      assert.deepEqual(
+        matches.map((match) => match.threadId),
+        [visibleTitle, visibleMessage],
       );
     }),
   );
