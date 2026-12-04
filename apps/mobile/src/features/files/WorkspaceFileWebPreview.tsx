@@ -14,6 +14,7 @@ import { useHardwareBack } from "../../lib/backHandler";
 import { isPdfPreviewUri } from "../../lib/pdfPreview";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 import { useContentTopInset } from "../../components/ui/useBarInset";
+import { pinnedHostUrl } from "../../native/hostKeyTransport";
 
 export function WorkspaceFileWebPreview(props: { readonly uri: string | null }) {
   const gt = useGT();
@@ -38,7 +39,7 @@ function DocumentWebPreview(props: { readonly uri: string }) {
   if (isPdfPreviewUri(props.uri)) {
     return (
       <View className="flex-1" style={{ paddingTop: headerInset }}>
-        <PdfPreview uri={props.uri} />
+        <PdfPreview uri={pinnedHostUrl(props.uri)} />
       </View>
     );
   }
@@ -59,7 +60,7 @@ function DocumentWebPreview(props: { readonly uri: string }) {
       ) : null}
       <View className="flex-1" style={linkedPdf ? { display: "none" } : undefined}>
         <WebView
-          source={{ uri: props.uri }}
+          source={{ uri: pinnedHostUrl(props.uri) }}
           // react-native-webview defaults to "never", which starts the page under the header.
           contentInsetAdjustmentBehavior="automatic"
           decelerationRate={webViewDecelerationRate}
@@ -70,7 +71,7 @@ function DocumentWebPreview(props: { readonly uri: string }) {
           setSupportMultipleWindows={false}
           onShouldStartLoadWithRequest={(request) => {
             if (request.isTopFrame !== false && isPdfPreviewUri(request.url)) {
-              setLinkedPdf(request.url);
+              setLinkedPdf(pinnedHostUrl(request.url));
               return false;
             }
             return true;

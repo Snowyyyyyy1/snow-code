@@ -1,3 +1,4 @@
+import { pinnedHostUrl } from "../native/hostKeyTransport";
 import { useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { PREVIEW_STREAM_BASE_PATH } from "@t3tools/client-runtime/preview/server-browser-stream";
@@ -192,7 +193,16 @@ const previewStreamAccessAtom = Atom.family((environmentId: EnvironmentId) =>
       );
       const notBefore = get(previewStreamNotBeforeAtom(environmentId));
       if (prepared === null) return Effect.never;
-      const resolve = resolveDeviceHubAccess({ prepared, hubBasePath: PREVIEW_STREAM_BASE_PATH });
+      const resolve = resolveDeviceHubAccess({
+        prepared,
+        hubBasePath: PREVIEW_STREAM_BASE_PATH,
+      }).pipe(
+        Effect.map((access) => ({
+          ...access,
+          httpBase: pinnedHostUrl(access.httpBase),
+          wsBase: pinnedHostUrl(access.wsBase),
+        })),
+      );
       // A recompute interrupts the wait, so only the newest retry resolves.
       const wait = notBefore - Date.now();
       return wait > 0 ? Effect.andThen(Effect.sleep(wait), resolve) : resolve;
