@@ -15,6 +15,7 @@ import { PROJECT_FAVICON_FALLBACK_MARKER } from "@t3tools/shared/projectFavicon"
 import { MCP_APP_MAX_HTML_BYTES } from "@t3tools/shared/mcpApp";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -40,6 +41,7 @@ import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import { fakeSourceControlDriverInstance } from "@t3tools/source-control-testing/fakeSourceControlDriver";
+import * as BotStore from "../bots/BotStore.ts";
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { sourceControlMediaResponse } from "./sourceControlMediaResponse.ts";
@@ -150,11 +152,17 @@ const layerTest = Layer.mergeAll(
     Layer.provide(T3ProjectFileLoader.layer),
   ),
   NativeAppIconResolver.layer.pipe(Layer.provide(layerConfig)),
+  BotStore.layer.pipe(Layer.provide(layerConfig)),
   AssetSigner.layer.pipe(
     Layer.provideMerge(ServerSecretStore.layer.pipe(Layer.provide(layerConfig))),
   ),
   WorkspacePreviewRevisions.layer,
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+
+const newUuid = Effect.gen(function* () {
+  const random = yield* SecureRandom.SecureRandom;
+  return yield* random.uuidV4();
+});
 
 describe("AssetAccess", () => {
   describe("readMcpAppHtml", () => {
@@ -265,6 +273,61 @@ describe("AssetAccess", () => {
 
       yield* fs.remove(imagePath);
       expect(yield* resolveAsset(token, suffix.slice(separator + 1))).toBeNull();
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("serves a bot's current picture only, typed by its stored extension", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const bots = yield* BotStore.BotStore;
+      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+      yield* fs.makeDirectory(attachmentsDir, { recursive: true });
+      const upload = Effect.fnUntraced(function* () {
+        const id = `pending-${yield* newUuid}`;
+        yield* fs.writeFile(path.join(attachmentsDir, `${id}.png`), screenshotPng);
+        return id;
+      });
+      const bot = yield* bots.create({
+        displayName: "Pic",
+        avatar: { kind: "image", assetId: yield* upload() },
+      });
+      const other = yield* bots.create({
+        displayName: "Other",
+        avatar: { kind: "image", assetId: yield* upload() },
+      });
+      if (bot.avatar.kind !== "image" || other.avatar.kind !== "image") return;
+      const assetId = bot.avatar.assetId;
+
+      const result = yield* issueAssetUrl({
+        resource: { _tag: "bot-avatar", botId: bot.id, assetId },
+      });
+      const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
+      const separator = suffix.indexOf("/");
+      const token = suffix.slice(0, separator);
+      const asset = yield* resolveAsset(token, suffix.slice(separator + 1));
+      expect(asset).toMatchObject({ kind: "file", mimeType: "image/png" });
+      if (asset?.kind !== "file") return;
+      const response = yield* assetFileResponse(asset);
+      expect(response.headers["content-type"]).toBe("image/png");
+
+      for (const resource of [
+        { _tag: "bot-avatar" as const, botId: bot.id, assetId: other.avatar.assetId },
+        { _tag: "bot-avatar" as const, botId: other.id, assetId },
+      ]) {
+        const refused = yield* issueAssetUrl({ resource }).pipe(Effect.flip);
+        expect(refused._tag).toBe("AssetAttachmentNotFoundError");
+      }
+
+      yield* bots.update({
+        id: bot.id,
+        avatar: { kind: "emoji", emoji: "🦊", color: "#000000" },
+      });
+      expect(yield* resolveAsset(token, suffix.slice(separator + 1))).toBeNull();
+      const stale = yield* issueAssetUrl({
+        resource: { _tag: "bot-avatar", botId: bot.id, assetId },
+      }).pipe(Effect.flip);
+      expect(stale._tag).toBe("AssetAttachmentNotFoundError");
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 

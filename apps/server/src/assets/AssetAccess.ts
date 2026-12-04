@@ -18,6 +18,7 @@ import {
   NativeAppIconReference,
   TurnItemId,
   EnvironmentThemeId,
+  BotId,
 } from "@t3tools/contracts";
 import {
   hostPreviewMimeTypeFromExtension,
@@ -52,6 +53,7 @@ import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 import * as AssetSigner from "./AssetSigner.ts";
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../attachmentStore.ts";
+import * as BotStore from "../bots/BotStore.ts";
 import * as ServerConfig from "../config.ts";
 import { findThemeBackground } from "../environmentTheme.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -190,6 +192,13 @@ const AssetClaimsSchema = Schema.Union([
     version: Schema.Literal(1),
     kind: Schema.Literal("environment-theme-background"),
     themeId: EnvironmentThemeId,
+    expiresAt: Schema.Number,
+  }),
+  Schema.Struct({
+    version: Schema.Literal(1),
+    kind: Schema.Literal("bot-avatar"),
+    botId: BotId,
+    assetId: Schema.String,
     expiresAt: Schema.Number,
   }),
   Schema.Struct({
@@ -948,6 +957,24 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       fileName = `${input.resource.themeId}-background`;
       break;
     }
+    case "bot-avatar": {
+      const avatar = yield* (yield* BotStore.BotStore).avatarFile(
+        input.resource.botId,
+        input.resource.assetId,
+      );
+      if (avatar === undefined) {
+        return yield* new AssetAttachmentNotFoundError({ resource: input.resource });
+      }
+      claims = {
+        version: 1,
+        kind: "bot-avatar",
+        botId: input.resource.botId,
+        assetId: input.resource.assetId,
+        expiresAt,
+      };
+      fileName = input.resource.assetId;
+      break;
+    }
     case "native-app-icon": {
       claims = {
         version: 1,
@@ -1121,6 +1148,34 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
       Effect.orElseSucceed(() => null),
     );
     return file ? ({ kind: "file", path: background.path, file } satisfies ResolvedAsset) : null;
+  }
+
+  if (claims.kind === "bot-avatar") {
+    // Checked on every request, so a replaced picture or a deleted bot stops serving at once.
+    const avatar = yield* (yield* BotStore.BotStore).avatarFile(claims.botId, claims.assetId);
+    if (avatar === undefined) return null;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    // The bots directory may be a symlink; openMediaFile refuses any path that is not canonical.
+    const botDir = yield* fileSystem
+      .realPath(path.dirname(avatar.path))
+      .pipe(Effect.orElseSucceed(() => null));
+    if (botDir === null) return null;
+    const avatarPath = path.join(botDir, path.basename(avatar.path));
+    const file = yield* openMediaFile(avatarPath).pipe(
+      Effect.tapError((cause) =>
+        Effect.logError("Failed to open bot avatar.", { botId: claims.botId, cause }),
+      ),
+      Effect.orElseSucceed(() => null),
+    );
+    return file
+      ? ({
+          kind: "file",
+          path: avatarPath,
+          mimeType: avatar.mimeType,
+          file,
+        } satisfies ResolvedAsset)
+      : null;
   }
 
   if (claims.kind === "native-app-icon") {
