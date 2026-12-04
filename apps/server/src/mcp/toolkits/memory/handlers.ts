@@ -1,6 +1,7 @@
 import {
   type BotError,
   botIdFromThreadTags,
+  MessageId,
   OrchestratorMcpFailure,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -12,7 +13,7 @@ import * as BotRecall from "../../../bots/BotRecall.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { loadCaller } from "../../threadAccess.ts";
-import { MemoryToolkit } from "./tools.ts";
+import { isRecallTime, MemoryToolkit } from "./tools.ts";
 
 // Read per call, not from the request scope, so a bot swapped mid-run never gets the old one's writes.
 const callerBot = Effect.gen(function* () {
@@ -74,18 +75,44 @@ export const layer = McpToolAccess.toLayer(MemoryToolkit, {
         until: params.to === undefined ? undefined : endOf(params.to),
         limit: params.limit ?? 10,
       };
+      if (params.threadId !== undefined) {
+        const before = params.before?.trim();
+        const page = yield* recall
+          .readThread(botId, {
+            ...input,
+            threadId: params.threadId,
+            before:
+              before === undefined || before === ""
+                ? undefined
+                : isRecallTime(before)
+                  ? { at: startOf(before) }
+                  : { messageId: MessageId.make(before) },
+          })
+          .pipe(Effect.mapError(recallUnavailable));
+        if (page === null) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "That thread or message is not in this bot's threads.",
+          });
+        }
+        return { ...link(page), messages: page.messages };
+      }
       const query = params.query?.trim() ?? "";
       if (query === "") {
         const threads = yield* recall
           .listThreads(botId, input)
           .pipe(Effect.mapError(recallUnavailable));
         return {
-          threads: threads.map(({ lastActivityAt, archived, subagent, ...thread }) => ({
-            ...link(thread),
-            lastActivityAt,
-            archived,
-            subagent,
-          })),
+          threads: threads.map(
+            ({ lastActivityAt, archived, subagent, messageCount, preview, ...thread }) => ({
+              ...link(thread),
+              lastActivityAt,
+              archived,
+              subagent,
+              messageCount,
+              ...(preview === undefined ? {} : { preview }),
+            }),
+          ),
         };
       }
       const hits = yield* recall
