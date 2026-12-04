@@ -1,0 +1,548 @@
+import type { ScopedTodo } from "@t3tools/client-runtime/state/todos";
+import {
+  type EnvironmentId,
+  flattenTodoTree,
+  isInToday,
+  type IsoDate,
+  type ProjectId,
+  type Todo,
+  type TodoId,
+  type TodoUpsertInput,
+} from "@t3tools/contracts";
+import { pinOrderKeyBetween } from "@t3tools/shared/pinOrderKey";
+import type * as DateTime from "effect/DateTime";
+
+export type TodoView = "today" | "all";
+
+const todoKey = (environmentId: EnvironmentId, id: TodoId) => `${environmentId}|${id}`;
+const keyOf = (scoped: ScopedTodo) => todoKey(scoped.environmentId, scoped.todo.id);
+
+export interface TodoProjectFilter {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+}
+
+export interface OutlineRow {
+  readonly key: string;
+  readonly environmentId: EnvironmentId;
+  readonly todo: Todo;
+  readonly depth: number;
+  /** Children in the whole list, so a parent's progress does not change with the view. */
+  readonly childCount: number;
+  readonly completedChildCount: number;
+  /** Children this view shows when the row is expanded; the row folds only when it has some. */
+  readonly visibleChildCount: number;
+  readonly collapsed: boolean;
+}
+
+/**
+ * The rows the page shows, environment by environment in the order given. The Today view keeps
+ * a matched child under its matched parent; a matched child of an unmatched parent shows at the top.
+ */
+export function buildOutline(
+  todos: ReadonlyArray<ScopedTodo>,
+  options: {
+    readonly view: TodoView;
+    readonly project: TodoProjectFilter | null;
+    readonly now: DateTime.Zoned;
+    readonly collapsed: ReadonlySet<string>;
+  },
+): ReadonlyArray<OutlineRow> {
+  const byEnvironment = new Map<EnvironmentId, Todo[]>();
+  for (const { environmentId, todo } of todos) {
+    const list = byEnvironment.get(environmentId);
+    if (list === undefined) byEnvironment.set(environmentId, [todo]);
+    else list.push(todo);
+  }
+  const rows: OutlineRow[] = [];
+  for (const [environmentId, all] of byEnvironment) {
+    const { project } = options;
+    if (project !== null && project.environmentId !== environmentId) continue;
+    const counts = new Map(flattenTodoTree(all).map((row) => [row.todo.id, row]));
+    const shown = all.filter(
+      (todo) =>
+        (project === null || todo.projectId === project.projectId) &&
+        (options.view === "all" || isInToday(todo, { now: options.now, threadActive: false })),
+    );
+    const visibleChildren = new Map(flattenTodoTree(shown).map((row) => [row.todo.id, row]));
+    const collapsedIds = new Set(
+      shown
+        .filter((todo) => options.collapsed.has(todoKey(environmentId, todo.id)))
+        .map((t) => t.id),
+    );
+    for (const row of flattenTodoTree(shown, collapsedIds)) {
+      const full = counts.get(row.todo.id);
+      rows.push({
+        key: todoKey(environmentId, row.todo.id),
+        environmentId,
+        todo: row.todo,
+        depth: row.depth,
+        childCount: full?.childCount ?? 0,
+        completedChildCount: full?.completedChildCount ?? 0,
+        visibleChildCount: visibleChildren.get(row.todo.id)?.childCount ?? 0,
+        collapsed: collapsedIds.has(row.todo.id),
+      });
+    }
+  }
+  return rows;
+}
+
+export type OutlineCommand =
+  | "split"
+  | "removeEmpty"
+  | "indent"
+  | "outdent"
+  | "moveUp"
+  | "moveDown"
+  | "toggleComplete"
+  | "collapse"
+  | "expand"
+  | "focusPrevious"
+  | "focusNext"
+  | "delete";
+
+export interface OutlineKey {
+  readonly key: string;
+  readonly mod: boolean;
+  readonly shift: boolean;
+  readonly alt: boolean;
+  /** The caret sits at the start of the text with nothing selected. */
+  readonly caretAtStart: boolean;
+  readonly empty: boolean;
+}
+
+/** The outline command a key press in a row's text field runs, or null to let the field have it. */
+export function resolveOutlineKey(input: OutlineKey): OutlineCommand | null {
+  const { key, mod, shift, alt } = input;
+  if (alt) return null;
+  if (key === "Enter") return mod ? (shift ? null : "toggleComplete") : shift ? null : "split";
+  if (key === "Tab" && !mod) return shift ? "outdent" : "indent";
+  if (key === "ArrowUp")
+    return mod ? (shift ? "moveUp" : "collapse") : shift ? null : "focusPrevious";
+  if (key === "ArrowDown")
+    return mod ? (shift ? "moveDown" : "expand") : shift ? null : "focusNext";
+  if (key === "Backspace") {
+    if (mod && shift) return "delete";
+    if (!mod && !shift && input.empty && input.caretAtStart) return "removeEmpty";
+  }
+  return null;
+}
+
+export interface OutlineChange {
+  readonly environmentId: EnvironmentId;
+  readonly upsert?: TodoUpsertInput;
+  readonly deleteId?: TodoId;
+}
+
+export interface OutlinePlan {
+  readonly changes: ReadonlyArray<OutlineChange>;
+  readonly focus: { readonly key: string; readonly caret: "start" | "end" } | null;
+  /** Fold state to set, by row key. */
+  readonly collapsed?: { readonly key: string; readonly value: boolean };
+}
+
+export interface OutlineContext {
+  readonly rows: ReadonlyArray<OutlineRow>;
+  readonly todos: ReadonlyArray<ScopedTodo>;
+  readonly newId: () => TodoId;
+  /** The row's text as typed, which may be ahead of the server. */
+  readonly text: string;
+  readonly caret: number;
+  /** A new to-do in the Today view is due today, so it stays in view. */
+  readonly newDueOn: IsoDate | null;
+}
+
+const compareSiblings = (left: Todo, right: Todo) =>
+  left.orderKey < right.orderKey
+    ? -1
+    : left.orderKey > right.orderKey
+      ? 1
+      : left.id < right.id
+        ? -1
+        : 1;
+
+function realSiblings(
+  todos: ReadonlyArray<ScopedTodo>,
+  environmentId: EnvironmentId,
+  parentId: TodoId | null,
+): ReadonlyArray<Todo> {
+  return todos
+    .filter((scoped) => scoped.environmentId === environmentId && scoped.todo.parentId === parentId)
+    .map((scoped) => scoped.todo)
+    .toSorted(compareSiblings);
+}
+
+/** An order key between two siblings; null when the keys leave no room, so the server places it. */
+function keyBetween(before: Todo | undefined, after: Todo | undefined): string | null {
+  return pinOrderKeyBetween(before?.orderKey ?? null, after?.orderKey ?? null);
+}
+
+function withOrderKey(orderKey: string | null): { orderKey?: string } {
+  return orderKey === null ? {} : { orderKey };
+}
+
+/** The row above at the same depth with no shallower row between, in the same environment. */
+function previousSibling(rows: ReadonlyArray<OutlineRow>, index: number): OutlineRow | undefined {
+  const row = rows[index]!;
+  for (let at = index - 1; at >= 0; at--) {
+    const candidate = rows[at]!;
+    if (candidate.environmentId !== row.environmentId || candidate.depth < row.depth) return;
+    if (candidate.depth === row.depth) return candidate;
+  }
+  return undefined;
+}
+
+function nextSibling(rows: ReadonlyArray<OutlineRow>, index: number): OutlineRow | undefined {
+  const row = rows[index]!;
+  for (let at = index + 1; at < rows.length; at++) {
+    const candidate = rows[at]!;
+    if (candidate.environmentId !== row.environmentId || candidate.depth < row.depth) return;
+    if (candidate.depth === row.depth) return candidate;
+  }
+  return undefined;
+}
+
+function visibleParent(rows: ReadonlyArray<OutlineRow>, index: number): OutlineRow | undefined {
+  const row = rows[index]!;
+  for (let at = index - 1; at >= 0; at--) {
+    const candidate = rows[at]!;
+    if (candidate.environmentId !== row.environmentId) return;
+    if (candidate.depth < row.depth) return candidate;
+  }
+  return undefined;
+}
+
+const NOTHING: OutlinePlan = { changes: [], focus: null };
+
+/** What a command changes and where focus goes next. Pure, so each key is a table row in tests. */
+export function planOutlineCommand(
+  command: OutlineCommand,
+  rowKey: string,
+  context: OutlineContext,
+): OutlinePlan {
+  const { rows, todos } = context;
+  const index = rows.findIndex((row) => row.key === rowKey);
+  const row = rows[index];
+  if (row === undefined) return NOTHING;
+  const { environmentId, todo } = row;
+  const stay = { key: row.key, caret: "end" as const };
+
+  switch (command) {
+    case "split": {
+      const id = context.newId();
+      const before = context.text.slice(0, context.caret).trimEnd();
+      const after = context.text.slice(context.caret).trimStart();
+      const fields = {
+        projectId: todo.projectId,
+        ...(context.newDueOn === null ? {} : { dueOn: context.newDueOn }),
+      };
+      // At the start of a non-empty line the new to-do goes above, and the caret stays put.
+      if (context.caret === 0 && context.text !== "") {
+        const siblings = realSiblings(todos, environmentId, todo.parentId);
+        const at = siblings.findIndex((sibling) => sibling.id === todo.id);
+        return {
+          changes: [
+            {
+              environmentId,
+              upsert: {
+                id,
+                parentId: todo.parentId,
+                ...withOrderKey(keyBetween(siblings[at - 1], todo)),
+                text: "",
+                ...fields,
+              },
+            },
+          ],
+          focus: { key: row.key, caret: "start" },
+        };
+      }
+      const textChange =
+        before === todo.text ? [] : [{ environmentId, upsert: { id: todo.id, text: before } }];
+      // An open parent takes the new line as its first child, as in other outliners.
+      if (row.visibleChildCount > 0 && !row.collapsed) {
+        const first = realSiblings(todos, environmentId, todo.id)[0];
+        return {
+          changes: [
+            ...textChange,
+            {
+              environmentId,
+              upsert: {
+                id,
+                parentId: todo.id,
+                ...withOrderKey(keyBetween(undefined, first)),
+                text: after,
+                ...fields,
+              },
+            },
+          ],
+          focus: { key: todoKey(environmentId, id), caret: "start" },
+        };
+      }
+      const siblings = realSiblings(todos, environmentId, todo.parentId);
+      const at = siblings.findIndex((sibling) => sibling.id === todo.id);
+      return {
+        changes: [
+          ...textChange,
+          {
+            environmentId,
+            upsert: {
+              id,
+              parentId: todo.parentId,
+              ...withOrderKey(keyBetween(todo, siblings[at + 1])),
+              text: after,
+              ...fields,
+            },
+          },
+        ],
+        focus: { key: todoKey(environmentId, id), caret: "start" },
+      };
+    }
+    case "removeEmpty": {
+      if (context.text !== "" || row.childCount > 0) return NOTHING;
+      const previous = rows[index - 1] ?? rows[index + 1];
+      return {
+        changes: [{ environmentId, deleteId: todo.id }],
+        focus: previous === undefined ? null : { key: previous.key, caret: "end" },
+      };
+    }
+    case "delete": {
+      const next = rows.slice(index + 1).find((candidate) => candidate.depth <= row.depth);
+      const target = next ?? rows[index - 1];
+      return {
+        changes: [{ environmentId, deleteId: todo.id }],
+        focus: target === undefined ? null : { key: target.key, caret: "end" },
+      };
+    }
+    case "indent": {
+      const parent = previousSibling(rows, index);
+      if (parent === undefined) return NOTHING;
+      const children = realSiblings(todos, environmentId, parent.todo.id);
+      return {
+        changes: [
+          {
+            environmentId,
+            upsert: {
+              id: todo.id,
+              parentId: parent.todo.id,
+              ...withOrderKey(keyBetween(children.at(-1), undefined)),
+            },
+          },
+        ],
+        focus: stay,
+        ...(parent.collapsed ? { collapsed: { key: parent.key, value: false } } : {}),
+      };
+    }
+    case "outdent": {
+      const parent = visibleParent(rows, index);
+      if (parent === undefined || parent.todo.id !== todo.parentId) return NOTHING;
+      const siblings = realSiblings(todos, environmentId, parent.todo.parentId);
+      const at = siblings.findIndex((sibling) => sibling.id === parent.todo.id);
+      return {
+        changes: [
+          {
+            environmentId,
+            upsert: {
+              id: todo.id,
+              parentId: parent.todo.parentId,
+              ...withOrderKey(keyBetween(parent.todo, siblings[at + 1])),
+            },
+          },
+        ],
+        focus: stay,
+      };
+    }
+    case "moveUp":
+    case "moveDown": {
+      const neighbor =
+        command === "moveUp" ? previousSibling(rows, index) : nextSibling(rows, index);
+      if (neighbor === undefined || neighbor.todo.parentId !== todo.parentId) return NOTHING;
+      const siblings = realSiblings(todos, environmentId, todo.parentId).filter(
+        (sibling) => sibling.id !== todo.id,
+      );
+      const at = siblings.findIndex((sibling) => sibling.id === neighbor.todo.id);
+      const orderKey =
+        command === "moveUp"
+          ? keyBetween(siblings[at - 1], neighbor.todo)
+          : keyBetween(neighbor.todo, siblings[at + 1]);
+      if (orderKey === null) return NOTHING;
+      return { changes: [{ environmentId, upsert: { id: todo.id, orderKey } }], focus: stay };
+    }
+    case "toggleComplete":
+      return {
+        changes: [{ environmentId, upsert: { id: todo.id, completed: todo.completedAt === null } }],
+        focus: stay,
+      };
+    case "collapse":
+    case "expand":
+      if (row.visibleChildCount === 0) return NOTHING;
+      return {
+        changes: [],
+        focus: stay,
+        collapsed: { key: row.key, value: command === "collapse" },
+      };
+    case "focusPrevious": {
+      const target = rows[index - 1];
+      return target === undefined
+        ? NOTHING
+        : { changes: [], focus: { key: target.key, caret: "end" } };
+    }
+    case "focusNext": {
+      const target = rows[index + 1];
+      return target === undefined
+        ? NOTHING
+        : { changes: [], focus: { key: target.key, caret: "end" } };
+    }
+  }
+}
+
+/** Adds the row's unsaved text to the first update of that row, so a structural key never drops it. */
+export function includeUnsavedText(plan: OutlinePlan, row: OutlineRow, text: string): OutlinePlan {
+  if (text === row.todo.text) return plan;
+  let merged = false;
+  const changes = plan.changes.map((change) => {
+    if (change.upsert?.id !== row.todo.id) return change;
+    merged = true;
+    return {
+      ...change,
+      upsert: { ...change.upsert, text },
+    };
+  });
+  return {
+    ...plan,
+    changes: merged
+      ? changes
+      : [
+          {
+            environmentId: row.environmentId,
+            upsert: { id: row.todo.id, text },
+          },
+          ...changes,
+        ],
+  };
+}
+
+/**
+ * Where a dragged row lands: next to the row it was dropped on, under that row's parent, after it
+ * when dragged downward. Null when the drop would not change anything or crosses environments.
+ */
+export function planDrop(
+  rows: ReadonlyArray<OutlineRow>,
+  todos: ReadonlyArray<ScopedTodo>,
+  activeKey: string,
+  overKey: string,
+): OutlineChange | null {
+  const from = rows.findIndex((row) => row.key === activeKey);
+  const to = rows.findIndex((row) => row.key === overKey);
+  if (from === -1 || to === -1 || from === to) return null;
+  const active = rows[from]!;
+  const over = rows[to]!;
+  if (active.environmentId !== over.environmentId) return null;
+  // Dropping a parent into its own subtree would make a cycle; the server refuses it too.
+  if (to > from && rows.slice(from + 1, to + 1).every((row) => row.depth > active.depth)) {
+    return null;
+  }
+  const siblings = realSiblings(todos, over.environmentId, over.todo.parentId).filter(
+    (sibling) => sibling.id !== active.todo.id,
+  );
+  const at = siblings.findIndex((sibling) => sibling.id === over.todo.id);
+  const orderKey =
+    from < to ? keyBetween(over.todo, siblings[at + 1]) : keyBetween(siblings[at - 1], over.todo);
+  return {
+    environmentId: over.environmentId,
+    upsert: { id: active.todo.id, parentId: over.todo.parentId, ...withOrderKey(orderKey) },
+  };
+}
+
+/** A change applied locally before the server confirms it. */
+export interface PendingTodo {
+  readonly todo: ScopedTodo | null;
+  /** The server answered; the entry lasts until the server's list next changes. */
+  readonly settledAgainst: ReadonlyArray<ScopedTodo> | null;
+}
+
+/** The server's list with pending local changes on top. */
+export function applyPending(
+  server: ReadonlyArray<ScopedTodo>,
+  pending: ReadonlyMap<string, PendingTodo>,
+): ReadonlyArray<ScopedTodo> {
+  const live = [...pending].filter(
+    ([, entry]) => entry.settledAgainst === null || entry.settledAgainst === server,
+  );
+  if (live.length === 0) return server;
+  const byKey = new Map(server.map((scoped) => [keyOf(scoped), scoped]));
+  for (const [key, entry] of live) {
+    if (entry.todo === null) byKey.delete(key);
+    else byKey.set(key, entry.todo);
+  }
+  return [...byKey.values()];
+}
+
+/** Pending entries for `change`, built from the to-do as the page shows it now. */
+export function pendingFor(
+  change: OutlineChange,
+  shown: ReadonlyArray<ScopedTodo>,
+  now: string,
+): ReadonlyArray<readonly [string, ScopedTodo | null]> {
+  if (change.deleteId !== undefined) {
+    const descendants = new Set<TodoId>([change.deleteId]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const scoped of shown) {
+        if (scoped.environmentId !== change.environmentId) continue;
+        const { id, parentId } = scoped.todo;
+        if (parentId !== null && descendants.has(parentId) && !descendants.has(id)) {
+          descendants.add(id);
+          grew = true;
+        }
+      }
+    }
+    return [...descendants].map((id) => [todoKey(change.environmentId, id), null] as const);
+  }
+  const input = change.upsert;
+  if (input === undefined) return [];
+  const key = todoKey(change.environmentId, input.id);
+  const current = shown.find((scoped) => keyOf(scoped) === key)?.todo;
+  const base: Todo = current ?? {
+    id: input.id,
+    parentId: null,
+    orderKey: "",
+    text: "",
+    notes: null,
+    projectId: null,
+    dueOn: null,
+    remindAt: null,
+    reminderFiredAt: null,
+    completedAt: null,
+    completedBy: null,
+    threadId: null,
+    autoComplete: true,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const { completed, id: _id, ...fields } = input;
+  const orderKey =
+    fields.orderKey ??
+    (current !== undefined && fields.parentId === undefined
+      ? current.orderKey
+      : // Without a key the server puts it last among its new siblings; show it there too.
+        "z".repeat(64));
+  const completedFields =
+    completed === undefined
+      ? {}
+      : completed
+        ? {
+            completedAt: base.completedAt ?? now,
+            completedBy: base.completedBy ?? ("user" as const),
+          }
+        : { completedAt: null, completedBy: null };
+  return [
+    [
+      key,
+      {
+        environmentId: change.environmentId,
+        todo: { ...base, ...fields, orderKey, ...completedFields, updatedAt: now },
+      },
+    ],
+  ];
+}

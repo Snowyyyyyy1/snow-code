@@ -1,0 +1,215 @@
+import { useAtomValue } from "@effect/atom-react";
+import { useSortable } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import { useGT } from "gt-react";
+import { ChevronDownIcon, ChevronRightIcon, GripVerticalIcon } from "lucide-react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+
+import { cn, isMacPlatform } from "~/lib/utils";
+import { Checkbox } from "~/components/ui/checkbox";
+import { todoEnvironment } from "~/state/todos";
+
+import { resolveOutlineKey, type OutlineCommand, type OutlineRow } from "./todoOutline.logic";
+
+export interface TodoFocusRequest {
+  readonly key: string;
+  readonly caret: "start" | "end";
+}
+
+export interface TodoRowKeyInput {
+  readonly text: string;
+  readonly caret: number;
+}
+
+function formatDueOn(dueOn: string, today: string): string {
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    ...(dueOn.slice(0, 4) === today.slice(0, 4) ? {} : { year: "numeric" }),
+  }).format(new Date(`${dueOn}T12:00:00`));
+}
+
+export function TodoOutlineRow(props: {
+  readonly row: OutlineRow;
+  readonly today: string;
+  readonly projectLabel: string | null;
+  readonly environmentLabel: string | null;
+  readonly focus: TodoFocusRequest | null;
+  readonly autoFocus: boolean;
+  readonly onCommand: (command: OutlineCommand, key: string, input: TodoRowKeyInput) => void;
+  readonly onTextCommit: (row: OutlineRow, text: string) => void;
+  readonly onToggleComplete: (row: OutlineRow) => void;
+  readonly onToggleCollapsed: (key: string, collapsed: boolean) => void;
+  readonly onFocusHandled: (key: string) => void;
+}) {
+  const { row } = props;
+  const gt = useGT();
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const skipBlurSave = useRef(false);
+  const [draft, setDraft] = useState<string | null>(null);
+  const canEdit = useAtomValue(todoEnvironment.upsert.permissionAtom(row.environmentId));
+  const completed = row.todo.completedAt !== null;
+  const value = draft ?? row.todo.text;
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    setActivatorNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: row.key, disabled: !canEdit });
+
+  const focus = props.focus?.key === row.key ? props.focus : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the row input's DOM focus and caret in step with an explicit focus request.
+  useLayoutEffect(() => {
+    if (focus === null) return;
+    const input = inputRef.current;
+    if (input === null) return;
+    input.focus();
+    const caret = focus.caret === "start" ? 0 : input.value.length;
+    input.setSelectionRange(caret, caret);
+    props.onFocusHandled(row.key);
+  }, [focus, props, row.key]);
+
+  const saveDraft = () => {
+    if (draft !== null && draft !== row.todo.text) props.onTextCommit(row, draft);
+    setDraft(null);
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    const input = event.currentTarget;
+    const mod = isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
+    const caretAtStart = input.selectionStart === 0 && input.selectionEnd === 0;
+    const command = resolveKey(event, mod, caretAtStart, input.value);
+    if (command === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    skipBlurSave.current = true;
+    props.onCommand(command, row.key, {
+      text: input.value,
+      caret: input.selectionStart ?? input.value.length,
+    });
+  };
+
+  return (
+    <li
+      ref={setNodeRef}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
+      className={cn(
+        "group relative flex min-h-9 items-center gap-1 rounded-md px-1.5 py-0.5 outline-none hover:bg-accent/45 focus-within:bg-accent/55",
+        isDragging && "z-20 bg-background shadow-lg ring-1 ring-border",
+      )}
+    >
+      <div
+        className="flex min-w-0 flex-1 items-center"
+        style={{ paddingLeft: `${row.depth * 1.35}rem` }}
+      >
+        <span
+          ref={setActivatorNodeRef}
+          {...attributes}
+          {...listeners}
+          aria-label={gt`Drag to-do`}
+          className="-ml-0.5 flex size-6 shrink-0 cursor-grab touch-none items-center justify-center rounded text-muted-foreground/0 transition-colors hover:text-muted-foreground focus-visible:text-muted-foreground active:cursor-grabbing group-hover:text-muted-foreground/70"
+        >
+          <GripVerticalIcon className="size-3.5" />
+        </span>
+        {row.visibleChildCount > 0 ? (
+          <button
+            type="button"
+            aria-label={row.collapsed ? gt`Expand children` : gt`Collapse children`}
+            className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            onClick={() => props.onToggleCollapsed(row.key, !row.collapsed)}
+          >
+            {row.collapsed ? (
+              <ChevronRightIcon className="size-3.5" />
+            ) : (
+              <ChevronDownIcon className="size-3.5" />
+            )}
+          </button>
+        ) : (
+          <span className="size-6 shrink-0" />
+        )}
+        <Checkbox
+          checked={completed}
+          onCheckedChange={() => props.onToggleComplete(row)}
+          disabled={!canEdit}
+          aria-label={completed ? gt`Reopen to-do` : gt`Complete to-do`}
+          className="mx-1"
+        />
+        <input
+          ref={inputRef}
+          data-todo-input-key={row.key}
+          aria-label={gt`To-do text`}
+          className={cn(
+            "min-w-0 flex-1 rounded-sm bg-transparent px-1 py-1 text-sm leading-5 outline-none placeholder:text-placeholder focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50",
+            completed && "text-muted-foreground line-through decoration-muted-foreground/70",
+          )}
+          placeholder={gt`New to-do`}
+          value={value}
+          disabled={!canEdit}
+          autoFocus={props.autoFocus}
+          onChange={(event) => setDraft(event.currentTarget.value)}
+          onBlur={() => {
+            if (skipBlurSave.current) {
+              skipBlurSave.current = false;
+              return;
+            }
+            saveDraft();
+          }}
+          onKeyDown={onKeyDown}
+        />
+      </div>
+      <span className="flex shrink-0 items-center gap-1.5 pr-1 text-2xs text-muted-foreground">
+        {row.childCount > 0 ? (
+          <span
+            className="tabular-nums"
+            aria-label={gt`${{ completed: row.completedChildCount }} of ${{ count: row.childCount }} subtasks done`}
+          >
+            {row.completedChildCount}/{row.childCount}
+          </span>
+        ) : null}
+        {row.todo.dueOn !== null ? (
+          <span
+            className={cn(
+              "rounded-sm px-1 py-0.5 tabular-nums",
+              row.todo.dueOn < props.today && !completed
+                ? "bg-destructive/10 text-destructive"
+                : "bg-muted/70",
+            )}
+          >
+            {row.todo.dueOn < props.today && !completed
+              ? gt`${{ date: formatDueOn(row.todo.dueOn, props.today) }} · overdue`
+              : formatDueOn(row.todo.dueOn, props.today)}
+          </span>
+        ) : null}
+        {props.projectLabel !== null ? (
+          <span className="max-w-28 truncate rounded-sm bg-muted/60 px-1 py-0.5">
+            {props.projectLabel}
+          </span>
+        ) : null}
+        {props.environmentLabel !== null ? (
+          <span className="max-w-24 truncate rounded-sm bg-muted/40 px-1 py-0.5">
+            {props.environmentLabel}
+          </span>
+        ) : null}
+      </span>
+    </li>
+  );
+}
+
+function resolveKey(
+  event: KeyboardEvent<HTMLInputElement>,
+  mod: boolean,
+  caretAtStart: boolean,
+  text: string,
+) {
+  return resolveOutlineKey({
+    key: event.key,
+    mod,
+    shift: event.shiftKey,
+    alt: event.altKey,
+    caretAtStart,
+    empty: text === "",
+  });
+}

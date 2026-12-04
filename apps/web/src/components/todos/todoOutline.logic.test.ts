@@ -1,0 +1,244 @@
+import type { ScopedTodo } from "@t3tools/client-runtime/state/todos";
+import { EnvironmentId, type Todo, TodoId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  applyPending,
+  buildOutline,
+  pendingFor,
+  includeUnsavedText,
+  planDrop,
+  planOutlineCommand,
+  resolveOutlineKey,
+} from "./todoOutline.logic";
+
+const environmentId = EnvironmentId.make("home");
+const otherEnvironmentId = EnvironmentId.make("vps");
+const now = DateTime.makeZonedUnsafe("2026-12-04T12:00:00Z");
+
+const todo = (id: string, overrides: Partial<Todo> = {}): Todo => ({
+  id: TodoId.make(id),
+  parentId: null,
+  orderKey: id,
+  text: id,
+  notes: null,
+  projectId: null,
+  dueOn: null,
+  remindAt: null,
+  reminderFiredAt: null,
+  completedAt: null,
+  completedBy: null,
+  threadId: null,
+  autoComplete: true,
+  createdAt: "2026-12-04T00:00:00.000Z",
+  updatedAt: "2026-12-04T00:00:00.000Z",
+  ...overrides,
+});
+
+const scoped = (id: string, overrides: Partial<Todo> = {}, env = environmentId): ScopedTodo => ({
+  environmentId: env,
+  todo: todo(id, overrides),
+});
+
+const outline = (todos: ReadonlyArray<ScopedTodo>) =>
+  buildOutline(todos, { view: "all", project: null, now, collapsed: new Set() });
+
+const commandOptions = (
+  rows: ReturnType<typeof outline>,
+  todos: ReadonlyArray<ScopedTodo>,
+  text: string,
+  caret = text.length,
+) => ({
+  rows,
+  todos,
+  newId: () => TodoId.make("new"),
+  text,
+  caret,
+  newDueOn: null,
+});
+
+describe("resolveOutlineKey", () => {
+  it("maps outline editing keys without stealing plain browser shortcuts", () => {
+    const base = { mod: false, shift: false, alt: false, caretAtStart: false, empty: false };
+    expect(resolveOutlineKey({ ...base, key: "Enter" })).toBe("split");
+    expect(resolveOutlineKey({ ...base, key: "Enter", mod: true })).toBe("toggleComplete");
+    expect(resolveOutlineKey({ ...base, key: "Tab" })).toBe("indent");
+    expect(resolveOutlineKey({ ...base, key: "Tab", shift: true })).toBe("outdent");
+    expect(resolveOutlineKey({ ...base, key: "ArrowUp", mod: true, shift: true })).toBe("moveUp");
+    expect(resolveOutlineKey({ ...base, key: "Backspace", mod: true, shift: true })).toBe("delete");
+    expect(resolveOutlineKey({ ...base, key: "Enter", alt: true })).toBeNull();
+  });
+});
+
+describe("planOutlineCommand", () => {
+  it("splits at the caret and focuses the new sibling at the start", () => {
+    const todos = [
+      scoped("a", { text: "alpha beta", orderKey: "b" }),
+      scoped("z", { orderKey: "u" }),
+    ];
+    const rows = outline(todos);
+    const plan = planOutlineCommand(
+      "split",
+      rows[0]!.key,
+      commandOptions(rows, todos, "alpha beta", 5),
+    );
+
+    expect(plan.changes).toEqual([
+      { environmentId, upsert: { id: TodoId.make("a"), text: "alpha" } },
+      {
+        environmentId,
+        upsert: {
+          id: TodoId.make("new"),
+          text: "beta",
+          parentId: null,
+          orderKey: "l",
+          projectId: null,
+        },
+      },
+    ]);
+    expect(plan.focus).toEqual({ key: `${environmentId}|new`, caret: "start" });
+  });
+
+  it("indents under the previous visible row and starts after its existing children", () => {
+    const parentId = TodoId.make("parent");
+    const todos = [
+      scoped("parent", { orderKey: "b" }),
+      scoped("child", { parentId, orderKey: "n" }),
+      scoped("move", { orderKey: "u" }),
+    ];
+    const rows = buildOutline(todos, {
+      view: "all",
+      project: null,
+      now,
+      collapsed: new Set([`${environmentId}|parent`]),
+    });
+    const plan = planOutlineCommand("indent", rows[1]!.key, commandOptions(rows, todos, "move"));
+
+    expect(plan.changes).toEqual([
+      {
+        environmentId,
+        upsert: { id: TodoId.make("move"), parentId, orderKey: "u" },
+      },
+    ]);
+    expect(plan.collapsed).toEqual({ key: rows[0]!.key, value: false });
+  });
+
+  it("moves a row before its previous sibling using fractional ordering", () => {
+    const todos = [
+      scoped("a", { orderKey: "b" }),
+      scoped("b", { orderKey: "n" }),
+      scoped("c", { orderKey: "u" }),
+    ];
+    const rows = outline(todos);
+    const plan = planOutlineCommand("moveUp", rows[2]!.key, commandOptions(rows, todos, "c"));
+
+    expect(plan.changes).toEqual([
+      { environmentId, upsert: { id: TodoId.make("c"), orderKey: "h" } },
+    ]);
+    expect(plan.focus).toEqual({ key: rows[2]!.key, caret: "end" });
+  });
+
+  it("marks an uncompleted todo complete without touching completedBy", () => {
+    const todos = [scoped("a")];
+    const rows = outline(todos);
+    const plan = planOutlineCommand(
+      "toggleComplete",
+      rows[0]!.key,
+      commandOptions(rows, todos, "a"),
+    );
+
+    expect(plan.changes).toEqual([
+      { environmentId, upsert: { id: TodoId.make("a"), completed: true } },
+    ]);
+  });
+});
+
+describe("drag planning and optimistic state", () => {
+  it("plans a same-environment drop into the target row's sibling list", () => {
+    const parentId = TodoId.make("parent");
+    const todos = [
+      scoped("dragged", { orderKey: "b" }),
+      scoped("parent", { orderKey: "n" }),
+      scoped("target", { parentId, orderKey: "u" }),
+    ];
+    const rows = outline(todos);
+
+    expect(planDrop(rows, todos, rows[0]!.key, rows[2]!.key)).toEqual({
+      environmentId,
+      upsert: { id: TodoId.make("dragged"), parentId, orderKey: "x" },
+    });
+  });
+
+  it("refuses drops across environments and into the dragged subtree", () => {
+    const draggedId = TodoId.make("dragged");
+    const todos = [
+      scoped("dragged"),
+      scoped("child", { parentId: draggedId }),
+      scoped("other", {}, otherEnvironmentId),
+    ];
+    const rows = outline(todos);
+
+    expect(planDrop(rows, todos, rows[0]!.key, rows[1]!.key)).toBeNull();
+    expect(planDrop(rows, todos, rows[0]!.key, rows[2]!.key)).toBeNull();
+  });
+
+  it("keeps optimistic edits until a server snapshot includes them", () => {
+    const todos = [scoped("a", { text: "server" })];
+    const key = `${environmentId}|a`;
+    const optimistic = applyPending(
+      todos,
+      new Map([[key, { todo: scoped("a", { text: "local" }), settledAgainst: null }]]),
+    );
+    expect(optimistic[0]!.todo.text).toBe("local");
+
+    const sameServerSnapshot = applyPending(
+      todos,
+      new Map([[key, { todo: scoped("a", { text: "local" }), settledAgainst: todos }]]),
+    );
+    expect(sameServerSnapshot[0]!.todo.text).toBe("local");
+
+    const nextServerSnapshot = [scoped("a", { text: "server" })];
+    const settled = applyPending(
+      nextServerSnapshot,
+      new Map([[key, { todo: scoped("a", { text: "local" }), settledAgainst: todos }]]),
+    );
+    expect(settled[0]!.todo.text).toBe("server");
+  });
+
+  it("optimistically hides a deleted row's whole subtree", () => {
+    const parentId = TodoId.make("parent");
+    const childId = TodoId.make("child");
+    const todos = [
+      scoped("parent"),
+      scoped("child", { parentId }),
+      scoped("grandchild", { parentId: childId }),
+    ];
+    const entries = pendingFor(
+      { environmentId, deleteId: parentId },
+      todos,
+      "2026-12-04T12:00:00.000Z",
+    );
+    const optimistic = applyPending(
+      todos,
+      new Map(entries.map(([key, todo]) => [key, { todo, settledAgainst: null }])),
+    );
+
+    expect(optimistic).toEqual([]);
+  });
+
+  it("merges unsaved text into a structural update instead of overwriting it", () => {
+    const todos = [scoped("a", { text: "server" }), scoped("b")];
+    const rows = outline(todos);
+    const plan = planOutlineCommand(
+      "moveDown",
+      rows[0]!.key,
+      commandOptions(rows, todos, "edited"),
+    );
+    const merged = includeUnsavedText(plan, rows[0]!, "edited");
+
+    expect(merged.changes).toEqual([
+      { environmentId, upsert: { id: TodoId.make("a"), orderKey: "o", text: "edited" } },
+    ]);
+  });
+});
