@@ -24,6 +24,15 @@ node dist/vps-relay.mjs /etc/vps-relay/config.json
 
 `secret` prints a new host secret and the matching `hosts` entry. The relay stores only the secret's SHA-256, and each secret maps to exactly one host name. Give the secret to that host only.
 
+## Deploy
+
+The bundle carries every dependency in one file, so the runtime image is Node plus that file and nothing else.
+
+- `Dockerfile` builds from the repository root (`docker build -f infra/vps-relay/Dockerfile -t t3-vps-relay:local .`) and needs BuildKit, the default in every current Docker. `Dockerfile.dockerignore` narrows the context to the relay's dependency closure.
+- `docker-compose.yml` is an example layout: config and TLS read-only beside it, `hooks.sqlite` on a named volume. Keep `init: true` — as PID 1 Node never receives SIGTERM, so every stop would wait out the kill timeout.
+- `install.sh` is the one-command path for a Linux VPS: Docker when missing, certificate copy, image build, config with minted host secrets, compose startup.
+- [docs/user/self-hosted-relay.md](../../docs/user/self-hosted-relay.md) is the operator guide: DNS, certificates, secrets, upgrades, backup, webhooks, troubleshooting.
+
 ## Config
 
 ```json
