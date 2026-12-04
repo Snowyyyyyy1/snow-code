@@ -2569,6 +2569,8 @@
   "bc1e9f13486ec3a5": [["host"], " wartet darauf, dass jemand dieses Gerät genehmigt"],
   "48914c27b7c236c1": [["host"], " verwendet eine ältere T3-Code-Version"],
   "1264a8595d7f54c0": "Die Uhr dieses Geräts geht falsch",
+  "1ebddb1155fe81a8": [["host"], " hat einen anderen Host-Schlüssel vorgelegt"],
+  "a06d26b8d8d90039": ["Starte diese App neu, bevor du ", ["host"], " erneut koppelst"],
   "7f1fbbeca06af652": [["host"], " ist nicht mit deinem T3-Connect-Konto verknüpft"],
   "a74cb03733de05dd": "T3 Connect hat einen Fehler zurückgegeben",
   "9cb566bb725d2984": ["Der Tunnel von ", ["host"], " wird noch eingerichtet"],
@@ -2623,6 +2625,21 @@
     "Aktiviere automatisches Datum und Uhrzeit auf diesem Gerät und auf ",
     ["host"],
     " und versuche es dann erneut."
+  ],
+  "065eab8e3f770ff9": [
+    "Nutze die gespeicherte Verbindung nicht. Jemand könnte sie abfangen, oder ",
+    ["host"],
+    " wurde neu installiert."
+  ],
+  "fb592a27e4917348": [
+    "Kopple diese Umgebung erneut mit einem neuen Kopplungslink von ",
+    ["host"],
+    "."
+  ],
+  "c5870ba3065a2fb0": [
+    "Beende die App, öffne sie erneut und kopple ",
+    ["host"],
+    " dann mit einem neuen Kopplungslink."
   ],
   "959db46811a67482": "Prüfe, ob dieses Gerät beim selben T3-Connect-Konto angemeldet ist wie der Host.",
   "08623649139481e8": [
@@ -5922,12 +5939,12 @@
   ],
   "aa068f21963581f9": ["Der lokale Verbindungskatalog konnte nicht gelöscht werden: ", ["cause"]],
   "8bac05ba4a2e72e0": ["Der lokale Verbindungskatalog konnte nicht migriert werden: ", ["cause"]],
+  "a1511217e06dbbc8": "Der Host-Schlüssel hat sich geändert. Kopple diese Umgebung erneut mit einem neuen Link.",
+  "6d02323181b62c96": "Diese App konnte die Prüfung des Host-Schlüssels nicht starten.",
   "1c044052eb832c83": ["Melde dich bei ", ["product"], " an, um diese Umgebung zu verbinden."],
   "7869c8cfc8bfe524": ["Die ", ["product"], "-Sitzung ist nicht verfügbar."],
   "fae7a198c6fa085d": ["Die Identität des Mobilgeräts konnte nicht geladen werden: ", ["cause"]],
   "4a7775ae5fe46d1b": [["feature"], "-Umgebungen sind nur in der Desktop-App verfügbar."],
-  "a1511217e06dbbc8": "Der Host-Schlüssel hat sich geändert. Kopple diese Umgebung erneut mit einem neuen Link.",
-  "6d02323181b62c96": "Diese App konnte die Prüfung des Host-Schlüssels nicht starten.",
   "8d312dd412580772": "Verbinde dich erneut mit dieser Umgebung und versuche es noch einmal.",
   "083d5ea0ddfdc86c": "Diese Datei konnte nicht gelesen werden.",
   "5cc512fd5cc02f57": "Die lokale Datei ist nicht verfügbar.",
@@ -7303,6 +7320,7 @@
   "1ab7e046a358fe79": "Umgebung",
   "8ee720af9d54a762": "Vorschau nicht verfügbar",
   "39b2599ab56ad7c3": "Diese Datei fehlt möglicherweise, wird nicht unterstützt oder ist in dieser Umgebung nicht verfügbar.",
+  "b62571dc6bebe7d0": "Die gesicherte Verbindung zu dieser Umgebung ist noch nicht bereit. Öffne die Umgebung erneut, um es erneut zu versuchen.",
   "0db4c2630cd8e7d9": "Vorschau wird vorbereitet...",
   "4999654db9f660b2": "Zurück zum Dokument",
   "5957c075ecbc3906": "Vorschau fehlgeschlagen",

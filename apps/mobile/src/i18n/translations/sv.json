@@ -2555,6 +2555,8 @@
   "bc1e9f13486ec3a5": [["host"], " väntar på att någon ska godkänna den här enheten"],
   "48914c27b7c236c1": [["host"], " kör en äldre T3 Code"],
   "1264a8595d7f54c0": "Den här enhetens klocka går fel",
+  "1ebddb1155fe81a8": [["host"], " presenterade en annan värdnyckel"],
+  "a06d26b8d8d90039": ["Starta om appen innan du parar ", ["host"], " igen"],
   "7f1fbbeca06af652": [["host"], " är inte länkad till ditt T3 Connect-konto"],
   "a74cb03733de05dd": "T3 Connect returnerade ett fel",
   "9cb566bb725d2984": ["Tunneln för ", ["host"], " håller fortfarande på att konfigureras"],
@@ -2605,6 +2607,17 @@
     "Aktivera automatiskt datum och tid på den här enheten och på ",
     ["host"],
     " och försök sedan igen."
+  ],
+  "065eab8e3f770ff9": [
+    "Använd inte den sparade anslutningen. Någon kan fånga upp den, eller ",
+    ["host"],
+    " installerades om."
+  ],
+  "fb592a27e4917348": ["Para den här miljön igen med en ny kopplingslänk från ", ["host"], "."],
+  "c5870ba3065a2fb0": [
+    "Avsluta och öppna appen igen och para sedan ",
+    ["host"],
+    " igen med en ny kopplingslänk."
   ],
   "959db46811a67482": "Kontrollera att den här enheten är inloggad på samma T3 Connect-konto som värden.",
   "08623649139481e8": [
@@ -5826,12 +5839,12 @@
   "170a1b2663000416": ["Kunde inte spara den lokala anslutningskatalogen: ", ["cause"]],
   "aa068f21963581f9": ["Kunde inte ta bort den lokala anslutningskatalogen: ", ["cause"]],
   "8bac05ba4a2e72e0": ["Kunde inte migrera den lokala anslutningskatalogen: ", ["cause"]],
+  "a1511217e06dbbc8": "Värdnyckeln har ändrats. Parkoppla miljön igen med en ny länk.",
+  "6d02323181b62c96": "Appen kunde inte starta kontrollen av värdnyckeln.",
   "1c044052eb832c83": ["Logga in på ", ["product"], " för att ansluta den här miljön."],
   "7869c8cfc8bfe524": [["product"], "-sessionen är inte tillgänglig."],
   "fae7a198c6fa085d": ["Kunde inte läsa in den mobila enhetsidentiteten: ", ["cause"]],
   "4a7775ae5fe46d1b": [["feature"], "-miljöer är bara tillgängliga i skrivbordsappen."],
-  "a1511217e06dbbc8": "Värdnyckeln har ändrats. Parkoppla miljön igen med en ny länk.",
-  "6d02323181b62c96": "Appen kunde inte starta kontrollen av värdnyckeln.",
   "8d312dd412580772": "Återanslut till den här miljön och försök igen.",
   "083d5ea0ddfdc86c": "Kunde inte läsa den här filen.",
   "5cc512fd5cc02f57": "Den lokala filen är inte tillgänglig.",
@@ -7185,6 +7198,7 @@
   "1ab7e046a358fe79": "Miljö",
   "8ee720af9d54a762": "Förhandsvisningen är inte tillgänglig",
   "39b2599ab56ad7c3": "Filen kan saknas, inte stödjas eller inte vara tillgänglig i den här miljön.",
+  "b62571dc6bebe7d0": "Den fästa anslutningen till den här miljön är inte redo än. Öppna miljön igen för att försöka igen.",
   "0db4c2630cd8e7d9": "Förbereder förhandsvisning...",
   "4999654db9f660b2": "Tillbaka till dokumentet",
   "5957c075ecbc3906": "Förhandsvisningen misslyckades",

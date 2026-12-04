@@ -3129,6 +3129,8 @@
   "bc1e9f13486ec3a5": [["host"], " czeka, aż ktoś zatwierdzi to urządzenie"],
   "48914c27b7c236c1": [["host"], " uruchamia starszy T3 Code"],
   "1264a8595d7f54c0": "Zegar tego urządzenia się rozjechał",
+  "1ebddb1155fe81a8": [["host"], " przedstawił inny klucz hosta"],
+  "a06d26b8d8d90039": ["Uruchom ponownie tę aplikację przed ponownym sparowaniem ", ["host"]],
   "7f1fbbeca06af652": [["host"], " nie jest połączony z Twoim kontem T3 Connect"],
   "a74cb03733de05dd": "T3 Connect zwrócił błąd",
   "9cb566bb725d2984": ["Tunel ", ["host"], " jest nadal konfigurowany"],
@@ -3179,6 +3181,21 @@
     "Włącz automatyczną datę i godzinę na tym urządzeniu oraz na ",
     ["host"],
     ", a potem spróbuj ponownie."
+  ],
+  "065eab8e3f770ff9": [
+    "Nie używaj zapisanego połączenia. Ktoś może je przechwytywać lub ",
+    ["host"],
+    " został przeinstalowany."
+  ],
+  "fb592a27e4917348": [
+    "Sparuj to środowisko ponownie za pomocą nowego linku parowania z ",
+    ["host"],
+    "."
+  ],
+  "c5870ba3065a2fb0": [
+    "Zamknij i otwórz ponownie tę aplikację, a następnie sparuj ",
+    ["host"],
+    " ponownie za pomocą nowego linku parowania."
   ],
   "959db46811a67482": "Sprawdź, czy to urządzenie jest zalogowane do tego samego konta T3 Connect co host.",
   "08623649139481e8": [
@@ -6503,12 +6520,12 @@
     "Nie udało się przeprowadzić migracji lokalnego katalogu połączeń: ",
     ["cause"]
   ],
+  "a1511217e06dbbc8": "Klucz hosta się zmienił. Sparuj to środowisko ponownie przy użyciu nowego linku.",
+  "6d02323181b62c96": "Ta aplikacja nie mogła rozpocząć sprawdzania klucza hosta.",
   "1c044052eb832c83": ["Zaloguj się do ", ["product"], ", aby połączyć to środowisko."],
   "7869c8cfc8bfe524": ["Sesja ", ["product"], " jest niedostępna."],
   "fae7a198c6fa085d": ["Nie udało się wczytać tożsamości urządzenia mobilnego: ", ["cause"]],
   "4a7775ae5fe46d1b": ["Środowiska ", ["feature"], " są dostępne tylko w aplikacji desktopowej."],
-  "a1511217e06dbbc8": "Klucz hosta się zmienił. Sparuj to środowisko ponownie przy użyciu nowego linku.",
-  "6d02323181b62c96": "Ta aplikacja nie mogła rozpocząć sprawdzania klucza hosta.",
   "8d312dd412580772": "Połącz się ponownie z tym środowiskiem i spróbuj ponownie.",
   "083d5ea0ddfdc86c": "Nie udało się odczytać tego pliku.",
   "5cc512fd5cc02f57": "Lokalny plik jest niedostępny.",
@@ -8085,6 +8102,7 @@
   "1ab7e046a358fe79": "Środowisko",
   "8ee720af9d54a762": "Podgląd niedostępny",
   "39b2599ab56ad7c3": "Ten plik może być brakujący, nieobsługiwany lub niedostępny na tym środowisku.",
+  "b62571dc6bebe7d0": "Przypięte połączenie z tym środowiskiem nie jest jeszcze gotowe. Otwórz środowisko ponownie, aby spróbować jeszcze raz.",
   "0db4c2630cd8e7d9": "Przygotowywanie podglądu...",
   "4999654db9f660b2": "Wróć do dokumentu",
   "5957c075ecbc3906": "Podgląd nie powiódł się",

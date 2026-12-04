@@ -2554,6 +2554,8 @@
   "bc1e9f13486ec3a5": [["host"], " está esperando a que alguien apruebe este dispositivo"],
   "48914c27b7c236c1": [["host"], " ejecuta una versión antigua de T3 Code"],
   "1264a8595d7f54c0": "El reloj de este dispositivo no está en hora",
+  "1ebddb1155fe81a8": [["host"], " presentó una clave de host distinta"],
+  "a06d26b8d8d90039": ["Reinicia esta app antes de vincular ", ["host"], " de nuevo"],
   "7f1fbbeca06af652": [["host"], " no está vinculado a tu cuenta de T3 Connect"],
   "a74cb03733de05dd": "T3 Connect devolvió un error",
   "9cb566bb725d2984": ["El túnel de ", ["host"], " aún se está configurando"],
@@ -2604,6 +2606,21 @@
     "Activa la fecha y hora automáticas en este dispositivo y en ",
     ["host"],
     ", y vuelve a intentarlo."
+  ],
+  "065eab8e3f770ff9": [
+    "No uses la conexión guardada. Alguien podría estar interceptándola, o ",
+    ["host"],
+    " se reinstaló."
+  ],
+  "fb592a27e4917348": [
+    "Vincula este entorno de nuevo con un nuevo enlace de vinculación de ",
+    ["host"],
+    "."
+  ],
+  "c5870ba3065a2fb0": [
+    "Cierra y vuelve a abrir esta app, luego vincula ",
+    ["host"],
+    " de nuevo con un nuevo enlace de vinculación."
   ],
   "959db46811a67482": "Comprueba que este dispositivo ha iniciado sesión en la misma cuenta de T3 Connect que el host.",
   "08623649139481e8": ["En ", ["host"], ", abre Ajustes > Compartir y acceso y activa T3 Connect."],
@@ -5865,6 +5882,8 @@
   "170a1b2663000416": ["No se pudo guardar el catálogo de conexiones local: ", ["cause"]],
   "aa068f21963581f9": ["No se pudo eliminar el catálogo de conexiones local: ", ["cause"]],
   "8bac05ba4a2e72e0": ["No se pudo migrar el catálogo de conexiones local: ", ["cause"]],
+  "a1511217e06dbbc8": "La clave de host cambió. Vuelve a emparejar este entorno con un enlace nuevo.",
+  "6d02323181b62c96": "Esta app no pudo iniciar la verificación de la clave de host.",
   "1c044052eb832c83": ["Inicia sesión en ", ["product"], " para conectar este entorno."],
   "7869c8cfc8bfe524": ["La sesión de ", ["product"], " no está disponible."],
   "fae7a198c6fa085d": ["No se pudo cargar la identidad del dispositivo móvil: ", ["cause"]],
@@ -5873,8 +5892,6 @@
     ["feature"],
     " solo están disponibles en la app de escritorio."
   ],
-  "a1511217e06dbbc8": "La clave de host cambió. Vuelve a emparejar este entorno con un enlace nuevo.",
-  "6d02323181b62c96": "Esta app no pudo iniciar la verificación de la clave de host.",
   "8d312dd412580772": "Vuelve a conectarte a este entorno e inténtalo de nuevo.",
   "083d5ea0ddfdc86c": "No se pudo leer este archivo.",
   "5cc512fd5cc02f57": "El archivo local no está disponible.",
@@ -7242,6 +7259,7 @@
   "1ab7e046a358fe79": "Entorno",
   "8ee720af9d54a762": "Vista previa no disponible",
   "39b2599ab56ad7c3": "Puede que este archivo falte, no sea compatible o no esté disponible en este entorno.",
+  "b62571dc6bebe7d0": "La conexión fijada con este entorno aún no está lista. Vuelve a abrir el entorno para intentarlo de nuevo.",
   "0db4c2630cd8e7d9": "Preparando la vista previa...",
   "4999654db9f660b2": "Volver al documento",
   "5957c075ecbc3906": "Falló la vista previa",

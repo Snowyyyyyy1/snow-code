@@ -2563,6 +2563,8 @@
   "bc1e9f13486ec3a5": [["host"], " attend que quelqu’un approuve cet appareil"],
   "48914c27b7c236c1": [["host"], " utilise une ancienne version de T3 Code"],
   "1264a8595d7f54c0": "L’horloge de cet appareil est décalée",
+  "1ebddb1155fe81a8": [["host"], " a présenté une clé d'hôte différente"],
+  "a06d26b8d8d90039": ["Redémarrez cette app avant d'appairer ", ["host"], " à nouveau"],
   "7f1fbbeca06af652": [["host"], " n’est pas associé à votre compte T3 Connect"],
   "a74cb03733de05dd": "T3 Connect a renvoyé une erreur",
   "9cb566bb725d2984": ["Le tunnel de ", ["host"], " est encore en cours de configuration"],
@@ -2613,6 +2615,21 @@
     "Activez la date et l’heure automatiques sur cet appareil et sur ",
     ["host"],
     ", puis réessayez."
+  ],
+  "065eab8e3f770ff9": [
+    "N'utilisez pas la connexion enregistrée. Quelqu'un l'intercepte peut-être, ou ",
+    ["host"],
+    " a été réinstallé."
+  ],
+  "fb592a27e4917348": [
+    "Appairez à nouveau cet environnement avec un nouveau lien d'appairage de ",
+    ["host"],
+    "."
+  ],
+  "c5870ba3065a2fb0": [
+    "Quittez puis rouvrez cette app, puis appariez ",
+    ["host"],
+    " à nouveau avec un nouveau lien d'appairage."
   ],
   "959db46811a67482": "Vérifiez que cet appareil est connecté au même compte T3 Connect que l’hôte.",
   "08623649139481e8": [
@@ -5892,6 +5909,8 @@
   "170a1b2663000416": ["Impossible d’enregistrer le catalogue de connexions local : ", ["cause"]],
   "aa068f21963581f9": ["Impossible de supprimer le catalogue local des connexions : ", ["cause"]],
   "8bac05ba4a2e72e0": ["Impossible de migrer le catalogue local des connexions : ", ["cause"]],
+  "a1511217e06dbbc8": "La clé d’hôte a changé. Appairez à nouveau cet environnement avec un nouveau lien.",
+  "6d02323181b62c96": "Cette app n’a pas pu lancer la vérification de la clé d’hôte.",
   "1c044052eb832c83": ["Connectez-vous à ", ["product"], " pour connecter cet environnement."],
   "7869c8cfc8bfe524": ["La session ", ["product"], " n’est pas disponible."],
   "fae7a198c6fa085d": ["Impossible de charger l’identité de l’appareil mobile : ", ["cause"]],
@@ -5900,8 +5919,6 @@
     ["feature"],
     " ne sont disponibles que dans l’app de bureau."
   ],
-  "a1511217e06dbbc8": "La clé d’hôte a changé. Appairez à nouveau cet environnement avec un nouveau lien.",
-  "6d02323181b62c96": "Cette app n’a pas pu lancer la vérification de la clé d’hôte.",
   "8d312dd412580772": "Reconnectez-vous à cet environnement et réessayez.",
   "083d5ea0ddfdc86c": "Impossible de lire ce fichier.",
   "5cc512fd5cc02f57": "Le fichier local n’est pas disponible.",
@@ -7283,6 +7300,7 @@
   "1ab7e046a358fe79": "Environnement",
   "8ee720af9d54a762": "Aperçu indisponible",
   "39b2599ab56ad7c3": "Ce fichier est peut-être manquant, non pris en charge ou indisponible dans cet environnement.",
+  "b62571dc6bebe7d0": "La connexion épinglée vers cet environnement n'est pas encore prête. Rouvrez l'environnement pour réessayer.",
   "0db4c2630cd8e7d9": "Préparation de l’aperçu...",
   "4999654db9f660b2": "Retour au document",
   "5957c075ecbc3906": "Échec de l’aperçu",

@@ -2518,6 +2518,8 @@
   "bc1e9f13486ec3a5": [["host"], " is waiting for someone to approve this device"],
   "48914c27b7c236c1": [["host"], " runs an older T3 Code"],
   "1264a8595d7f54c0": "This device's clock is off",
+  "1ebddb1155fe81a8": [["host"], " presented a different host key"],
+  "a06d26b8d8d90039": ["Restart this app before pairing ", ["host"], " again"],
   "7f1fbbeca06af652": [["host"], " is not linked to your T3 Connect account"],
   "a74cb03733de05dd": "T3 Connect returned an error",
   "9cb566bb725d2984": [["host"], "'s tunnel is still being set up"],
@@ -2562,6 +2564,17 @@
     "Turn on automatic date and time on this device and on ",
     ["host"],
     ", then retry."
+  ],
+  "065eab8e3f770ff9": [
+    "Do not use the saved connection. Someone may be intercepting it, or ",
+    ["host"],
+    " was reinstalled."
+  ],
+  "fb592a27e4917348": ["Pair this environment again with a new pairing link from ", ["host"], "."],
+  "c5870ba3065a2fb0": [
+    "Quit and reopen this app, then pair ",
+    ["host"],
+    " again with a new pairing link."
   ],
   "959db46811a67482": "Check that this device is signed in to the same T3 Connect account as the host.",
   "08623649139481e8": [
@@ -5753,12 +5766,12 @@
   "170a1b2663000416": ["Could not save the local connection catalog: ", ["cause"]],
   "aa068f21963581f9": ["Could not delete the local connection catalog: ", ["cause"]],
   "8bac05ba4a2e72e0": ["Could not migrate the local connection catalog: ", ["cause"]],
+  "a1511217e06dbbc8": "The host key changed. Pair this environment again with a new link.",
+  "6d02323181b62c96": "This app could not start host key verification.",
   "1c044052eb832c83": ["Sign in to ", ["product"], " to connect this environment."],
   "7869c8cfc8bfe524": ["The ", ["product"], " session is unavailable."],
   "fae7a198c6fa085d": ["Could not load the mobile device identity: ", ["cause"]],
   "4a7775ae5fe46d1b": [["feature"], " environments are only available in the desktop app."],
-  "a1511217e06dbbc8": "The host key changed. Pair this environment again with a new link.",
-  "6d02323181b62c96": "This app could not start host key verification.",
   "8d312dd412580772": "Reconnect to this environment and try again.",
   "083d5ea0ddfdc86c": "Could not read this file.",
   "5cc512fd5cc02f57": "The local file is unavailable.",
@@ -7089,6 +7102,7 @@
   "1ab7e046a358fe79": "Environment",
   "8ee720af9d54a762": "Preview unavailable",
   "39b2599ab56ad7c3": "This file may be missing, unsupported, or unavailable on this environment.",
+  "b62571dc6bebe7d0": "The pinned connection to this environment is not ready yet. Reopen the environment to try again.",
   "0db4c2630cd8e7d9": "Preparing preview...",
   "4999654db9f660b2": "Back to document",
   "5957c075ecbc3906": "Preview failed",
