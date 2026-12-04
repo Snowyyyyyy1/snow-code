@@ -388,6 +388,21 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
   },
 );
 
+/** Only the desktop app's own transport can check a host key; browsers have no such service. */
+const desktopHostKeyPinTrust = (bridge: DesktopBridge | undefined) => {
+  const trustHostKeyPin = bridge?.trustHostKeyPin;
+  if (trustHostKeyPin === undefined) return null;
+  return ClientCapabilities.HostKeyPinTrust.of({
+    trust: Effect.fn("web.connectionPlatform.hostKeyPinTrust.trust")((input) =>
+      Effect.tryPromise({
+        try: () => trustHostKeyPin(input),
+        catch: (cause) =>
+          new ConnectionTransientError({ reason: "transport", detail: String(cause) }),
+      }),
+    ),
+  });
+};
+
 const layerCapabilities = Layer.effectContext(
   Effect.sync(() => {
     const presentation = ClientCapabilities.ClientPresentation.of({
@@ -479,12 +494,16 @@ const layerCapabilities = Layer.effectContext(
       }),
     });
 
-    return Context.make(ClientCapabilities.CloudSession, cloudSession).pipe(
+    const capabilities = Context.make(ClientCapabilities.CloudSession, cloudSession).pipe(
       Context.add(ClientCapabilities.PrimaryEnvironmentAuth, primaryAuth),
       Context.add(ClientCapabilities.RelayDeviceIdentity, identity),
       Context.add(ClientCapabilities.ClientPresentation, presentation),
       Context.add(ClientCapabilities.SshEnvironmentGateway, ssh),
     );
+    const hostKeyPinTrust = desktopHostKeyPinTrust(window.desktopBridge);
+    return hostKeyPinTrust === null
+      ? capabilities
+      : Context.add(capabilities, ClientCapabilities.HostKeyPinTrust, hostKeyPinTrust);
   }),
 );
 
