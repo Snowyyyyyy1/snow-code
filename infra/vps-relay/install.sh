@@ -26,7 +26,7 @@ CERT_GIVEN=0
 INSTALL_DOCKER=1
 FORCE_CONFIG=0
 SKIP_START=0
-PORT=443
+PORT=""
 HOSTS=()
 
 usage() {
@@ -41,6 +41,7 @@ Options:
   --cert PATH           certificate chain PEM for the relay name
                         (default: /etc/letsencrypt/live/<relay-name>/fullchain.pem)
   --key PATH            private key PEM (default: privkey.pem beside the certificate)
+  --port N              public TCP port for the relay (default: existing port, or 443)
   --no-install-docker   fail instead of installing Docker when missing
   --force-config        overwrite an existing /etc/vps-relay/config.json
   --skip-start          write configuration but do not start the service
@@ -55,6 +56,7 @@ while [ $# -gt 0 ]; do
     --host) need_value "$@"; HOSTS+=("$2"); shift 2 ;;
     --cert) need_value "$@"; CERT_FILE=$2; CERT_GIVEN=1; shift 2 ;;
     --key) need_value "$@"; KEY_FILE=$2; CERT_GIVEN=1; shift 2 ;;
+    --port) need_value "$@"; PORT=$2; shift 2 ;;
     --no-install-docker) INSTALL_DOCKER=0; shift ;;
     --force-config) FORCE_CONFIG=1; shift ;;
     --skip-start) SKIP_START=1; shift ;;
@@ -77,6 +79,10 @@ if [ -f "$CONFIG_DIR/config.json" ] && [ "$FORCE_CONFIG" = 0 ]; then
     RELAY_NAME=$(grep -o '"relayName"[^,}]*' "$CONFIG_DIR/config.json" | sed 's/.*: *"//; s/"$//' || true)
     [ -n "$RELAY_NAME" ] || fail "could not read relayName from $CONFIG_DIR/config.json; pass --relay-name"
   fi
+  if [ -z "$PORT" ]; then
+    PORT=$(grep -o '"port"[^,}]*' "$CONFIG_DIR/config.json" | sed 's/.*: *//; s/[^0-9].*$//' || true)
+    grep -qE '^[0-9]+$' <<<"$PORT" || fail "could not read listen.port from $CONFIG_DIR/config.json; pass --port"
+  fi
   if [ ${#HOSTS[@]} -gt 0 ]; then
     say "note: $CONFIG_DIR/config.json exists and is kept; --host is ignored."
     say "      add hosts by editing the file or rerun with --force-config (mints new secrets)."
@@ -87,6 +93,7 @@ else
   [ -n "$RELAY_NAME" ] || fail "--relay-name is required (see --help)"
   [ ${#HOSTS[@]} -gt 0 ] || fail "at least one --host is required (see --help)"
 fi
+[ -n "$PORT" ] || PORT=443
 grep -qE "$HOSTNAME_RE" <<<"$RELAY_NAME" || fail "--relay-name must be a DNS name like relay.example.com"
 grep -qE '^[0-9]+$' <<<"$PORT" && [ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ] || fail "--port must be a TCP port number"
 for name in ${HOSTS[@]+"${HOSTS[@]}"}; do
@@ -287,7 +294,7 @@ DNS checklist — no script can do this part for you:
      see docs/user/self-hosted-relay.md).
 
 Webhooks for a host are accepted at:
-  https://$RELAY_NAME/v1/hooks/<host>/<hookId>/<token>
+  $ENDPOINT_URL/v1/hooks/<host>/<hookId>/<token>
 
 Operate:
   docker compose -f $CONFIG_DIR/docker-compose.yml logs -f   # JSON event log

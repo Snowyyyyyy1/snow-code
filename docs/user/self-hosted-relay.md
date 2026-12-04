@@ -25,7 +25,7 @@ The relay is a byte forwarder with a narrow view:
 
 - A small VPS (1 vCPU / 512 MB is plenty) running a current Linux, with a public IPv4 address.
 - A domain you control and access to its DNS.
-- Ports **443** open for the relay, and **80** reachable if you use Let's Encrypt's HTTP-01 challenge (the relay itself never uses port 80, so certbot can share the machine).
+- One public TCP port for the relay — **443** is strongly recommended because it needs no port in URLs. Port **80** must stay reachable if you use Let's Encrypt's HTTP-01 challenge (the relay itself never uses port 80, so certbot can share the machine).
 
 ## DNS records
 
@@ -95,7 +95,24 @@ Repeat `--host` for every host you want to serve. The script:
 
 It prints each host secret **once**. The relay keeps only the hashes, so there is no way to display them again — paste each one into its host's VPS relay settings right away, together with the endpoint `https://relay.example.com` and the host name you chose.
 
+Pass `--port 8443` (for example) only when port 443 is already occupied. The installer writes the same port into the relay config and compose publish rule, and prints the endpoint with that port. Rerunning the installer reads the port back from an existing config unless `--port` overrides it.
+
 **What no script can do for you:** create the DNS records and satisfy the CA's domain check. Both have to be true before the install can succeed — DNS first, then the certificate, then the script.
+
+## Connect each host
+
+On every host named in the installer:
+
+1. Open **Settings → Connections → VPS relay** on that host.
+2. Turn on **Enable VPS relay**.
+3. Enter the relay endpoint exactly as the installer printed it (`https://relay.example.com`, including a port when you used one), the host's own DNS name, and that host's secret.
+4. Save and wait for **Relay connected**; six idle streams is the normal steady state.
+
+No inbound port is needed on the host network; the host only dials out to the relay. The host generates its own TLS key on first use and never sends it anywhere.
+
+When the relay is connected, the host's **Connections** page offers a pairing link for the relay endpoint. That link carries the host key pin. Use it in the T3 Code desktop or mobile app: those apps enforce the pin for every connection. An ordinary browser cannot enforce a pinning instruction from a URL, so browser access is outside the trust model of this first release. If the key ever changes, the app says so and asks you to pair again rather than silently trusting the new key.
+
+Webhooks need no manual path rewriting for scheduled tasks: once the VPS relay settings are enabled, new webhook tasks display a relay URL of the form below. Workflow hooks are printed as host-local paths by `t3 workflow hooks`; replace the origin and `/api/hooks` prefix with the relay ingress shown in [Webhooks](#webhooks).
 
 ### Add a host later
 
@@ -119,7 +136,7 @@ Paste the printed JSON entry into the `hosts` array of `/etc/vps-relay/config.js
 }
 ```
 
-Certificate paths are relative to the config file; the hooks database path is absolute inside the container and lives on the `hooks-data` docker volume. You can change the port, but 443 is what clients expect for `https://` URLs without a port.
+Certificate paths are relative to the config file; the hooks database path is absolute inside the container and lives on the `hooks-data` docker volume. Use port 443 unless another service already occupies it. A custom port works because hosts advertise pairing URLs with that port, but every endpoint and webhook URL must then include it explicitly.
 
 ## Operate
 
@@ -204,12 +221,12 @@ with `GET`, `POST`, `PUT`, or `PATCH` and any query string. The host fills in th
 - The container runs as uid 1000, not root. The TLS key must be readable by that uid (the installer arranges this), which means a user account with the same uid on the VPS could read it too — normal for single-purpose VPSes, worth knowing on shared machines.
 - One secret per host, and never reuse a secret across hosts or relays. The relay refuses duplicate names and shared hashes at startup.
 - Both the relay endpoint and host connections require TLS 1.3; where both sides support it, key exchange uses post-quantum hybrid groups, and the app's device list shows which.
-- Keep the attack surface small: the only ports this setup needs from the internet are 443 (the relay) and 80 (Let's Encrypt renewal). Everything else — SSH included — can be restricted to your own addresses.
+- Keep the attack surface small: the only ports this setup needs from the internet are the relay port (normally 443) and 80 (Let's Encrypt renewal). Everything else — SSH included — can be restricted to your own addresses.
 - The relay never terminates host TLS and holds no host key, so VPS snapshots don't leak host key material. They do leak the relay TLS key and any unexpired webhook bodies — treat snapshot access accordingly.
 
 ## Troubleshooting
 
-**The container starts unhealthy.** Read `docker compose logs relay`. Common causes: port 443 already bound (nginx or another service — reassign it, the relay needs 443 to itself), certificate or key unreadable by uid 1000, or a config typo (`listen`/`relayName`/`tls`/`hosts` are all required).
+**The container starts unhealthy.** Read `docker compose logs relay`. Common causes: the configured port already bound (nginx or another service — either reassign that service or reinstall with `--port`), certificate or key unreadable by uid 1000, or a config typo (`listen`/`relayName`/`tls`/`hosts` are all required).
 
 **Clients are cut off before TLS even starts.** The relay closes connections it can't route and logs the reason: `unknown-host` (the name isn't in the config — check DNS spelling against the `hosts` entries), `host-offline` (the host's control connection is down), `no-sni` or `not-tls-handshake` (the client isn't speaking modern TLS).
 
