@@ -71,7 +71,7 @@ export const loadHostIdentity = Effect.fn("VpsRelay.loadHostIdentity")(function*
       Effect.map((contents): string | undefined => contents),
       Effect.catchTags({
         PlatformError: (error) =>
-          error.reason._tag === "NotFound" ? Effect.succeed(undefined) : Effect.fail(error),
+          error.reason._tag === "NotFound" ? Effect.undefined : Effect.fail(error),
       }),
       Effect.mapError(fail("read", file)),
     );
@@ -101,14 +101,14 @@ export const loadHostIdentity = Effect.fn("VpsRelay.loadHostIdentity")(function*
     savedCertificate !== undefined &&
     savedCertificate.subjectAltName === `DNS:${hostName}` &&
     savedCertificate.publicKey.export({ type: "spki", format: "der" }).equals(spkiDer) &&
-    Date.parse(savedCertificate.validTo) - now > REISSUE_BEFORE_EXPIRY_DAYS * DAY_MS;
+    savedCertificate.validToDate.getTime() - now > REISSUE_BEFORE_EXPIRY_DAYS * DAY_MS;
   const certificatePem = reusable
     ? saved
     : issueSelfSignedCertificate({
         privateKey,
         hostName,
-        notBefore: new Date(now - DAY_MS),
-        notAfter: new Date(now + CERTIFICATE_LIFETIME_DAYS * DAY_MS),
+        notBefore: now - DAY_MS,
+        notAfter: now + CERTIFICATE_LIFETIME_DAYS * DAY_MS,
       });
   if (!reusable) yield* writeOwnerOnly(certificatePath, certificatePem);
 

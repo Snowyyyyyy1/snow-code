@@ -1,6 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off - signs a certificate with a node:crypto key object.
 import * as NodeCrypto from "node:crypto";
 
+import * as DateTime from "effect/DateTime";
+
 /**
  * A minimal DER encoder for one shape: a self-signed X.509 v3 certificate for an ECDSA P-256 key
  * with the host name as both common name and only SAN. Apps pin the key, not the chain, so
@@ -33,12 +35,11 @@ const oid = (dotted: string): Uint8Array => {
 const positiveInteger = (bytes: Uint8Array): Uint8Array =>
   tlv(0x02, (bytes[0] ?? 0) & 0x80 ? Buffer.concat([Buffer.from([0]), bytes]) : bytes);
 
-const utcTime = (date: Date): Uint8Array =>
+const utcTime = (epochMillis: number): Uint8Array =>
   tlv(
     0x17,
     Buffer.from(
-      date
-        .toISOString()
+      DateTime.formatIso(DateTime.makeUnsafe(epochMillis))
         .replace(/[-:T]/g, "")
         .replace(/\.\d{3}Z$/, "Z")
         .slice(2),
@@ -54,8 +55,9 @@ const ECDSA_WITH_SHA256 = sequence(oid("1.2.840.10045.4.3.2"));
 export const issueSelfSignedCertificate = (input: {
   readonly privateKey: NodeCrypto.KeyObject;
   readonly hostName: string;
-  readonly notBefore: Date;
-  readonly notAfter: Date;
+  /** Epoch milliseconds; UTCTime holds years up to 2049. */
+  readonly notBefore: number;
+  readonly notAfter: number;
 }): string => {
   const subject = commonName(input.hostName);
   const subjectAltName = sequence(

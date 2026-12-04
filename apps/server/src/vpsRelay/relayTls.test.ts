@@ -17,8 +17,8 @@ const secureContext = NodeTls.createSecureContext({
   cert: issueSelfSignedCertificate({
     privateKey,
     hostName: "mini.relay.example.com",
-    notBefore: new Date("2026-01-01T00:00:00Z"),
-    notAfter: new Date("2036-01-01T00:00:00Z"),
+    notBefore: 1_767_225_600_000, // 2026-01-01
+    notAfter: 2_082_758_400_000, // 2036-01-01
   }),
   minVersion: "TLSv1.3",
 });
@@ -59,11 +59,11 @@ const handshake = (options: NodeTls.ConnectionOptions) =>
         ...options,
       });
       const finish = (clientError: string | undefined) => {
-        const key = clientError === undefined ? client.getEphemeralKeyInfo() : {};
+        const key = clientError === undefined ? client.getEphemeralKeyInfo() : null;
         resume(
           Effect.succeed({
             recorded: relayRouteOf(terminated)?.keyExchange,
-            negotiated: "name" in key ? key.name : undefined,
+            negotiated: key !== null && "name" in key ? String(key.name) : undefined,
             serverBytes: Buffer.concat(written),
             clientError,
           }),
