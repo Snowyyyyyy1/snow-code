@@ -249,7 +249,7 @@ const openRelayLink = (
   control.on("message", (data, isBinary) => {
     if (closed || isBinary) return;
     const message = decodeControlMessage(data.toString());
-    if (Option.isNone(message)) return;
+    if (Option.isNone(message) || message.value.type !== "demand") return;
     // The relay already nets out the streams it asked for and has not received yet.
     const count = Math.min(message.value.count, MAX_DEMAND);
     for (let index = 0; index < count; index++) openStream();
