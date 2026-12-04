@@ -1,9 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { BotId, botThreadTag, MessageId } from "@t3tools/contracts";
+import { BotId, botThreadTag, MessageId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
+
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as BotRecall from "./BotRecall.ts";
@@ -44,6 +46,9 @@ const insertMessage = (input: {
   readonly text: string;
   readonly role?: "user" | "assistant";
   readonly createdBy?: "user" | "agent";
+  readonly runId?: string;
+  /** Stored as is instead of the text. */
+  readonly payload?: string;
 }) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -51,9 +56,47 @@ const insertMessage = (input: {
       INSERT INTO orchestration_v2_projection_messages (
         message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json
       ) VALUES (
-        ${input.id}, ${input.threadId}, NULL, NULL, ${input.role ?? "user"}, 0,
+        ${input.id}, ${input.threadId}, ${input.runId ?? null}, NULL, ${input.role ?? "user"}, 0,
         ${input.at}, ${input.at},
-        ${JSON.stringify({ text: input.text, createdBy: input.createdBy ?? "user" })}
+        ${input.payload ?? JSON.stringify({ text: input.text, createdBy: input.createdBy ?? "user" })}
+      )
+    `;
+  });
+
+const insertRun = (input: {
+  readonly id: string;
+  readonly threadId: string;
+  readonly ordinal: number;
+  readonly status: "rolled_back" | "cancelled";
+  readonly started: boolean;
+}) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_runs (
+        run_id, thread_id, ordinal, provider, status, requested_at, payload_json
+      ) VALUES (
+        ${input.id}, ${input.threadId}, ${input.ordinal}, 'codex', ${input.status}, ${day("11-21")},
+        ${JSON.stringify({ startedAt: input.started ? day("11-21") : null })}
+      )
+    `;
+  });
+
+/** The turn item that shows a message of a run in the thread. */
+const insertShownItem = (input: {
+  readonly threadId: string;
+  readonly runId: string;
+  readonly messageId: string;
+}) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_turn_items (
+        turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json
+      ) VALUES (
+        ${`item:${input.messageId}`}, ${input.threadId}, ${input.runId}, 1, 'user_message',
+        'completed', ${day("11-21")},
+        ${JSON.stringify({ messageId: input.messageId, inputIntent: "turn_start" })}
       )
     `;
   });
@@ -292,6 +335,247 @@ describe("BotRecall", () => {
             ["m:reply", "assistant", "好的，记下了。"],
             ["m:new-decision", "user", "改主意了：部署方案改成滚动发布。"],
           ],
+        );
+      }),
+    ),
+  );
+  it.effect("leaves out messages the thread does not show", () =>
+    withRecall((recall) =>
+      Effect.gen(function* () {
+        const main = "thread:main";
+        yield* insertRun({
+          id: "run:rewound",
+          threadId: main,
+          ordinal: 1,
+          status: "rolled_back",
+          started: true,
+        });
+        yield* insertMessage({
+          id: "m:rewound",
+          threadId: main,
+          at: day("11-22"),
+          text: "部署方案回滚了",
+          role: "assistant",
+          runId: "run:rewound",
+        });
+        yield* insertRun({
+          id: "run:queued",
+          threadId: main,
+          ordinal: 2,
+          status: "cancelled",
+          started: false,
+        });
+        yield* insertMessage({
+          id: "m:queued",
+          threadId: main,
+          at: day("11-23"),
+          text: "部署方案排队中",
+          runId: "run:queued",
+        });
+        yield* insertRun({
+          id: "run:stopped",
+          threadId: main,
+          ordinal: 3,
+          status: "cancelled",
+          started: true,
+        });
+        yield* insertMessage({
+          id: "m:stopped",
+          threadId: main,
+          at: day("11-24"),
+          text: "部署方案停下了",
+          runId: "run:stopped",
+        });
+        yield* insertShownItem({ threadId: main, runId: "run:stopped", messageId: "m:stopped" });
+        yield* insertMessage({
+          id: "async-answer:q1",
+          threadId: main,
+          at: day("11-25"),
+          text: "部署方案用 A",
+        });
+        yield* insertMessage({
+          id: "m:placeholder",
+          threadId: main,
+          at: day("11-26"),
+          text: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+        });
+
+        assert.deepEqual(
+          (yield* recall.search(SCOUT, { ...base, query: "部署方案" })).map((hit) => hit.messageId),
+          ["m:stopped", "m:new-decision", "m:child", "m:old-decision", "m:archived"],
+        );
+        const [listed] = yield* recall.listThreads(SCOUT, base);
+        assert.deepInclude(listed, {
+          threadId: ThreadId.make(main),
+          lastActivityAt: day("11-24"),
+          messageCount: 4,
+          preview: "user: 部署方案停下了",
+        });
+        const window = yield* recall.readAround(SCOUT, {
+          messageId: MessageId.make("m:new-decision"),
+          around: 5,
+        });
+        assert.deepEqual(
+          window?.messages.map((message) => message.messageId),
+          ["m:old-decision", "m:reply", "m:new-decision", "m:stopped"],
+        );
+        const page = yield* recall.readThread(SCOUT, { threadId: ThreadId.make(main), limit: 10 });
+        assert.deepEqual(
+          page?.messages.map((message) => message.messageId),
+          ["m:stopped", "m:new-decision", "m:reply", "m:old-decision"],
+        );
+      }),
+    ),
+  );
+
+  it.effect("skips a message with a malformed payload instead of failing", () =>
+    withRecall((recall) =>
+      Effect.gen(function* () {
+        yield* insertMessage({
+          id: "m:malformed",
+          threadId: "thread:main",
+          at: day("11-27"),
+          text: "",
+          payload: "{部署方案",
+        });
+        assert.deepEqual(
+          (yield* recall.search(SCOUT, { ...base, query: "部署方案", limit: 1 })).map(
+            (hit) => hit.messageId,
+          ),
+          ["m:new-decision"],
+        );
+        assert.equal((yield* recall.listThreads(SCOUT, base))[0]?.messageCount, 3);
+      }),
+    ),
+  );
+
+  it.effect(
+    "matches Chinese and Japanese runs by their words, and folds case and apostrophes",
+    () =>
+      withRecall((recall) =>
+        Effect.gen(function* () {
+          yield* insertMessage({
+            id: "m:failed",
+            threadId: "thread:main",
+            at: day("11-21"),
+            text: "上周部署的时候又失败了，回头查日志。",
+          });
+          yield* insertMessage({
+            id: "m:japanese",
+            threadId: "thread:main",
+            at: day("11-22"),
+            text: "昨日のデプロイはまた失敗した",
+          });
+          yield* insertMessage({
+            id: "m:apostrophe",
+            threadId: "thread:main",
+            at: day("11-23"),
+            text: "Don't ship the Lakebed build",
+          });
+          const ids = (query: string) =>
+            recall
+              .search(SCOUT, { ...base, query })
+              .pipe(Effect.map((hits) => hits.map((hit) => hit.messageId)));
+          assert.deepEqual(yield* ids("部署失败"), ["m:failed"]);
+          assert.deepEqual(yield* ids("我们上周部署失败的问题"), []);
+          assert.deepEqual(yield* ids("上周部署失败了"), ["m:failed"]);
+          assert.deepEqual(yield* ids("デプロイが失敗"), ["m:japanese"]);
+          assert.deepEqual(yield* ids("DON’T lakebed"), ["m:apostrophe"]);
+          assert.deepEqual(yield* ids('"部署方案"'), [
+            "m:new-decision",
+            "m:child",
+            "m:old-decision",
+            "m:archived",
+          ]);
+        }),
+      ),
+  );
+
+  it.effect("shows each matched word in a snippet of about the same size", () =>
+    withRecall((recall) =>
+      Effect.gen(function* () {
+        const text = `Lakebed ${"filler words here ".repeat(30)}then the heron migration finished.`;
+        yield* insertMessage({ id: "m:long", threadId: "thread:main", at: day("11-21"), text });
+        const [hit] = yield* recall.search(SCOUT, { ...base, query: "lakebed heron" });
+        assert.include(hit?.snippet, "Lakebed");
+        assert.include(hit?.snippet, "heron migration");
+        assert.include(hit?.snippet, " … ");
+        assert.isAtMost(hit?.snippet.length ?? 0, 250);
+      }),
+    ),
+  );
+
+  it.effect("lists each thread with its message count and a preview of its latest message", () =>
+    withRecall((recall) =>
+      Effect.gen(function* () {
+        yield* insertMessage({
+          id: "m:long-reply",
+          threadId: "thread:main",
+          at: day("11-21"),
+          role: "assistant",
+          text: `收到。${"细节".repeat(100)}`,
+        });
+        const threads = yield* recall.listThreads(SCOUT, base);
+        assert.deepEqual(
+          threads.map((thread) => [thread.threadId, thread.messageCount]),
+          [
+            ["thread:main", 4],
+            ["thread:child", 1],
+            ["thread:archived", 1],
+          ],
+        );
+        assert.equal(threads[0]?.preview, `assistant: 收到。${"细节".repeat(58)}细…`);
+        assert.equal(threads[1]?.preview, "agent: 子任务汇报：部署方案已验证");
+      }),
+    ),
+  );
+
+  it.effect("pages through one of the bot's threads, newest first", () =>
+    withRecall((recall) =>
+      Effect.gen(function* () {
+        const main = ThreadId.make("thread:main");
+        const ids = (page: BotRecall.RecallWindow | null) =>
+          page?.messages.map((message) => message.messageId);
+        assert.deepEqual(ids(yield* recall.readThread(SCOUT, { threadId: main, limit: 2 })), [
+          "m:new-decision",
+          "m:reply",
+        ]);
+        assert.deepEqual(
+          ids(
+            yield* recall.readThread(SCOUT, {
+              threadId: main,
+              limit: 2,
+              before: { messageId: MessageId.make("m:reply") },
+            }),
+          ),
+          ["m:old-decision"],
+        );
+        assert.deepEqual(
+          ids(
+            yield* recall.readThread(SCOUT, {
+              threadId: main,
+              limit: 10,
+              before: { at: day("11-02") },
+            }),
+          ),
+          ["m:reply", "m:old-decision"],
+        );
+        const archived = yield* recall.readThread(SCOUT, {
+          threadId: ThreadId.make("thread:archived"),
+          limit: 10,
+        });
+        assert.deepInclude(archived, { title: "Old plan", archived: true });
+        for (const threadId of ["thread:ranger", "thread:deleted", "thread:plain"]) {
+          assert.isNull(
+            yield* recall.readThread(SCOUT, { threadId: ThreadId.make(threadId), limit: 10 }),
+          );
+        }
+        assert.isNull(
+          yield* recall.readThread(SCOUT, {
+            threadId: main,
+            limit: 10,
+            before: { messageId: MessageId.make("m:archived") },
+          }),
         );
       }),
     ),
