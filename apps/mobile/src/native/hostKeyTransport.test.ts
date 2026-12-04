@@ -136,9 +136,10 @@ it.effect("never opens a pinned origin on the platform WebSocket, which cannot c
       addListener: vi.fn(() => ({ remove: () => undefined })),
     };
     for (const layer of [layerPlatformWebSocket, layerFromModule(nativeModule, () => false)]) {
-      const construct = yield* Effect.gen(function* () {
-        return yield* Socket.WebSocketConstructor;
-      }).pipe(Effect.provide(layer), Effect.scoped);
+      const construct = yield* Socket.WebSocketConstructor.use((make) => Effect.succeed(make)).pipe(
+        Effect.provide(layer),
+        Effect.scoped,
+      );
       expect(() => construct("wss://socket.test/ws")).toThrow(/host key/);
       construct("wss://unpinned.test/ws");
     }
