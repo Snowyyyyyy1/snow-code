@@ -209,7 +209,15 @@ export function SettingsBotGroupEditRouteScreen() {
             {choices.map((bot) => (
               <ListToggleRow
                 key={bot.id}
-                leading={<BotAvatar avatar={bot.avatar} displayName={bot.displayName} size={28} />}
+                leading={
+                  <BotAvatar
+                    avatar={bot.avatar}
+                    displayName={bot.displayName}
+                    environmentId={environmentId}
+                    botId={bot.id}
+                    size={28}
+                  />
+                }
                 label={bot.displayName}
                 value={members.includes(bot.id)}
                 disabled={disabled}

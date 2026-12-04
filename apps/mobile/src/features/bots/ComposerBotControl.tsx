@@ -1,3 +1,4 @@
+import { botThreadActivity } from "@t3tools/client-runtime/bot-activity";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { botLabel, botSwitchBlockedByWork, threadBot } from "@t3tools/client-runtime/bots";
 import {
@@ -15,10 +16,10 @@ import { useGT } from "gt-react-native";
 import { ComposerInlineControl } from "../../components/ComposerToolbar";
 import * as Dialog from "../../components/ui/Dialog";
 import { Menu } from "../../components/ui/Menu";
-import { useEnvironmentBots } from "../../state/bots";
+import { useEnvironmentBots, useThreadLiveBotActivity } from "../../state/bots";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { BotAvatar } from "./BotAvatar";
+import { BotAvatar, botAvatarStateLabel } from "./BotAvatar";
 
 // Bot ids are UUIDs, so this never names one.
 const NO_BOT = "none";
@@ -28,7 +29,14 @@ export function ComposerBotControl(props: {
   readonly environmentId: EnvironmentId;
   readonly thread: Pick<
     EnvironmentThreadShell,
-    "id" | "source" | "runtime" | "runtimeMode" | "pendingBackgroundTasks"
+    | "id"
+    | "source"
+    | "runtime"
+    | "runtimeMode"
+    | "pendingBackgroundTasks"
+    | "latestRun"
+    | "hasPendingApprovals"
+    | "hasPendingUserInput"
   >;
   readonly size: "regular" | "large";
   readonly disabled: boolean;
@@ -36,6 +44,10 @@ export function ComposerBotControl(props: {
   const gt = useGT();
   const bots = useEnvironmentBots(props.environmentId);
   const setBot = useAtomCommand(threadEnvironment.setBot, { reportFailure: false });
+  const live = useThreadLiveBotActivity({
+    environmentId: props.environmentId,
+    threadId: props.thread.id,
+  });
   if (bots === null || bots.length === 0) return null;
   // A group chat's members answer from their own threads; the chat itself has no bot.
   if (botGroupIdFromThreadTags(props.thread.source.tags) !== undefined) return null;
@@ -65,6 +77,8 @@ export function ComposerBotControl(props: {
     }
   };
   const label = current ? gt`Bot: ${{ name: current.displayName }}` : gt`Pick a bot`;
+  const activity = botThreadActivity(props.thread, live);
+  const status = current ? botAvatarStateLabel(gt, activity) : null;
   return (
     <Menu
       accessibilityLabel={label}
@@ -88,13 +102,20 @@ export function ComposerBotControl(props: {
       <ComposerInlineControl
         size={props.size}
         disabled={props.disabled}
-        accessibilityLabel={label}
+        accessibilityLabel={status === null ? label : `${label}, ${status}`}
         accessibilityHint={blockedByWork ? blockedHint : undefined}
         icon={current ? undefined : "person.crop.circle"}
         renderIcon={
           current
             ? (size) => (
-                <BotAvatar avatar={current.avatar} displayName={current.displayName} size={size} />
+                <BotAvatar
+                  avatar={current.avatar}
+                  displayName={current.displayName}
+                  environmentId={props.environmentId}
+                  botId={current.id}
+                  activity={activity}
+                  size={size}
+                />
               )
             : undefined
         }

@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { characterRenderer, type BotCharacterRenderer } from "@t3tools/bot-character";
 import { useNavigation, usePreventRemove, type StaticScreenProps } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import {
@@ -13,6 +14,7 @@ import {
   modelChainDraftEntry,
   moveModelChainEntry,
 } from "@t3tools/client-runtime/bots";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   AuthOrchestrationOperateScope,
   DEFAULT_RUNTIME_MODE,
@@ -24,6 +26,7 @@ import { Atom } from "effect/reactivity";
 import { useGT } from "gt-react-native";
 import { useRef, useState, type ReactNode } from "react";
 import { Pressable, TextInput as RNTextInput, View } from "react-native";
+import { SvgXml } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -35,6 +38,8 @@ import { ListRow } from "../../components/ui/ListRow";
 import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { Menu } from "../../components/ui/Menu";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { m } from "../../i18n/messages";
 import { cn } from "../../lib/cn";
 import { buildModelOptions, groupByProvider, type ModelOption } from "../../lib/modelOptions";
 import { resolveProviderOptionDescriptors } from "../../lib/providerOptions";
@@ -46,11 +51,21 @@ import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { BotAvatar } from "../bots/BotAvatar";
+import { type BotPicture, pickBotPicture, uploadBotPicture } from "../bots/botPicture";
 import { ThreadSettingsPickerScreen } from "../threads/ThreadSettingsSheet";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsTextFieldRow } from "./components/SettingsTextFieldRow";
+import {
+  type BotAvatarChoice,
+  type BotAvatarKind,
+  botAvatarChoice,
+  botAvatarProblem,
+  chooseBotAvatarKind,
+  chooseBotPicture,
+  removeBotPicture,
+} from "./botAvatarChoice";
 import { failureMessage } from "./botCommandFailure";
 import { useScheduledTaskEditor } from "./scheduled-task-editor";
 import { BotImportSection, EnvironmentBotGroups } from "./SettingsBotGroupsRouteScreens";
@@ -71,6 +86,7 @@ type BotEditor = {
   readonly bot: Bot | null;
   readonly initial: BotDraft;
   readonly draft: BotDraft;
+  readonly avatarChoice: BotAvatarChoice;
 };
 
 // The draft lives in an atom so it survives while the model picker route is on top.
@@ -78,12 +94,36 @@ const botEditorAtom = Atom.make<BotEditor | null>(null).pipe(Atom.keepAlive);
 
 function openBotEditor(environmentId: EnvironmentId, bot: Bot | null) {
   const draft = bot ? botToDraft(bot) : emptyBotDraft();
-  appAtomRegistry.set(botEditorAtom, { environmentId, bot, initial: draft, draft });
+  appAtomRegistry.set(botEditorAtom, {
+    environmentId,
+    bot,
+    initial: draft,
+    draft,
+    avatarChoice: botAvatarChoice(draft.avatar),
+  });
 }
 
 function updateBotDraft(update: (draft: BotDraft) => BotDraft) {
   const editor = appAtomRegistry.get(botEditorAtom);
   if (editor) appAtomRegistry.set(botEditorAtom, { ...editor, draft: update(editor.draft) });
+}
+
+/** Changes the avatar of the edit that `initial` opened; a later edit is left alone. */
+function updateBotAvatar(
+  initial: BotDraft,
+  update: (
+    choice: BotAvatarChoice,
+    avatar: BotDraft["avatar"],
+  ) => { readonly choice: BotAvatarChoice; readonly avatar: BotDraft["avatar"] },
+) {
+  const editor = appAtomRegistry.get(botEditorAtom);
+  if (editor?.initial !== initial) return;
+  const next = update(editor.avatarChoice, editor.draft.avatar);
+  appAtomRegistry.set(botEditorAtom, {
+    ...editor,
+    avatarChoice: next.choice,
+    draft: { ...editor.draft, avatar: next.avatar },
+  });
 }
 
 export function SettingsBotsRouteScreen() {
@@ -141,7 +181,15 @@ function EnvironmentBots({ environment }: { readonly environment: SettingsTarget
           bots.map((bot) => (
             <ListRow
               key={bot.id}
-              leading={<BotAvatar avatar={bot.avatar} displayName={bot.displayName} size={28} />}
+              leading={
+                <BotAvatar
+                  avatar={bot.avatar}
+                  displayName={bot.displayName}
+                  environmentId={environmentId}
+                  botId={bot.id}
+                  size={28}
+                />
+              }
               label={bot.primary ? gt`${{ name: bot.displayName }} · Primary` : bot.displayName}
               description={bot.persona.trim().split("\n")[0] || gt`No persona yet.`}
               onPress={() => open(bot)}
@@ -244,9 +292,21 @@ function BotForm({
       Dialog.alert(gt`Name is required`, gt`Give the bot a name.`);
       return;
     }
-    if (draft.avatar.kind === "emoji" && !draft.avatar.emoji.trim()) {
-      Dialog.alert(gt`Emoji is required`, gt`Add an emoji for the bot's avatar.`);
-      return;
+    switch (botAvatarProblem(editor.avatarChoice, draft.avatar)) {
+      case "emoji-required":
+        Dialog.alert(gt`Emoji is required`, gt`Add an emoji for the bot's avatar.`);
+        return;
+      case "picture-required":
+        Dialog.alert(
+          gt`Picture is required`,
+          gt`Choose a picture for the bot's avatar, or pick another kind of avatar.`,
+        );
+        return;
+      case "picture-uploading":
+        Dialog.alert(gt`The picture is still uploading`, gt`Save again when the upload finishes.`);
+        return;
+      case null:
+        break;
     }
     if (bot === null) {
       const input = botCreateFromDraft(draft);
@@ -313,11 +373,7 @@ function BotForm({
             disabled={disabled}
             onChange={(displayName) => setDraft({ displayName })}
           />
-          <AvatarField
-            draft={draft}
-            disabled={disabled}
-            onChange={(avatar) => setDraft({ avatar })}
-          />
+          <AvatarField editor={editor} disabled={disabled} />
         </SettingsSection>
 
         <SettingsSection title={gt`Persona`} footer={gt`Who the bot is and how it talks.`}>
@@ -409,59 +465,262 @@ function BotForm({
   );
 }
 
-function AvatarField(props: {
-  readonly draft: BotDraft;
+function AvatarField({
+  editor,
+  disabled,
+}: {
+  readonly editor: BotEditor;
+  readonly disabled: boolean;
+}) {
+  const gt = useGT();
+  const { environmentId, bot, initial, draft, avatarChoice: choice } = editor;
+  const renderer = characterRenderer;
+  const firstCharacter =
+    renderer?.shapes[0] && renderer.colors[0]
+      ? { kind: "character" as const, shape: renderer.shapes[0].id, color: renderer.colors[0].id }
+      : null;
+  const kinds: Array<{ readonly value: BotAvatarKind; readonly label: string }> = [
+    { value: "emoji", label: gt({ context: "kind of bot avatar" })`Emoji` },
+    { value: "image", label: gt({ context: "kind of bot avatar" })`Picture` },
+    ...(renderer !== null || choice.kind === "character"
+      ? [{ value: "character" as const, label: gt({ context: "kind of bot avatar" })`Character` }]
+      : []),
+  ];
+  const choosePicture = async () => {
+    let picture: BotPicture | null;
+    try {
+      picture = await pickBotPicture();
+    } catch (error) {
+      Dialog.alert(gt`Could not use this picture`, errorDisplayMessage(error, m) ?? String(error));
+      return;
+    }
+    if (picture === null) return;
+    const picked = picture;
+    updateBotAvatar(initial, (current, avatar) => ({
+      choice: { ...current, uploading: true },
+      avatar,
+    }));
+    try {
+      const assetId = await uploadBotPicture(environmentId, picked);
+      updateBotAvatar(initial, (current, avatar) =>
+        chooseBotPicture(current, avatar, assetId, picked.uri),
+      );
+    } catch (error) {
+      updateBotAvatar(initial, (current, avatar) => ({
+        choice: { ...current, uploading: false },
+        avatar,
+      }));
+      Dialog.alert(
+        gt`Could not upload the picture`,
+        errorDisplayMessage(error, m) ?? String(error),
+      );
+    }
+  };
+  const showsPicture = draft.avatar.kind === "image";
+  return (
+    <View className="gap-3 border-t border-border-subtle px-4 py-3">
+      <View className="flex-row items-center gap-3">
+        <BotAvatar
+          avatar={draft.avatar}
+          displayName={draft.displayName}
+          environmentId={environmentId}
+          botId={bot?.id ?? null}
+          previewUri={showsPicture ? choice.previewUri : null}
+          size={48}
+        />
+        <SegmentedControl
+          className="min-w-0 flex-1"
+          variant="card"
+          size="compact"
+          options={kinds}
+          selected={choice.kind}
+          onSelect={(kind) => {
+            if (disabled) return;
+            updateBotAvatar(initial, (current, avatar) =>
+              chooseBotAvatarKind(current, avatar, kind, firstCharacter),
+            );
+          }}
+        />
+      </View>
+      {choice.kind === "emoji" ? (
+        <EmojiAvatarPicker
+          avatar={draft.avatar.kind === "emoji" ? draft.avatar : null}
+          disabled={disabled}
+          onChange={(avatar) => setBotAvatar(initial, avatar)}
+        />
+      ) : choice.kind === "image" ? (
+        <View className="flex-row flex-wrap items-center gap-2">
+          <Button
+            size="compact"
+            icon="photo"
+            loading={choice.uploading}
+            disabled={disabled || choice.uploading}
+            label={
+              choice.uploading
+                ? gt`Uploading…`
+                : choice.picture
+                  ? gt`Change picture`
+                  : gt`Choose picture`
+            }
+            onPress={() => void choosePicture()}
+          />
+          {choice.picture && !choice.uploading ? (
+            <Button
+              size="compact"
+              tone="text"
+              disabled={disabled}
+              label={gt`Remove picture`}
+              onPress={() => updateBotAvatar(initial, (current) => removeBotPicture(current))}
+            />
+          ) : null}
+        </View>
+      ) : renderer !== null ? (
+        <CharacterAvatarPicker
+          renderer={renderer}
+          avatar={draft.avatar.kind === "character" ? draft.avatar : firstCharacter}
+          disabled={disabled}
+          onChange={(avatar) => setBotAvatar(initial, avatar)}
+        />
+      ) : (
+        <Text className="text-sm text-foreground-muted">
+          {gt`This app cannot draw characters, so it shows the bot's initial.`}
+        </Text>
+      )}
+    </View>
+  );
+}
+
+function setBotAvatar(initial: BotDraft, avatar: BotDraft["avatar"]) {
+  updateBotAvatar(initial, (choice) => ({ choice, avatar }));
+}
+
+function ColorSwatches(props: {
+  readonly colors: ReadonlyArray<{ readonly id: string; readonly value: string }>;
+  readonly selected: string;
+  readonly disabled: boolean;
+  readonly onSelect: (id: string) => void;
+}) {
+  const gt = useGT();
+  return (
+    <View
+      accessibilityRole="radiogroup"
+      accessibilityLabel={gt`Color`}
+      className="flex-row flex-wrap gap-2"
+    >
+      {props.colors.map((option, index) => (
+        <Pressable
+          key={option.id}
+          accessibilityRole="radio"
+          accessibilityLabel={gt`Color ${{ number: index + 1 }}`}
+          accessibilityState={{ checked: option.id === props.selected, disabled: props.disabled }}
+          disabled={props.disabled}
+          hitSlop={4}
+          onPress={() => props.onSelect(option.id)}
+          className={cn(
+            "size-7 rounded-full border-2 active:opacity-70",
+            option.id === props.selected ? "border-foreground" : "border-transparent",
+          )}
+          style={{ backgroundColor: option.value }}
+        />
+      ))}
+    </View>
+  );
+}
+
+const EMOJI_COLORS = BOT_AVATAR_COLORS.map((color) => ({ id: color, value: color }));
+
+function EmojiAvatarPicker(props: {
+  readonly avatar: Extract<BotDraft["avatar"], { kind: "emoji" }> | null;
   readonly disabled: boolean;
   readonly onChange: (avatar: BotDraft["avatar"]) => void;
 }) {
   const gt = useGT();
-  const avatar = props.draft.avatar.kind === "emoji" ? props.draft.avatar : null;
-  const color = avatar?.color ?? DEFAULT_BOT_AVATAR.color;
+  const emoji = props.avatar?.emoji ?? DEFAULT_BOT_AVATAR.emoji;
+  const color = props.avatar?.color ?? DEFAULT_BOT_AVATAR.color;
   return (
-    <View className="flex-row items-center gap-3 border-t border-border-subtle px-4 py-3">
-      <BotAvatar avatar={props.draft.avatar} displayName={props.draft.displayName} size={40} />
-      <View className="min-w-0 flex-1 gap-2">
-        <RNTextInput
-          accessibilityLabel={gt`Emoji`}
-          value={avatar?.emoji ?? ""}
-          readOnly={props.disabled}
-          maxLength={16}
-          onChangeText={(emoji) => props.onChange({ kind: "emoji", emoji, color })}
-          placeholder={DEFAULT_BOT_AVATAR.emoji}
-          placeholderTextColorClassName="accent-foreground-muted"
-          className="min-h-8 font-sans text-base text-foreground"
-        />
-        <View
-          accessibilityRole="radiogroup"
-          accessibilityLabel={gt`Color`}
-          className="flex-row flex-wrap gap-2"
-        >
-          {BOT_AVATAR_COLORS.map((option, index) => (
-            <Pressable
-              key={option}
-              accessibilityRole="radio"
-              accessibilityLabel={gt`Color ${{ number: index + 1 }}`}
-              accessibilityState={{ checked: option === color, disabled: props.disabled }}
-              disabled={props.disabled}
-              hitSlop={4}
-              onPress={() =>
-                props.onChange({
-                  kind: "emoji",
-                  emoji: avatar?.emoji ?? DEFAULT_BOT_AVATAR.emoji,
-                  color: option,
-                })
-              }
-              className={cn(
-                "size-7 rounded-full border-2 active:opacity-70",
-                option === color ? "border-foreground" : "border-transparent",
-              )}
-              style={{ backgroundColor: option }}
-            />
-          ))}
-        </View>
-      </View>
+    <View className="gap-2">
+      <RNTextInput
+        accessibilityLabel={gt`Emoji`}
+        value={props.avatar?.emoji ?? ""}
+        readOnly={props.disabled}
+        maxLength={16}
+        onChangeText={(next) => props.onChange({ kind: "emoji", emoji: next, color })}
+        placeholder={DEFAULT_BOT_AVATAR.emoji}
+        placeholderTextColorClassName="accent-foreground-muted"
+        className="min-h-8 font-sans text-base text-foreground"
+      />
+      <ColorSwatches
+        colors={EMOJI_COLORS}
+        selected={color}
+        disabled={props.disabled}
+        onSelect={(next) => props.onChange({ kind: "emoji", emoji, color: next })}
+      />
     </View>
   );
+}
+
+const CHARACTER_OPTION_SIZE = 44;
+
+function CharacterAvatarPicker(props: {
+  readonly renderer: BotCharacterRenderer;
+  readonly avatar: Extract<BotDraft["avatar"], { kind: "character" }> | null;
+  readonly disabled: boolean;
+  readonly onChange: (avatar: BotDraft["avatar"]) => void;
+}) {
+  const gt = useGT();
+  const { renderer } = props;
+  const shape = props.avatar?.shape ?? renderer.shapes[0]?.id ?? "";
+  const color = props.avatar?.color ?? renderer.colors[0]?.id ?? "";
+  return (
+    <View className="gap-3">
+      <View
+        accessibilityRole="radiogroup"
+        accessibilityLabel={gt`Character`}
+        className="flex-row flex-wrap gap-2"
+      >
+        {renderer.shapes.map((option) => (
+          <Pressable
+            key={`${option.id}:${color}`}
+            accessibilityRole="radio"
+            accessibilityLabel={option.label}
+            accessibilityState={{ checked: option.id === shape, disabled: props.disabled }}
+            disabled={props.disabled}
+            onPress={() => props.onChange({ kind: "character", shape: option.id, color })}
+            className={cn(
+              "items-center justify-center rounded-xl border-2 active:opacity-70",
+              option.id === shape ? "border-foreground" : "border-transparent",
+            )}
+          >
+            <CharacterStill renderer={renderer} shape={option.id} color={color} />
+          </Pressable>
+        ))}
+      </View>
+      <ColorSwatches
+        colors={renderer.colors}
+        selected={color}
+        disabled={props.disabled}
+        onSelect={(next) => props.onChange({ kind: "character", shape, color: next })}
+      />
+    </View>
+  );
+}
+
+/** One resting frame; its parent keys it by look, so the frame renders once. */
+function CharacterStill(props: {
+  readonly renderer: BotCharacterRenderer;
+  readonly shape: string;
+  readonly color: string;
+}) {
+  const [markup] = useState(() =>
+    props.renderer
+      .createPlayer({
+        look: { shape: props.shape, color: props.color },
+        state: "idle",
+        size: CHARACTER_OPTION_SIZE,
+      })
+      .still(),
+  );
+  return <SvgXml xml={markup} width={CHARACTER_OPTION_SIZE} height={CHARACTER_OPTION_SIZE} />;
 }
 
 function modelLabel(options: ReadonlyArray<ModelOption>, entry: BotDraft["modelChain"][number]) {

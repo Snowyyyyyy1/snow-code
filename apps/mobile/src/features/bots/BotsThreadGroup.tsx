@@ -1,3 +1,4 @@
+import type { Bot, EnvironmentId } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
@@ -6,8 +7,8 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 import { scopedThreadKey } from "../../lib/scopedEntities";
-import { useAllEnvironmentBots } from "../../state/bots";
-import { BotAvatar } from "./BotAvatar";
+import { useAllEnvironmentBots, useBotActivity } from "../../state/bots";
+import { BotAvatar, botAvatarStateLabel } from "./BotAvatar";
 
 /** Each bot opens its main thread. Renders nothing while no connected environment has a bot. */
 export function BotsThreadGroup(props: {
@@ -43,48 +44,74 @@ export function BotsThreadGroup(props: {
         />
       </Pressable>
       {expanded
-        ? rows.map(({ environmentId, bot }) => {
-            const threadId = bot.mainThreadId;
-            const selected =
-              threadId !== null &&
-              scopedThreadKey(environmentId, threadId) === props.selectedThreadKey;
-            return (
-              <Pressable
-                key={`${environmentId}:${bot.id}`}
-                accessibilityRole="button"
-                accessibilityLabel={bot.displayName}
-                accessibilityState={{ disabled: threadId === null, selected }}
-                disabled={threadId === null}
-                onPress={() =>
-                  threadId !== null &&
-                  props.onOpenThread({
-                    environmentId: String(environmentId),
-                    threadId: String(threadId),
-                  })
-                }
-                className={cn(
-                  "min-h-10 flex-row items-center gap-2.5 rounded-xl px-2 py-1.5 active:opacity-70 disabled:opacity-50",
-                  selected && "bg-thread-selected",
-                )}
-              >
-                <BotAvatar avatar={bot.avatar} displayName={bot.displayName} size={24} />
-                <Text
-                  numberOfLines={1}
-                  className={cn(
-                    "min-w-0 flex-1 text-sm",
-                    selected
-                      ? "text-thread-selected-foreground"
-                      : sidebar
-                        ? "text-drawer-foreground"
-                        : "text-foreground",
-                  )}
-                >
-                  {bot.displayName}
-                </Text>
-              </Pressable>
-            );
-          })
+        ? rows.map(({ environmentId, bot }) => (
+            <BotThreadRow
+              key={`${environmentId}:${bot.id}`}
+              environmentId={environmentId}
+              bot={bot}
+              sidebar={sidebar}
+              selectedThreadKey={props.selectedThreadKey}
+              onOpenThread={props.onOpenThread}
+            />
+          ))
         : null}
     </View>
+  );
+}
+
+function BotThreadRow(props: {
+  readonly environmentId: EnvironmentId;
+  readonly bot: Bot;
+  readonly sidebar: boolean;
+  readonly selectedThreadKey: string | null;
+  readonly onOpenThread: (params: { environmentId: string; threadId: string }) => void;
+}) {
+  const gt = useGT();
+  const { environmentId, bot } = props;
+  const activity = useBotActivity(environmentId, bot.id);
+  const status = botAvatarStateLabel(gt, activity);
+  const threadId = bot.mainThreadId;
+  const selected =
+    threadId !== null && scopedThreadKey(environmentId, threadId) === props.selectedThreadKey;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={status === null ? bot.displayName : `${bot.displayName}, ${status}`}
+      accessibilityState={{ disabled: threadId === null, selected }}
+      disabled={threadId === null}
+      onPress={() =>
+        threadId !== null &&
+        props.onOpenThread({
+          environmentId: String(environmentId),
+          threadId: String(threadId),
+        })
+      }
+      className={cn(
+        "min-h-10 flex-row items-center gap-2.5 rounded-xl px-2 py-1.5 active:opacity-70 disabled:opacity-50",
+        selected && "bg-thread-selected",
+      )}
+    >
+      <BotAvatar
+        avatar={bot.avatar}
+        displayName={bot.displayName}
+        environmentId={environmentId}
+        botId={bot.id}
+        activity={activity}
+        size={24}
+      />
+      <Text
+        numberOfLines={1}
+        className={cn(
+          "min-w-0 flex-1 text-sm",
+          selected
+            ? "text-thread-selected-foreground"
+            : props.sidebar
+              ? "text-drawer-foreground"
+              : "text-foreground",
+        )}
+      >
+        {bot.displayName}
+      </Text>
+    </Pressable>
   );
 }
