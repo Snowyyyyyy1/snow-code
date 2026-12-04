@@ -5,7 +5,6 @@ import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime"
 import {
   BOT_MEMORY_TYPES,
   type Bot,
-  type BotAvatar as BotAvatarValue,
   type BotMemoryEntry,
   type BotMemoryType,
   type EnvironmentId,
@@ -61,7 +60,6 @@ import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
-  BOT_AVATAR_COLORS,
   DEFAULT_BOT_AVATAR,
   type BotDraft,
   type ModelChainDraftEntry,
@@ -74,6 +72,7 @@ import {
   emptyBotMemoryDraft,
   failureMessage,
 } from "./botsSettings.logic";
+import { BotAvatarField } from "./BotAvatarField";
 import { BotGroupsSection } from "./BotGroupsSettings";
 import { BotImportSection } from "./BotImportSettings";
 import { scheduledTaskDefaultModel } from "./scheduledTasksSettings.logic";
@@ -261,7 +260,12 @@ function BotRow({
     <SettingsRow
       title={
         <span className="flex min-w-0 items-center gap-2">
-          <BotAvatar avatar={bot.avatar} displayName={bot.displayName} size="sm" />
+          <BotAvatar
+            avatar={bot.avatar}
+            displayName={bot.displayName}
+            source={{ environmentId, botId: bot.id }}
+            size="sm"
+          />
           <span className="truncate">{bot.displayName}</span>
           {bot.primary ? (
             <StarIcon
@@ -328,54 +332,6 @@ function BotRow({
   );
 }
 
-function BotAvatarField({
-  avatar,
-  displayName,
-  onChange,
-}: {
-  readonly avatar: BotAvatarValue;
-  readonly displayName: string;
-  readonly onChange: (avatar: BotAvatarValue) => void;
-}) {
-  const gt = useGT();
-  const emojiAvatar = avatar.kind === "emoji" ? avatar : DEFAULT_BOT_AVATAR;
-  return (
-    <Field label={gt`Avatar`} htmlFor="bot-avatar-emoji">
-      <div className="flex flex-wrap items-center gap-3">
-        <BotAvatar avatar={emojiAvatar} displayName={displayName} size="md" />
-        <div className="w-20">
-          <Input
-            id="bot-avatar-emoji"
-            aria-label={gt`Emoji`}
-            value={emojiAvatar.emoji}
-            maxLength={16}
-            onChange={(event) =>
-              onChange({
-                ...emojiAvatar,
-                emoji: event.target.value.trim() || DEFAULT_BOT_AVATAR.emoji,
-              })
-            }
-          />
-        </div>
-        <div role="radiogroup" aria-label={gt`Color`} className="flex flex-wrap gap-1.5">
-          {BOT_AVATAR_COLORS.map((color) => (
-            <button
-              key={color}
-              type="button"
-              role="radio"
-              aria-checked={emojiAvatar.color === color}
-              aria-label={color}
-              className="size-6 cursor-pointer rounded-full outline-none ring-inset focus-visible:ring-2 focus-visible:ring-ring aria-checked:ring-2 aria-checked:ring-foreground"
-              style={{ backgroundColor: color }}
-              onClick={() => onChange({ ...emojiAvatar, color })}
-            />
-          ))}
-        </div>
-      </div>
-    </Field>
-  );
-}
-
 function BotCreateDialog({
   environmentId,
   onClose,
@@ -388,11 +344,12 @@ function BotCreateDialog({
   const gt = useGT();
   const create = useAtomCommand(serverEnvironment.createBot, { label: "bot create" });
   const [displayName, setDisplayName] = useState("");
-  const [avatar, setAvatar] = useState<BotAvatarValue>(DEFAULT_BOT_AVATAR);
+  const [avatar, setAvatar] = useState<Bot["avatar"]>(DEFAULT_BOT_AVATAR);
   const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const submit = async () => {
     const name = displayName.trim();
-    if (!name || saving) return;
+    if (!name || saving || uploading) return;
     setSaving(true);
     const result = await create({ environmentId, input: { displayName: name, avatar } });
     setSaving(false);
@@ -438,14 +395,25 @@ function BotCreateDialog({
                 onChange={(event) => setDisplayName(event.target.value)}
               />
             </Field>
-            <BotAvatarField avatar={avatar} displayName={displayName} onChange={setAvatar} />
+            <BotAvatarField
+              environmentId={environmentId}
+              botId={null}
+              avatar={avatar}
+              displayName={displayName}
+              onChange={setAvatar}
+              onUploadingChange={setUploading}
+            />
           </form>
         </DialogPanel>
         <DialogFooter>
           <DialogClose render={<Button variant="outline" size="sm" disabled={saving} />}>
             <T>Cancel</T>
           </DialogClose>
-          <Button size="sm" disabled={!displayName.trim() || saving} onClick={() => void submit()}>
+          <Button
+            size="sm"
+            disabled={!displayName.trim() || saving || uploading}
+            onClick={() => void submit()}
+          >
             <T>Create bot</T>
           </Button>
         </DialogFooter>
@@ -470,9 +438,10 @@ function BotEditorDialog({
   const update = useAtomCommand(serverEnvironment.updateBot, { label: "bot update" });
   const [draft, setDraft] = useState<BotDraft>(() => botToDraft(bot));
   const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const pendingUpdate = botUpdateFromDraft(bot, draft);
   const submit = async () => {
-    if (saving) return;
+    if (saving || uploading) return;
     if (!draft.displayName.trim()) {
       reportFailure(gt`Name is required`, gt`Give the bot a name.`);
       return;
@@ -525,9 +494,12 @@ function BotEditorDialog({
               />
             </Field>
             <BotAvatarField
+              environmentId={environmentId}
+              botId={bot.id}
               avatar={draft.avatar}
               displayName={draft.displayName}
               onChange={(avatar) => setDraft((current) => ({ ...current, avatar }))}
+              onUploadingChange={setUploading}
             />
             <Field
               label={gt`Persona`}
@@ -602,7 +574,11 @@ function BotEditorDialog({
           <DialogClose render={<Button variant="outline" size="sm" disabled={saving} />}>
             <T>Cancel</T>
           </DialogClose>
-          <Button size="sm" disabled={!canWrite || saving} onClick={() => void submit()}>
+          <Button
+            size="sm"
+            disabled={!canWrite || saving || uploading}
+            onClick={() => void submit()}
+          >
             <T>Save bot</T>
           </Button>
         </DialogFooter>

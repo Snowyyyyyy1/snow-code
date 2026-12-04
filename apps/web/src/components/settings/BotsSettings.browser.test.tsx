@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
 import {
+  BOT_AVATAR_IMAGE_MAX_BYTES,
   type Bot,
   BotId,
   type BotMemoryEntry,
@@ -51,6 +52,7 @@ const state = vi.hoisted(() => ({
   deleteMemory: vi.fn(),
   createGroup: vi.fn(),
   importNowledge: vi.fn(),
+  upload: vi.fn(),
 }));
 
 function setup() {
@@ -65,6 +67,7 @@ function setup() {
   state.deleteMemory.mockReset();
   state.createGroup.mockReset();
   state.importNowledge.mockReset();
+  state.upload.mockReset().mockResolvedValue({ attachmentId: "pending-1" });
 }
 
 // Stand-ins the mocked query below answers by name.
@@ -136,6 +139,10 @@ vi.mock(import("../../state/query"), async (original) => ({
     refresh: vi.fn(),
   })) as never,
 }));
+vi.mock(import("../../lib/attachmentUploadQueue"), async (original) => ({
+  ...(await original()),
+  uploadStandaloneImage: state.upload,
+}));
 vi.mock(import("../../hooks/useSettings"), async (original) => ({
   ...(await original()),
   useEnvironmentSettings: (() => DEFAULT_UNIFIED_SETTINGS) as never,
@@ -179,6 +186,63 @@ describe("BotsSettings", () => {
         input: { id: scout.id, persona: "Patient and precise.", primary: true },
       }),
     );
+  });
+
+  it("keeps an uploaded picture while switching avatar kinds, and saves it", async () => {
+    setup();
+    await using screen = await render(<BotsSettings />);
+    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+    await userEvent.click(page.getByRole("button", { name: "Picture" }));
+    await userEvent.upload(
+      page.getByLabelText("Picture file"),
+      new File(["png"], "owl.png", { type: "image/png" }),
+    );
+    await expect.element(page.getByRole("button", { name: "Remove picture" })).toBeVisible();
+    expect(state.upload).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ environmentId, mimeType: "image/png" }),
+    );
+    await userEvent.click(page.getByRole("button", { name: "Emoji" }));
+    await expect.element(page.getByRole("textbox", { name: "Emoji" })).toHaveValue("🦉");
+    await userEvent.click(page.getByRole("button", { name: "Picture" }));
+    await userEvent.click(page.getByRole("button", { name: "Save bot" }));
+    await vi.waitFor(() =>
+      expect(state.update).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+        environmentId,
+        input: { id: scout.id, avatar: { kind: "image", assetId: "pending-1" } },
+      }),
+    );
+  });
+
+  it("refuses a picture over the size limit, and removing a picture returns to the emoji", async () => {
+    setup();
+    await using screen = await render(<BotsSettings />);
+    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+    await userEvent.click(page.getByRole("button", { name: "Picture" }));
+    const file = page.getByLabelText("Picture file");
+    await userEvent.upload(
+      file,
+      new File([new Uint8Array(BOT_AVATAR_IMAGE_MAX_BYTES + 1)], "huge.png", { type: "image/png" }),
+    );
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent("Pick a picture of 2 MB or less.");
+    expect(state.upload).not.toHaveBeenCalled();
+    await userEvent.upload(file, new File(["png"], "owl.png", { type: "image/png" }));
+    await userEvent.click(page.getByRole("button", { name: "Remove picture" }));
+    await expect.element(page.getByRole("textbox", { name: "Emoji" })).toHaveValue("🦉");
+    await userEvent.click(page.getByRole("button", { name: "Save bot" }));
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    expect(state.update).not.toHaveBeenCalled();
+  });
+
+  it("shows a character's letter and offers no characters in a build without a renderer", async () => {
+    setup();
+    state.bots = [{ ...scout, avatar: { kind: "character", shape: "owl", color: "moss" } }];
+    await using screen = await render(<BotsSettings />);
+    await expect.element(screen.getByText("S", { exact: true })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+    await expect.element(page.getByRole("button", { name: "Emoji" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Character" })).not.toBeInTheDocument();
   });
 
   it("makes a bot private from its editor", async () => {
