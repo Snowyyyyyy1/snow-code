@@ -40,6 +40,7 @@ import {
   resolveLocalVersionStatusLabel,
   resolveTailscaleServeBaseUrl,
 } from "./ConnectionsSettings.logic";
+import { VpsRelaySettingsSection } from "./VpsRelaySettingsSection";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { useAccessEnvironment } from "./useAccessEnvironment";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
@@ -135,6 +136,7 @@ import {
   toDesktopPairingLinkRecord,
   toDesktopClientSessionRecord,
   selectPairingEndpoint,
+  relayPairingEndpoint,
   isServerNetworkAccessible,
   isTailscaleHttpsEndpoint,
   endpointDefaultPreferenceKey,
@@ -848,19 +850,23 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
   const visibleDesktopNetworkAdvertisedEndpoints = isLocalBackendNetworkAccessible
     ? desktopAdvertisedEndpoints.filter((endpoint) => !isTailscaleHttpsEndpoint(endpoint))
     : [];
-  const visibleDesktopAdvertisedEndpoints = tailscaleHttpsEndpoint
-    ? [...visibleDesktopNetworkAdvertisedEndpoints, tailscaleHttpsEndpoint]
-    : visibleDesktopNetworkAdvertisedEndpoints;
+  const relayStatus = accessEnvironment?.serverConfig?.vpsRelay;
+  const relayEndpoint = relayPairingEndpoint(relayStatus, searchableSetting("vps-relay").title);
+  const visibleDesktopAdvertisedEndpoints = [
+    ...visibleDesktopNetworkAdvertisedEndpoints,
+    ...(tailscaleHttpsEndpoint === null ? [] : [tailscaleHttpsEndpoint]),
+    ...(relayEndpoint === null ? [] : [relayEndpoint]),
+  ];
   const defaultDesktopNetworkAdvertisedEndpoint = selectPairingEndpoint(
     visibleDesktopNetworkAdvertisedEndpoints,
     defaultAdvertisedEndpointKey,
   );
   const defaultDesktopAdvertisedEndpoint =
-    defaultDesktopNetworkAdvertisedEndpoint ??
-    selectPairingEndpoint(
-      tailscaleHttpsEndpoint ? [tailscaleHttpsEndpoint] : [],
-      defaultAdvertisedEndpointKey,
-    );
+    relayEndpoint !== null &&
+    endpointDefaultPreferenceKey(relayEndpoint) === defaultAdvertisedEndpointKey
+      ? relayEndpoint
+      : (defaultDesktopNetworkAdvertisedEndpoint ??
+        selectPairingEndpoint(visibleDesktopAdvertisedEndpoints, defaultAdvertisedEndpointKey));
   const defaultDesktopAdvertisedEndpointKey = defaultDesktopAdvertisedEndpoint
     ? endpointDefaultPreferenceKey(defaultDesktopAdvertisedEndpoint)
     : null;
@@ -1441,6 +1447,16 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             ) : null}
           </SettingsSection>
 
+          {accessServerConfig?.environment.capabilities.vpsRelaySetting &&
+          (canReadAccess || canWriteAccess) ? (
+            <VpsRelaySettingsSection
+              key={accessEnvironmentId}
+              environmentId={accessEnvironmentId}
+              saved={accessServerConfig.settings.vpsRelay}
+              status={relayStatus}
+              canEdit={canWriteAccess}
+            />
+          ) : null}
           {canReadAccess || canWriteAccess ? (
             <FoldedSettingsSection
               id="authorized-clients"

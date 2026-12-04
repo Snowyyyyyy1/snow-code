@@ -1406,6 +1406,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     localBackendManagementOnly: true,
   },
   {
+    id: "vps-relay",
+    title: msg("VPS relay"),
+    to: "/settings/access",
+    searchTerms: [msg("self-hosted remote access host name endpoint secret pin")],
+  },
+  {
     id: "tailscale-https",
     title: msg("Tailscale HTTPS"),
     to: "/settings/access",

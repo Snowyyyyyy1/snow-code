@@ -54,10 +54,7 @@ import { QRCodeSvg } from "../ui/qr-code";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
-import {
-  type ServerClientSessionRecord,
-  type ServerPairingLinkRecord,
-} from "~/environments/primary";
+import { type ServerPairingLinkRecord } from "~/environments/primary";
 import { authEnvironment } from "~/state/auth";
 import { readEnvironmentScope } from "~/state/session";
 import { useManagedPolicy, usePrimaryManagedPolicy } from "~/state/managedPolicy";
@@ -72,6 +69,7 @@ import {
   isTailscaleHttpsEndpoint,
   endpointDefaultPreferenceKey,
   resolveAdvertisedEndpointPairingUrl,
+  type toDesktopClientSessionRecord,
   resolveCurrentOriginPairingUrl,
   isHostedAppPairingUrl,
   endpointShareHint,
@@ -495,6 +493,8 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
   );
 });
 
+type ServerClientSessionRecord = ReturnType<typeof toDesktopClientSessionRecord>;
+
 type ConnectedClientListRowProps = {
   clientSession: ServerClientSessionRecord;
   revokingClientSessionId: string | null;
@@ -559,6 +559,14 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
               </>
             ) : null}
             <AccessScopeSummary scopes={clientSession.scopes} label={gt`Client scopes`} />
+            {clientSession.relayKeyExchange ? (
+              <>
+                <span aria-hidden> · </span>
+                {clientSession.relayKeyExchange === "post-quantum"
+                  ? gt`Post-quantum relay key exchange`
+                  : gt`Classical relay key exchange`}
+              </>
+            ) : null}
           </p>
         </div>
         <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
