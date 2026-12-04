@@ -18,9 +18,10 @@ enum ForwarderError: Error {
   case connectFailed
 }
 
-/// Plain HTTP on 127.0.0.1 in, TLS checked against one origin's host key out. Players and web
-/// views that cannot check a host key load the host through it. A request whose path does not
-/// start with this launch's token is refused, so other apps on the device cannot use it.
+/// [INPUT]: Loopback HTTP clients and the origin's stored key.
+/// [OUTPUT]: HTTP responses and upgraded streams over pinned TLS.
+/// [POS]: Transport for players and WebViews that use system networking.
+/// [PROTOCOL]: Update this header on change, then check AGENTS.md
 final class T3PinnedForwarder {
   let host: String
   let port: Int
@@ -39,8 +40,11 @@ final class T3PinnedForwarder {
     self.token = token
   }
 
-  private var upstreamOrigin: String { port == 443 ? "https://\(host)" : "https://\(host):\(port)" }
-  private var authority: String { port == 443 ? host : "\(host):\(port)" }
+  private var upstreamOrigin: String { "https://\(authority)" }
+  private var authority: String {
+    let name = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
+    return port == 443 ? name : "\(name):\(port)"
+  }
 
   /// Starts the listener, or restarts it on the same port after iOS tore it down in the
   /// background: URLs handed out earlier name that port.
@@ -74,7 +78,6 @@ final class T3PinnedForwarder {
 
   private func listen() async throws -> UInt16 {
     let parameters = NWParameters.tcp
-    parameters.allowLocalEndpointReuse = true
     let requested = lock.withLock { boundPort }.flatMap(NWEndpoint.Port.init(rawValue:)) ?? .any
     parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: requested)
     let listener = try NWListener(using: parameters)
@@ -147,6 +150,10 @@ final class T3PinnedForwarder {
 
   /// Sends one request and relays its response. Returns whether the client may send another.
   private func exchange(_ request: HttpHead, _ upstreamHead: HttpHead, _ client: Wire) async throws -> Bool {
+    if HostKeyPins.shared.hasMismatch(host: host, port: port) {
+      try await client.write(Self.response("502 Bad Gateway", body: "host key mismatch"))
+      return false
+    }
     let requestFraming = try request.requestFraming()
     if request.expectsContinue { try await client.write(Array("HTTP/1.1 100 Continue\r\n\r\n".utf8)) }
 
@@ -162,13 +169,13 @@ final class T3PinnedForwarder {
       return false
     }
 
-    try await client.write(rewriteResponse(response).bytes)
-    if response.status == 101 {
-      await Self.pipe(client, upstream)
-      return false
-    }
     let framing = response.responseFraming(requestMethod: request.method)
     do {
+      try await client.write(rewriteResponse(response, target: upstreamHead.requestLine?.1 ?? "/").bytes)
+      if response.status == 101 {
+        await Self.pipe(client, upstream)
+        return false
+      }
       try await Self.copyBody(framing, from: upstream, to: client)
     } catch {
       upstream.close()
@@ -200,7 +207,7 @@ final class T3PinnedForwarder {
         return (upstream, try await Self.finalResponseHead(upstream, client))
       } catch {
         upstream.close()
-        guard pooled != nil, framing == .none else { throw error }
+        guard pooled != nil, framing == .none, ["GET", "HEAD"].contains(head.method) else { throw error }
         allowReuse = false
       }
     }
@@ -224,7 +231,8 @@ final class T3PinnedForwarder {
       let now = Date()
       while let last = idle.last {
         idle.removeLast()
-        if now.timeIntervalSince(last.since) < upstreamIdleSeconds { return last.wire }
+        if now.timeIntervalSince(last.since) < upstreamIdleSeconds,
+           last.wire.pin == HostKeyPins.shared.pin(host: host, port: port) { return last.wire }
         last.wire.close()
       }
       return nil
@@ -248,7 +256,9 @@ final class T3PinnedForwarder {
   /// its origin checks pass for pages loaded through here.
   func rewriteRequest(_ request: HttpHead) -> HttpHead? {
     guard let (method, target, version) = request.requestLine,
-          let path = Self.strip(token: token, from: target) else { return nil }
+          method != "CONNECT",
+          let path = Self.strip(token: token, from: target),
+          !path.hasPrefix("//"), !path.contains("\\") else { return nil }
     var head = request
     head.startLine = "\(method) \(path) \(version)"
     head.set("Host", authority)
@@ -266,20 +276,27 @@ final class T3PinnedForwarder {
     return head
   }
 
-  /// Redirects stay on the forwarder, with the token.
-  func rewriteResponse(_ response: HttpHead) -> HttpHead {
+  func rewriteResponse(_ response: HttpHead, target: String) -> HttpHead {
     var head = response
     let local = localOrigin
     if let location = head.value("Location") {
-      if location == upstreamOrigin || location.hasPrefix(upstreamOrigin + "/") {
-        head.set("Location", "\(local)/\(token)" + location.dropFirst(upstreamOrigin.count))
-      } else if location.hasPrefix("/") && !location.hasPrefix("//") {
-        head.set("Location", "/\(token)" + location)
+      // Native clients can follow redirects without calling back into JavaScript.
+      head.remove("Location")
+      if let base = URL(string: upstreamOrigin + target),
+         let resolved = URL(string: location, relativeTo: base)?.absoluteURL,
+         resolved.scheme == "https", resolved.host?.lowercased() == host,
+         (resolved.port ?? 443) == port, resolved.user == nil, resolved.password == nil,
+         let parts = URLComponents(url: resolved, resolvingAgainstBaseURL: true) {
+        let path = parts.percentEncodedPath.isEmpty ? "/" : parts.percentEncodedPath
+        let query = parts.percentEncodedQuery.map { "?" + $0 } ?? ""
+        let fragment = parts.percentEncodedFragment.map { "#" + $0 } ?? ""
+        head.set("Location", "\(local)/\(token)\(path)\(query)\(fragment)")
       }
     }
     if head.value("Access-Control-Allow-Origin") == upstreamOrigin {
       head.set("Access-Control-Allow-Origin", local)
     }
+    head.set("Referrer-Policy", "no-referrer")
     return head
   }
 
@@ -393,8 +410,12 @@ struct HttpHead {
     for line in lines.dropFirst() {
       guard let colon = line.firstIndex(of: ":") else { return nil }
       let name = String(line[..<colon])
-      guard !name.isEmpty, !name.contains(" ") else { return nil }
-      fields.append((name, line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)))
+      let value = line[line.index(after: colon)...]
+      guard !name.isEmpty, name.utf8.allSatisfy({ $0 > 32 && $0 < 127 }),
+            value.unicodeScalars.allSatisfy({ $0 == "\t" || ($0.value >= 32 && $0.value != 127) }) else {
+        return nil
+      }
+      fields.append((name, value.trimmingCharacters(in: .whitespaces)))
     }
   }
 
@@ -407,7 +428,7 @@ struct HttpHead {
 
   var requestLine: (String, String, String)? {
     let parts = startLine.split(separator: " ", omittingEmptySubsequences: false)
-    guard parts.count == 3, parts[2].hasPrefix("HTTP/1.") else { return nil }
+    guard parts.count == 3, parts[2] == "HTTP/1.0" || parts[2] == "HTTP/1.1" else { return nil }
     return (String(parts[0]), String(parts[1]), String(parts[2]))
   }
 
@@ -445,10 +466,16 @@ struct HttpHead {
   }
 
   func requestFraming() throws -> Framing {
-    if tokens("Transfer-Encoding").last == "chunked" { return .chunked }
-    if !tokens("Transfer-Encoding").isEmpty { throw ForwarderError.malformed }
-    guard let length = value("Content-Length") else { return .none }
-    guard let count = Int(length), count >= 0 else { throw ForwarderError.malformed }
+    let encodings = tokens("Transfer-Encoding")
+    let lengths = fields.filter { $0.name.caseInsensitiveCompare("Content-Length") == .orderedSame }
+    if !encodings.isEmpty {
+      guard encodings == ["chunked"], lengths.isEmpty else { throw ForwarderError.malformed }
+      return .chunked
+    }
+    guard let length = lengths.first?.value else { return .none }
+    guard lengths.count == 1, !length.isEmpty,
+          length.utf8.allSatisfy({ (48...57).contains($0) }),
+          let count = Int(length) else { throw ForwarderError.malformed }
     return count == 0 ? .none : .length(count)
   }
 
@@ -465,11 +492,13 @@ struct HttpHead {
 /// Buffered async reads and writes over one NWConnection.
 final class Wire {
   private let connection: NWConnection
+  let pin: String?
   private var buffer: [UInt8] = []
   private var ended = false
 
-  init(_ connection: NWConnection) {
+  init(_ connection: NWConnection, pin: String? = nil) {
     self.connection = connection
+    self.pin = pin
   }
 
   /// Opens TLS to a pinned origin. The handshake succeeds only when the leaf's key matches the pin.
@@ -477,9 +506,9 @@ final class Wire {
     let tls = NWProtocolTLS.Options()
     let verdicts = VerdictBox()
     sec_protocol_options_set_verify_block(tls.securityProtocolOptions, { _, trust, complete in
-      let verdict = HostKeyPins.shared.verdict(
-        host: host, port: port, trust: sec_trust_copy_ref(trust).takeRetainedValue()
-      )
+      let pin = HostKeyPins.leafPin(sec_trust_copy_ref(trust).takeRetainedValue())
+      let verdict = HostKeyPins.shared.verdict(host: host, port: port, leafPin: pin)
+      if verdict == .accepted { verdicts.pin = pin }
       verdicts.refused = verdict == .refused
       complete(verdict == .accepted)
     }, queue)
@@ -508,7 +537,7 @@ final class Wire {
       connection.cancel()
       throw verdicts.refused ? ForwarderError.hostKeyMismatch : ForwarderError.connectFailed
     }
-    return Wire(connection)
+    return Wire(connection, pin: verdicts.pin)
   }
 
   func close() {
@@ -600,6 +629,7 @@ final class Wire {
 
 private final class VerdictBox {
   var refused = false
+  var pin: String?
 }
 
 /// Lets exactly one state callback settle a continuation. Callbacks run on one serial queue.

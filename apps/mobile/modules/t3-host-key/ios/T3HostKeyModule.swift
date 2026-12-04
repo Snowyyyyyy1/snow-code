@@ -2,6 +2,10 @@ import ExpoModulesCore
 import Foundation
 import Security
 
+/// [INPUT]: Expo calls and HTTPS origins supplied by the connection catalog.
+/// [OUTPUT]: Pin registration, refusal status and listener addresses.
+/// [POS]: iOS boundary for the pin registry and the forwarder.
+/// [PROTOCOL]: Update this header on change, then check AGENTS.md
 public final class T3HostKeyModule: Module {
   public func definition() -> ModuleDefinition {
     Name("T3HostKey")
@@ -10,6 +14,9 @@ public final class T3HostKeyModule: Module {
     /// showed another key.
     AsyncFunction("trust") { (origin: String, pin: String) async throws -> [String: Any] in
       let (host, port) = try Self.parse(origin)
+      guard pin.range(of: "^sha256/[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil else {
+        throw InvalidPinException()
+      }
       HostKeyPins.shared.trust(host: host, port: port, pin: pin)
       let forwarder = T3PinnedForwarders.shared.forwarder(host: host, port: port)
       let localPort = try await forwarder.ensureListening()
@@ -20,9 +27,9 @@ public final class T3HostKeyModule: Module {
       ]
     }
 
-    Function("forgetMismatch") { (origin: String) in
-      guard let (host, port) = try? Self.parse(origin) else { return }
-      HostKeyPins.shared.forgetMismatch(host: host, port: port)
+    Function("hasMismatch") { (origin: String) -> Bool in
+      guard let (host, port) = try? Self.parse(origin) else { return false }
+      return HostKeyPins.shared.hasMismatch(host: host, port: port)
     }
 
     OnDestroy {
@@ -31,15 +38,20 @@ public final class T3HostKeyModule: Module {
   }
 
   private static func parse(_ origin: String) throws -> (String, Int) {
-    guard let url = URL(string: origin), url.scheme == "https", let host = url.host, !host.isEmpty else {
+    guard let url = URL(string: origin), url.scheme == "https", let host = url.host, !host.isEmpty,
+          url.user == nil, url.password == nil, (1...65535).contains(url.port ?? 443) else {
       throw InvalidOriginException(origin)
     }
     return (host.lowercased(), url.port ?? 443)
   }
 }
 
+private final class InvalidPinException: Exception {
+  override var reason: String { "Invalid host key pin" }
+}
+
 private final class InvalidOriginException: GenericException<String> {
-  override var reason: String { "A pinned host needs an https origin, not \(param)" }
+  override var reason: String { "A pinned host needs an HTTPS origin" }
 }
 
 /// One forwarder per pinned origin, all sharing this launch's path token.

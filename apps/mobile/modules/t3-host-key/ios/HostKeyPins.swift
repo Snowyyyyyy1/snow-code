@@ -2,10 +2,10 @@ import CryptoKit
 import Foundation
 import Security
 
-/// The host keys this device accepts, by origin, as JavaScript hands them over before any request.
-/// Every native path to a pinned origin asks here. A pinned origin is judged by its key alone: a
-/// CA, a hostname or an expiry date can neither accept nor refuse it. Other origins keep the
-/// system's validation.
+/// [INPUT]: TLS challenges and the paired keys.
+/// [OUTPUT]: Per-origin pin verdicts and latched refusals.
+/// [POS]: Shared iOS trust policy for RPC and the media forwarder.
+/// [PROTOCOL]: Update this header on change, then check AGENTS.md
 public final class HostKeyPins {
   public static let shared = HostKeyPins()
 
@@ -37,8 +37,14 @@ public final class HostKeyPins {
     lock.withLock { mismatched.contains(Self.key(host: host, port: port)) }
   }
 
-  func forgetMismatch(host: String, port: Int) {
-    _ = lock.withLock { mismatched.remove(Self.key(host: host, port: port)) }
+  public func isPinnedWebSocket(_ url: URL) -> Bool {
+    guard url.scheme == "wss", let host = url.host else { return false }
+    return pin(host: host, port: url.port ?? 443) != nil
+  }
+
+  public func hasWebSocketMismatch(_ url: URL) -> Bool {
+    guard url.scheme == "wss", let host = url.host else { return false }
+    return hasMismatch(host: host, port: url.port ?? 443)
   }
 
   /// Answers a URLSession server trust challenge: a pinned host by its key alone, any other host
@@ -65,6 +71,7 @@ public final class HostKeyPins {
     let key = Self.key(host: host, port: port)
     return lock.withLock {
       guard let expected = pins[key] else { return .unpinned }
+      if mismatched.contains(key) { return .refused }
       if leafPin == expected { return .accepted }
       mismatched.insert(key)
       return .refused
