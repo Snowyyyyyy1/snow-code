@@ -9,6 +9,7 @@ import type {
   DesktopPortForward,
   DesktopPreviewTunnelAccessRequest,
   EnvironmentId,
+  HostKeyPin,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
@@ -30,6 +31,8 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Socket from "effect/socket/Socket";
 
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import * as HostKeyPins from "../hostKeys/HostKeyPins.ts";
+import { PinnedHttpsAgent } from "../hostKeys/pinnedTls.ts";
 import { PREVIEW_TUNNEL_ACCESS_REQUEST_CHANNEL } from "../ipc/channels.ts";
 
 const ACCESS_TIMEOUT = "15 seconds";
@@ -146,6 +149,7 @@ const PORT_REFUSED_HEADER = "x-t3-tunnel-port-refused";
 const dialDestination = Effect.fn("LoopbackTunnel.dialDestination")(function* (
   tunnelUrl: string,
   port: number,
+  hostKeyPin: Option.Option<HostKeyPin>,
   onPortRefused?: () => void,
 ) {
   if (isTunnelEndpoint(tunnelUrl, port)) {
@@ -160,7 +164,13 @@ const dialDestination = Effect.fn("LoopbackTunnel.dialDestination")(function* (
   const tunnel = yield* Effect.acquireRelease(
     Effect.sync(() => {
       // Closing before the handshake finishes emits an error after Socket's listeners are gone.
-      const tunnel = new NodeWS.WebSocket(url).on("error", () => undefined);
+      const tunnel = new NodeWS.WebSocket(
+        url,
+        Option.match(hostKeyPin, {
+          onNone: () => ({}),
+          onSome: (pin) => ({ agent: new PinnedHttpsAgent(pin) }),
+        }),
+      ).on("error", () => undefined);
       if (onPortRefused) {
         tunnel.on("unexpected-response", (_request, response) => {
           if (response.headers[PORT_REFUSED_HEADER] !== undefined) onPortRefused();
@@ -341,6 +351,12 @@ const make = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const random = yield* SecureRandom.SecureRandom;
   const net = yield* NetService.NetService;
+  const hostKeyPins = yield* HostKeyPins.HostKeyPins;
+  /** The tunnel rides the environment's origin, so a pinned environment pins it too. */
+  const tunnelHostKeyPin = (tunnelUrl: string) => {
+    const url = new URL(tunnelUrl);
+    return url.protocol === "wss:" ? hostKeyPins.pinFor(`https://${url.host}`) : Option.none();
+  };
   const listenerScope = yield* Effect.scope;
   const routing = yield* Semaphore.make(1);
   const forwarding = yield* Semaphore.make(1);
@@ -441,7 +457,11 @@ const make = Effect.gen(function* () {
         if ("refusal" in request) return yield* writer.write(socksReply(request.refusal));
         const tunnelUrl = yield* requestAccess(environmentId);
         if (tunnelUrl === null) return yield* writer.write(socksReply(REPLY_FAILURE));
-        const destination = yield* dialDestination(tunnelUrl, request.port).pipe(Effect.option);
+        const destination = yield* dialDestination(
+          tunnelUrl,
+          request.port,
+          tunnelHostKeyPin(tunnelUrl),
+        ).pipe(Effect.option);
         if (Option.isNone(destination)) return yield* writer.write(socksReply(REPLY_FAILURE));
         yield* writer.write(socksReply(REPLY_SUCCEEDED));
         return yield* Effect.raceFirst(
@@ -468,7 +488,7 @@ const make = Effect.gen(function* () {
         if (!(yield* isOwnConnection())) return;
         const tunnelUrl = yield* requestAccess(environmentId);
         if (tunnelUrl === null) return;
-        const destination = yield* dialDestination(tunnelUrl, port);
+        const destination = yield* dialDestination(tunnelUrl, port, tunnelHostKeyPin(tunnelUrl));
         return yield* Effect.raceFirst(
           pump(pull, destination.writer.writeAll),
           pump(destination.pull, writer.writeAll),
@@ -524,6 +544,7 @@ const make = Effect.gen(function* () {
       const destination = yield* dialDestination(
         tunnelUrl,
         (probe.address as NetAddress.InetAddress).port,
+        tunnelHostKeyPin(tunnelUrl),
         () => {
           portRefused = true;
         },

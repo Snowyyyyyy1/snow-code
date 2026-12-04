@@ -1126,6 +1126,14 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
+/** A pinned host presented another key; the desktop refused the connection. */
+export interface DesktopHostKeyPinMismatch {
+  readonly origin: string;
+  readonly hostKeyPin: HostKeyPin;
+  /** Null when the certificate could not be read. */
+  readonly presentedKeyPin: HostKeyPin | null;
+}
+
 export interface DesktopBridge {
   getAppBranding: () => DesktopAppBranding | null;
   getDatabaseMigrationProgress?: () => Promise<DatabaseMigrationProgress | null>;
@@ -1247,6 +1255,10 @@ export interface DesktopBridge {
   /** With a version, installs only that downloaded build. */
   installUpdate: (expectedVersion?: string) => Promise<DesktopUpdateActionResult>;
   onUpdateState: (listener: (state: DesktopUpdateState) => void) => () => void;
+  /** Accepts `origin` (https) only when its TLS key matches, replacing any earlier pin for it. */
+  trustHostKeyPin?: (input: { origin: string; hostKeyPin: HostKeyPin }) => Promise<void>;
+  /** Fires once per refused key: Chromium caches the refusal, so retries stay refused silently. */
+  onHostKeyPinMismatch?: (listener: (mismatch: DesktopHostKeyPinMismatch) => void) => () => void;
   cliCommand: {
     getState: () => Promise<DesktopCliCommandState>;
     install: () => Promise<DesktopCliCommandState>;
