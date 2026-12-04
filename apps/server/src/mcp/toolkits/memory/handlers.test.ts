@@ -219,8 +219,41 @@ it.effect("recall searches the calling bot's threads and links each hit", () =>
       ],
     });
     expect(yield* recall(scoutThread, {})).toMatchObject({
-      threads: [{ thread: link, threadId: scoutThread, archived: false, subagent: false }],
+      threads: [
+        {
+          thread: link,
+          threadId: scoutThread,
+          archived: false,
+          subagent: false,
+          messageCount: 2,
+          preview: "user: 发布用蓝绿 b",
+        },
+      ],
     });
+    expect(yield* recall(scoutThread, { threadId: scoutThread, limit: 1 })).toEqual({
+      thread: link,
+      threadId: scoutThread,
+      title: "发布计划",
+      messages: [
+        {
+          messageId: `${scoutThread}:b`,
+          author: "user",
+          at: "2026-11-02T08:00:00.000Z",
+          text: "发布用蓝绿 b",
+        },
+      ],
+    });
+    for (const before of [`${scoutThread}:b`, "2026-11-02"]) {
+      expect(yield* recall(scoutThread, { threadId: scoutThread, before })).toMatchObject({
+        messages: [{ messageId: `${scoutThread}:a` }],
+      });
+    }
+    for (const params of [
+      { threadId: rangerThread },
+      { threadId: scoutThread, before: `${rangerThread}:a` },
+    ]) {
+      expect(yield* recall(scoutThread, params)).toMatchObject({ code: "invalid_request" });
+    }
     expect(
       yield* recall(scoutThread, { messageId: MessageId.make(`${scoutThread}:b`), around: 1 }),
     ).toMatchObject({

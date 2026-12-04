@@ -90,11 +90,12 @@ const MemoryDeleteTool = Tool.make("memory_delete", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenUnlessBotThread);
 
+export const isRecallTime = (value: string) =>
+  /^\d{4}-\d{2}-\d{2}/.test(value) && !Number.isNaN(Date.parse(value));
+
 const RecallDate = Schema.String.check(
   Schema.makeFilter(
-    (value) =>
-      (/^\d{4}-\d{2}-\d{2}/.test(value) && !Number.isNaN(Date.parse(value))) ||
-      "Expected a date such as 2026-11-01, or an ISO time.",
+    (value) => isRecallTime(value) || "Expected a date such as 2026-11-01, or an ISO time.",
   ),
 );
 
@@ -114,16 +115,20 @@ const RecallTool = Tool.make("recall", {
     BotRecall.BotRecall,
   ],
   description:
-    "Search this bot's past threads, archived and subagent ones too: every message holding all the query's words, newest first. No query lists the threads by recent activity. With messageId, read the messages around it instead.",
+    "Search this bot's past threads, archived and subagent ones too: messages holding every query word, newest first. No query lists the threads by recent activity. With threadId, read that thread newest first; with messageId, the messages around it.",
   parameters: Schema.Struct({
     query: Schema.optional(Schema.String).annotate({
-      description: "Words, each matched as a substring (Chinese too).",
+      description: "Words, each matched as a substring; Chinese splits into words.",
     }),
     from: Schema.optional(RecallDate).annotate({ description: "Inclusive date or time, UTC." }),
     to: Schema.optional(RecallDate).annotate({ description: "Inclusive date or time, UTC." }),
     limit: Schema.optional(
       Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 50 })),
     ).annotate({ description: "Default 10." }),
+    threadId: Schema.optional(ThreadId),
+    before: Schema.optional(Schema.String).annotate({
+      description: "With threadId: older than this messageId or time.",
+    }),
     messageId: Schema.optional(MessageId),
     around: Schema.optional(
       Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 })),
@@ -148,6 +153,8 @@ const RecallTool = Tool.make("recall", {
           lastActivityAt: Schema.String,
           archived: Schema.Boolean,
           subagent: Schema.Boolean,
+          messageCount: Schema.Number,
+          preview: Schema.optional(Schema.String),
         }),
       ),
     }),
