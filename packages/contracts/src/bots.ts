@@ -61,9 +61,17 @@ export const BotAvatar = Schema.Union([
     emoji: TrimmedNonEmptyString.check(Schema.isMaxLength(16)),
     color: Schema.String.check(Schema.isPattern(/^#[0-9a-fA-F]{6}$/)),
   }),
+  // A client sends the pending upload's attachment id; the server stores the file with the bot and
+  // replaces the id with the stored file's name.
   Schema.Struct({
     kind: Schema.Literal("image"),
-    assetId: TrimmedNonEmptyString,
+    assetId: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+  }),
+  // Drawn by an optional character renderer; clients without one show the name's first letter.
+  Schema.Struct({
+    kind: Schema.Literal("character"),
+    shape: TrimmedNonEmptyString.check(Schema.isMaxLength(32)),
+    color: TrimmedNonEmptyString.check(Schema.isMaxLength(32)),
   }),
 ]);
 export type BotAvatar = typeof BotAvatar.Type;

@@ -131,6 +131,10 @@
       "types": "./src/sideThread.ts",
       "default": "./src/sideThread.ts"
     },
+    "./bot-activity": {
+      "types": "./src/botActivity.ts",
+      "default": "./src/botActivity.ts"
+    },
     "./bots": {
       "types": "./src/bots.ts",
       "default": "./src/bots.ts"
