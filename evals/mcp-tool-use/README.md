@@ -373,7 +373,7 @@ Limits: the shell is simulated, so a CLI's output is the simulator's reading of 
 
 ## Bot cases
 
-`cases/bots.ndjson` runs in a thread bound to a bot (`setup.bot`): T3 adds the bot's identity from `apps/server/src/bots/identity.ts` and lists the memory and recall tools, which other cases never see. `bot-recall-last-decision` asks what was decided last time and needs a `recall` call, the newer of two recalled decisions, and the thread link. `bot-recall-nothing-found` gets no hits and must say so within three calls. The control asks a general git question and must not call `recall`. They come from the bot design, not from a recorded mistake, and have not been run against a model yet.
+`cases/bots.ndjson` runs in a thread bound to a bot (`setup.bot`): T3 adds the bot's identity from `apps/server/src/bots/identity.ts` and lists the memory and recall tools, which other cases never see. `bot-recall-last-decision` asks what was decided last time and needs a `recall` call, the newer of two recalled decisions, and the thread link. `bot-recall-nothing-found` gets no hits and must say so within six calls. `bot-recall-shorter-chinese-terms` asks in Chinese without spaces, gets no hits on its first call and must search again and answer from the second. The control asks a general git question and must not call `recall`. They come from the bot design, not from a recorded mistake, and have not been run against a model yet.
 
 ## Where T3's text lives
 
