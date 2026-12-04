@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   botActivity,
+  botThreadActivity,
   botLiveItemActivity,
   type BotActivity,
 } from "@t3tools/client-runtime/bot-activity";
@@ -95,4 +96,34 @@ const threadLiveBotActivityAtom = Atom.family((key: string) => {
 /** The open thread's newest running work item as an activity, from the items already loaded. */
 export function useThreadLiveBotActivity(ref: ScopedThreadRef): BotActivity | null {
   return useAtomValue(threadLiveBotActivityAtom(threadKey(ref)));
+}
+
+export interface ThreadBotStatus {
+  readonly botId: BotId;
+  readonly activity: BotActivity;
+}
+
+const sameThreadBotStatus = (left: ThreadBotStatus | null, right: ThreadBotStatus | null) =>
+  left === right ||
+  (left !== null &&
+    right !== null &&
+    left.botId === right.botId &&
+    left.activity === right.activity);
+
+const threadBotStatusAtom = Atom.family((key: string) => {
+  const ref = parseThreadKey(key);
+  return Atom.make((get): ThreadBotStatus | null => {
+    const shell = get(environmentThreadShells.threadShellAtom(ref));
+    const botId = shell ? botIdFromThreadTags(shell.source.tags) : undefined;
+    if (!shell || botId === undefined) return null;
+    return { botId, activity: botThreadActivity(shell, get(threadLiveBotActivityAtom(key))) };
+  }).pipe(
+    Atom.withEquality(sameThreadBotStatus),
+    Atom.withLabel(`mobile:bots:thread-status:${key}`),
+  );
+});
+
+/** The bot an open thread works as and what it is doing, or null for a thread without one. */
+export function useThreadBotStatus(ref: ScopedThreadRef): ThreadBotStatus | null {
+  return useAtomValue(threadBotStatusAtom(threadKey(ref)));
 }

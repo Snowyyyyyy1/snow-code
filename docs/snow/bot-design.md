@@ -74,6 +74,14 @@ bot 资料里有一条有序的"provider + 模型"列表，在设置页编辑。
 - 设置页 Bots：创建、起名、改名、换头像、删除；编辑人格、长期规矩、默认模型链、工具和技能；查看和编辑记忆；查看这个 bot 的定时任务和 webhook。
 - 桌面、网页、手机三端都要有入口，共用 `packages/client-runtime`，文案进 i18n。
 
+### 头像
+
+- 三种头像：emoji（默认）、用户上传的图片、角色（造型 + 颜色）。
+- 图片由服务端认领到 bot 自己的目录，按文件头检查格式（PNG、JPEG、WebP、GIF，最大 2 MiB）。客户端通过签名的 `bot-avatar` 资源地址读取；每次请求都会重新核对这张图是否仍是 bot 的当前头像。换头像或删除 bot 时，旧文件随之删除。
+- 角色由插槽模块 `@t3tools/bot-character` 绘制。网页端由 vite 插件解析这个模块，手机端由 Metro resolver 解析：存在 `private/character` 时用其中的私有渲染器，否则用返回 null 的 stub。私有渲染器不进公开仓库，所以 worktree 和公开构建里的角色头像显示为颜色底上的首字母。测试一律走 stub，测试结果不随本机是否存在 `private/` 而变化。
+- 活动状态来自线程：`packages/client-runtime` 的 `botActivity` 按线程状态和正在运行的工具推出状态；开始工作时播一下“到达”，结束时显示 1.6 秒的“完成”勾。
+- 尺寸规则：28px 以下的角色保持静止，和图片、emoji 一样只用角标表示状态（侧栏、标题、输入框）。角色只在两处做动作：bot 线程里“Working for …”那一行（网页 32px、手机 28px）和设置页的预览。这样侧栏里同时工作的多个 bot 不会一起持续重绘。
+
 ## 主线程
 
 - 每个 bot 有一条主线程，在自己的工作目录里，运行模式 `auto`。Pi、Muse、Kiro 不支持 `auto`，会被降为 `approval-required`，设置页要提示。

@@ -9,6 +9,7 @@ import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListSection } from "../../components/ui/ListSection";
 import { collectMobileAssistantTextSelectors } from "../../lib/assistantCitationSelection";
 import { Button } from "../../components/ui/Button";
+import { ThreadBotWorkingAvatar } from "../bots/ThreadBotWorkingAvatar";
 import * as Dialog from "../../components/ui/Dialog";
 import { ASSISTANT_CITATION_MAX_TEXT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
@@ -1895,6 +1896,7 @@ function compactionLabel(
 
 function RunFoldWorking(props: {
   environmentId: EnvironmentId;
+  threadId: ThreadId;
   startedAt: string;
   rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
 }) {
@@ -1904,9 +1906,10 @@ function RunFoldWorking(props: {
   const messages = useMessages();
   return (
     <View
-      className="min-h-11 min-w-0 flex-1 flex-row items-center"
+      className="min-h-11 min-w-0 flex-1 flex-row items-center gap-2"
       style={{ minHeight: Math.max(TURN_FOLD_HEIGHT - 3.5, props.rowSizing.estimatedRowHeight) }}
     >
+      <ThreadBotWorkingAvatar environmentId={props.environmentId} threadId={props.threadId} />
       <Text
         key={props.rowSizing.textSizeKey}
         numberOfLines={1}
@@ -2115,6 +2118,7 @@ function renderFeedEntry(
         {entry.workingSince ? (
           <RunFoldWorking
             environmentId={props.environmentId}
+            threadId={props.threadId}
             startedAt={entry.workingSince}
             rowSizing={props.workRowSizing}
           />
