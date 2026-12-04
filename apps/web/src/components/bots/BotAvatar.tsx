@@ -39,8 +39,8 @@ const CHARACTER_MOTION_MIN_PX = 28;
 const initial = (displayName: string) => displayName.slice(0, 1).toUpperCase();
 
 /** The activity on screen: a beat plays for `BOT_ACTIVITY_BEAT_MS` when work starts or ends. */
-function useBotAvatarState(activity: BotActivity): BotAvatarState {
-  const [shown, setShown] = useState(activity);
+function useBotAvatarState(activity: BotActivity, from: BotActivity | undefined): BotAvatarState {
+  const [shown, setShown] = useState(from ?? activity);
   const [beat, setBeat] = useState<BotActivityBeat | null>(null);
   if (shown !== activity) {
     setShown(activity);
@@ -63,6 +63,8 @@ export interface BotAvatarProps {
   /** Shown in place of the stored picture, such as a pending upload's local copy. */
   readonly previewUrl?: string;
   readonly activity?: BotActivity;
+  /** What it last showed in another seat, so the move still plays the beat between the two. */
+  readonly from?: BotActivity | undefined;
   readonly size?: BotAvatarSize;
 }
 
@@ -73,9 +75,10 @@ export function BotAvatar({
   source,
   previewUrl,
   activity = "idle",
+  from,
   size = "sm",
 }: BotAvatarProps) {
-  const state = useBotAvatarState(activity);
+  const state = useBotAvatarState(activity, from);
   if (avatar.kind === "character") {
     return (
       <CharacterAvatar

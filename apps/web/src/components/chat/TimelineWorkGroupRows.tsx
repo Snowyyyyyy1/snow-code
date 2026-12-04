@@ -42,7 +42,7 @@ import {
   type TimelineRow,
 } from "./timelineRowContext";
 import { useThreadBot } from "../../state/bots";
-import { ThreadBotWorkingAvatar } from "../bots/ThreadBotBadge";
+import { ThreadBotRowSeat } from "../bots/ThreadBotSeats";
 import { ProviderStartingIcon } from "./ProviderStartingIcon";
 import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts";
 import {
@@ -372,7 +372,7 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
         )}
       >
         {bot === null || threadRef === null ? null : (
-          <ThreadBotWorkingAvatar threadRef={threadRef} bot={bot} />
+          <ThreadBotRowSeat threadRef={threadRef} bot={bot} />
         )}
         <span
           ref={shimmer ? observeVisibleAnimation : undefined}
