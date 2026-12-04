@@ -74,6 +74,8 @@ const decodeAssignment = Schema.decodeUnknownOption(
 interface RelayLinkInput {
   readonly relay: VpsRelaySettings;
   readonly secureContext: NodeTls.SecureContext;
+  /** Trust anchor for the relay's own certificate. Unset, the system store decides; tests pass a private one. */
+  readonly ca?: string;
   readonly onPoolChange: (idleStreams: number, problem?: VpsRelayProblem) => void;
   readonly onClient: (socket: NodeTls.TLSSocket) => void;
 }
@@ -167,6 +169,7 @@ const openRelayLink = (
       method: "GET",
       agent: false,
       rejectUnauthorized: true,
+      ca: input.ca,
       headers: {
         ...headers,
         connection: "Upgrade",
@@ -227,6 +230,7 @@ const openRelayLink = (
     maxPayload: ASSIGNMENT_LINE_LIMIT,
     perMessageDeflate: false,
     rejectUnauthorized: true,
+    ca: input.ca,
   });
   let alive = true;
   control.on("pong", () => {
@@ -246,8 +250,9 @@ const openRelayLink = (
     if (closed || isBinary) return;
     const message = decodeControlMessage(data.toString());
     if (Option.isNone(message)) return;
-    const missing = Math.min(message.value.count, MAX_DEMAND - idle.size) - pending.size;
-    for (let index = 0; index < missing; index++) openStream();
+    // The relay already nets out the streams it asked for and has not received yet.
+    const count = Math.min(message.value.count, MAX_DEMAND);
+    for (let index = 0; index < count; index++) openStream();
   });
   control.on("unexpected-response", (_request, response) => {
     response.destroy();
