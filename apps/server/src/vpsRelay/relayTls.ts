@@ -18,6 +18,7 @@ export const terminateRelayTls = (input: {
 }): NodeTls.TLSSocket => {
   const { raw } = input;
   const route: RelayRoute = {
+    kind: "relay",
     clientAddress: displayClientAddress(input.clientAddress),
     keyExchange: undefined,
   };

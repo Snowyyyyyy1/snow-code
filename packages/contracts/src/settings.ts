@@ -1026,21 +1026,18 @@ export const TextGeneratorConfig = Schema.Struct({
 });
 export type TextGeneratorConfig = typeof TextGeneratorConfig.Type;
 
-const isHttpsOrigin = (value: string): boolean => {
-  const url = URL.parse(value);
-  return (
-    url !== null &&
-    url.protocol === "https:" &&
-    !url.username &&
-    !url.password &&
-    (url.pathname === "/" || url.pathname === "") &&
-    !url.search &&
-    !url.hash
-  );
+const relayEndpointUrl = (value: string): URL | undefined => {
+  if (!/^https:\/\/[^/?#\\\s]+\/?$/i.test(value)) return undefined;
+  try {
+    const url = new URL(value);
+    return url.username || url.password || value.includes("@") ? undefined : url;
+  } catch {
+    return undefined;
+  }
 };
 
 const DNS_NAME =
-  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
+  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
 /** Clients reach this host on a self-hosted relay by this name: the SNI and the certificate's SAN. */
 export const VpsRelayHostName = TrimmedString.check(
@@ -1049,25 +1046,40 @@ export const VpsRelayHostName = TrimmedString.check(
   }),
 );
 
+export const SECRET_REDACTED = "\u2022\u2022\u2022\u2022\u2022\u2022";
+
+export const isVpsRelayCredential = (value: string): boolean => /^[!-~]{1,1024}$/.test(value);
+
+const VpsRelaySecret = TrimmedString.check(
+  Schema.makeFilter(
+    (value) => value === "" || value === SECRET_REDACTED || isVpsRelayCredential(value),
+    { expected: "a relay credential containing printable ASCII without spaces" },
+  ),
+);
+
+const VpsRelayOrigin = TrimmedString.check(
+  Schema.isMaxLength(2048),
+  Schema.makeFilter((value) => value === "" || relayEndpointUrl(value) !== undefined, {
+    expected: "an https origin such as https://relay.example.com",
+  }),
+);
+
 export const VpsRelaySettings = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** The relay's own https origin, where this host dials out. */
-  endpoint: TrimmedString.check(
-    Schema.isMaxLength(2048),
-    Schema.makeFilter((value) => value === "" || isHttpsOrigin(value), {
-      expected: "an https origin such as https://relay.example.com",
-    }),
-  ).pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  endpoint: VpsRelayOrigin.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   hostName: VpsRelayHostName.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** Sent as `Authorization: SnowRelay <secret>`. Kept in the secret store. */
-  secret: TrimmedString.pipe(secretSetting, Schema.withDecodingDefault(Effect.succeed(""))),
+  secret: VpsRelaySecret.pipe(secretSetting, Schema.withDecodingDefault(Effect.succeed(""))),
 }).check(
   Schema.makeFilter((relay) => !relay.enabled || (relay.endpoint !== "" && relay.hostName !== ""), {
     expected: "an endpoint and a host name while the relay is enabled",
   }),
   // Cookies ignore ports, so the relay's own name must not be one a host serves under.
   Schema.makeFilter(
-    (relay) => relay.endpoint === "" || URL.parse(relay.endpoint)?.hostname !== relay.hostName,
+    (relay) =>
+      relay.endpoint === "" ||
+      relayEndpointUrl(relay.endpoint)?.hostname.replace(/\.$/, "") !== relay.hostName,
     { expected: "a host name other than the relay endpoint's" },
   ),
 );
@@ -2114,9 +2126,9 @@ export const ServerSettingsPatch = Schema.Struct({
   vpsRelay: Schema.optionalKey(
     Schema.Struct({
       enabled: Schema.optionalKey(Schema.Boolean),
-      endpoint: Schema.optionalKey(TrimmedString),
-      hostName: Schema.optionalKey(TrimmedString),
-      secret: Schema.optionalKey(TrimmedString),
+      endpoint: Schema.optionalKey(VpsRelayOrigin),
+      hostName: Schema.optionalKey(VpsRelayHostName),
+      secret: Schema.optionalKey(VpsRelaySecret),
     }),
   ),
 

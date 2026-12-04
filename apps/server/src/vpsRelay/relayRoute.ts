@@ -10,6 +10,7 @@ import { isPublicFaviconHost } from "@t3tools/shared/hostClassification";
  * Every relay connection is remote; its client address is display only.
  */
 export interface RelayRoute {
+  readonly kind: "relay";
   /** A public address the relay reported, for display. Absent when it sent none or a private one. */
   readonly clientAddress: string | undefined;
   /** Read from the ServerHello this host wrote; set before the TLS handshake finishes. */
@@ -30,6 +31,12 @@ export const relayRouteOf = (socket: object | null | undefined): RelayRoute | un
  * The relay can claim any address and its view of the client is often a proxy's. A loopback or
  * private claim would read as this machine or its LAN, so only a public address is kept.
  */
+export const relayRouteFromRequestSource = (source: unknown): RelayRoute | undefined => {
+  if (typeof source !== "object" || source === null || !("socket" in source)) return undefined;
+  const socket = source.socket;
+  return typeof socket === "object" && socket !== null ? relayRouteOf(socket) : undefined;
+};
+
 export const displayClientAddress = (claimed: string | null): string | undefined => {
   const address = claimed?.trim().replace(/^::ffff:/i, "");
   return address && NodeNet.isIP(address) !== 0 && isPublicFaviconHost(address)

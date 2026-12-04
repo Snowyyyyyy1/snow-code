@@ -25,6 +25,7 @@ import * as Option from "effect/Option";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as AuthSessions from "../persistence/AuthSessions.ts";
+import type { RelayRoute } from "../vpsRelay/relayRoute.ts";
 import type {
   ServerAuthInternalError,
   ServerAuthInvalidCredentialError,
@@ -398,6 +399,11 @@ export const SessionCredentialError = Schema.Union([
 ]);
 export type SessionCredentialError = typeof SessionCredentialError.Type;
 
+const RELAY_SESSION_PREFIX = "relay:";
+
+export const isRelaySession = (sessionId: AuthSessionId): boolean =>
+  sessionId.startsWith(RELAY_SESSION_PREFIX);
+
 export class SessionStore extends Context.Service<
   SessionStore,
   {
@@ -409,6 +415,7 @@ export class SessionStore extends Context.Service<
       readonly method?: ServerAuthSessionMethod;
       readonly scopes?: ReadonlyArray<AuthEnvironmentScope>;
       readonly client?: AuthClientMetadata;
+      readonly route?: "relay";
       readonly proofKeyThumbprint?: string;
       readonly runtimeModeCeiling?: RuntimeMode;
       readonly peerLink?: boolean;
@@ -483,10 +490,25 @@ export class SessionStore extends Context.Service<
     readonly revokeByProofKey: (
       proofKeyThumbprint: string,
     ) => Effect.Effect<number, SessionCredentialInternalError>;
-    readonly markConnected: (sessionId: AuthSessionId) => Effect.Effect<void, never>;
-    readonly markDisconnected: (sessionId: AuthSessionId) => Effect.Effect<void, never>;
+    readonly markConnected: (sessionId: AuthSessionId, route?: RelayRoute) => Effect.Effect<void>;
+    readonly markDisconnected: (
+      sessionId: AuthSessionId,
+      route?: RelayRoute,
+    ) => Effect.Effect<void>;
   }
 >()("t3/auth/SessionStore") {}
+
+const summarizeKeyExchange = (
+  connections: ReadonlyArray<RelayRoute | undefined> | undefined,
+): Pick<AuthClientSession, "relayKeyExchange"> => {
+  if (connections?.some((route) => route?.keyExchange === "classical")) {
+    return { relayKeyExchange: "classical" };
+  }
+  if (connections?.some((route) => route?.keyExchange === "post-quantum")) {
+    return { relayKeyExchange: "post-quantum" };
+  }
+  return {};
+};
 
 const SIGNING_SECRET_NAME = "server-signing-key";
 const DEFAULT_SESSION_TTL = Duration.days(30);
@@ -564,7 +586,9 @@ const make = Effect.gen(function* () {
   const signer = yield* PayloadSigner.fromSecret(
     yield* secretStore.getOrCreateRandom(SIGNING_SECRET_NAME, 32),
   );
-  const connectedSessionsRef = yield* Ref.make(new Map<AuthSessionId, number>());
+  const connectedSessionsRef = yield* Ref.make(
+    new Map<AuthSessionId, ReadonlyArray<RelayRoute | undefined>>(),
+  );
   const changesPubSub = yield* PubSub.unbounded<SessionCredentialChange>();
   // Newest session per DPoP key. A live socket moves to it at expiry, so a
   // client that renews its short-lived token keeps its socket.
@@ -642,15 +666,16 @@ const make = Effect.gen(function* () {
         expiresAt: row.value.expiresAt,
         lastConnectedAt: row.value.lastConnectedAt,
         connected,
+        ...summarizeKeyExchange(connectedSessions.get(row.value.sessionId)),
       }),
     );
   });
 
-  const markConnected: SessionStore["Service"]["markConnected"] = (sessionId) =>
+  const markConnected: SessionStore["Service"]["markConnected"] = (sessionId, route) =>
     Ref.modify(connectedSessionsRef, (current) => {
       const next = new Map(current);
       const wasDisconnected = !next.has(sessionId);
-      next.set(sessionId, (next.get(sessionId) ?? 0) + 1);
+      next.set(sessionId, [...(next.get(sessionId) ?? []), route]);
       return [wasDisconnected, next] as const;
     }).pipe(
       Effect.flatMap((wasDisconnected) =>
@@ -680,14 +705,16 @@ const make = Effect.gen(function* () {
       Effect.withSpan("SessionStore.markConnected"),
     );
 
-  const markDisconnected: SessionStore["Service"]["markDisconnected"] = (sessionId) =>
+  const markDisconnected: SessionStore["Service"]["markDisconnected"] = (sessionId, route) =>
     Ref.update(connectedSessionsRef, (current) => {
       const next = new Map(current);
-      const remaining = (next.get(sessionId) ?? 0) - 1;
-      if (remaining > 0) {
-        next.set(sessionId, remaining);
-      } else {
+      const connections = next.get(sessionId);
+      const index = connections?.indexOf(route) ?? -1;
+      if (connections === undefined || index < 0) return current;
+      if (connections.length === 1) {
         next.delete(sessionId);
+      } else {
+        next.set(sessionId, connections.toSpliced(index, 1));
       }
       return next;
     }).pipe(
@@ -726,10 +753,12 @@ const make = Effect.gen(function* () {
   });
   const issue: SessionStore["Service"]["issue"] = Effect.fn("SessionStore.issue")(
     function* (input) {
+      const uuid = yield* random
+        .uuidV4()
+        .pipe(Effect.mapError((cause) => new SessionCredentialIssueError({ cause })));
+      // Record the issuing route in the signed, persisted session ID without an IP or schema change.
       const sessionId = AuthSessionId.make(
-        yield* random
-          .uuidV4()
-          .pipe(Effect.mapError((cause) => new SessionCredentialIssueError({ cause }))),
+        input?.route === "relay" ? RELAY_SESSION_PREFIX + uuid : uuid,
       );
       const issuedAt = yield* DateTime.now;
       const expiresAt = DateTime.add(issuedAt, {
@@ -1175,6 +1204,7 @@ const make = Effect.gen(function* () {
           expiresAt: row.expiresAt,
           lastConnectedAt: row.lastConnectedAt,
           connected: connectedSessions.has(row.sessionId),
+          ...summarizeKeyExchange(connectedSessions.get(row.sessionId)),
         }),
       );
     },

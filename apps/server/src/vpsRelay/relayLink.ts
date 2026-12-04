@@ -1,7 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- node:https, ws, and their retry and heartbeat timers run in Node callbacks; the Effect fiber owns this link only through its cleanup.
 import * as NodeHttps from "node:https";
 import type * as NodeNet from "node:net";
-import type * as NodeTls from "node:tls";
+import * as NodeTls from "node:tls";
 
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import {
@@ -31,10 +31,11 @@ export class VpsRelayDisconnectedError extends Schema.TaggedError<VpsRelayDiscon
 }
 
 /** Idle streams kept open: R0c saw a browser open six connections at once. */
-export const POOL_SIZE = 6;
+const POOL_SIZE = 6;
 /** A relay that asks for more than this in one message is asking for a flood. */
 const MAX_DEMAND = 32;
 const STREAM_RETRY_MS = 2_000;
+const DIAL_TIMEOUT_MS = 10_000;
 const HEARTBEAT_MS = 30_000;
 const ASSIGNMENT_LINE_LIMIT = 4_096;
 
@@ -54,7 +55,7 @@ const UNREACHABLE_CODES = new Set([
 ]);
 
 const problemOf = (error: unknown): VpsRelayProblem => {
-  const code = (error as { readonly code?: unknown } | null)?.code;
+  const code = error instanceof Error && "code" in error ? error.code : undefined;
   if (typeof code !== "string") return "unreachable";
   if (UNREACHABLE_CODES.has(code)) return "unreachable";
   return /CERT|SELF_SIGNED|UNABLE_TO|ALTNAME|SIGNATURE/.test(code) ? "certificate" : "protocol";
@@ -73,7 +74,7 @@ const decodeAssignment = Schema.decodeUnknownOption(
 interface RelayLinkInput {
   readonly relay: VpsRelaySettings;
   readonly secureContext: NodeTls.SecureContext;
-  readonly onConnected: () => void;
+  readonly onPoolChange: (idleStreams: number, problem?: VpsRelayProblem) => void;
   readonly onClient: (socket: NodeTls.TLSSocket) => void;
 }
 
@@ -86,20 +87,15 @@ const openRelayLink = (
   const headers = { authorization: `${VPS_RELAY_AUTH_SCHEME} ${relay.secret}` };
   const idle = new Set<NodeNet.Socket>();
   const pending = new Set<ReturnType<typeof NodeHttps.request>>();
-  const timers = new Set<ReturnType<typeof setTimeout>>();
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let heartbeat: ReturnType<typeof setInterval> | undefined;
   let connected = false;
   let closed = false;
 
-  const later = (run: () => void, ms: number) => {
-    const timer = setTimeout(() => {
-      timers.delete(timer);
-      run();
-    }, ms);
-    timers.add(timer);
-  };
   const close = () => {
+    if (closed) return;
     closed = true;
-    for (const timer of timers) clearTimeout(timer);
+    clearTimeout(retry);
     clearInterval(heartbeat);
     for (const request of pending) request.destroy();
     for (const socket of idle) socket.destroy();
@@ -111,52 +107,66 @@ const openRelayLink = (
     onDisconnect(new VpsRelayDisconnectedError({ problem, connected }));
   };
 
+  let streamProblem: VpsRelayProblem | undefined;
+  const reportPool = () => input.onPoolChange(idle.size, streamProblem);
+  const retryPool = (problem: VpsRelayProblem) => {
+    if (closed) return;
+    streamProblem = problem;
+    reportPool();
+    retry ??= setTimeout(() => {
+      retry = undefined;
+      fill();
+    }, STREAM_RETRY_MS);
+  };
+
   const awaitAssignment = (socket: NodeNet.Socket, head: Buffer) => {
     idle.add(socket);
     socket.setNoDelay(true);
     socket.setKeepAlive(true, HEARTBEAT_MS);
-    let buffered = Buffer.alloc(0);
+    let line = Buffer.alloc(0);
     const onData = (chunk: Buffer) => {
-      buffered = Buffer.concat([buffered, chunk]);
-      const newline = buffered.indexOf(0x0a);
-      if (newline < 0) {
-        if (buffered.length > ASSIGNMENT_LINE_LIMIT) socket.destroy();
-        return;
-      }
+      const newline = chunk.indexOf(0x0a);
+      const part = newline < 0 ? chunk : chunk.subarray(0, newline);
+      if (line.length + part.length > ASSIGNMENT_LINE_LIMIT) return socket.destroy();
+      line = Buffer.concat([line, part]);
+      if (newline < 0) return;
+
       socket.off("data", onData);
       socket.off("close", onIdleClose);
       socket.pause();
       idle.delete(socket);
-      fill();
-      const assignment = decodeAssignment(buffered.subarray(0, newline).toString("utf8"));
+      const assignment = decodeAssignment(line.toString("utf8"));
       if (Option.isNone(assignment) || assignment.value.serverName !== relay.hostName) {
         socket.destroy();
-        return;
+        return retryPool("protocol");
       }
+      reportPool();
+      fill();
       input.onClient(
         terminateRelayTls({
           raw: socket,
-          initial: buffered.subarray(newline + 1),
+          initial: chunk.subarray(newline + 1),
           secureContext: input.secureContext,
           clientAddress: assignment.value.clientAddress,
         }),
       );
     };
-    // A relay that drops idle streams at once must not turn the refill into a busy loop.
     const onIdleClose = () => {
       idle.delete(socket);
-      if (!closed) later(fill, STREAM_RETRY_MS);
+      retryPool("unreachable");
     };
     socket.on("data", onData);
-    socket.on("close", onIdleClose);
+    socket.once("close", onIdleClose);
     socket.on("error", () => {});
     if (head.length > 0) onData(head);
+    if (idle.has(socket)) reportPool();
   };
 
   const openStream = () => {
     const request = NodeHttps.request(new URL(VPS_RELAY_STREAM_PATH, relay.endpoint), {
       method: "GET",
       agent: false,
+      rejectUnauthorized: true,
       headers: {
         ...headers,
         connection: "Upgrade",
@@ -164,60 +174,85 @@ const openRelayLink = (
       },
     });
     pending.add(request);
+    const timeout = setTimeout(
+      () =>
+        request.destroy(
+          Object.assign(new Error("Stream dial timed out"), {
+            code: "ETIMEDOUT",
+          }),
+        ),
+      DIAL_TIMEOUT_MS,
+    );
     const settle = () => {
+      clearTimeout(timeout);
       pending.delete(request);
     };
-    request.on("upgrade", (_response, socket, head) => {
+    request.once("upgrade", (response, socket, head) => {
       settle();
       if (closed) return socket.destroy();
-      awaitAssignment(socket as NodeNet.Socket, head);
+      if (
+        !(socket instanceof NodeTls.TLSSocket) ||
+        response.statusCode !== 101 ||
+        response.headers.upgrade?.toLowerCase() !== VPS_RELAY_STREAM_PROTOCOL
+      ) {
+        socket.destroy();
+        return retryPool("protocol");
+      }
+      streamProblem = undefined;
+      awaitAssignment(socket, head);
     });
-    request.on("response", (response) => {
+    request.once("response", (response) => {
       settle();
-      response.resume();
+      response.destroy();
       const problem = problemOfStatus(response.statusCode);
       if (problem === "unauthorized") return fail(problem);
-      if (!closed) later(fill, STREAM_RETRY_MS);
+      retryPool(problem);
     });
-    request.on("error", () => {
+    request.once("error", (error) => {
       settle();
-      if (!closed) later(fill, STREAM_RETRY_MS);
+      retryPool(problemOf(error));
     });
+    request.once("close", settle);
     request.end();
   };
 
   function fill() {
-    if (closed || !connected) return;
+    if (closed || !connected || retry !== undefined) return;
     for (let open = idle.size + pending.size; open < POOL_SIZE; open++) openStream();
   }
 
   const control = new NodeWS.WebSocket(new URL(VPS_RELAY_CONTROL_PATH, relay.endpoint), {
     headers,
+    handshakeTimeout: DIAL_TIMEOUT_MS,
+    maxPayload: ASSIGNMENT_LINE_LIMIT,
     perMessageDeflate: false,
+    rejectUnauthorized: true,
   });
   let alive = true;
-  const heartbeat = setInterval(() => {
-    if (!alive) return control.terminate();
-    alive = false;
-    control.ping();
-  }, HEARTBEAT_MS);
   control.on("pong", () => {
     alive = true;
   });
-  control.on("open", () => {
+  control.once("open", () => {
     connected = true;
-    input.onConnected();
+    reportPool();
     fill();
+    heartbeat = setInterval(() => {
+      if (!alive) return control.terminate();
+      alive = false;
+      control.ping();
+    }, HEARTBEAT_MS);
   });
   control.on("message", (data, isBinary) => {
-    if (isBinary) return;
+    if (closed || isBinary) return;
     const message = decodeControlMessage(data.toString());
-    if (Option.isNone(message) || message.value.type !== "demand") return;
-    for (let index = 0; index < Math.min(message.value.count, MAX_DEMAND); index++) openStream();
+    if (Option.isNone(message)) return;
+    const missing = Math.min(message.value.count, MAX_DEMAND - idle.size) - pending.size;
+    for (let index = 0; index < missing; index++) openStream();
   });
-  control.on("unexpected-response", (_request, response) =>
-    fail(problemOfStatus(response.statusCode)),
-  );
+  control.on("unexpected-response", (_request, response) => {
+    response.destroy();
+    fail(problemOfStatus(response.statusCode));
+  });
   control.on("error", (error) => fail(problemOf(error)));
   control.on("close", () => fail("unreachable"));
 
@@ -229,6 +264,7 @@ const openRelayLink = (
  * assignment line, then becomes a client's TLS session on this host. The relay sees ciphertext.
  */
 export const connectRelayLink = (input: RelayLinkInput) =>
-  Effect.callback<never, VpsRelayDisconnectedError>((resume) =>
-    Effect.sync(openRelayLink(input, (error) => resume(Effect.fail(error)))),
-  );
+  Effect.callback<never, VpsRelayDisconnectedError>((resume) => {
+    const close = openRelayLink(input, (error) => resume(Effect.fail(error)));
+    return Effect.sync(close);
+  });

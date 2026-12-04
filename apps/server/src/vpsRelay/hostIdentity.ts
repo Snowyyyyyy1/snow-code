@@ -80,15 +80,34 @@ export const loadHostIdentity = Effect.fn("VpsRelay.loadHostIdentity")(function*
     .makeDirectory(directory, { recursive: true, mode: 0o700 })
     .pipe(Effect.mapError(fail("write", directory)));
 
-  let privateKeyPem = yield* readIfPresent(keyPath);
-  if (privateKeyPem === undefined) {
-    privateKeyPem = NodeCrypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" })
+  const createKey = Effect.gen(function* () {
+    const staging = yield* fs
+      .makeTempDirectoryScoped({ directory })
+      .pipe(Effect.mapError(fail("write", directory)));
+    const stagedKey = path.join(staging, KEY_FILE);
+    const pem = NodeCrypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" })
       .privateKey.export({ type: "pkcs8", format: "pem" })
       .toString();
-    yield* writeOwnerOnly(keyPath, privateKeyPem);
-  }
+    yield* writeOwnerOnly(stagedKey, pem);
+    yield* fs.link(stagedKey, keyPath).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "AlreadyExists",
+        () => Effect.void,
+      ),
+      Effect.mapError(fail("write", keyPath)),
+    );
+    return yield* fs.readFileString(keyPath).pipe(Effect.mapError(fail("read", keyPath)));
+  }).pipe(Effect.scoped);
+  const privateKeyPem = (yield* readIfPresent(keyPath)) ?? (yield* createKey);
+  yield* fs.chmod(keyPath, OWNER_ONLY).pipe(Effect.mapError(fail("write", keyPath)));
   const privateKey = yield* Effect.try({
-    try: () => NodeCrypto.createPrivateKey(privateKeyPem),
+    try: () => {
+      const key = NodeCrypto.createPrivateKey(privateKeyPem);
+      if (key.asymmetricKeyType !== "ec" || key.asymmetricKeyDetails?.namedCurve !== "prime256v1") {
+        throw new Error("The relay host key must be a P-256 private key.");
+      }
+      return key;
+    },
     catch: fail("read", keyPath),
   });
   const spkiDer = NodeCrypto.createPublicKey(privateKey).export({ type: "spki", format: "der" });
@@ -100,6 +119,8 @@ export const loadHostIdentity = Effect.fn("VpsRelay.loadHostIdentity")(function*
     saved !== undefined &&
     savedCertificate !== undefined &&
     savedCertificate.subjectAltName === `DNS:${hostName}` &&
+    savedCertificate.validFromDate.getTime() <= now &&
+    savedCertificate.verify(savedCertificate.publicKey) &&
     savedCertificate.publicKey.export({ type: "spki", format: "der" }).equals(spkiDer) &&
     savedCertificate.validToDate.getTime() - now > REISSUE_BEFORE_EXPIRY_DAYS * DAY_MS;
   const certificatePem = reusable
@@ -110,7 +131,20 @@ export const loadHostIdentity = Effect.fn("VpsRelay.loadHostIdentity")(function*
         notBefore: now - DAY_MS,
         notAfter: now + CERTIFICATE_LIFETIME_DAYS * DAY_MS,
       });
-  if (!reusable) yield* writeOwnerOnly(certificatePath, certificatePem);
+  if (!reusable) {
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const staging = yield* fs
+          .makeTempDirectoryScoped({ directory })
+          .pipe(Effect.mapError(fail("write", directory)));
+        const stagedCertificate = path.join(staging, CERTIFICATE_FILE);
+        yield* writeOwnerOnly(stagedCertificate, certificatePem);
+        yield* fs
+          .rename(stagedCertificate, certificatePath)
+          .pipe(Effect.mapError(fail("write", certificatePath)));
+      }),
+    );
+  }
 
   return {
     privateKeyPem,

@@ -12,6 +12,8 @@ import * as Mac from "effect/crypto/Mac";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Result from "effect/Result";
 
+import { relayRouteFromRequestSource } from "../vpsRelay/relayRoute.ts";
+
 const SESSION_COOKIE_NAME = "t3_session";
 
 /** Cookies span ports; use separate names for servers sharing a hostname. */
@@ -179,15 +181,20 @@ function resolveClientIpAddress(request: HttpServerRequest.HttpServerRequest): s
   return forwarded && NodeNet.isIP(forwarded) !== 0 ? forwarded : peer;
 }
 
+export type AuthRequestMetadata = AuthClientMetadata & { readonly route?: "relay" };
+
 export function deriveAuthClientMetadata(input: {
   readonly request: HttpServerRequest.HttpServerRequest;
   readonly presented?: AuthClientPresentationMetadata;
-}): AuthClientMetadata {
+}): AuthRequestMetadata {
+  const route = relayRouteFromRequestSource(input.request.source);
   const userAgent = normalizeNonEmptyString(input.request.headers["user-agent"]);
-  const ipAddress = resolveClientIpAddress(input.request);
+  const ipAddress =
+    route === undefined ? resolveClientIpAddress(input.request) : route.clientAddress;
   const os = input.presented?.os ?? inferOs(userAgent);
   const browser = inferBrowser(userAgent);
   return {
+    ...(route === undefined ? {} : { route: route.kind }),
     ...(input.presented?.label ? { label: input.presented.label } : {}),
     ...(ipAddress ? { ipAddress } : {}),
     ...(userAgent ? { userAgent } : {}),

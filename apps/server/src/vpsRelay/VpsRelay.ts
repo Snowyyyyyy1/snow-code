@@ -1,12 +1,13 @@
 // @effect-diagnostics nodeBuiltinImport:off - builds the host's node:tls secure context.
 import * as NodeTls from "node:tls";
 
-import type {
-  ServerSettings,
-  VpsRelayEndpoint,
-  VpsRelaySettings,
-  VpsRelayStatus,
+import {
+  isVpsRelayCredential,
+  type VpsRelayEndpoint,
+  type VpsRelaySettings,
+  type VpsRelayStatus,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -20,7 +21,7 @@ import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import { loadHostIdentity } from "./hostIdentity.ts";
-import { connectRelayLink, POOL_SIZE, reconnectDelay } from "./relayLink.ts";
+import { connectRelayLink, reconnectDelay } from "./relayLink.ts";
 
 /** Hands a relay connection, still before its TLS handshake, to the app's own HTTP server. */
 export class VpsRelayConnectionSink extends Context.Service<
@@ -60,10 +61,12 @@ const make = Effect.gen(function* () {
       ? undefined
       : ("managed-policy" as const);
 
+  // Turning the relay off ends its connections but keeps its sessions: settings.json that fails
+  // to parse reads as the defaults, and that must not sign out every device paired through it.
   const run = Effect.fn("VpsRelay.run")(function* (relay: VpsRelaySettings) {
     if (!relay.enabled) return yield* setStatus(undefined);
     if (blockedBy !== undefined) return yield* setStatus({ state: "blocked", blockedBy });
-    if (relay.secret === "") {
+    if (!isVpsRelayCredential(relay.secret)) {
       return yield* setStatus({ state: "failed", problem: "missing-secret" });
     }
     const identity = yield* loadHostIdentity(identityDirectory, relay.hostName).pipe(
@@ -94,16 +97,29 @@ const make = Effect.gen(function* () {
       socket.once("close", () => clients.delete(socket));
       sink.accept(socket);
     };
-    const onConnected = () =>
-      runSync(setStatus({ state: "connected", endpoint, poolSize: POOL_SIZE }));
 
     yield* setStatus({ state: "connecting", endpoint });
     let attempt = 0;
     while (true) {
+      const startedAt = yield* Clock.monotonicTimeNanos;
       const disconnected = yield* Effect.flip(
-        connectRelayLink({ relay, secureContext, onConnected, onClient }),
+        connectRelayLink({
+          relay,
+          secureContext,
+          onClient,
+          onPoolChange: (poolSize, problem) =>
+            runSync(
+              setStatus({
+                state: "connected",
+                endpoint,
+                poolSize,
+                ...(problem === undefined ? {} : { problem }),
+              }),
+            ),
+        }),
       );
-      attempt = disconnected.connected ? 1 : attempt + 1;
+      const elapsed = (yield* Clock.monotonicTimeNanos) - startedAt;
+      attempt = disconnected.connected && elapsed >= 30_000_000_000n ? 1 : attempt + 1;
       const { problem } = disconnected;
       yield* setStatus({ state: "connecting", endpoint, problem });
       yield* Effect.logWarning("The VPS relay connection closed; dialing again", {
@@ -116,8 +132,9 @@ const make = Effect.gen(function* () {
 
   const changes = yield* settings.subscribeChanges;
   yield* Stream.fromEffect(settings.getSettings).pipe(
+    Stream.ignoreCause({ log: true }),
     Stream.concat(changes),
-    Stream.map((current: ServerSettings) => current.vpsRelay),
+    Stream.map((current) => current.vpsRelay),
     Stream.changesWith(sameRelay),
     Stream.switchMap((relay) => Stream.fromEffect(run(relay))),
     Stream.runDrain,
@@ -127,7 +144,7 @@ const make = Effect.gen(function* () {
 
   return VpsRelay.of({
     status: SubscriptionRef.get(statusRef),
-    statusChanges: SubscriptionRef.changes(statusRef),
+    statusChanges: SubscriptionRef.changes(statusRef).pipe(Stream.debounce("250 millis")),
   });
 });
 

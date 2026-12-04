@@ -755,6 +755,7 @@ export const VpsRelayStatus = Schema.Union([
     endpoint: VpsRelayEndpoint,
     /** Idle streams this host keeps open so clients connect without waiting for a dial. */
     poolSize: NonNegativeInt,
+    problem: Schema.optionalKey(VpsRelayProblem),
   }),
   Schema.Struct({ state: Schema.Literal("failed"), problem: VpsRelayProblem }),
 ]);

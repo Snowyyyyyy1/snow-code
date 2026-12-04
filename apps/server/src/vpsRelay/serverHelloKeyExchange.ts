@@ -31,6 +31,7 @@ const serverHelloGroup = (body: Buffer): number | undefined => {
   for (offset += 2; offset + 4 <= end;) {
     const type = body.readUInt16BE(offset);
     const length = body.readUInt16BE(offset + 2);
+    if (offset + 4 + length > end) return undefined;
     if (type === KEY_SHARE_EXTENSION && length >= 2) return body.readUInt16BE(offset + 4);
     offset += 4 + length;
   }

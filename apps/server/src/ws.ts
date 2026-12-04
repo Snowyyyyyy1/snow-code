@@ -250,6 +250,7 @@ import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as VpsRelay from "./vpsRelay/VpsRelay.ts";
+import { relayRouteFromRequestSource } from "./vpsRelay/relayRoute.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as DefectReporter from "./observability/DefectReporter.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
@@ -3991,8 +3992,9 @@ export const layer = Layer.unwrap(
             }),
           ),
         );
+        const relayRoute = relayRouteFromRequestSource(request.source);
         return yield* Effect.acquireUseRelease(
-          sessions.markConnected(session.sessionId),
+          sessions.markConnected(session.sessionId, relayRoute),
           () =>
             Effect.raceFirst(
               framedRpcWebSocketHttpEffect,
@@ -4004,7 +4006,7 @@ export const layer = Layer.unwrap(
                 }),
               ),
             ),
-          () => sessions.markDisconnected(session.sessionId),
+          () => sessions.markDisconnected(session.sessionId, relayRoute),
         );
       }).pipe(
         Effect.catchTags({

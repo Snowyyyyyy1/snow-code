@@ -18,11 +18,19 @@ describe("loadHostIdentity", () => {
         const path = yield* Path.Path;
         const directory = path.join(yield* fs.makeTempDirectoryScoped(), "vps-relay");
 
-        const first = yield* loadHostIdentity(directory, "mini.relay.example.com");
+        const [first, concurrent] = yield* Effect.all(
+          [
+            loadHostIdentity(directory, "mini.relay.example.com"),
+            loadHostIdentity(directory, "mini.relay.example.com"),
+          ],
+          { concurrency: "unbounded" },
+        );
+        expect(concurrent.pin).toBe(first.pin);
         const restarted = yield* loadHostIdentity(directory, "mini.relay.example.com");
         const renamed = yield* loadHostIdentity(directory, "studio.relay.example.com");
 
-        expect(restarted).toEqual(first);
+        expect(restarted.pin).toBe(first.pin);
+        expect(restarted.privateKeyPem).toBe(first.privateKeyPem);
         expect(renamed.privateKeyPem).toBe(first.privateKeyPem);
         expect(renamed.pin).toBe(first.pin);
         const certificate = new NodeCrypto.X509Certificate(renamed.certificatePem);

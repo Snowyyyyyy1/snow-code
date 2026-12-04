@@ -195,11 +195,18 @@ describe("ServerSettings VPS relay", () => {
   it.each([
     ["a plain-http endpoint", { endpoint: "http://relay.example.com" }],
     ["an endpoint with a path", { endpoint: "https://relay.example.com/v1" }],
+    ["a normalized-away path", { endpoint: "https://relay.example.com/." }],
+    ["an empty query", { endpoint: "https://relay.example.com?" }],
+    ["an empty fragment", { endpoint: "https://relay.example.com#" }],
+    ["a malformed secret", { secret: "no\r\nnewlines" }],
+    ["a non-ASCII secret", { secret: "秘密" }],
+    ["an overlong secret", { secret: "a".repeat(1025) }],
     ["an endpoint with credentials", { endpoint: "https://user:pw@relay.example.com" }],
     ["an IP host name", { hostName: "203.0.113.7" }],
     ["a host name with capitals", { hostName: "Mini.relay.example.com" }],
     ["a single-label host name", { hostName: "mini" }],
     ["the endpoint's own name", { hostName: "relay.example.com" }],
+    ["the same name with a trailing dot", { endpoint: "https://mini.relay.example.com." }],
     ["no host name while enabled", { hostName: "" }],
     ["no endpoint while enabled", { endpoint: "" }],
   ])("rejects %s", (_name, change) => {
