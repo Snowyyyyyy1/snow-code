@@ -1026,6 +1026,53 @@ export const TextGeneratorConfig = Schema.Struct({
 });
 export type TextGeneratorConfig = typeof TextGeneratorConfig.Type;
 
+const isHttpsOrigin = (value: string): boolean => {
+  const url = URL.parse(value);
+  return (
+    url !== null &&
+    url.protocol === "https:" &&
+    !url.username &&
+    !url.password &&
+    (url.pathname === "/" || url.pathname === "") &&
+    !url.search &&
+    !url.hash
+  );
+};
+
+const DNS_NAME =
+  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/;
+
+/** Clients reach this host on a self-hosted relay by this name: the SNI and the certificate's SAN. */
+export const VpsRelayHostName = TrimmedString.check(
+  Schema.makeFilter((value) => value === "" || DNS_NAME.test(value), {
+    expected: "a lowercase DNS name such as mini.relay.example.com",
+  }),
+);
+
+export const VpsRelaySettings = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** The relay's own https origin, where this host dials out. */
+  endpoint: TrimmedString.check(
+    Schema.isMaxLength(2048),
+    Schema.makeFilter((value) => value === "" || isHttpsOrigin(value), {
+      expected: "an https origin such as https://relay.example.com",
+    }),
+  ).pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  hostName: VpsRelayHostName.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  /** Sent as `Authorization: SnowRelay <secret>`. Kept in the secret store. */
+  secret: TrimmedString.pipe(secretSetting, Schema.withDecodingDefault(Effect.succeed(""))),
+}).check(
+  Schema.makeFilter((relay) => !relay.enabled || (relay.endpoint !== "" && relay.hostName !== ""), {
+    expected: "an endpoint and a host name while the relay is enabled",
+  }),
+  // Cookies ignore ports, so the relay's own name must not be one a host serves under.
+  Schema.makeFilter(
+    (relay) => relay.endpoint === "" || URL.parse(relay.endpoint)?.hostname !== relay.hostName,
+    { expected: "a host name other than the relay endpoint's" },
+  ),
+);
+export type VpsRelaySettings = typeof VpsRelaySettings.Type;
+
 export const TextGeneratorModel = Schema.Struct({
   id: TrimmedNonEmptyString,
   name: TrimmedNonEmptyString,
@@ -1659,6 +1706,9 @@ export const ServerSettings = Schema.Struct({
   secretProviders: Schema.Record(SecretProviderId, SecretProviderConfig).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
+  vpsRelay: VpsRelaySettings.pipe(
+    Schema.withDecodingDefault(Effect.succeed(Schema.decodeSync(VpsRelaySettings)({}))),
+  ),
 
   usageHistoryRetentionDays: UsageHistoryRetentionDays.pipe(
     Schema.withDecodingDefault(Effect.succeed(92)),
@@ -2060,6 +2110,15 @@ export const ServerSettingsPatch = Schema.Struct({
   secretProviders: Schema.optionalKey(
     Schema.Record(SecretProviderId, Schema.NullOr(SecretProviderConfigWrite)),
   ),
+  /** Merged into the saved relay; leave `secret` out to keep the stored one. */
+  vpsRelay: Schema.optionalKey(
+    Schema.Struct({
+      enabled: Schema.optionalKey(Schema.Boolean),
+      endpoint: Schema.optionalKey(TrimmedString),
+      hostName: Schema.optionalKey(TrimmedString),
+      secret: Schema.optionalKey(TrimmedString),
+    }),
+  ),
 
   usageHistoryRetentionDays: Schema.optionalKey(UsageHistoryRetentionDays),
 
@@ -2103,7 +2162,11 @@ export function requiredScopesForServerSettingsPatch(
   let changesAccess = false;
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
-    if (key === "requireConnectDeviceApproval" || key === "enablePreviewTunnel") {
+    if (
+      key === "requireConnectDeviceApproval" ||
+      key === "enablePreviewTunnel" ||
+      key === "vpsRelay"
+    ) {
       changesAccess = true;
     } else if (
       key === "providers" ||

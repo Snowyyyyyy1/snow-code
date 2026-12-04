@@ -31,6 +31,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import { ServerProviderUsageLimits, UsageLimitSourceSnapshots } from "./providerUsageLimits.ts";
 import { ServerSettings } from "./settings.ts";
 import { DesktopUpdateChannelSchema } from "./ipc.ts";
+import { HostKeyPin } from "./vpsRelay.ts";
 
 const KeybindingsMalformedConfigIssue = Schema.Struct({
   kind: Schema.Literal("keybindings.malformed-config"),
@@ -718,6 +719,46 @@ export const ServerDirectEndpoint = Schema.Struct({
 });
 export type ServerDirectEndpoint = typeof ServerDirectEndpoint.Type;
 
+/** Why a configured VPS relay cannot connect, as categories clients translate. */
+export const VpsRelayProblem = Schema.Literals([
+  "missing-secret",
+  "unauthorized",
+  "unreachable",
+  "certificate",
+  "protocol",
+]);
+export type VpsRelayProblem = typeof VpsRelayProblem.Type;
+
+/** What keeps an enabled relay off on this server. */
+export const VpsRelayBlocker = Schema.Literals(["private-network-only", "managed-policy"]);
+export type VpsRelayBlocker = typeof VpsRelayBlocker.Type;
+
+/** Where paired apps reach this host through the relay, and the key they must find there. */
+export const VpsRelayEndpoint = Schema.Struct({
+  /** `https://<host name>/`. */
+  httpBaseUrl: TrimmedNonEmptyString,
+  hostKeyPin: HostKeyPin,
+});
+export type VpsRelayEndpoint = typeof VpsRelayEndpoint.Type;
+
+export const VpsRelayStatus = Schema.Union([
+  Schema.Struct({ state: Schema.Literal("blocked"), blockedBy: VpsRelayBlocker }),
+  Schema.Struct({
+    state: Schema.Literal("connecting"),
+    endpoint: VpsRelayEndpoint,
+    /** The last failure, until a connection succeeds. */
+    problem: Schema.optionalKey(VpsRelayProblem),
+  }),
+  Schema.Struct({
+    state: Schema.Literal("connected"),
+    endpoint: VpsRelayEndpoint,
+    /** Idle streams this host keeps open so clients connect without waiting for a dial. */
+    poolSize: NonNegativeInt,
+  }),
+  Schema.Struct({ state: Schema.Literal("failed"), problem: VpsRelayProblem }),
+]);
+export type VpsRelayStatus = typeof VpsRelayStatus.Type;
+
 /**
  * A stretch where the server's event loop could not run, so it answered
  * nothing and clients may have dropped the connection.
@@ -752,6 +793,8 @@ export const ServerConfig = Schema.Struct({
   remoteOpenTargets: Schema.optionalKey(ForwardCompatibleArray(RemoteOpenTarget)),
   /** Hints only; verify each address answers as this environment. */
   directEndpoints: Schema.optionalKey(ForwardCompatibleArray(ServerDirectEndpoint)),
+  /** Absent while the relay is off or on servers without one. */
+  vpsRelay: Schema.optionalKey(VpsRelayStatus),
   observability: ServerObservability,
   settings: ServerSettings,
   /** Present when an administrator's policy file manages this environment. */
