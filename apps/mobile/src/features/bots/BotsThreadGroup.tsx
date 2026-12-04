@@ -1,13 +1,25 @@
+/**
+ * [INPUT]: depends on environment bot state, thread shells, relative-time formatting, and bot avatar state.
+ * [OUTPUT]: exports BotsThreadGroup for the mobile thread list and sidebar.
+ * [POS]: the mobile bot list entry; it summarizes each bot main thread and opens that thread.
+ * [PROTOCOL]: Update this header on change, then check CLAUDE.md
+ */
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import type { Bot, EnvironmentId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { useNowMinuteMs } from "../../lib/clock";
 import { cn } from "../../lib/cn";
 import { scopedThreadKey } from "../../lib/scopedEntities";
+import { relativeTime } from "../../lib/time";
 import { useAllEnvironmentBots, useBotActivity } from "../../state/bots";
+import { useThreadShell } from "../../state/entities";
 import { BotAvatar, botAvatarStateLabel } from "./BotAvatar";
 
 /** Each bot opens its main thread. Renders nothing while no connected environment has a bot. */
@@ -69,14 +81,49 @@ function BotThreadRow(props: {
   const gt = useGT();
   const { environmentId, bot } = props;
   const activity = useBotActivity(environmentId, bot.id);
-  const status = botAvatarStateLabel(gt, activity);
+  const status = botAvatarStateLabel(gt, activity) ?? gt({ context: "agent status" })`Idle`;
   const threadId = bot.mainThreadId;
+  const thread = useThreadShell(threadId === null ? null : scopeThreadRef(environmentId, threadId));
+  const nowMs = useNowMinuteMs();
+  const activityTimestamp = thread === null ? null : resolveThreadActivityTimestamp(thread);
+  const latestMessage = thread?.source.latestVisibleMessage ?? null;
+  const latestMessageAt =
+    latestMessage === null ? null : DateTime.formatIso(latestMessage.updatedAt);
+  const timestamp =
+    thread === null
+      ? null
+      : latestMessageAt !== null &&
+          Date.parse(latestMessageAt) > Date.parse(activityTimestamp ?? thread.createdAt)
+        ? latestMessageAt
+        : (activityTimestamp ?? thread.createdAt);
+  const timeLabel = timestamp === null ? null : relativeTime(timestamp, nowMs);
+  const preview = latestMessage?.text.replace(/\s+/g, " ").trim() || null;
+  const detail =
+    activity === "idle" ? (preview ?? status) : [status, preview].filter(Boolean).join(" · ");
   const selected =
     threadId !== null && scopedThreadKey(environmentId, threadId) === props.selectedThreadKey;
+  const foreground = selected
+    ? "text-thread-selected-foreground"
+    : props.sidebar
+      ? "text-drawer-foreground"
+      : "text-foreground";
+  const mutedForeground = selected
+    ? "text-thread-selected-foreground/75"
+    : props.sidebar
+      ? "text-drawer-foreground-muted"
+      : "text-foreground-tertiary";
+  const statusForeground =
+    activity === "failed"
+      ? "text-danger-foreground"
+      : activity === "needsApproval" || activity === "needsAnswer"
+        ? "text-warning-foreground"
+        : activity === "idle"
+          ? mutedForeground
+          : "text-primary";
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={status === null ? bot.displayName : `${bot.displayName}, ${status}`}
+      accessibilityLabel={[bot.displayName, detail, timeLabel].filter(Boolean).join(", ")}
       accessibilityState={{ disabled: threadId === null, selected }}
       disabled={threadId === null}
       onPress={() =>
@@ -87,7 +134,7 @@ function BotThreadRow(props: {
         })
       }
       className={cn(
-        "min-h-10 flex-row items-center gap-2.5 rounded-xl px-2 py-1.5 active:opacity-70 disabled:opacity-50",
+        "min-h-[58px] flex-row items-center gap-3 rounded-xl px-2 py-2 active:opacity-70 disabled:opacity-50",
         selected && "bg-thread-selected",
       )}
     >
@@ -97,21 +144,24 @@ function BotThreadRow(props: {
         environmentId={environmentId}
         botId={bot.id}
         activity={activity}
-        size={24}
+        size={32}
       />
-      <Text
-        numberOfLines={1}
-        className={cn(
-          "min-w-0 flex-1 text-sm",
-          selected
-            ? "text-thread-selected-foreground"
-            : props.sidebar
-              ? "text-drawer-foreground"
-              : "text-foreground",
-        )}
-      >
-        {bot.displayName}
-      </Text>
+      <View className="min-w-0 flex-1 gap-0.5">
+        <View className="flex-row items-baseline gap-3">
+          <Text
+            numberOfLines={1}
+            className={cn("min-w-0 flex-1 text-sm font-t3-medium", foreground)}
+          >
+            {bot.displayName}
+          </Text>
+          {timeLabel === null ? null : (
+            <Text className={cn("text-xs tabular-nums", mutedForeground)}>{timeLabel}</Text>
+          )}
+        </View>
+        <Text numberOfLines={1} className={cn("text-xs", statusForeground)}>
+          {detail}
+        </Text>
+      </View>
     </Pressable>
   );
 }
