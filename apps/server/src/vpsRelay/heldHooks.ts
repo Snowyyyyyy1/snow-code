@@ -217,6 +217,7 @@ export const decodeHeldHook = (hook: VpsRelayHeldHook): WebhookDeliveryRequest |
     bodyText: new TextDecoder().decode(body),
     relayDeliveryId: hook.deliveryId,
     receivedAt: hook.receivedAt,
+    untrustedRelay: true,
   };
 };
 

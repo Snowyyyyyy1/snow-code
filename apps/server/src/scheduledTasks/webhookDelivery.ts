@@ -22,6 +22,8 @@ export interface WebhookDeliveryRequest {
   readonly bodyText: string;
   readonly relayDeliveryId?: string;
   readonly receivedAt?: string;
+  /** True when the carrying relay is outside the product's trusted managed tunnel. */
+  readonly untrustedRelay?: boolean;
 }
 
 export type WebhookDeliveryResult =
@@ -72,6 +74,11 @@ const make = Effect.gen(function* () {
       if (ManagedPolicy.deniedBy(managedPolicy, "webhookTasks") !== undefined) {
         return { _tag: "blocked_by_policy" as const };
       }
+      // Workflow triggers do not yet have a third-party signature secret. Until they do,
+      // accepting them through the relay would let the relay forge work.
+      if (request.untrustedRelay === true) {
+        return { _tag: "rejected_signature" as const };
+      }
       return yield* workflows
         .deliver({
           hookId: request.hookId,
@@ -116,7 +123,10 @@ const make = Effect.gen(function* () {
         bodyText: request.bodyText,
         ...(request.relayDeliveryId === undefined
           ? {}
-          : { relayDeliveryId: request.relayDeliveryId }),
+          : {
+              relayDeliveryId: request.relayDeliveryId,
+              ...(request.untrustedRelay === true ? { requireSignature: true } : {}),
+            }),
         ...(request.receivedAt === undefined ? {} : { receivedAt: request.receivedAt }),
       })
       .pipe(

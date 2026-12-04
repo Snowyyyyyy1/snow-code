@@ -170,6 +170,8 @@ export interface WebhookTriggerRequest extends WebhookRequest {
   readonly body: Uint8Array;
   readonly relayDeliveryId?: string;
   readonly receivedAt?: string;
+  /** Reject the delivery when the task has no third-party signature check. */
+  readonly requireSignature?: boolean;
 }
 
 export type WebhookDeliveryOutcome =
@@ -2362,6 +2364,13 @@ export const layer = Layer.effect(
             return { _tag: "disabled" as const };
           }
           const signature = schedule.signature;
+          if (signature === null && request.requireSignature === true) {
+            // An untrusted relay can read and forge unsigned hooks. Direct hooks may still be
+            // unsigned; hooks that require a signature may not.
+            yield* log("rejected_signature");
+            yield* observe("rejected_signature");
+            return { _tag: "rejected_signature" as const };
+          }
           if (signature !== null) {
             const verified =
               row.webhook_secret !== null &&

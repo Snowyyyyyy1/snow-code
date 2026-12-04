@@ -73,6 +73,7 @@ describe("decodeHeldHook", () => {
     expect(decoded?.token).toBe("tok/en");
     expect(decoded?.relayDeliveryId).toBe("d1");
     expect(decoded?.receivedAt).toBe(hook.receivedAt);
+    expect(decoded?.untrustedRelay).toBe(true);
     const text = new TextDecoder().decode(decoded?.body);
     expect(text.startsWith(body)).toBe(true);
     expect(decoded?.bodyText).toBe(text);

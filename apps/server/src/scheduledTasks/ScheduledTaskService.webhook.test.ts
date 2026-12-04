@@ -447,6 +447,43 @@ it.effect("checks the configured signature and keeps the secret write-only", () 
   ),
 );
 
+it.effect("rejects an unsigned delivery when the carrier requires a signature", () =>
+  withService(({ service, launches }) =>
+    Effect.gen(function* () {
+      const unsignedTask = yield* service.upsert(yield* webhookTaskInput());
+      const unsigned = yield* service.triggerWebhook(
+        requestFor(unsignedTask.task, { relayDeliveryId: "unsigned", requireSignature: true }),
+      );
+      assert.equal(unsigned._tag, "rejected_signature");
+      assert.equal(yield* Queue.size(launches), 0);
+
+      const signedTask = yield* service.upsert(
+        yield* webhookTaskInput({
+          schedule: {
+            type: "webhook",
+            signature: {
+              header: "x-hub-signature-256",
+              encoding: "hex",
+              prefix: "sha256=",
+              secret: "s3cret",
+            },
+          },
+        }),
+      );
+      const signature = `sha256=${NodeCrypto.createHmac("sha256", "s3cret").update(pullRequestBody).digest("hex")}`;
+      const signed = yield* service.triggerWebhook(
+        requestFor(signedTask.task, {
+          relayDeliveryId: "signed",
+          requireSignature: true,
+          headers: { "content-type": "application/json", "x-hub-signature-256": signature },
+        }),
+      );
+      assert.equal(signed._tag, "accepted");
+      yield* Queue.take(launches);
+    }),
+  ),
+);
+
 it.effect("a policy without webhook tasks keeps existing ones but refuses saves and requests", () =>
   withService(({ service, sql }) =>
     Effect.gen(function* () {
