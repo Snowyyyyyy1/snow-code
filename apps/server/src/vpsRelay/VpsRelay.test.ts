@@ -12,6 +12,7 @@ import * as WebhookDelivery from "../scheduledTasks/webhookDelivery.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { reconnectDelay } from "./relayLink.ts";
 import * as VpsRelay from "./VpsRelay.ts";
+import { advertisedHttpBaseUrl } from "./VpsRelay.ts";
 
 const layerConfig = Layer.effect(
   ServerConfig.ServerConfig,
@@ -58,6 +59,19 @@ it.live("reports why a private-network-only server cannot run the relay", () =>
     ),
   ),
 );
+
+it("advertises the relay listener port on the host pairing URL", () => {
+  const relay = {
+    enabled: true,
+    endpoint: "https://relay.example.com:28443/",
+    hostName: "mini.example.com",
+    secret: "relay-test-secret",
+  };
+  expect(advertisedHttpBaseUrl(relay)).toBe("https://mini.example.com:28443/");
+  expect(advertisedHttpBaseUrl({ ...relay, endpoint: "https://relay.example.com/" })).toBe(
+    "https://mini.example.com/",
+  );
+});
 
 it("backs off consecutive relay disconnects and caps the wait", () => {
   expect(

@@ -51,6 +51,12 @@ const sameRelay = (left: VpsRelaySettings, right: VpsRelaySettings) =>
   left.hostName === right.hostName &&
   left.secret === right.secret;
 
+/** Hosts share the relay listener's port: the relay splices their TLS bytes before termination. */
+export const advertisedHttpBaseUrl = (relay: VpsRelaySettings): string => {
+  const port = new URL(relay.endpoint).port;
+  return `https://${relay.hostName}${port === "" ? "" : `:${port}`}/`;
+};
+
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const settings = yield* ServerSettingsService.ServerSettingsService;
@@ -85,7 +91,7 @@ const make = Effect.gen(function* () {
       return yield* setStatus({ state: "failed", problem: "host-key" });
     }
     const endpoint: VpsRelayEndpoint = {
-      httpBaseUrl: `https://${relay.hostName}/`,
+      httpBaseUrl: advertisedHttpBaseUrl(relay),
       hostKeyPin: identity.value.pin,
     };
     const secureContext = NodeTls.createSecureContext({
