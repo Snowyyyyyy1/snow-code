@@ -1,10 +1,5 @@
 import { Slider } from "@expo/ui/swift-ui";
-import {
-  accessibilityLabel,
-  accessibilityValue,
-  disabled,
-  tint,
-} from "@expo/ui/swift-ui/modifiers";
+import { disabled, frame, tint } from "@expo/ui/swift-ui/modifiers";
 import * as Haptics from "expo-haptics";
 import { useRef } from "react";
 import { View } from "react-native";
@@ -45,31 +40,55 @@ export function SliderRow(props: SliderRowProps) {
         {props.minimumIcon ? (
           <SymbolView name={props.minimumIcon} size={15} tintColorClassName="accent-icon-muted" />
         ) : null}
-        <NativeThemeHost style={{ flex: 1, height: 44 }}>
-          <Slider
-            min={props.min}
-            max={props.max}
-            step={props.step}
-            value={props.value}
-            modifiers={[
-              tint(colors["--color-primary"]),
-              disabled(Boolean(props.disabled)),
-              accessibilityLabel(props.label),
-              accessibilityValue(props.valueLabel),
-            ]}
-            onValueChange={(value) => {
-              // Accessibility adjustments do not begin a touch editing session.
-              if (editing.current) draft.current = value;
-              else commit(value);
-            }}
-            onEditingChanged={(isEditing) => {
-              editing.current = isEditing;
-              const value = draft.current;
-              draft.current = null;
-              if (!isEditing && value !== null) commit(value);
-            }}
-          />
-        </NativeThemeHost>
+        <View
+          accessible
+          accessibilityLabel={props.label}
+          accessibilityRole="adjustable"
+          accessibilityState={{ disabled: Boolean(props.disabled) }}
+          accessibilityValue={{
+            min: props.min,
+            max: props.max,
+            now: props.value,
+            text: props.valueLabel,
+          }}
+          accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
+          onAccessibilityAction={({ nativeEvent }) => {
+            if (nativeEvent.actionName === "increment") commit(props.value + props.step);
+            else if (nativeEvent.actionName === "decrement") commit(props.value - props.step);
+          }}
+          style={{ flex: 1, height: 44 }}
+        >
+          <View
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            style={{ flex: 1 }}
+          >
+            <NativeThemeHost style={{ flex: 1, height: 44 }}>
+              <Slider
+                min={props.min}
+                max={props.max}
+                step={props.step}
+                value={props.value}
+                modifiers={[
+                  tint(colors["--color-primary"]),
+                  disabled(Boolean(props.disabled)),
+                  frame({ minHeight: 44 }),
+                ]}
+                onValueChange={(value) => {
+                  // Accessibility adjustments do not begin a touch editing session.
+                  if (editing.current) draft.current = value;
+                  else commit(value);
+                }}
+                onEditingChanged={(isEditing) => {
+                  editing.current = isEditing;
+                  const value = draft.current;
+                  draft.current = null;
+                  if (!isEditing && value !== null) commit(value);
+                }}
+              />
+            </NativeThemeHost>
+          </View>
+        </View>
         {props.maximumIcon ? (
           <SymbolView name={props.maximumIcon} size={22} tintColorClassName="accent-icon-muted" />
         ) : null}
