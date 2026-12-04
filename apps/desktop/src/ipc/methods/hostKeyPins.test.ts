@@ -72,19 +72,26 @@ it.effect("pins every session from the app window's trust and reports refused ke
         const trustPin = (hostKeyPin: typeof hostPin) =>
           Effect.promise(() => trust({ origin, hostKeyPin }));
         expect(yield* trustPin(hostPin)).toBe("trusted");
-        expect(yield* trustPin(otherPin)).toBe("restart-required");
         for (const session of [native.defaultSession, preview]) {
           expect(yield* Effect.promise(() => verify(session, "relay.example", hostCert))).toBe(0);
-          expect(yield* Effect.promise(() => verify(session, "relay.example", otherCert))).toBe(-2);
           expect(yield* Effect.promise(() => verify(session, "other.example", otherCert))).toBe(-3);
         }
+        // The changed key is refused in every session, and the refusal is reported once.
+        expect(
+          yield* Effect.promise(() => verify(native.defaultSession, "relay.example", otherCert)),
+        ).toBe(-2);
+        expect(yield* Effect.promise(() => verify(preview, "relay.example", otherCert))).toBe(-2);
         expect(yield* Queue.take(sent)).toEqual([
           "desktop:host-key-pin-mismatch",
           { origin, hostKeyPin: hostPin, presentedKeyPin: otherPin },
         ]);
         expect(yield* Queue.size(sent)).toBe(0);
         expect(yield* trustPin(hostPin)).toBe("mismatch");
+        // A re-pair is applied only after a restart, so the old key stays refused until then.
         expect(yield* trustPin(otherPin)).toBe("restart-required");
+        expect(
+          yield* Effect.promise(() => verify(native.defaultSession, "relay.example", hostCert)),
+        ).toBe(-2);
       }),
     ).pipe(
       Effect.provide([

@@ -9,7 +9,6 @@ import type {
   DesktopPortForward,
   DesktopPreviewTunnelAccessRequest,
   EnvironmentId,
-  HostKeyPin,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
@@ -32,6 +31,7 @@ import * as Socket from "effect/socket/Socket";
 
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as HostKeyPins from "../hostKeys/HostKeyPins.ts";
+import type { HostKeyPinLookup } from "../hostKeys/HostKeyPins.ts";
 import { HostKeyPinMismatchError, PinnedHttpsAgent } from "../hostKeys/pinnedTls.ts";
 import {
   HOST_KEY_PIN_MISMATCH_CHANNEL,
@@ -153,11 +153,19 @@ const isHostKeyPinMismatch = Schema.is(HostKeyPinMismatchError);
 const dialDestination = Effect.fn("LoopbackTunnel.dialDestination")(function* (
   tunnelUrl: string,
   port: number,
-  hostKeyPin: Option.Option<HostKeyPin>,
+  hostKeyPin: HostKeyPinLookup,
   onMismatch: (error: HostKeyPinMismatchError) => void,
   onPortRefused?: () => void,
 ) {
-  if (Option.isNone(hostKeyPin) && isTunnelEndpoint(tunnelUrl, port)) {
+  if (hostKeyPin.state === "revoked") {
+    return yield* new Socket.SocketError({
+      reason: new Socket.SocketOpenError({
+        kind: "Unknown",
+        cause: "The pinned host key changed. Restart the desktop app.",
+      }),
+    });
+  }
+  if (hostKeyPin.state === "unpinned" && isTunnelEndpoint(tunnelUrl, port)) {
     const endpoint = yield* NodeSocket.makeNet({
       ...tunnelEndpoint(tunnelUrl),
       openTimeout: CONNECT_TIMEOUT,
@@ -165,7 +173,7 @@ const dialDestination = Effect.fn("LoopbackTunnel.dialDestination")(function* (
     return { pull: yield* Socket.readerBytes(endpoint), writer: yield* endpoint.writer };
   }
   const url = new URL(tunnelUrl);
-  if (Option.isSome(hostKeyPin) && url.protocol !== "wss:") {
+  if (hostKeyPin.state === "pinned" && url.protocol !== "wss:") {
     return yield* new Socket.SocketError({
       reason: new Socket.SocketOpenError({
         kind: "Unknown",
@@ -179,10 +187,7 @@ const dialDestination = Effect.fn("LoopbackTunnel.dialDestination")(function* (
       // Closing before the handshake finishes emits an error after Socket's listeners are gone.
       const tunnel = new NodeWS.WebSocket(
         url,
-        Option.match(hostKeyPin, {
-          onNone: () => ({}),
-          onSome: (pin) => ({ agent: new PinnedHttpsAgent(pin) }),
-        }),
+        hostKeyPin.state === "pinned" ? { agent: new PinnedHttpsAgent(hostKeyPin.pin) } : {},
       ).on("error", (error) => {
         if (isHostKeyPinMismatch(error)) onMismatch(error);
       });
@@ -371,16 +376,16 @@ const make = Effect.gen(function* () {
   const dial = (tunnelUrl: string, port: number, onPortRefused?: () => void) => {
     const url = new URL(tunnelUrl);
     const origin = `https://${url.host}`;
-    const pin = hostKeyPins.pinFor(origin);
+    const lookup = hostKeyPins.lookup(origin);
     return dialDestination(
       tunnelUrl,
       port,
-      pin,
+      lookup,
       (error) => {
-        if (Option.isNone(pin)) return;
+        if (lookup.state !== "pinned") return;
         for (const mismatch of hostKeyPins.recordMismatch(
           origin,
-          pin.value,
+          lookup.pin,
           error.presentedKeyPin,
         )) {
           runFork(electronWindow.sendAll(HOST_KEY_PIN_MISMATCH_CHANNEL, mismatch));
