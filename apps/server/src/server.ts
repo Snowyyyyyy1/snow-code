@@ -184,6 +184,7 @@ import * as McpOAuth from "./auth/McpOAuth.ts";
 import * as McpOAuthHttp from "./auth/mcpOAuthHttp.ts";
 import {
   relayHookBaseUrl,
+  vpsRelayHookBaseUrl,
   ScheduledTaskWebhookOrigin,
 } from "./scheduledTasks/ScheduledTaskService.ts";
 import {
@@ -614,7 +615,13 @@ const layerScheduledTaskWebhookOrigin = Layer.effect(
   ScheduledTaskWebhookOrigin,
   Effect.gen(function* () {
     const secrets = yield* ServerSecretStore.ServerSecretStore;
+    const settings = yield* ServerSettings.ServerSettingsService;
     return Effect.gen(function* () {
+      // An explicitly configured self-hosted relay takes precedence: unlike Connect's managed
+      // tunnel, its hook path names the host directly and needs no cloud endpoint key.
+      const current = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
+      const vpsRelayBase = current === null ? null : vpsRelayHookBaseUrl(current.vpsRelay);
+      if (vpsRelayBase !== null) return { relayHookBaseUrl: vpsRelayBase };
       const [relayUrl, tunnelConfig] = yield* Effect.all([
         secrets.get(RELAY_URL_SECRET),
         secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),

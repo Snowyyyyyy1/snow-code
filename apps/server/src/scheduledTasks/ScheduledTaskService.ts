@@ -17,6 +17,7 @@ import {
   type ScheduledTaskRotateWebhookTokenInput,
   type ScheduledTaskWebhookDeliveryOutcome,
   type ScheduledTaskWebhookFilter,
+  type VpsRelaySettings,
   type ScheduledTaskListResult,
   type ScheduledTaskMutationResult,
   type ScheduledTaskRunNowInput,
@@ -131,6 +132,19 @@ export function relayHookBaseUrl(input: {
     return null;
   }
   return `${relayUrl}/v1/hooks/${endpointKey}`;
+}
+
+/** Webhook ingress for one self-hosted relay host. The relay stores only ciphertext for app
+ * traffic, so hooks arrive on its own origin and name the host in the path. */
+export function vpsRelayHookBaseUrl(
+  relay: Pick<VpsRelaySettings, "enabled" | "endpoint" | "hostName">,
+): string | null {
+  if (!relay.enabled || relay.endpoint === "" || relay.hostName === "") return null;
+  try {
+    return `${new URL(relay.endpoint).origin}/v1/hooks/${encodeURIComponent(relay.hostName)}`;
+  } catch {
+    return null;
+  }
 }
 
 export class ScheduledTaskWebhookOrigin extends Context.Reference<Effect.Effect<WebhookOrigin>>(

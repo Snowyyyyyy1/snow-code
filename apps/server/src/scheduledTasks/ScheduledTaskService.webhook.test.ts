@@ -329,6 +329,20 @@ it("builds the relay hook URL from the managed tunnel's key, never the environme
   }
 });
 
+it("builds the self-hosted relay webhook base from its public endpoint", () => {
+  const relay = {
+    enabled: true,
+    endpoint: "https://relay.example.com:28443/",
+    hostName: "mini.example.com",
+  };
+  assert.equal(
+    ScheduledTaskService.vpsRelayHookBaseUrl(relay),
+    "https://relay.example.com:28443/v1/hooks/mini.example.com",
+  );
+  assert.isNull(ScheduledTaskService.vpsRelayHookBaseUrl({ ...relay, enabled: false }));
+  assert.isNull(ScheduledTaskService.vpsRelayHookBaseUrl({ ...relay, endpoint: "not a url" }));
+});
+
 it.effect("gives webhook tasks a relay URL when the environment has a managed tunnel", () =>
   withService(
     ({ service }) =>
