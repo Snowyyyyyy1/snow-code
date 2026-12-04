@@ -44,6 +44,26 @@ class T3HostKeyModule : Module() {
       HostKeyPins.hasMismatch(host, port)
     }
 
+    Function("isPinned") { origin: String ->
+      val (host, port) = parseOrigin(origin)
+      HostKeyPins.pin(host, port) != null
+    }
+
+    /** Recovers the forwarder of a pinned origin after a JS reload dropped the module state. */
+    Function("forwarder") { origin: String ->
+      val (host, port) = parseOrigin(origin)
+      if (HostKeyPins.pin(host, port) == null) return@Function null
+      runCatching {
+        val forwarder = synchronized(forwarders) {
+          forwarders.getOrPut(host to port) { PinnedForwarder(host, port, token) }
+        }
+        mapOf(
+          "forwarderOrigin" to "http://127.0.0.1:${forwarder.ensureListening()}",
+          "token" to token,
+        )
+      }.getOrNull()
+    }
+
     Function("connect") { url: String, protocols: List<String> -> sockets.connect(url, protocols) }
     Function("sendText") { id: Int, text: String -> sockets.send(id, text) }
     Function("sendBinary") { id: Int, bytes: Uint8Array ->

@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema";
 import { hostKeyModule, type HostKeyForwarder } from "./hostKeyModule";
 
 const forwarders = new Map<string, HostKeyForwarder>();
+const unpinned = new Set<string>();
 
 export class HostKeyMismatchError extends Schema.TaggedError<
   HostKeyMismatchError,
@@ -20,11 +21,21 @@ export class HostKeyMismatchError extends Schema.TaggedError<
   }
 }
 
+export class HostKeyForwarderUnavailableError extends Schema.TaggedError<
+  HostKeyForwarderUnavailableError,
+  { readonly brand: unique symbol }
+>()("HostKeyForwarderUnavailableError", {}) {
+  override get message(): string {
+    return "The pinned connection to this environment is not ready yet. Reopen the environment; restart the app if it does not recover.";
+  }
+}
+
 export async function trustPinnedHost(origin: string, pin: string): Promise<void> {
   if (hostKeyModule === null) throw new Error("This app build cannot verify host keys.");
   const normalized = new URL(origin).origin;
   const forwarder = await hostKeyModule.trust(normalized, pin);
   forwarders.set(normalized, forwarder);
+  unpinned.delete(normalized);
   if (forwarder.mismatch) throw new HostKeyMismatchError({});
 }
 
@@ -38,8 +49,22 @@ function pinnedRoute(address: string) {
     return null;
   }
   const origin = url.origin;
-  const forwarder = forwarders.get(origin);
-  return forwarder === undefined ? null : { url, origin, forwarder, socket };
+  let forwarder = forwarders.get(origin);
+  if (forwarder === undefined) {
+    if (unpinned.has(origin)) return null;
+    if (hostKeyModule?.isPinned?.(origin) !== true) {
+      if (hostKeyModule?.isPinned !== undefined) unpinned.add(origin);
+      return null;
+    }
+    // The pin survived a JS reload but the forwarder table did not. Recover it from the
+    // native registry; when no live listener answers, fail closed rather than passing the
+    // request to system CA trust.
+    const recovered = hostKeyModule.forwarder?.(origin) ?? null;
+    if (recovered === null) return { url, origin, forwarder: null, socket };
+    forwarder = recovered;
+    forwarders.set(origin, forwarder);
+  }
+  return { url, origin, forwarder, socket };
 }
 
 export function isPinnedSocket(address: string): boolean {
@@ -50,6 +75,7 @@ export function pinnedHostUrl(address: string): string {
   const route = pinnedRoute(address);
   if (route === null) return address;
   const { url, forwarder, socket } = route;
+  if (forwarder === null) throw new HostKeyForwarderUnavailableError({});
   const base = socket
     ? forwarder.forwarderOrigin.replace(/^http:/, "ws:")
     : forwarder.forwarderOrigin;

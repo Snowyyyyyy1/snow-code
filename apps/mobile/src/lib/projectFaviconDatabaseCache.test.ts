@@ -7,7 +7,7 @@ const native = vi.hoisted(() => ({
     height: options.maxHeight,
     release: vi.fn(),
   })),
-  write: vi.fn(async () => {}),
+  write: vi.fn(async (_image: unknown, _cacheKey: string) => {}),
   path: vi.fn(async () => "/cache/thumbnail"),
   read: vi.fn(),
   remove: vi.fn(),
@@ -18,6 +18,12 @@ vi.mock("expo-image", () => ({
     writeToCacheAsync: native.write,
     getCachePathAsync: native.path,
   },
+}));
+vi.mock("../native/hostKeyTransport", () => ({
+  pinnedHostUrl: (url: string) =>
+    url.startsWith("https://remote/")
+      ? url.replace("https://remote/", "http://127.0.0.1:12345/token/")
+      : url,
 }));
 vi.mock("expo-file-system", () => ({
   File: class {
@@ -75,5 +81,16 @@ describe("mobile project icon thumbnails", () => {
     );
     expect(native.write).not.toHaveBeenCalled();
     expect(release).toHaveBeenCalledOnce();
+  });
+
+  it("loads and keys the thumbnail through the pinned loopback URL", async () => {
+    await downscaleProjectFavicon(image, new AbortController().signal);
+    expect(native.load).toHaveBeenCalledWith(
+      "http://127.0.0.1:12345/token/icon.png",
+      expect.objectContaining({ maxWidth: 96 }),
+    );
+    expect(native.write.mock.calls[0]?.[1]).toBe(
+      "t3-favicon-thumbnail:96:http://127.0.0.1:12345/token/icon.png",
+    );
   });
 });

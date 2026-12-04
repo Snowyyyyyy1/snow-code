@@ -23,8 +23,8 @@ object HostKeyPins {
   @Synchronized
   fun trust(host: String, port: Int, pin: String): Boolean {
     val key = key(host, port)
-    if (pins[key] == pin) return false
     mismatched.remove(key)
+    if (pins[key] == pin) return false
     pins[key] = pin
     return true
   }

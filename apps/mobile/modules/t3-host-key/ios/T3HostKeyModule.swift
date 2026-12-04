@@ -32,6 +32,25 @@ public final class T3HostKeyModule: Module {
       return HostKeyPins.shared.hasMismatch(host: host, port: port)
     }
 
+    Function("isPinned") { (origin: String) -> Bool in
+      guard let (host, port) = try? Self.parse(origin) else { return false }
+      return HostKeyPins.shared.pin(host: host, port: port) != nil
+    }
+
+    /// Recovers the forwarder of a pinned origin after a JS reload dropped the module state.
+    /// Returns nil when the native listener is not running; callers must fail closed until
+    /// the next async `trust` re-creates it.
+    Function("forwarder") { (origin: String) -> [String: Any]? in
+      guard let (host, port) = try? Self.parse(origin),
+            HostKeyPins.shared.pin(host: host, port: port) != nil,
+            let forwarder = T3PinnedForwarders.shared.existing(host: host, port: port),
+            let localPort = forwarder.listeningPort() else { return nil }
+      return [
+        "forwarderOrigin": "http://127.0.0.1:\(localPort)",
+        "token": T3PinnedForwarders.shared.token,
+      ]
+    }
+
     OnDestroy {
       T3PinnedForwarders.shared.stopAll()
     }
@@ -78,6 +97,10 @@ final class T3PinnedForwarders {
       forwarders[key] = forwarder
       return forwarder
     }
+  }
+
+  func existing(host: String, port: Int) -> T3PinnedForwarder? {
+    lock.withLock { forwarders["\(host):\(port)"] }
   }
 
   func stopAll() {

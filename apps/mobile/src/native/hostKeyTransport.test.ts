@@ -15,11 +15,14 @@ const native = vi.hoisted(() => ({
     }>
   >(),
   hasMismatch: vi.fn<(origin: string) => boolean>(),
+  isPinned: vi.fn<(origin: string) => boolean>(),
+  forwarder: vi.fn<(origin: string) => { forwarderOrigin: string; token: string } | null>(),
 }));
 vi.mock("./hostKeyModule", () => ({ hostKeyModule: native }));
 
 import {
   fetchPinnedHost,
+  HostKeyForwarderUnavailableError,
   HostKeyMismatchError,
   isPinnedSocket,
   pinnedHostUrl,
@@ -147,3 +150,53 @@ it.effect("never opens a pinned origin on the platform WebSocket, which cannot c
     expect(nativeModule.connect).not.toHaveBeenCalled();
   }).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllGlobals()))),
 );
+
+it("recovers a pinned route from the native registry after the reload dropped the JS table", () => {
+  const origin = "https://recovered.test";
+  native.isPinned.mockImplementation((candidate) => candidate === origin);
+  native.forwarder.mockImplementation((candidate) => (candidate === origin ? forwarder : null));
+  try {
+    expect(pinnedHostUrl(`${origin}/media/clip.mp4?ticket=1`)).toBe(
+      "http://127.0.0.1:12345/launch-token/media/clip.mp4?ticket=1",
+    );
+    expect(native.forwarder).toHaveBeenCalledTimes(1);
+    // The recovered forwarder is cached, so later rewrites stay off the bridge.
+    expect(pinnedHostUrl(`${origin}/media/other.mp4`)).toBe(
+      "http://127.0.0.1:12345/launch-token/media/other.mp4",
+    );
+    expect(native.forwarder).toHaveBeenCalledTimes(1);
+  } finally {
+    native.isPinned.mockReset();
+    native.forwarder.mockReset();
+  }
+});
+
+it("fails closed when a pinned origin has no live forwarder instead of falling back to system trust", () => {
+  const origin = "https://dropped-forwarder.test";
+  native.isPinned.mockImplementation((candidate) => candidate === origin);
+  native.forwarder.mockReturnValue(null);
+  try {
+    expect(() => pinnedHostUrl(`${origin}/media/clip.mp4`)).toThrow(
+      HostKeyForwarderUnavailableError,
+    );
+    // Pinned sockets still route to the native pinned WebSocket, which checks the key itself.
+    expect(isPinnedSocket(`wss://dropped-forwarder.test/ws`)).toBe(true);
+  } finally {
+    native.isPinned.mockReset();
+    native.forwarder.mockReset();
+  }
+});
+
+it("passes unpinned origins through without rewriting and caches the negative answer", () => {
+  const origin = "https://plain-unpinned.test";
+  native.isPinned.mockReturnValue(false);
+  try {
+    expect(pinnedHostUrl(`${origin}/media/clip.mp4`)).toBe(`${origin}/media/clip.mp4`);
+    expect(pinnedHostUrl(`${origin}/media/other.mp4`)).toBe(`${origin}/media/other.mp4`);
+    expect(native.isPinned).toHaveBeenCalledTimes(1);
+    expect(isPinnedSocket(`wss://plain-unpinned.test/ws`)).toBe(false);
+    expect(native.isPinned).toHaveBeenCalledTimes(1);
+  } finally {
+    native.isPinned.mockReset();
+  }
+});

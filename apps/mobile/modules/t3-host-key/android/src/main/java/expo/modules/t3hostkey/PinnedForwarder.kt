@@ -233,7 +233,7 @@ internal class PinnedForwarder(val host: String, val port: Int, private val toke
     head.value("Location")?.let { location ->
       // Native clients can follow redirects without calling back into JavaScript.
       head.remove("Location")
-      val url = (upstreamOrigin + target).toHttpUrl().resolve(location)
+      val url = runCatching { (upstreamOrigin + target).toHttpUrl().resolve(location) }.getOrNull()
       if (url != null && url.isHttps && url.host == host && url.port == port &&
         url.username.isEmpty() && url.password.isEmpty()
       ) {
@@ -297,7 +297,7 @@ internal class PinnedForwarder(val host: String, val port: Int, private val toke
 
     fun chunkSize(line: ByteArray): Long? {
       val digits = String(line, Charsets.ISO_8859_1).substringBefore(';').substringBefore('\r').trim()
-      if (digits.isEmpty() || digits.length > 15) return null
+      if (digits.isEmpty() || digits.length > 15 || !digits.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return null
       return digits.toLongOrNull(16)
     }
 

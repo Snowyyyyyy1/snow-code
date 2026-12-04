@@ -63,6 +63,11 @@ final class T3PinnedForwarder {
     }
   }
 
+  /// The port of a live listener, or nil when it is down or still starting.
+  func listeningPort() -> UInt16? {
+    lock.withLock { listener != nil ? boundPort : nil }
+  }
+
   func stop() {
     let (listener, idle) = lock.withLock {
       defer {
@@ -357,7 +362,8 @@ final class T3PinnedForwarder {
 
   static func chunkSize(_ line: [UInt8]) -> Int? {
     let digits = line.prefix { $0 != 59 && $0 != 13 }.drop { $0 == 32 }.prefix { $0 != 32 }
-    guard !digits.isEmpty, digits.count <= 15 else { return nil }
+    let hex = Set("0123456789abcdefABCDEF".utf8)
+    guard !digits.isEmpty, digits.count <= 15, digits.allSatisfy({ hex.contains($0) }) else { return nil }
     return Int(String(decoding: digits, as: UTF8.self), radix: 16)
   }
 
@@ -536,6 +542,10 @@ final class Wire {
     guard ready else {
       connection.cancel()
       throw verdicts.refused ? ForwarderError.hostKeyMismatch : ForwarderError.connectFailed
+    }
+    guard verdicts.pin != nil else {
+      connection.cancel()
+      throw ForwarderError.hostKeyMismatch
     }
     return Wire(connection, pin: verdicts.pin)
   }

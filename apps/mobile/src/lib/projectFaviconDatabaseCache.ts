@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: Shared favicon cache factory, expo-image decoding and the pin-aware URL rewriter.
+ * [OUTPUT]: Downscaled project favicon thumbnails persisted in the mobile database.
+ * [POS]: Mobile favicon thumbnail loader in lib, wired into the shared cache factory.
+ * [PROTOCOL]: Update this header on change, then check CLAUDE.md
+ */
 import {
   createProjectFaviconCache as createSharedProjectFaviconCache,
   createProjectFaviconImageLoader,
@@ -8,6 +14,7 @@ import {
 import * as Effect from "effect/Effect";
 
 import * as MobileDatabase from "../persistence/mobile-database";
+import { pinnedHostUrl } from "../native/hostKeyTransport";
 
 const CACHE_KIND = "project-favicon";
 const CACHE_SCHEMA_VERSION = 1;
@@ -30,14 +37,15 @@ export async function downscaleProjectFavicon(
   image: { readonly url: string },
   signal: AbortSignal,
 ) {
+  const url = pinnedHostUrl(image.url);
   const [{ Image }, { File }] = await Promise.all([
     import("expo-image"),
     import("expo-file-system"),
   ]);
   for (const size of [PROJECT_FAVICON_THUMBNAIL_SIZE, PROJECT_FAVICON_THUMBNAIL_SIZE / 2]) {
     signal.throwIfAborted();
-    const decoded = await Image.loadAsync(image.url, { maxWidth: size, maxHeight: size });
-    const cacheKey = `t3-favicon-thumbnail:${size}:${image.url}`;
+    const decoded = await Image.loadAsync(url, { maxWidth: size, maxHeight: size });
+    const cacheKey = `t3-favicon-thumbnail:${size}:${url}`;
     try {
       signal.throwIfAborted();
       if (decoded.width > size || decoded.height > size) {

@@ -23,7 +23,7 @@ public final class HostKeyPins {
   func trust(host: String, port: Int, pin: String) {
     let key = Self.key(host: host, port: port)
     lock.withLock {
-      if pins[key] != pin { mismatched.remove(key) }
+      mismatched.remove(key)
       pins[key] = pin
     }
   }
