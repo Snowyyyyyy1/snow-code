@@ -13,7 +13,7 @@ import {
 import { T, useGT } from "gt-react";
 import { BotMessageSquareIcon } from "lucide-react";
 
-import { useEnvironmentBots } from "../../state/bots";
+import { useEnvironmentBots, useThreadBotActivity } from "../../state/bots";
 import { useThreadShell } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -49,6 +49,7 @@ export function ComposerBotPicker(props: {
   const [open, setOpen] = useComposerMenuState(props.hidden);
   const bots = useEnvironmentBots(props.environmentId);
   const shell = useThreadShell(props.threadRef);
+  const activity = useThreadBotActivity(props.threadRef);
   const setBot = useOrchestrationCommand(threadEnvironment.setBot, { reportFailure: false });
   if (bots === null || bots.length === 0 || shell === null) return null;
   // A group chat's members answer from their own threads; the chat itself has no bot.
@@ -99,7 +100,13 @@ export function ComposerBotPicker(props: {
         >
           {current ? (
             <>
-              <BotAvatar avatar={current.avatar} displayName={current.displayName} size="xs" />
+              <BotAvatar
+                avatar={current.avatar}
+                displayName={current.displayName}
+                source={{ environmentId: props.environmentId, botId: current.id }}
+                activity={activity}
+                size="xs"
+              />
               <span data-composer-control-label className="max-w-28 truncate">
                 {current.displayName}
               </span>
@@ -127,7 +134,12 @@ export function ComposerBotPicker(props: {
             {bots.map((bot) => (
               <MenuRadioItem key={bot.id} value={bot.id} disabled={blockedByWork} closeOnClick>
                 <span className="flex min-w-0 items-center gap-2">
-                  <BotAvatar avatar={bot.avatar} displayName={bot.displayName} size="xs" />
+                  <BotAvatar
+                    avatar={bot.avatar}
+                    displayName={bot.displayName}
+                    source={{ environmentId: props.environmentId, botId: bot.id }}
+                    size="xs"
+                  />
                   <span className="truncate">{bot.displayName}</span>
                 </span>
               </MenuRadioItem>

@@ -317,7 +317,12 @@ function BotGroupDialog({
                         setMembers((current) => toggleBotGroupMember(current, bot.id, checked))
                       }
                     />
-                    <BotAvatar avatar={bot.avatar} displayName={bot.displayName} size="sm" />
+                    <BotAvatar
+                      avatar={bot.avatar}
+                      displayName={bot.displayName}
+                      source={{ environmentId, botId: bot.id }}
+                      size="sm"
+                    />
                     <span className="min-w-0 truncate text-sm">{bot.displayName}</span>
                   </label>
                 ))}

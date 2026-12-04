@@ -9,6 +9,7 @@ import { UsersIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { cn } from "~/lib/utils";
+import { botActivityIn, useBotActivities } from "../../state/bots";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
 import { useEnvironments } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
@@ -42,6 +43,7 @@ export function SidebarBotsGroup({ activeThreadKey }: { readonly activeThreadKey
   );
   const results = useAtomValue(sidebarBotsAtom(environmentIdsKey(connectedIds)));
   const groupResults = useAtomValue(sidebarBotGroupsAtom(environmentIdsKey(connectedIds)));
+  const activities = useBotActivities();
   const rows: Array<SidebarBotRow> = [];
   results.forEach((result, index) => {
     const bots = AsyncResult.getOrElse(result, () => null)?.bots ?? [];
@@ -71,7 +73,13 @@ export function SidebarBotsGroup({ activeThreadKey }: { readonly activeThreadKey
             const content: ReactNode =
               row.kind === "bot" ? (
                 <>
-                  <BotAvatar avatar={row.bot.avatar} displayName={row.bot.displayName} size="sm" />
+                  <BotAvatar
+                    avatar={row.bot.avatar}
+                    displayName={row.bot.displayName}
+                    source={{ environmentId, botId: row.bot.id }}
+                    activity={botActivityIn(activities, environmentId, row.bot.id)}
+                    size="sm"
+                  />
                   <span className="min-w-0 truncate">{row.bot.displayName}</span>
                 </>
               ) : (
