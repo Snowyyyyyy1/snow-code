@@ -1,0 +1,23 @@
+# BuildKit reads this file because the build passes
+# `-f infra/vps-relay/Dockerfile`; it narrows the repository-root build context
+# to what the Dockerfile copies. Everything else stays out of the context, so
+# node_modules, vendored references, and the other apps never cross the wire.
+
+# Vendored read-only reference checkouts, dependencies, and build output.
+.repos
+**/node_modules
+**/dist
+
+# Nothing in the build stage reads these.
+.git
+apps
+assets
+docs
+evals
+native
+oxlint-plugin-t3code
+packaging
+scripts
+skills
+third-party-licenses
+*.md
