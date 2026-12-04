@@ -1,10 +1,24 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  botActivity,
+  botLiveItemActivity,
+  type BotActivity,
+} from "@t3tools/client-runtime/bot-activity";
 import { sortBots, threadBot } from "@t3tools/client-runtime/bots";
-import type { Bot, EnvironmentId } from "@t3tools/contracts";
+import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
+import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
+import {
+  botIdFromThreadTags,
+  type Bot,
+  type BotId,
+  type EnvironmentId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { useEnvironmentQuery } from "./query";
 import { environmentServerConfigsAtom, serverEnvironment } from "./server";
+import { environmentThreadDetails, environmentThreadShells } from "./threads";
 
 export interface EnvironmentBot {
   readonly environmentId: EnvironmentId;
@@ -41,4 +55,44 @@ export function useThreadBot(
 ): Bot | null {
   const bots = useEnvironmentBots(tags?.length ? environmentId : null);
   return threadBot(bots, tags);
+}
+
+// One atom per bot or thread, so an avatar re-renders when its activity changes, not on every
+// shell update or streamed delta.
+const botActivityAtom = Atom.family((key: string) => {
+  const [environmentId, botId] = key.split("\u0000");
+  return Atom.make((get) =>
+    botActivity(
+      get(environmentThreadShells.threadShellsAtom).filter(
+        (thread) =>
+          thread.environmentId === environmentId &&
+          thread.deletedAt === null &&
+          botIdFromThreadTags(thread.source.tags) === botId,
+      ),
+    ),
+  ).pipe(Atom.withLabel(`mobile:bots:activity:${key}`));
+});
+
+/** What a bot is doing across its threads in the environment. */
+export function useBotActivity(environmentId: EnvironmentId, botId: BotId): BotActivity {
+  return useAtomValue(botActivityAtom(`${environmentId}\u0000${botId}`));
+}
+
+const threadLiveBotActivityAtom = Atom.family((key: string) => {
+  const ref = parseThreadKey(key);
+  return Atom.make((get) => {
+    const runtime = get(environmentThreadShells.threadShellAtom(ref))?.runtime;
+    if (!runtime?.activeRunId || !threadRuntimeIsActive(runtime)) return null;
+    const runId = runtime.activeRunId;
+    return botLiveItemActivity(
+      get(environmentThreadDetails.quietVisibleTurnItemsAtom(ref))
+        .filter(({ item }) => item.runId === runId)
+        .map(({ item }) => item),
+    );
+  }).pipe(Atom.withLabel(`mobile:bots:live-activity:${key}`));
+});
+
+/** The open thread's newest running work item as an activity, from the items already loaded. */
+export function useThreadLiveBotActivity(ref: ScopedThreadRef): BotActivity | null {
+  return useAtomValue(threadLiveBotActivityAtom(threadKey(ref)));
 }

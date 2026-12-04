@@ -1555,7 +1555,13 @@ function ScheduledTaskBotRow(props: {
         value={selected ? selected.displayName : props.botId ? gt`Deleted bot` : gt`No bot`}
         valueIcon={
           selected ? (
-            <BotAvatar avatar={selected.avatar} displayName={selected.displayName} size={20} />
+            <BotAvatar
+              avatar={selected.avatar}
+              displayName={selected.displayName}
+              environmentId={props.environmentId}
+              botId={selected.id}
+              size={20}
+            />
           ) : undefined
         }
         actions={
