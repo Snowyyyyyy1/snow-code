@@ -17,8 +17,8 @@ export const TodoOrderKey = Schema.String.check(
   Schema.isPattern(/^[a-z]*[b-z]$/),
 );
 
-const TODO_TEXT_MAX_LENGTH = 4_000;
-const TODO_NOTES_MAX_LENGTH = 20_000;
+export const TODO_TEXT_MAX_LENGTH = 4_000;
+export const TODO_NOTES_MAX_LENGTH = 20_000;
 const TodoText = Schema.String.check(Schema.isMaxLength(TODO_TEXT_MAX_LENGTH));
 const TodoNotes = Schema.String.check(Schema.isMaxLength(TODO_NOTES_MAX_LENGTH));
 

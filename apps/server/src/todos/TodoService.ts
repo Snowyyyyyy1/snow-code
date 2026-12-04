@@ -74,7 +74,11 @@ export class TodoService extends Context.Service<
     readonly list: Effect.Effect<ReadonlyArray<Todo>, TodoError>;
     /** The whole list, then each change as it is written. */
     readonly subscribe: Stream.Stream<TodosUpdate, TodoError>;
-    readonly upsert: (input: TodoUpsertInput) => Effect.Effect<Todo, TodoError>;
+    /** `existingOnly` fails with `not-found` instead of creating a to-do for an unknown id. */
+    readonly upsert: (
+      input: TodoUpsertInput,
+      options?: { readonly existingOnly?: boolean },
+    ) => Effect.Effect<Todo, TodoError>;
     readonly delete: (input: TodoDeleteInput) => Effect.Effect<TodoDeleteResult, TodoError>;
     readonly restore: (input: TodoRestoreInput) => Effect.Effect<TodoRestoreResult, TodoError>;
     /**
@@ -204,11 +208,14 @@ const make = Effect.gen(function* () {
   );
 
   const upsert = Effect.fn("TodoService.upsert")(
-    function* (input: TodoUpsertInput) {
+    function* (input: TodoUpsertInput, options?: { readonly existingOnly?: boolean }) {
       const now = yield* nowIso;
       const existing = yield* findRow(input.id);
       if (existing !== undefined && existing.deleted_at !== null) {
         return yield* new TodoError({ reason: "already-exists", todoId: input.id });
+      }
+      if (existing === undefined && options?.existingOnly === true) {
+        return yield* new TodoError({ reason: "not-found", todoId: input.id });
       }
       const current = existing === undefined ? undefined : yield* rowToTodo(existing);
 
