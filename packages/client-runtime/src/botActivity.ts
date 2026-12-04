@@ -21,6 +21,8 @@ export type BotActivityBeat = "arrived" | "finished";
 
 export type BotAvatarState = BotActivity | BotActivityBeat;
 
+export const BOT_ACTIVITY_BEAT_MS = 1600;
+
 const TOOL_ACTIVITY: Readonly<Record<string, BotActivity>> = {
   recall: "recalling",
   memory_search: "recalling",
