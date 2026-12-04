@@ -5,6 +5,7 @@ import type { Bot, ScopedThreadRef } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { type Ref, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 
+import { useClientSettings } from "../../hooks/useSettings";
 import { useThreadBot, useThreadBotActivity } from "../../state/bots";
 import { BotAvatar } from "./BotAvatar";
 
@@ -40,6 +41,11 @@ const botSeatAtom = Atom.family((key: string) =>
 const FLIGHT_MS = 480;
 const ARC_PX = 36;
 const flights = new WeakMap<HTMLElement, () => void>();
+
+// A moving character's feet sit this far down its box: 46px on a 56px box.
+const FEET_AT = 46 / 56;
+
+const useSeatSize = () => useClientSettings((settings) => settings.threadBotSize);
 
 const easeInOut = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
 
@@ -84,12 +90,14 @@ function SeatAvatar({
   bot,
   activity,
   from,
+  size,
   ref,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly bot: Bot;
   readonly activity: BotActivity;
   readonly from?: BotActivity | undefined;
+  readonly size: number;
   readonly ref?: Ref<HTMLSpanElement>;
 }) {
   return (
@@ -100,7 +108,7 @@ function SeatAvatar({
         source={{ environmentId: threadRef.environmentId, botId: bot.id }}
         activity={activity}
         from={from}
-        size="lg"
+        size={size}
       />
     </span>
   );
@@ -115,14 +123,16 @@ export function ThreadBotPerch({ threadRef }: { readonly threadRef: ScopedThread
 
 function Perch({ threadRef, bot }: { readonly threadRef: ScopedThreadRef; readonly bot: Bot }) {
   const [seat, setSeat] = useAtom(botSeatAtom(threadKey(threadRef)));
+  const size = useSeatSize();
   // Its box overhangs the composer by the margin under its body, so the body stands on the edge.
   return (
-    <div className="pointer-events-none relative h-11.5">
+    <div className="pointer-events-none relative" style={{ height: Math.round(size * FEET_AT) }}>
       {seat.at === "row" ? null : (
         <span className="absolute top-0 left-3">
           <PerchBot
             threadRef={threadRef}
             bot={bot}
+            size={size}
             arrival={seat.at === "composer" ? seat.from : null}
             flyTo={seat.at === "flying" ? seat.row : null}
             onLanded={(row) => setSeat((current) => landedIn(current, row))}
@@ -136,12 +146,14 @@ function Perch({ threadRef, bot }: { readonly threadRef: ScopedThreadRef; readon
 function PerchBot({
   threadRef,
   bot,
+  size,
   arrival,
   flyTo,
   onLanded,
 }: {
   readonly threadRef: ScopedThreadRef;
   readonly bot: Bot;
+  readonly size: number;
   readonly arrival: Departure | null;
   readonly flyTo: HTMLElement | null;
   readonly onLanded: (row: HTMLElement) => void;
@@ -176,6 +188,7 @@ function PerchBot({
       bot={bot}
       activity={activity}
       from={arrival?.activity}
+      size={size}
     />
   );
 }
@@ -190,11 +203,14 @@ export function ThreadBotRowSeat({
 }) {
   const [seat, setSeat] = useAtom(botSeatAtom(threadKey(threadRef)));
   const activity = useThreadBotActivity(threadRef);
+  const size = useSeatSize();
   const [slot, setSlot] = useState<HTMLSpanElement | null>(null);
-  const departure = useEffectEvent((row: HTMLElement): Departure => ({
-    rect: row.getBoundingClientRect(),
-    activity,
-  }));
+  const departure = useEffectEvent((row: HTMLElement): Departure => {
+    const { x, y, width, height } = row.getBoundingClientRect();
+    // A jump to the end leaves the row far off screen, so the bot sets off from the window's edge.
+    const top = Math.min(Math.max(y, -height), window.innerHeight);
+    return { rect: new DOMRect(x, top, width, height), activity };
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- claims the bot while the row is on screen, and gives it back when the row goes
   useLayoutEffect(() => {
     if (slot === null) return;
@@ -213,9 +229,9 @@ export function ThreadBotRowSeat({
     };
   }, [slot, setSeat]);
   return (
-    <span ref={setSlot} className="size-14 shrink-0">
+    <span ref={setSlot} className="shrink-0" style={{ width: size, height: size }}>
       {seat.at === "row" && seat.row === slot ? (
-        <SeatAvatar threadRef={threadRef} bot={bot} activity={activity} />
+        <SeatAvatar threadRef={threadRef} bot={bot} activity={activity} size={size} />
       ) : null}
     </span>
   );

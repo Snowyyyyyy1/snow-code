@@ -205,6 +205,16 @@ export const TerminalFontSize = Schema.Int.check(
 export type TerminalFontSize = typeof TerminalFontSize.Type;
 const DEFAULT_TERMINAL_FONT_SIZE: TerminalFontSize = 12;
 
+// Pixels for a thread's bot on the composer and in the working row. Below 28 a character stops
+// moving, so the floor keeps it animating.
+export const MIN_THREAD_BOT_SIZE = 32;
+export const MAX_THREAD_BOT_SIZE = 80;
+export const ThreadBotSize = Schema.Int.check(
+  Schema.isBetween({ minimum: MIN_THREAD_BOT_SIZE, maximum: MAX_THREAD_BOT_SIZE }),
+);
+export type ThreadBotSize = typeof ThreadBotSize.Type;
+const DEFAULT_THREAD_BOT_SIZE: ThreadBotSize = 56;
+
 // "artwork" follows the running channel and shows nothing on Latest. The fixed artwork
 // modes let any channel opt into a specific channel's art.
 export const EnvironmentIdentificationMode = Schema.Literals([
@@ -596,6 +606,9 @@ export const ClientSettingsSchema = Schema.Struct({
   ),
   timestampFormat: TimestampFormat.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_TIMESTAMP_FORMAT)),
+  ),
+  threadBotSize: ThreadBotSize.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_THREAD_BOT_SIZE)),
   ),
   // Superseded by voiceMicrophones; read only to seed an empty order.
   voiceMicrophone: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
@@ -2230,6 +2243,7 @@ export const ClientSettingsPatch = Schema.Struct({
   sidebarProjectSortOrder: Schema.optionalKey(SidebarProjectSortOrder),
   sidebarThreadSortOrder: Schema.optionalKey(SidebarThreadSortOrder),
   timestampFormat: Schema.optionalKey(TimestampFormat),
+  threadBotSize: Schema.optionalKey(ThreadBotSize),
   voiceMicrophone: Schema.optionalKey(Schema.String),
   voiceMicrophones: Schema.optionalKey(Schema.Array(VoiceMicrophoneEntry)),
   voiceShortcutMode: Schema.optionalKey(VoiceShortcutMode),

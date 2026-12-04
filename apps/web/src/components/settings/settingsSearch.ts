@@ -1149,6 +1149,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("bot persona rules memory avatar model chain assistant")],
   },
   {
+    id: "bot-size",
+    title: msg("Bot size"),
+    to: "/settings/bots",
+    searchTerms: [msg("bot avatar character bigger smaller scale composer working row")],
+  },
+  {
     id: "bot-groups",
     title: msg("Bot group chats"),
     to: "/settings/bots",

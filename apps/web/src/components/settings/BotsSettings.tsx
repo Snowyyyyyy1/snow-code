@@ -75,6 +75,7 @@ import {
 import { BotAvatarField } from "./BotAvatarField";
 import { BotGroupsSection } from "./BotGroupsSettings";
 import { BotImportSection } from "./BotImportSettings";
+import { BotSizeSection } from "./BotSizeSettings";
 import { scheduledTaskDefaultModel } from "./scheduledTasksSettings.logic";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { useSearchableSetting } from "./settingsSearch";
@@ -190,6 +191,7 @@ export function BotsSettings() {
       </SettingsSection>
       {environmentId !== null && bots !== null && bots.length > 0 ? (
         <>
+          <BotSizeSection environmentId={environmentId} bots={bots} />
           <BotGroupsSection environmentId={environmentId} bots={bots} canWrite={canWrite} />
           <BotImportSection environmentId={environmentId} bots={bots} canWrite={canWrite} />
         </>

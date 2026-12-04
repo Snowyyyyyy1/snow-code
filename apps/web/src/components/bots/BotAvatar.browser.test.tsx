@@ -100,6 +100,35 @@ describe("BotAvatar", () => {
     ]);
   });
 
+  it("keeps a character moving at a pixel size, as small as a seat goes", async () => {
+    setup();
+    await using screen = await render(
+      <BotAvatar avatar={owl} displayName="Scout" size={32} activity="working" />,
+    );
+    await expect.element(screen.getByRole("img", { name: "Working" })).not.toBeInTheDocument();
+    expect(state.calls).toEqual([
+      ["mount", { look: { shape: "owl", color: "moss" }, state: "working", size: 32 }],
+    ]);
+  });
+
+  it("scales an emoji and its mark with a pixel size", async () => {
+    setup();
+    const emoji = { kind: "emoji", emoji: "🦉", color: "#6366f1" } as const;
+    for (const [size, face, mark] of [
+      [32, 14, 8],
+      [80, 34, 20],
+    ] as const) {
+      await using screen = await render(
+        <BotAvatar avatar={emoji} displayName="Scout" size={size} activity="working" />,
+      );
+      const frame = screen.getByText("🦉").element().parentElement!;
+      expect(frame.getBoundingClientRect().width).toBe(size);
+      expect(getComputedStyle(frame).fontSize).toBe(`${face}px`);
+      const badge = screen.getByRole("img", { name: "Working" }).element();
+      expect(badge.getBoundingClientRect().width).toBe(mark);
+    }
+  });
+
   it("shows a picture, and the letter when it fails to load", async () => {
     setup();
     state.pictureUrl = PIXEL_PNG;

@@ -10,6 +10,8 @@ import {
 import {
   ClientSettingsSchema,
   ClientSettingsPatch,
+  MAX_THREAD_BOT_SIZE,
+  MIN_THREAD_BOT_SIZE,
   ClientServerSettingsPatch,
   ClaudeSettings,
   DEFAULT_SERVER_SETTINGS,
@@ -567,5 +569,17 @@ describe("server model preferences", () => {
     const input = { favorites: [], providerModelPreferences: {} };
     expect(encodeServerSettings(decodeServerSettings(input))).toMatchObject(input);
     expect(decodeServerSettingsPatch(input)).toEqual(input);
+  });
+});
+
+describe("ClientSettings thread bot size", () => {
+  it("defaults to the working row's size and takes whole pixels between the bounds", () => {
+    expect(decodeClientSettings({}).threadBotSize).toBe(56);
+    for (const threadBotSize of [MIN_THREAD_BOT_SIZE, MAX_THREAD_BOT_SIZE]) {
+      expect(decodeClientSettingsPatch({ threadBotSize })).toEqual({ threadBotSize });
+    }
+    for (const threadBotSize of [MIN_THREAD_BOT_SIZE - 1, MAX_THREAD_BOT_SIZE + 1, 56.5]) {
+      expect(() => decodeClientSettingsPatch({ threadBotSize })).toThrow();
+    }
   });
 });

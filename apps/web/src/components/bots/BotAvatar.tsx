@@ -31,7 +31,24 @@ const SIZES = {
   lg: { px: 56, className: "size-14 text-2xl", mark: "size-3.5" },
 } as const;
 
-export type BotAvatarSize = keyof typeof SIZES;
+/** A preset, or pixels for a seat the user sizes. */
+export type BotAvatarSize = keyof typeof SIZES | number;
+
+// A pixel size scales the lg preset: a 24px emoji and a 14px mark on a 56px face.
+const EMOJI_SHARE = 24 / 56;
+const MARK_SHARE = 14 / 56;
+
+const boxOf = (size: BotAvatarSize) => {
+  if (typeof size !== "number") return { ...SIZES[size], style: undefined, markStyle: undefined };
+  const mark = Math.round(size * MARK_SHARE);
+  return {
+    px: size,
+    className: undefined,
+    style: { width: size, height: size, fontSize: Math.round(size * EMOJI_SHARE) },
+    mark: undefined,
+    markStyle: { width: mark, height: mark },
+  };
+};
 
 // Below this a character's motion is illegible, so it rests and gets the same marks as a picture.
 const CHARACTER_MOTION_MIN_PX = 28;
@@ -130,8 +147,9 @@ function AvatarFrame({
   readonly style?: CSSProperties | undefined;
   readonly children: ReactNode;
 }) {
+  const box = boxOf(size);
   return (
-    <span className={cn("relative inline-flex shrink-0", SIZES[size].className)}>
+    <span className={cn("relative inline-flex shrink-0", box.className)} style={box.style}>
       <span
         aria-hidden
         className={cn(
@@ -170,15 +188,17 @@ function ActivityMark({
           ? { label: gt({ context: "bot status" })`Failed`, className: "bottom-0 bg-destructive" }
           : { label: busyLabel(gt, activity), className: "bottom-0 bg-primary" };
   if (mark.label === null) return null;
+  const box = boxOf(size);
   return (
     <span
       role="img"
       aria-label={mark.label}
       className={cn(
         "absolute -right-px inline-flex items-center justify-center rounded-full text-success-foreground ring-1 ring-background",
-        SIZES[size].mark,
+        box.mark,
         mark.className,
       )}
+      style={box.markStyle}
     >
       {finished ? <CheckIcon aria-hidden className="size-full p-px" strokeWidth={4} /> : null}
     </span>
@@ -264,7 +284,7 @@ function CharacterAvatar({
       </AvatarFrame>
     );
   }
-  const px = SIZES[size].px;
+  const { px } = boxOf(size);
   const moves = px >= CHARACTER_MOTION_MIN_PX;
   return (
     <AvatarFrame size={size} activity={activity} state={state} marked={!moves} plain>

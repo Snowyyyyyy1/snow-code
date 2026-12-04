@@ -9,12 +9,13 @@ import {
   EnvironmentId,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";
+import { updateClientSettings } from "../../hooks/useSettings";
 import { BotsSettings } from "./BotsSettings";
 
 const environmentId = EnvironmentId.make("laptop");
@@ -173,6 +174,28 @@ describe("BotsSettings", () => {
     await expect.element(page.getByRole("heading", { name: "Edit Owl" })).toBeVisible();
   });
 
+  it("sizes the bot from a slider kept on this device, and resets it", async () => {
+    setup();
+    onTestFinished(() => updateClientSettings({ threadBotSize: 56 }));
+    await using screen = await render(<BotsSettings />);
+    const preview = screen.getByTestId("bot-size-preview").element() as HTMLElement;
+    const face = () => preview.firstElementChild!.getBoundingClientRect().width;
+    const slider = page.getByRole("slider", { name: "Bot size" });
+    await expect.element(slider).toHaveValue("56");
+    expect(face()).toBe(56);
+
+    (slider.element() as HTMLInputElement).focus();
+    await userEvent.keyboard("{End}");
+    await expect.poll(face).toBe(80);
+    await userEvent.keyboard("{Home}");
+    await expect.poll(face).toBe(32);
+    expect(preview.getBoundingClientRect().height).toBe(80);
+
+    await userEvent.click(page.getByRole("button", { name: "Reset bot size to default" }));
+    await expect.poll(face).toBe(56);
+    await expect.element(slider).toHaveValue("56");
+  });
+
   it("saves only the fields the editor changed", async () => {
     setup();
     await using screen = await render(<BotsSettings />);
@@ -239,7 +262,7 @@ describe("BotsSettings", () => {
     setup();
     state.bots = [{ ...scout, avatar: { kind: "character", shape: "owl", color: "moss" } }];
     await using screen = await render(<BotsSettings />);
-    await expect.element(screen.getByText("S", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("S", { exact: true }).first()).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Edit" }));
     await expect.element(page.getByRole("button", { name: "Emoji" })).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Character" })).not.toBeInTheDocument();
