@@ -5,6 +5,7 @@ import type { PreviewCaptureFailureEncoded } from "./previewCapture.ts";
 import { SnapShotSource } from "./chatAttachment.ts";
 import { EnvironmentId, PortSchema, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { BrowserProfileId } from "./browserProfile.ts";
+import { HostKeyPin } from "./vpsRelay.ts";
 import type {
   BrowserImportResult,
   BrowserImportSource,
@@ -511,6 +512,8 @@ export const PersistedSavedEnvironmentRecordSchema = Schema.Struct({
       relayUrl: Schema.String,
     }),
   ),
+  /** Host key learned at pairing. When set, clients accept this environment only if its TLS key matches. */
+  hostKeyPin: Schema.optionalKey(HostKeyPin),
 });
 export type PersistedSavedEnvironmentRecord = typeof PersistedSavedEnvironmentRecordSchema.Type;
 

@@ -1,8 +1,10 @@
+import { HostKeyPin } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { parseUrl } from "./url.ts";
 
 const PAIRING_TOKEN_PARAM = "token";
+const HOST_KEY_PIN_PARAM = "hostKey";
 const HOSTED_PAIRING_HOST_PARAM = "host";
 const HOSTED_PAIRING_LABEL_PARAM = "label";
 const PAIRING_APP_LINK_PARAM = "pairingUrl";
@@ -137,6 +139,8 @@ export interface ResolvedRemotePairingTarget {
   readonly credential: string;
   readonly httpBaseUrl: string;
   readonly wsBaseUrl: string;
+  /** Present when the pairing URL carries the host key; the client must then pin it. */
+  readonly hostKeyPin?: HostKeyPin;
 }
 
 export interface HostedPairingRequest {
@@ -158,8 +162,9 @@ export const getPairingTokenFromUrl = (url: URL): string | null => {
 export const stripPairingTokenFromUrl = (url: URL): URL => {
   const next = new URL(url.toString());
   const hashParams = readHashParams(next);
-  if (hashParams.has(PAIRING_TOKEN_PARAM)) {
+  if (hashParams.has(PAIRING_TOKEN_PARAM) || hashParams.has(HOST_KEY_PIN_PARAM)) {
     hashParams.delete(PAIRING_TOKEN_PARAM);
+    hashParams.delete(HOST_KEY_PIN_PARAM);
     next.hash = hashParams.toString();
   }
   next.searchParams.delete(PAIRING_TOKEN_PARAM);
@@ -171,6 +176,26 @@ export const setPairingTokenOnUrl = (url: URL, credential: string): URL => {
   next.searchParams.delete(PAIRING_TOKEN_PARAM);
   next.hash = new URLSearchParams([[PAIRING_TOKEN_PARAM, credential]]).toString();
   return next;
+};
+
+/** Adds the host key to the pairing URL fragment, beside the token, where pairing reads it. */
+export const setHostKeyPinOnUrl = (url: URL, hostKeyPin: HostKeyPin): URL => {
+  const next = new URL(url.toString());
+  const hashParams = readHashParams(next);
+  hashParams.set(HOST_KEY_PIN_PARAM, hostKeyPin);
+  next.hash = hashParams.toString();
+  return next;
+};
+
+const isHostKeyPin = Schema.is(HostKeyPin);
+
+// A malformed pin must fail pairing: dropping it would silently downgrade the client to no pin.
+const readHostKeyPin = (url: URL): { readonly hostKeyPin?: HostKeyPin } => {
+  const raw = readHashParams(url).get(HOST_KEY_PIN_PARAM);
+  if (raw === null) return {};
+  const hostKeyPin = raw.trim();
+  if (!isHostKeyPin(hostKeyPin)) throw new RemotePairingUrlInvalidError({});
+  return { hostKeyPin };
 };
 
 export const readHostedPairingRequest = (url: URL): HostedPairingRequest | null => {
@@ -230,6 +255,7 @@ export const resolveRemotePairingTarget = (input: {
         credential: hostedPairingRequest.token,
         httpBaseUrl: toHttpBaseUrl(hostedBackendUrl),
         wsBaseUrl: toWsBaseUrl(hostedBackendUrl),
+        ...readHostKeyPin(url),
       };
     }
 
@@ -241,6 +267,7 @@ export const resolveRemotePairingTarget = (input: {
       credential,
       httpBaseUrl: toHttpBaseUrl(url),
       wsBaseUrl: toWsBaseUrl(url),
+      ...readHostKeyPin(url),
     };
   }
 
