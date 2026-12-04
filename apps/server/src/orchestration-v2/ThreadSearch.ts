@@ -1,4 +1,5 @@
 import {
+  type BotId,
   IsoDateTime,
   MessageId,
   OrchestrationThreadSearchSource,
@@ -43,6 +44,7 @@ import {
 } from "./messageSearchIndex.ts";
 import { loadOlderSettledThreadsPage } from "./ShellStream.ts";
 import { withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
+import { isHiddenThread } from "../bots/privateBots.ts";
 
 // When the user last wrote in the thread aliased `threads`, as the clients
 // rank recency; agent notices in the user role do not count.
@@ -424,7 +426,11 @@ export class ThreadSearch extends Context.Service<
      * palette ranks them, then message matches for the remaining threads.
      */
     readonly searchThreads: (
-      input: OrchestrationSearchThreadsInput & { readonly projectId?: ProjectId | undefined },
+      input: OrchestrationSearchThreadsInput & {
+        readonly projectId?: ProjectId | undefined;
+        /** Private bots whose threads the caller may not see, left out before the limit. */
+        readonly hiddenBots?: ReadonlySet<BotId> | undefined;
+      },
     ) => Effect.Effect<{ readonly matches: ReadonlyArray<ThreadSearchHit> }, ThreadSearchError>;
     /**
      * The settled threads before `before` that clients omitting older settled threads should
@@ -691,7 +697,9 @@ export const make = Effect.gen(function* () {
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     // Agents call this rarely, and a project has hundreds of threads, not
     // millions, so ranking every active thread in memory stays cheap.
-    const candidates = yield* read(titleCandidates({ projectId: input.projectId ?? null }));
+    const rows = yield* read(titleCandidates({ projectId: input.projectId ?? null }));
+    const hidden = input.hiddenBots ?? new Set<BotId>();
+    const candidates = rows.filter((row) => !isHiddenThread(hidden, row.thread.tags));
     const subjectById = new Map(
       candidates.map((row): [ThreadId, ThreadSearchSubject] => [
         row.thread.id,
@@ -725,6 +733,8 @@ export const make = Effect.gen(function* () {
     // The message slots are for threads the titles miss: a weaker title match
     // found again by its messages would push out a better one.
     const shown = new Set(titleRanked.map(({ item }) => item.thread.id));
+    // Hidden threads would use up the message slots too.
+    for (const row of rows) if (!subjectById.has(row.thread.id)) shown.add(row.thread.id);
     const { matches } = yield* searchMessages({
       query: input.query,
       limit: 50,

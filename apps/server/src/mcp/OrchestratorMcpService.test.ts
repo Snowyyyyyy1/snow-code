@@ -6572,6 +6572,36 @@ describe("OrchestratorMcpService private bots", () => {
     capabilities: new Set(["orchestration"]),
     issuedAt: 1,
   });
+  const task = (id: string, owner: Partial<Pick<ScheduledTask, "botId" | "threadId">>) =>
+    ({
+      id: ScheduledTaskId.make(id),
+      title: id,
+      prompt: "Check in",
+      enabled: true,
+      schedule: { type: "interval", everyMs: 3_600_000 },
+      projectId: shells[0]!.projectId,
+      threadId: null,
+      workspaceStrategy: { type: "root" },
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+      runtimeMode: "approval-required",
+      interactionMode: "default",
+      createdBy: "agent",
+      creationSource: "mcp",
+      createdAt: "2026-10-05T00:00:00.000Z",
+      updatedAt: "2026-10-05T00:00:00.000Z",
+      nextRunAt: null,
+      lastRunAt: null,
+      lastRunStatus: "never",
+      lastRunError: null,
+      runCount: 0,
+      ...owner,
+    }) satisfies ScheduledTask;
+  const tasks = [
+    task("task:secret-owned", { botId: secret }),
+    task("task:secret-bound", { threadId: ThreadId.make("thread:secret") }),
+    task("task:open", { botId: open }),
+    task("task:plain", {}),
+  ];
   const service = OrchestratorMcpService.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -6608,7 +6638,9 @@ describe("OrchestratorMcpService private bots", () => {
         Layer.mock(ProjectService.ProjectService)({}),
         Layer.mock(SecretRequests.SecretRequests)({}),
         Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+          list: () => Effect.succeed({ tasks }),
+        }),
       ),
     ),
   );
@@ -6643,6 +6675,31 @@ describe("OrchestratorMcpService private bots", () => {
       const everything = ["thread:secret", "thread:helper", "thread:open", "thread:plain"];
       assert.deepStrictEqual(yield* listedBy("thread:plain"), everything);
       assert.deepStrictEqual(yield* listedBy("thread:secret"), everything);
+    }).pipe(Effect.provide(service)),
+  );
+
+  it.effect("hides a private bot's scheduled tasks from another bot", () =>
+    Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const tasksListedBy = (caller: string) =>
+        mcp
+          .listScheduledTasks(scopeIn(caller), {})
+          .pipe(Effect.map((listed) => listed.tasks.map((task) => task.scheduledTaskId)));
+      const everything = tasks.map((task) => task.id);
+      assert.deepStrictEqual(yield* tasksListedBy("thread:helper"), ["task:open", "task:plain"]);
+      assert.deepStrictEqual(yield* tasksListedBy("thread:plain"), everything);
+      assert.deepStrictEqual(yield* tasksListedBy("thread:secret"), everything);
+      for (const id of ["task:secret-owned", "task:secret-bound"]) {
+        const scheduledTaskId = ScheduledTaskId.make(id);
+        const updated = yield* mcp
+          .updateScheduledTask(scopeIn("thread:helper"), { scheduledTaskId, prompt: "Leak it" })
+          .pipe(Effect.flip);
+        assert.equal(updated.code, "task_not_found");
+        const deleted = yield* mcp
+          .deleteScheduledTask(scopeIn("thread:helper"), { scheduledTaskId })
+          .pipe(Effect.flip);
+        assert.equal(deleted.code, "task_not_found");
+      }
     }).pipe(Effect.provide(service)),
   );
 });

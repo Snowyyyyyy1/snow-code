@@ -72,6 +72,7 @@ import * as PeerForwarding from "../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../peer/PeerLinks.ts";
 import * as BotStore from "../../bots/BotStore.ts";
+import { isHiddenThread } from "../../bots/privateBots.ts";
 
 const layerNoBots = Layer.mock(BotStore.BotStore)({ list: Effect.succeed([]) });
 
@@ -954,6 +955,14 @@ it.effect("another bot's thread tools do not see a private bot's threads", () =>
       threadId: secretThread,
     });
     expect(declaredFailure(read)).toMatchObject({ code: "thread_not_found" });
+
+    for (const taskId of ["task-secret-owned", "task-secret-bound"]) {
+      const ran = yield* call(helperThread, "run_scheduled_task_now", { taskId });
+      expect(declaredFailure(ran)).toMatchObject({
+        code: "invalid_request",
+        message: "The scheduled task was not found.",
+      });
+    }
   }).pipe(
     Effect.provide(
       McpHttpServer.layerThreadToolkit.pipe(
@@ -980,20 +989,36 @@ it.effect("another bot's thread tools do not see a private bot's threads", () =>
         ),
         Layer.provide(
           Layer.mock(ThreadSearch.ThreadSearch)({
-            searchThreads: () =>
+            searchThreads: ({ hiddenBots }) =>
               Effect.succeed({
-                matches: [secretThread, openThread, plainThread].map((id) => ({
-                  threadId: id,
-                  projectId: ProjectId.make("project:mcp-test"),
-                  title: "Notes",
-                  source: "title" as const,
-                  snippet: "",
-                  messageCreatedAt: null,
-                })),
+                matches: [secretThread, openThread, plainThread]
+                  .filter((id) => !isHiddenThread(hiddenBots ?? new Set(), tags[id]))
+                  .map((id) => ({
+                    threadId: id,
+                    projectId: ProjectId.make("project:mcp-test"),
+                    title: "Notes",
+                    source: "title" as const,
+                    snippet: "",
+                    messageCreatedAt: null,
+                  })),
               }),
           }),
         ),
-        Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
+        Layer.provide(
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+            list: () =>
+              Effect.succeed({
+                tasks: [
+                  { ...(scheduledTask("task-secret-owned", "auto") as object), botId: secret },
+                  {
+                    ...(scheduledTask("task-secret-bound", "auto") as object),
+                    threadId: secretThread,
+                  },
+                ] as never,
+              }),
+            runNow: () => Effect.die("must not run another bot's private task"),
+          }),
+        ),
         Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
         Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
         Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
