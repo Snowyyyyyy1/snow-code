@@ -80,10 +80,16 @@ const keyLabel = (key: BotMemoryKey) => `${key.type}/${key.slug}`;
 const sameKey = (left: BotMemoryKey, right: BotMemoryKey) =>
   left.type === right.type && left.slug === right.slug;
 
+// The index sits inside the identity's `<memory_index>` tag, so a bot-written line must not open or close one.
+const indexText = (text: string) => text.replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+
 const renderIndex = (entries: ReadonlyArray<BotMemoryEntry>): string =>
   entries
     .toSorted(byIndexOrder)
-    .map((entry) => `- [${keyLabel(entry)}] ${entry.name}: ${entry.description}\n`)
+    .map(
+      (entry) =>
+        `- [${keyLabel(entry)}] ${indexText(entry.name)}: ${indexText(entry.description)}\n`,
+    )
     .join("");
 
 // Values are JSON strings, which YAML reads too, so a name may hold any character.
