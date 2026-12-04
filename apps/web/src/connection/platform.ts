@@ -405,6 +405,7 @@ const desktopHostKeyPinTrust = (bridge: DesktopBridge | undefined) => {
         case "mismatch":
           return yield* new ConnectionBlockedError({
             reason: "authentication",
+            hop: "device",
             failureCause: "host_key_mismatch",
             detail:
               "The environment presented a different host key. Re-pair using a new pairing link.",
@@ -412,6 +413,7 @@ const desktopHostKeyPinTrust = (bridge: DesktopBridge | undefined) => {
         case "restart-required":
           return yield* new ConnectionBlockedError({
             reason: "configuration",
+            hop: "device",
             failureCause: "host_key_restart_required",
             detail:
               "Forget this environment if it is saved, quit and reopen the desktop app, then pair with the new link.",

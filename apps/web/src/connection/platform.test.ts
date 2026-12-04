@@ -414,17 +414,20 @@ describe("desktop host key pins", () => {
         .pipe(Effect.flip);
       expect(error).toBeInstanceOf(ConnectionTransientError);
 
-      for (const [result, reason] of [
-        ["mismatch", "authentication"],
-        ["restart-required", "configuration"],
-        ["hostname-conflict", "configuration"],
+      for (const [result, reason, failureCause] of [
+        ["mismatch", "authentication", "host_key_mismatch"],
+        ["restart-required", "configuration", "host_key_restart_required"],
+        ["hostname-conflict", "configuration", undefined],
       ] as const) {
         trustHostKeyPin.mockResolvedValueOnce(result);
         const blocked = yield* trust
           .trust({ origin: "https://relay.example", hostKeyPin })
           .pipe(Effect.flip);
         expect(blocked).toBeInstanceOf(ConnectionBlockedError);
-        expect(blocked).toMatchObject({ reason });
+        expect(blocked).toMatchObject({
+          reason,
+          ...(failureCause === undefined ? {} : { hop: "device", failureCause }),
+        });
       }
     }),
   );
