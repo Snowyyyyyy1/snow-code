@@ -397,7 +397,9 @@ describe("desktop host key pins", () => {
       vi.stubGlobal("window", { desktopBridge: makeBridge([]) });
       expect(Option.isNone(yield* hostKeyPinTrust)).toBe(true);
 
-      const trustHostKeyPin = vi.fn(async () => undefined);
+      const trustHostKeyPin = vi
+        .fn<NonNullable<DesktopBridge["trustHostKeyPin"]>>()
+        .mockResolvedValue("trusted");
       vi.stubGlobal("window", { desktopBridge: { ...makeBridge([]), trustHostKeyPin } });
       const trust = Option.getOrThrow(yield* hostKeyPinTrust);
       yield* trust.trust({ origin: "https://relay.example", hostKeyPin });
@@ -411,6 +413,19 @@ describe("desktop host key pins", () => {
         .trust({ origin: "https://relay.example", hostKeyPin })
         .pipe(Effect.flip);
       expect(error).toBeInstanceOf(ConnectionTransientError);
+
+      for (const [result, reason] of [
+        ["mismatch", "authentication"],
+        ["restart-required", "configuration"],
+        ["hostname-conflict", "configuration"],
+      ] as const) {
+        trustHostKeyPin.mockResolvedValueOnce(result);
+        const blocked = yield* trust
+          .trust({ origin: "https://relay.example", hostKeyPin })
+          .pipe(Effect.flip);
+        expect(blocked).toBeInstanceOf(ConnectionBlockedError);
+        expect(blocked).toMatchObject({ reason });
+      }
     }),
   );
 });

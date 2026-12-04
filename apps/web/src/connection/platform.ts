@@ -393,13 +393,40 @@ const desktopHostKeyPinTrust = (bridge: DesktopBridge | undefined) => {
   const trustHostKeyPin = bridge?.trustHostKeyPin;
   if (trustHostKeyPin === undefined) return null;
   return ClientCapabilities.HostKeyPinTrust.of({
-    trust: Effect.fn("web.connectionPlatform.hostKeyPinTrust.trust")((input) =>
-      Effect.tryPromise({
+    trust: Effect.fn("web.connectionPlatform.hostKeyPinTrust.trust")(function* (input) {
+      const result = yield* Effect.tryPromise({
         try: () => trustHostKeyPin(input),
         catch: (cause) =>
           new ConnectionTransientError({ reason: "transport", detail: String(cause) }),
-      }),
-    ),
+      });
+      switch (result) {
+        case "trusted":
+          return;
+        case "mismatch":
+          return yield* new ConnectionBlockedError({
+            reason: "authentication",
+            detail:
+              "The environment presented a different host key. Re-pair using a new pairing link.",
+          });
+        case "restart-required":
+          return yield* new ConnectionBlockedError({
+            reason: "configuration",
+            detail:
+              "Forget this environment if it is saved, quit and reopen the desktop app, then pair with the new link.",
+          });
+        case "hostname-conflict":
+          return yield* new ConnectionBlockedError({
+            reason: "configuration",
+            detail:
+              "The desktop app requires a single host key for all ports on the same hostname.",
+          });
+        default:
+          return yield* new ConnectionBlockedError({
+            reason: "unsupported",
+            detail: "Update the desktop app to connect to this pinned environment.",
+          });
+      }
+    }),
   });
 };
 

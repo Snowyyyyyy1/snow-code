@@ -16,13 +16,8 @@ type Proc = (
 const native = vi.hoisted(() => {
   const makeSession = () => ({
     proc: undefined as Proc | undefined,
-    closed: 0,
     setCertificateVerifyProc(proc: Proc) {
       this.proc = proc;
-    },
-    closeAllConnections() {
-      this.closed += 1;
-      return Promise.resolve();
     },
   });
   return { makeSession, defaultSession: makeSession(), listeners: new Map<string, Function>() };
@@ -73,37 +68,23 @@ it.effect("pins every session from the app window's trust and reports refused ke
         ]) {
           yield* Effect.promise(() => expect(trust(invalid)).rejects.toBeDefined());
         }
-        expect(yield* Effect.promise(() => verify(preview, "relay.example", hostCert))).toBe(-3);
-
-        yield* Effect.promise(() =>
-          trust({ origin: "https://relay.example", hostKeyPin: hostPin }),
-        );
+        const origin = "https://relay.example:9443";
+        const trustPin = (hostKeyPin: typeof hostPin) =>
+          Effect.promise(() => trust({ origin, hostKeyPin }));
+        expect(yield* trustPin(hostPin)).toBe("trusted");
+        expect(yield* trustPin(otherPin)).toBe("restart-required");
         for (const session of [native.defaultSession, preview]) {
           expect(yield* Effect.promise(() => verify(session, "relay.example", hostCert))).toBe(0);
           expect(yield* Effect.promise(() => verify(session, "relay.example", otherCert))).toBe(-2);
           expect(yield* Effect.promise(() => verify(session, "other.example", otherCert))).toBe(-3);
         }
-        const mismatch = [
+        expect(yield* Queue.take(sent)).toEqual([
           "desktop:host-key-pin-mismatch",
-          { origin: "https://relay.example", hostKeyPin: hostPin, presentedKeyPin: otherPin },
-        ];
-        // One per refusal: the default session's and the preview's.
-        expect([yield* Queue.take(sent), yield* Queue.take(sent)]).toEqual([mismatch, mismatch]);
+          { origin, hostKeyPin: hostPin, presentedKeyPin: otherPin },
+        ]);
         expect(yield* Queue.size(sent)).toBe(0);
-
-        // Connections opened under the old pin close only when the pin changes.
-        const closedBefore = [native.defaultSession.closed, preview.closed];
-        yield* Effect.promise(() =>
-          trust({ origin: "https://relay.example", hostKeyPin: hostPin }),
-        );
-        expect([native.defaultSession.closed, preview.closed]).toEqual(closedBefore);
-        yield* Effect.promise(() =>
-          trust({ origin: "https://relay.example", hostKeyPin: otherPin }),
-        );
-        expect([native.defaultSession.closed, preview.closed]).toEqual(
-          closedBefore.map((closed) => closed + 1),
-        );
-        expect(yield* Effect.promise(() => verify(preview, "relay.example", otherCert))).toBe(0);
+        expect(yield* trustPin(hostPin)).toBe("mismatch");
+        expect(yield* trustPin(otherPin)).toBe("restart-required");
       }),
     ).pipe(
       Effect.provide([

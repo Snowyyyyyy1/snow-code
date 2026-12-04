@@ -5,7 +5,7 @@ import * as NodeNet from "node:net";
 import type * as NodeStream from "node:stream";
 import * as NodeTls from "node:tls";
 
-import type { HostKeyPin } from "@t3tools/contracts";
+import { HostKeyPin } from "@t3tools/contracts";
 import { hostKeyPinFromSpkiDer } from "@t3tools/shared/hostKeyPin";
 import * as Schema from "effect/Schema";
 
@@ -28,8 +28,8 @@ export class HostKeyPinMismatchError extends Schema.TaggedError<HostKeyPinMismat
   "HostKeyPinMismatchError",
   {
     host: Schema.String,
-    hostKeyPin: Schema.String,
-    presentedKeyPin: Schema.NullOr(Schema.String),
+    hostKeyPin: HostKeyPin,
+    presentedKeyPin: Schema.NullOr(HostKeyPin),
   },
 ) {
   override get message(): string {
@@ -51,6 +51,7 @@ const connectPinned = (
     host: options.host,
     port: options.port,
     ...(options.servername ? { servername: options.servername } : {}),
+    minVersion: "TLSv1.3",
     ALPNProtocols: ["http/1.1"],
     rejectUnauthorized: false,
   });

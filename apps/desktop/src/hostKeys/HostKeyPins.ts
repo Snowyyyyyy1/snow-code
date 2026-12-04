@@ -1,4 +1,8 @@
-import type { DesktopHostKeyPinMismatch, HostKeyPin } from "@t3tools/contracts";
+import type {
+  DesktopHostKeyPinMismatch,
+  DesktopHostKeyPinTrustResult,
+  HostKeyPin,
+} from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -6,69 +10,83 @@ import * as Option from "effect/Option";
 
 import { hostKeyPinOfPem } from "./pinnedTls.ts";
 
-/** What Electron's certificate verify proc answers. */
-const VerifyResult = {
-  /** Accept: skips Chromium's chain, hostname and expiry checks, so only a pin match returns it. */
-  accept: 0,
-  reject: -2,
-  /** Chromium's own verification decides. */
-  chromium: -3,
-} as const;
+const VerifyResult = { accept: 0, reject: -2, chromium: -3 } as const;
 type VerifyResult = (typeof VerifyResult)[keyof typeof VerifyResult];
 
 export interface HostKeyVerdict {
   readonly result: VerifyResult;
-  /** One entry per pinned origin on the hostname when the key matched none of them. */
   readonly mismatches: ReadonlyArray<DesktopHostKeyPinMismatch>;
 }
 
-// Chromium hands the verify proc an IPv6 literal without brackets; URL.hostname keeps them.
-const bareHostname = (hostname: string) => hostname.replace(/^\[|\]$/g, "").toLowerCase();
+interface HostPin {
+  readonly pin: HostKeyPin;
+  readonly origins: Set<string>;
+  refused: boolean;
+}
 
-/**
- * Pins by origin for this run; the renderer hands one over before each request. Chromium verifies
- * and caches per certificate and hostname, not port, so all origins on a hostname share pins: a
- * key matching any is accepted on every port, any other key is refused on all.
- */
+// Chromium supplies a hostname without a port or IPv6 brackets. Ports cannot have different pins.
+const bareHostname = (hostname: string) => hostname.replace(/^\[|\]$|\.$/g, "").toLowerCase();
+const hostnameOf = (origin: string) => bareHostname(new URL(origin).hostname);
+
 export class HostKeyPins extends Context.Service<
   HostKeyPins,
   {
-    /** Pins `origin` to `hostKeyPin`, replacing its earlier pin. True when the pin changed. */
-    readonly trust: (origin: string, hostKeyPin: HostKeyPin) => boolean;
+    readonly trust: (origin: string, pin: HostKeyPin) => DesktopHostKeyPinTrustResult;
     readonly pinFor: (origin: string) => Option.Option<HostKeyPin>;
-    /** The verify proc's answer for the leaf certificate a host presented. */
     readonly verify: (hostname: string, certificatePem: string) => HostKeyVerdict;
+    readonly recordMismatch: (
+      origin: string,
+      expected: HostKeyPin,
+      presented: HostKeyPin | null,
+    ) => ReadonlyArray<DesktopHostKeyPinMismatch>;
   }
 >()("@t3tools/desktop/hostKeys/HostKeyPins") {}
 
 export const make = (): HostKeyPins["Service"] => {
-  const pins = new Map<string, HostKeyPin>();
+  const pins = new Map<string, HostPin>();
+  const verifiedHosts = new Set<string>();
+  const recordMismatch = (hostname: string, expected: HostKeyPin, presented: HostKeyPin | null) => {
+    const entry = pins.get(hostname);
+    if (entry?.pin !== expected || entry.refused) return [];
+    entry.refused = true;
+    return [...entry.origins].map((origin) => ({
+      origin,
+      hostKeyPin: expected,
+      presentedKeyPin: presented,
+    }));
+  };
   return HostKeyPins.of({
-    trust: (origin, hostKeyPin) => {
-      const changed = pins.get(origin) !== hostKeyPin;
-      pins.set(origin, hostKeyPin);
-      return changed;
+    trust: (origin, pin) => {
+      const hostname = hostnameOf(origin);
+      const current = pins.get(hostname);
+      if (current?.pin === pin) {
+        current.origins.add(origin);
+        return current.refused ? "mismatch" : "trusted";
+      }
+      if (current !== undefined && (current.origins.size > 1 || !current.origins.has(origin))) {
+        return "hostname-conflict";
+      }
+      // Requests may still be starting under an acknowledged pin. Chromium also caches verdicts
+      // across socket closure and verifier reinstallation, so changing policy requires a fresh run.
+      if (current !== undefined || verifiedHosts.has(hostname)) return "restart-required";
+      pins.set(hostname, { pin, origins: new Set([origin]), refused: false });
+      return "trusted";
     },
-    pinFor: (origin) => Option.fromNullishOr(pins.get(origin)),
+    pinFor: (origin) => Option.fromNullishOr(pins.get(hostnameOf(origin))?.pin),
     verify: (hostname, certificatePem) => {
       const host = bareHostname(hostname);
-      const pinned = [...pins].filter(
-        ([origin]) => bareHostname(new URL(origin).hostname) === host,
-      );
-      if (pinned.length === 0) return { result: VerifyResult.chromium, mismatches: [] };
+      verifiedHosts.add(host);
+      const entry = pins.get(host);
+      if (entry === undefined) return { result: VerifyResult.chromium, mismatches: [] };
       const presented = hostKeyPinOfPem(certificatePem);
-      if (pinned.some(([, hostKeyPin]) => hostKeyPin === presented)) {
-        return { result: VerifyResult.accept, mismatches: [] };
-      }
+      if (presented === entry.pin) return { result: VerifyResult.accept, mismatches: [] };
       return {
         result: VerifyResult.reject,
-        mismatches: pinned.map(([origin, hostKeyPin]) => ({
-          origin,
-          hostKeyPin,
-          presentedKeyPin: presented,
-        })),
+        mismatches: recordMismatch(host, entry.pin, presented),
       };
     },
+    recordMismatch: (origin, expected, presented) =>
+      recordMismatch(hostnameOf(origin), expected, presented),
   });
 };
 
