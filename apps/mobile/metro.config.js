@@ -3,6 +3,7 @@ const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { getDefaultConfig } = require("expo/metro-config");
 const { withUniwindConfig } = require("uniwind/metro");
+const { withBotCharacterRenderer } = require("./botCharacterResolver");
 const extraThemes = require("./generated-uniwind-theme-names.json");
 
 /** @type {import("expo/metro-config").MetroConfig} */
@@ -112,7 +113,7 @@ async function prepareStreamScripts() {
 
 module.exports = Promise.all([generateMobileThirdPartyLicenses(), prepareStreamScripts()]).then(
   () =>
-    withUniwindConfig(config, {
+    withUniwindConfig(withBotCharacterRenderer(config, workspaceRoot), {
       cssEntryFile: "./global.css",
       extraThemes,
       polyfills: { rem: 14 },
