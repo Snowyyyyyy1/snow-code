@@ -1471,6 +1471,7 @@ const decodeClaudeHistoryMessages = Schema.decodeUnknownEffect(
       Schema.Struct({
         type: Schema.String,
         uuid: Schema.String,
+        isQueuedCommand: Schema.optional(Schema.Unknown),
         message: Schema.Struct({ content: Schema.Unknown, model: Schema.optional(Schema.Unknown) }),
       }),
     ),
@@ -1480,6 +1481,7 @@ const decodeClaudeHistoryMessages = Schema.decodeUnknownEffect(
 interface ClaudeHistoryMessage {
   readonly type: string;
   readonly uuid: string;
+  readonly isQueuedCommand?: unknown;
   readonly message: { readonly content: unknown; readonly model?: unknown };
 }
 
@@ -1537,8 +1539,11 @@ function claudeMessagesBeforeTrailingAborts(messages: ReadonlyArray<ClaudeHistor
 export function claudeResumeSessionAt(
   messages: ReadonlyArray<ClaudeHistoryMessage>,
 ): string | undefined {
-  const end = claudeMessagesBeforeTrailingAborts(messages);
-  return end === messages.length ? undefined : messages[end - 1]?.uuid;
+  let end = claudeMessagesBeforeTrailingAborts(messages);
+  if (end === messages.length) return undefined;
+  // A steer taken mid-turn is stored only as a queued_command attachment, so the CLI cannot resume at it.
+  while (end > 0 && messages[end - 1]!.isQueuedCommand === true) end--;
+  return messages[end - 1]?.uuid;
 }
 
 // Transcript lines can exceed 100 KB; the tail only has to reach this process's last message.
@@ -5873,6 +5878,8 @@ interface ActiveClaudeProviderRetry {
   readonly retry: OrchestrationV2ProviderRetry;
   readonly failure: OrchestrationV2ProviderFailure;
   readonly startedAt: DateTime.Utc;
+  readonly lastAttemptAt: DateTime.Utc;
+  readonly expiryWatch: Fiber.Fiber<unknown>;
   readonly itemOrdinal: number;
 }
 
@@ -7306,6 +7313,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           if (providerRetry === undefined) {
             return;
           }
+          yield* Fiber.interrupt(providerRetry.expiryWatch);
           yield* emitProviderEvent({
             type: "turn_item.updated",
             driver: CLAUDE_PROVIDER,
@@ -7326,22 +7334,21 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }).pipe(Effect.withSpan("ClaudeAdapterV2.completeProviderRetry"));
         });
 
-        // A hung request can take many minutes per attempt, so the budget spans the
-        // whole retry window rather than counting attempts.
+        // A hung request can take many minutes per attempt, so the budget is silence since
+        // the latest attempt. The CLI's own max_retries bounds a run of quick failed attempts.
         const failExpiredProviderRetry = Effect.fn("ClaudeAdapterV2.failExpiredProviderRetry")(
-          function* (context: ActiveClaudeTurnContext, startedAt: DateTime.Utc) {
-            const isCurrentRetry = Effect.gen(function* () {
+          function* (context: ActiveClaudeTurnContext, attemptAt: DateTime.Utc) {
+            const currentRetry = Effect.gen(function* () {
               const retry = (yield* Ref.get(providerRetries)).get(context.providerTurnId);
-              return retry?.startedAt === startedAt && (yield* Ref.get(activeTurn)) === context
-                ? retry
-                : undefined;
+              return (yield* Ref.get(activeTurn)) === context ? retry : undefined;
             });
-            const retry = yield* isCurrentRetry;
-            if (retry === undefined) return;
+            const retry = yield* currentRetry;
+            if (retry?.lastAttemptAt !== attemptAt) return;
+            // Once the stop is sent, a later attempt in the same window must not skip forced settlement.
             yield* failStalledTurn(
               context,
               { ...retry.failure, retryable: false },
-              Effect.map(isCurrentRetry, (current) => current !== undefined),
+              Effect.map(currentRetry, (current) => current?.startedAt === retry.startedAt),
             );
           },
         );
@@ -10579,6 +10586,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             updated.delete(input.context.providerTurnId);
             return [retry, updated] as const;
           });
+          if (providerRetry !== undefined) yield* Fiber.interrupt(providerRetry.expiryWatch);
           if (providerRetry !== undefined && input.status !== "failed") {
             yield* emitProviderEvent({
               type: "turn_item.updated",
@@ -12481,10 +12489,20 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const itemOrdinal =
               previous?.itemOrdinal ??
               (yield* resolveItemOrdinal(context, `terminal-failure:${context.providerTurnId}`));
+            // Only the wait is interruptible: a fired failure runs on its own fiber.
+            const expiryWatch = yield* Effect.sleep(PROVIDER_RETRY_BUDGET_MS).pipe(
+              Effect.andThen(
+                failExpiredProviderRetry(context, updatedAt).pipe(Effect.forkIn(sessionScope)),
+              ),
+              Effect.forkIn(sessionScope),
+            );
+            if (previous !== undefined) yield* Fiber.interrupt(previous.expiryWatch);
             const state: ActiveClaudeProviderRetry = {
               retry,
               failure,
               startedAt: previous?.startedAt ?? updatedAt,
+              lastAttemptAt: updatedAt,
+              expiryWatch,
               itemOrdinal,
             };
             yield* Ref.update(providerRetries, (current) => {
@@ -12510,12 +12528,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 updatedAt,
               }),
             });
-            if (previous === undefined) {
-              yield* failExpiredProviderRetry(context, state.startedAt).pipe(
-                Effect.delay(PROVIDER_RETRY_BUDGET_MS),
-                Effect.forkIn(sessionScope),
-              );
-            }
             return;
           }
 
@@ -15481,6 +15493,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 detail: `Claude provider turn ${turnInput.providerTurnId} is not the active turn.`,
               });
             }
+            // A skill expands only from a `/name` block, which Claude Code holds for a turn of its own,
+            // so a steer naming one would sit unread until this turn ends. Declining runs it next.
+            const skills = yield* userInvocableSkills(currentTurn.input.runtimePolicy.cwd);
+            if (planClaudeSkillDispatch(turnInput.message.text, skills) !== undefined) {
+              return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                driver: CLAUDE_PROVIDER,
+                providerThreadId: turnInput.providerThread.id,
+                providerTurnId: turnInput.providerTurnId,
+              });
+            }
             // Claude echoes this uuid once it accepts the steer.
             const steerUuid = yield* random.uuidV4().pipe(
               Effect.filterOrFail(isClaudePromptUuid),
@@ -15533,7 +15555,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               attachmentsDir,
               fileSystem,
               pdfReservation,
-              skills: yield* userInvocableSkills(currentTurn.input.runtimePolicy.cwd),
             }).pipe(
               Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
               Effect.provideService(Path.Path, path),
@@ -15610,14 +15631,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           (effect, turnInput) =>
             effect.pipe(
               Effect.scoped,
-              Effect.mapError(
-                (cause) =>
-                  new ProviderAdapter.ProviderAdapterSteerRunError({
-                    driver: CLAUDE_PROVIDER,
-                    providerThreadId: turnInput.providerThread.id,
-                    providerTurnId: turnInput.providerTurnId,
-                    cause,
-                  }),
+              Effect.mapError((cause) =>
+                cause._tag === "ProviderAdapterSteerDeclinedError"
+                  ? cause
+                  : new ProviderAdapter.ProviderAdapterSteerRunError({
+                      driver: CLAUDE_PROVIDER,
+                      providerThreadId: turnInput.providerThread.id,
+                      providerTurnId: turnInput.providerTurnId,
+                      cause,
+                    }),
               ),
             ),
         );
