@@ -1,4 +1,7 @@
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Socket from "effect/socket/Socket";
+import { vi } from "vite-plus/test";
 
 const native = vi.hoisted(() => ({
   trust: vi.fn<
@@ -22,6 +25,11 @@ import {
   pinnedHostUrl,
   trustPinnedHost,
 } from "./hostKeyTransport";
+import {
+  layerFromModule,
+  layerPlatformWebSocket,
+  type NativeModule,
+} from "./nativeWebSocketClient";
 
 const key = `sha256/${"a".repeat(43)}`;
 const forwarder = { forwarderOrigin: "http://127.0.0.1:12345", token: "launch-token" };
@@ -108,3 +116,33 @@ it("surfaces a refusal from the handshake and blocks later fetches until a new p
     vi.unstubAllGlobals();
   }
 });
+
+it.effect("never opens a pinned origin on the platform WebSocket, which cannot check the key", () =>
+  Effect.gen(function* () {
+    native.trust.mockResolvedValueOnce({ ...forwarder, mismatch: false });
+    yield* Effect.promise(() => trustPinnedHost("https://socket.test", key));
+    const opened: Array<string> = [];
+    vi.stubGlobal(
+      "WebSocket",
+      vi.fn(function (url: string) {
+        opened.push(url);
+      }),
+    );
+    const nativeModule: NativeModule = {
+      connect: vi.fn(() => 1),
+      sendText: vi.fn(),
+      sendBinary: vi.fn(),
+      close: vi.fn(),
+      addListener: vi.fn(() => ({ remove: () => undefined })),
+    };
+    for (const layer of [layerPlatformWebSocket, layerFromModule(nativeModule, () => false)]) {
+      const construct = yield* Effect.gen(function* () {
+        return yield* Socket.WebSocketConstructor;
+      }).pipe(Effect.provide(layer), Effect.scoped);
+      expect(() => construct("wss://socket.test/ws")).toThrow(/host key/);
+      construct("wss://unpinned.test/ws");
+    }
+    expect(opened).toEqual(["wss://unpinned.test/ws", "wss://unpinned.test/ws"]);
+    expect(nativeModule.connect).not.toHaveBeenCalled();
+  }).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllGlobals()))),
+);

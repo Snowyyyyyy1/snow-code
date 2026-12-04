@@ -1,12 +1,14 @@
 /**
  * [INPUT]: A platform module with per-socket native events.
- * [OUTPUT]: Effect WebSocket constructors and their scoped socket lifecycle.
+ * [OUTPUT]: Effect WebSocket constructors over the native module, and a platform fallback that refuses pinned origins.
  * [POS]: Shared adapter for URLSession on iOS and pinned OkHttp sockets on Android.
  * [PROTOCOL]: Update this header on change, then check AGENTS.md
  */
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Socket from "effect/socket/Socket";
+
+import { isPinnedSocket } from "./hostKeyTransport";
 
 type EventType = "open" | "message" | "error" | "close";
 
@@ -182,6 +184,25 @@ export class Sockets {
   }
 }
 
+/** React Native's own WebSocket (CFStream on iOS) cannot check a host key, so a pinned origin never reaches it. */
+function platformWebSocket(url: string, options?: string | Array<string>): Socket.WebSocketLike {
+  if (isPinnedSocket(url)) {
+    throw new Error("This app build cannot check the host key on this connection.");
+  }
+  return new globalThis.WebSocket(url, options);
+}
+
+function rejectClientOptions(options: Socket.WebSocketConstructorOptions | undefined) {
+  if (options !== undefined && typeof options !== "string" && !Array.isArray(options)) {
+    throw new TypeError("WebSocket client options are not supported by the native WebSocket");
+  }
+  return options;
+}
+
+export const layerPlatformWebSocket: Layer.Layer<Socket.WebSocketConstructor> = Layer.succeed(
+  Socket.WebSocketConstructor,
+)((url, options) => platformWebSocket(url, rejectClientOptions(options)));
+
 export function layerFromModule(
   native: NativeModule,
   useNative: (url: string) => boolean,
@@ -193,13 +214,11 @@ export function layerFromModule(
         Effect.sync(() => new Sockets(native)),
         (sockets) => Effect.sync(() => sockets.dispose()),
       ),
-      (sockets) => (url, options) => {
-        if (options !== undefined && typeof options !== "string" && !Array.isArray(options)) {
-          throw new TypeError("WebSocket client options are not supported by the native WebSocket");
-        }
+      (sockets) => (url, input) => {
+        const options = rejectClientOptions(input);
         return useNative(url)
           ? new Connection(sockets, url, options)
-          : new globalThis.WebSocket(url, options);
+          : platformWebSocket(url, options);
       },
     ),
   );
