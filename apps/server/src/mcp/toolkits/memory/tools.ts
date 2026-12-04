@@ -29,6 +29,8 @@ const MemorySummary = Schema.Struct({
   ...BotMemoryKey.fields,
   name: Schema.String,
   description: Schema.String,
+  updatedAt: BotMemoryEntry.fields.updatedAt,
+  source: BotMemoryEntry.fields.source,
 });
 
 const MemoryWriteTool = Tool.make("memory_write", {
@@ -36,7 +38,10 @@ const MemoryWriteTool = Tool.make("memory_write", {
   description:
     "Save a fact, not an instruction, to this bot's memory. The same type and slug replaces it.",
   parameters: Schema.Struct({
-    ...BotMemoryEntry.fields,
+    ...BotMemoryKey.fields,
+    name: BotMemoryEntry.fields.name,
+    description: BotMemoryEntry.fields.description,
+    body: BotMemoryEntry.fields.body,
     type: BotMemoryType.annotate({
       description:
         "user: who they are. feedback: how to work. project. reference: where things are.",

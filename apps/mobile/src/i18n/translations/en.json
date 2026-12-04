@@ -9284,6 +9284,16 @@
   "c71f7d0fb42430db": "Body",
   "5b60a5794e7d70d3": "Save memory",
   "4828e3bbefa21cf6": "Delete memory",
+  "b2370ec950a70fbf": [
+    "Updated",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "ago"
+  ],
   "eeb97d3bdc432b82": "Connect an environment to manage its bots.",
   "88811154ed734369": "No environments match these filters. Change the filter above.",
   "b9be1539fc5b68c9": "A bot has its own name, persona and memory. It works in a main thread, and you can pick it in any thread.",

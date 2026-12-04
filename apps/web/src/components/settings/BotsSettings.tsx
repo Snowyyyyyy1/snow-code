@@ -29,6 +29,7 @@ import {
 import { type ReactNode, useState } from "react";
 
 import { requestConfirmDialog } from "../../confirmDialog";
+import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { getCustomModelOptionsByInstance } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
@@ -816,6 +817,19 @@ function BotScheduledTasksField({
   );
 }
 
+function MemoryUpdatedAt({ updatedAt }: { readonly updatedAt: string }) {
+  const gt = useGT();
+  const relative = useRelativeTimeState(updatedAt);
+  if (relative.status !== "relative") return null;
+  return (
+    <span className="block text-2xs text-muted-foreground/70">
+      {gt({ context: "when a bot memory was last saved, e.g. Updated 3d ago" })`Updated ${{
+        time: relative.label,
+      }}`}
+    </span>
+  );
+}
+
 function BotMemoryDialog({
   environmentId,
   bot,
@@ -1003,6 +1017,9 @@ function BotMemoryDialog({
                     <span className="block truncate text-xs text-muted-foreground">
                       {entry.description}
                     </span>
+                    {entry.updatedAt === undefined ? null : (
+                      <MemoryUpdatedAt updatedAt={entry.updatedAt} />
+                    )}
                   </button>
                   <Button
                     size="icon-sm"

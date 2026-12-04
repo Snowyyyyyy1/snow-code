@@ -9492,6 +9492,13 @@
   "c71f7d0fb42430db": "Corps",
   "5b60a5794e7d70d3": "Enregistrer le souvenir",
   "4828e3bbefa21cf6": "Supprimer le souvenir",
+  "b2370ec950a70fbf": [
+    "Mis à jour il y a ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "eeb97d3bdc432b82": "Connectez un environnement pour gérer ses bots.",
   "88811154ed734369": "Aucun environnement ne correspond à ces filtres. Modifiez le filtre ci-dessus.",
   "b9be1539fc5b68c9": "Un bot a son propre nom, sa personnalité et sa mémoire. Il travaille dans un fil principal, et vous pouvez le choisir dans n’importe quel fil.",

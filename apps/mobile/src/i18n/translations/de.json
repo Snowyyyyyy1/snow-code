@@ -9467,6 +9467,13 @@
   "c71f7d0fb42430db": "Text",
   "5b60a5794e7d70d3": "Eintrag speichern",
   "4828e3bbefa21cf6": "Eintrag löschen",
+  "b2370ec950a70fbf": [
+    "Aktualisiert vor ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "eeb97d3bdc432b82": "Verbinde eine Umgebung, um ihre Bots zu verwalten.",
   "88811154ed734369": "Keine Umgebungen entsprechen diesen Filtern. Ändere den Filter oben.",
   "b9be1539fc5b68c9": "Ein Bot hat eigenen Namen, eigene Persona und eigenes Gedächtnis. Er arbeitet in einem Hauptthread, und du kannst ihn in jedem Thread auswählen.",

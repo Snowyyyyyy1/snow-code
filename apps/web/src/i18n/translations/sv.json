@@ -15496,6 +15496,7 @@
   "329d6e76d3b4d708": ["Move model ", ["number"], " down"],
   "119c5630a7e7e8cf": ["Remove model ", ["number"]],
   "93efe2d31392f93f": "Pausad",
+  "4841dfaed409ff81": ["Uppdaterad ", ["time"]],
   "306c49cc66e527cc": ["Delete the memory \"", ["name"], "\"?"],
   "916cac37cfe13e64": "Det går inte att ångra.",
   "2d873d9c3dac7eee": "Could not delete memory",

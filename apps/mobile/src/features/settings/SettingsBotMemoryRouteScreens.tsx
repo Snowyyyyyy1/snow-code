@@ -15,11 +15,12 @@ import {
   type BotMemoryType,
   type EnvironmentId,
 } from "@t3tools/contracts";
-import { msg, useGT, useMessages, type Msg } from "gt-react-native";
+import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { RelativeTime } from "../../components/RelativeTime";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Button } from "../../components/ui/Button";
@@ -112,6 +113,19 @@ export function SettingsBotMemoryRouteScreen({ route }: StaticScreenProps<Memory
                     key={entry.slug}
                     label={entry.name}
                     description={entry.description}
+                    meta={
+                      entry.updatedAt === undefined ? undefined : (
+                        <Text textRole="footnote" className="text-foreground-tertiary">
+                          <T context="when a bot memory was last saved; the time is compact, such as 3d">
+                            Updated{" "}
+                            <Var>
+                              <RelativeTime timestamp={entry.updatedAt} />
+                            </Var>{" "}
+                            ago
+                          </T>
+                        </Text>
+                      )
+                    }
                     onPress={() =>
                       navigation.navigate("SettingsBotMemoryEntry", {
                         environmentId,
