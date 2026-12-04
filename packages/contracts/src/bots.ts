@@ -76,6 +76,15 @@ export const BotAvatar = Schema.Union([
 ]);
 export type BotAvatar = typeof BotAvatar.Type;
 
+/** Bot pictures: the formats every client can draw, and the largest upload the server keeps. */
+export const BOT_AVATAR_IMAGE_MIME_TYPES = [
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+] as const;
+export const BOT_AVATAR_IMAGE_MAX_BYTES = 2 * 1024 * 1024;
+
 export const BotCapabilityMode = Schema.Literals(["inherit", "allowlist"]);
 export type BotCapabilityMode = typeof BotCapabilityMode.Type;
 
