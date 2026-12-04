@@ -26,10 +26,10 @@ describe("botAvatarMark", () => {
 });
 
 describe("useBotAvatarState", () => {
-  async function mount(initial: BotActivity) {
+  async function mount(initial: BotActivity, from?: BotActivity) {
     const seen: string[] = [];
     function Probe(props: { readonly activity: BotActivity }) {
-      const state = useBotAvatarState(props.activity);
+      const state = useBotAvatarState(props.activity, from);
       useLayoutEffect(() => {
         seen.push(state);
       });
@@ -77,6 +77,15 @@ describe("useBotAvatarState", () => {
     expect(probe.seen.at(-1)).toBe("needsApproval");
     await probe.set("failed");
     expect(probe.seen.at(-1)).toBe("failed");
+  });
+
+  it("plays the finish beat when it moves seats as its work ends", async () => {
+    using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
+    vi.useFakeTimers();
+    using probe = await mount("idle", "working");
+    expect(probe.seen.at(-1)).toBe("finished");
+    await act(async () => vi.advanceTimersByTime(BOT_ACTIVITY_BEAT_MS));
+    expect(probe.seen.at(-1)).toBe("idle");
   });
 
   it("gives a beat that plays again its full length", async () => {

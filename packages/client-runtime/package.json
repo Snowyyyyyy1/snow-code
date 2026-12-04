@@ -135,6 +135,10 @@
       "types": "./src/botActivity.ts",
       "default": "./src/botActivity.ts"
     },
+    "./bot-seat": {
+      "types": "./src/botSeat.ts",
+      "default": "./src/botSeat.ts"
+    },
     "./bots": {
       "types": "./src/bots.ts",
       "default": "./src/bots.ts"

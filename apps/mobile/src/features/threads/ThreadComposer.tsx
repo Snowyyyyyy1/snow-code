@@ -58,7 +58,7 @@ import { useProject, useProjects, useVisibleThreadShells } from "../../state/ent
 import { useMentionableEnvironments } from "../../state/environments";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useEnvironmentScopeDenied } from "../../state/session";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -86,6 +86,7 @@ import {
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import { ComposerModelControl } from "../../components/ComposerModelControl";
 import { ComposerBotControl } from "../bots/ComposerBotControl";
+import { ThreadBotPerch } from "../bots/ThreadBotSeats";
 import {
   composerStripAttachments,
   type DraftComposerFileAttachment,
@@ -825,6 +826,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           />
         ) : null}
 
+        {props.isDraft ? null : (
+          <ThreadBotPerch
+            threadRef={scopeThreadRef(props.environmentId, props.selectedThread.id)}
+          />
+        )}
         <ComposerSurface
           animateLayout={false}
           style={{

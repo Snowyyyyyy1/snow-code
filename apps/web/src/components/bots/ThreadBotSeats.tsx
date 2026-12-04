@@ -1,5 +1,15 @@
 import { useAtom } from "@effect/atom-react";
 import type { BotActivity } from "@t3tools/client-runtime/bot-activity";
+import {
+  BOT_FEET_AT,
+  BOT_FLIGHT_ARC,
+  BOT_FLIGHT_MS,
+  type BotSeat,
+  botSeatLanded,
+  botSeatOnComposer,
+  botSeatRowGone,
+  botSeatRowShown,
+} from "@t3tools/client-runtime/bot-seat";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { Bot, ScopedThreadRef } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
@@ -15,35 +25,15 @@ interface Departure {
   readonly activity: BotActivity;
 }
 
-/**
- * Where a thread's bot is. It waits on the composer; while the working row is on screen it flies
- * there, and the row takes it once it lands.
- */
-type BotSeat =
-  | { readonly at: "composer"; readonly from: Departure | null }
-  | { readonly at: "flying" | "row"; readonly row: HTMLElement };
-
-const onComposer: BotSeat = { at: "composer", from: null };
-const holds = (seat: BotSeat, row: HTMLElement) => seat.at !== "composer" && seat.row === row;
-const rowShown = (seat: BotSeat, row: HTMLElement): BotSeat =>
-  holds(seat, row) ? seat : { at: "flying", row };
-const rowGone = (seat: BotSeat, row: HTMLElement, from: Departure): BotSeat =>
-  holds(seat, row) ? { at: "composer", from } : seat;
-const landedIn = (seat: BotSeat, row: HTMLElement): BotSeat =>
-  seat.at === "flying" && seat.row === row ? { at: "row", row } : seat;
+type WebBotSeat = BotSeat<HTMLElement, Departure>;
 
 const botSeatAtom = Atom.family((key: string) =>
-  Atom.make<BotSeat>(onComposer).pipe(Atom.withLabel(`bot-seat:${key}`)),
+  Atom.make<WebBotSeat>(botSeatOnComposer).pipe(Atom.withLabel(`bot-seat:${key}`)),
 );
 
 // Flights are drawn on the composer's layer, above the timeline, and read both ends every frame
 // so they meet a row the timeline is still scrolling.
-const FLIGHT_MS = 480;
-const ARC_PX = 36;
 const flights = new WeakMap<HTMLElement, () => void>();
-
-// A moving character's feet sit this far down its box: 46px on a 56px box.
-const FEET_AT = 46 / 56;
 
 const useSeatSize = () => useClientSettings((settings) => settings.threadBotSize);
 
@@ -66,11 +56,12 @@ function fly(
   const start = performance.now();
   let frame = 0;
   const step = (now: number) => {
-    const t = Math.min(1, (now - start) / FLIGHT_MS);
+    const t = Math.min(1, (now - start) / BOT_FLIGHT_MS);
     const a = from?.() ?? home;
     const b = to?.() ?? home;
     const x = a.left + (b.left - a.left) * easeInOut(t) - home.left;
-    const y = a.top + (b.top - a.top) * easeInOut(t) - home.top - ARC_PX * Math.sin(Math.PI * t);
+    const y =
+      a.top + (b.top - a.top) * easeInOut(t) - home.top - BOT_FLIGHT_ARC * Math.sin(Math.PI * t);
     element.style.transform = `translate(${x}px, ${y}px)`;
     if (t < 1) frame = view.requestAnimationFrame(step);
     else onLanded();
@@ -126,7 +117,10 @@ function Perch({ threadRef, bot }: { readonly threadRef: ScopedThreadRef; readon
   const size = useSeatSize();
   // Its box overhangs the composer by the margin under its body, so the body stands on the edge.
   return (
-    <div className="pointer-events-none relative" style={{ height: Math.round(size * FEET_AT) }}>
+    <div
+      className="pointer-events-none relative"
+      style={{ height: Math.round(size * BOT_FEET_AT) }}
+    >
       {seat.at === "row" ? null : (
         <span className="absolute top-0 left-3">
           <PerchBot
@@ -135,7 +129,7 @@ function Perch({ threadRef, bot }: { readonly threadRef: ScopedThreadRef; readon
             size={size}
             arrival={seat.at === "composer" ? seat.from : null}
             flyTo={seat.at === "flying" ? seat.row : null}
-            onLanded={(row) => setSeat((current) => landedIn(current, row))}
+            onLanded={(row) => setSeat((current) => botSeatLanded(current, row))}
           />
         </span>
       )}
@@ -216,10 +210,10 @@ export function ThreadBotRowSeat({
     if (slot === null) return;
     const giveBack = () => {
       const from = departure(slot);
-      setSeat((current) => rowGone(current, slot, from));
+      setSeat((current) => botSeatRowGone(current, slot, from));
     };
     const observer = new IntersectionObserver((entries) => {
-      if (entries.at(-1)?.isIntersecting) setSeat((current) => rowShown(current, slot));
+      if (entries.at(-1)?.isIntersecting) setSeat((current) => botSeatRowShown(current, slot));
       else giveBack();
     });
     observer.observe(slot);

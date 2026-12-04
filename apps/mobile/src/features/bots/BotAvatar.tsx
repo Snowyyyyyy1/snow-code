@@ -39,12 +39,14 @@ type BotAvatarProps = {
   /** A local picture shown in place of the stored one, such as an upload not saved yet. */
   readonly previewUri?: string | null;
   readonly activity?: BotActivity;
+  /** What it last showed in another seat, so the move still plays the beat between the two. */
+  readonly from?: BotActivity | undefined;
 };
 
 /** The bot's emoji, picture or character, showing what the bot is doing. */
-export function BotAvatar({ activity = "idle", ...props }: BotAvatarProps) {
+export function BotAvatar({ activity = "idle", from, ...props }: BotAvatarProps) {
   const gt = useGT();
-  const state = useBotAvatarState(activity);
+  const state = useBotAvatarState(activity, from);
   const label = botAvatarStateLabel(gt, state);
   const { avatar } = props;
   const character =

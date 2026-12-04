@@ -9487,6 +9487,10 @@
       "v": "v"
     }
   ],
+  "3e3f81cf79691868": "Auf diesem Gerät",
+  "690be3041de10775": "Wie groß der Bot eines Threads auf dem Eingabefeld und in seiner Arbeitszeile steht.",
+  "7a7692fd0d45e8f9": "Bot-Größe",
+  "0fd6203341cdd1b0": [["size"], " pt"],
   "eeb97d3bdc432b82": "Verbinde eine Umgebung, um ihre Bots zu verwalten.",
   "88811154ed734369": "Keine Umgebungen entsprechen diesen Filtern. Ändere den Filter oben.",
   "b9be1539fc5b68c9": "Ein Bot hat eigenen Namen, eigene Persona und eigenes Gedächtnis. Er arbeitet in einem Hauptthread, und du kannst ihn in jedem Thread auswählen.",
@@ -10433,6 +10437,9 @@
   "2a2660f4ff5ab85f": "wiederkehrend",
   "ce60d0ef054940d7": "webhook",
   "1b3aca609f19918c": "Bot",
+  "74af6a444b1dea11": "bot-größe",
+  "6323cdd4617b30d4": "avatar-größe",
+  "e3feb23b442c5f81": "figurengröße",
   "44915f0a61dc9518": "Persona",
   "9e09d40ef2078af9": "Gedächtnis",
   "e1ad59fe1c3c5015": "Modellkette",
@@ -12902,7 +12909,6 @@
   "5ca31f8a5e4fdd78": "Code & Diffs",
   "e69cef7d18483f7d": "Eigene Schriftgröße",
   "ba5546045af86fc2": "Schriftgröße",
-  "0fd6203341cdd1b0": [["size"], " pt"],
   "65ff4c2423e824b4": "Wortumbruch",
   "47918b4364fd4f57": "Terminal",
   "e6bbd3172ca966b4": "System",

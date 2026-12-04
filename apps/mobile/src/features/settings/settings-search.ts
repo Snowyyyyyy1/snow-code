@@ -90,6 +90,9 @@ const SETTINGS_SEARCH_TERMS = {
   ],
   SettingsBots: [
     msg({ context: "settings search keyword" })`bot`,
+    msg({ context: "settings search keyword" })`bot size`,
+    msg({ context: "settings search keyword" })`avatar size`,
+    msg({ context: "settings search keyword" })`character size`,
     msg({ context: "settings search keyword" })`persona`,
     msg({ context: "settings search keyword" })`memory`,
     msg({ context: "settings search keyword" })`model chain`,

@@ -36,9 +36,12 @@ export function botAvatarMark(state: BotAvatarState): BotAvatarMark | null {
   }
 }
 
-/** The activity, or the beat it just started or finished with until the beat ends. */
-export function useBotAvatarState(activity: BotActivity): BotAvatarState {
-  const [previous, setPrevious] = useState(activity);
+/**
+ * The activity, or the beat it just started or finished with until the beat ends. `from` is what
+ * the bot last showed in another seat, so a move between seats still plays the beat.
+ */
+export function useBotAvatarState(activity: BotActivity, from?: BotActivity): BotAvatarState {
+  const [previous, setPrevious] = useState(from ?? activity);
   // A new object per change, so a beat that repeats restarts its timer.
   const [beat, setBeat] = useState<{ readonly beat: BotActivityBeat } | null>(null);
   if (previous !== activity) {

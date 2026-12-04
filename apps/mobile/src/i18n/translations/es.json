@@ -9471,6 +9471,10 @@
       "v": "v"
     }
   ],
+  "3e3f81cf79691868": "En este dispositivo",
+  "690be3041de10775": "Qué tan grande se ve el bot de un hilo sobre el cuadro de mensaje y en su fila de trabajo.",
+  "7a7692fd0d45e8f9": "Tamaño del bot",
+  "0fd6203341cdd1b0": [["size"], " pt"],
   "eeb97d3bdc432b82": "Conecta un entorno para gestionar sus bots.",
   "88811154ed734369": "Ningún entorno coincide con estos filtros. Cambia el filtro de arriba.",
   "b9be1539fc5b68c9": "Un bot tiene su propio nombre, personalidad y memoria. Trabaja en un hilo principal, y puedes elegirlo en cualquier hilo.",
@@ -10418,6 +10422,9 @@
   "2a2660f4ff5ab85f": "recurrente",
   "ce60d0ef054940d7": "webhook",
   "1b3aca609f19918c": "bot",
+  "74af6a444b1dea11": "tamaño del bot",
+  "6323cdd4617b30d4": "tamaño del avatar",
+  "e3feb23b442c5f81": "tamaño del personaje",
   "44915f0a61dc9518": "personalidad",
   "9e09d40ef2078af9": "memoria",
   "e1ad59fe1c3c5015": "cadena de modelos",
@@ -12865,7 +12872,6 @@
   "5ca31f8a5e4fdd78": "Código y diffs",
   "e69cef7d18483f7d": "Tamaño de fuente personalizado",
   "ba5546045af86fc2": "Tamaño de fuente",
-  "0fd6203341cdd1b0": [["size"], " pt"],
   "65ff4c2423e824b4": "Salto de línea",
   "47918b4364fd4f57": "Terminal",
   "e6bbd3172ca966b4": "Sistema",

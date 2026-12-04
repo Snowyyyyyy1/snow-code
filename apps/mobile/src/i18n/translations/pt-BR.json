@@ -9469,6 +9469,10 @@
       "v": "v"
     }
   ],
+  "3e3f81cf79691868": "Neste dispositivo",
+  "690be3041de10775": "O tamanho do bot de um tópico em cima do editor de mensagens e na sua linha de trabalho.",
+  "7a7692fd0d45e8f9": "Tamanho do bot",
+  "0fd6203341cdd1b0": [["size"], " pt"],
   "eeb97d3bdc432b82": "Conecte um ambiente para gerenciar os bots dele.",
   "88811154ed734369": "Nenhum ambiente corresponde a estes filtros. Altere o filtro acima.",
   "b9be1539fc5b68c9": "Um bot tem nome, persona e memória próprios. Ele trabalha em uma conversa principal, e você pode escolhê-lo em qualquer conversa.",
@@ -10409,6 +10413,9 @@
   "2a2660f4ff5ab85f": "recorrente",
   "ce60d0ef054940d7": "webhook",
   "1b3aca609f19918c": "bot",
+  "74af6a444b1dea11": "tamanho do bot",
+  "6323cdd4617b30d4": "tamanho do avatar",
+  "e3feb23b442c5f81": "tamanho do personagem",
   "44915f0a61dc9518": "persona",
   "9e09d40ef2078af9": "memória",
   "e1ad59fe1c3c5015": "cadeia de modelos",
@@ -12857,7 +12864,6 @@
   "5ca31f8a5e4fdd78": "Código e diffs",
   "e69cef7d18483f7d": "Tamanho de fonte personalizado",
   "ba5546045af86fc2": "Tamanho da fonte",
-  "0fd6203341cdd1b0": [["size"], " pt"],
   "65ff4c2423e824b4": "Quebra de palavras",
   "47918b4364fd4f57": "Terminal",
   "e6bbd3172ca966b4": "Sistema",

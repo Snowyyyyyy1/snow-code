@@ -55,6 +55,7 @@ import { type BotPicture, pickBotPicture, uploadBotPicture } from "../bots/botPi
 import { ThreadSettingsPickerScreen } from "../threads/ThreadSettingsSheet";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
+import { SettingsBotSizeSection } from "./SettingsBotSizeSection";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsTextFieldRow } from "./components/SettingsTextFieldRow";
 import {
@@ -140,6 +141,7 @@ export function SettingsBotsRouteScreen() {
         contentContainerClassName="gap-5 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
+        <SettingsBotSizeSection />
         {selectedTargets.length > 0 ? (
           selectedTargets.map((environment) => (
             <EnvironmentBots key={environment.environmentId} environment={environment} />

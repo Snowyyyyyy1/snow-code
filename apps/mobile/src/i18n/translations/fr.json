@@ -9512,6 +9512,10 @@
       "v": "v"
     }
   ],
+  "3e3f81cf79691868": "Sur cet appareil",
+  "690be3041de10775": "La taille du bot d’un fil, posé sur la zone de saisie et dans sa ligne de travail.",
+  "7a7692fd0d45e8f9": "Taille du bot",
+  "0fd6203341cdd1b0": [["size"], " pt"],
   "eeb97d3bdc432b82": "Connectez un environnement pour gérer ses bots.",
   "88811154ed734369": "Aucun environnement ne correspond à ces filtres. Modifiez le filtre ci-dessus.",
   "b9be1539fc5b68c9": "Un bot a son propre nom, sa personnalité et sa mémoire. Il travaille dans un fil principal, et vous pouvez le choisir dans n’importe quel fil.",
@@ -10459,6 +10463,9 @@
   "2a2660f4ff5ab85f": "récurrent",
   "ce60d0ef054940d7": "webhook",
   "1b3aca609f19918c": "bot",
+  "74af6a444b1dea11": "taille du bot",
+  "6323cdd4617b30d4": "taille de l’avatar",
+  "e3feb23b442c5f81": "taille du personnage",
   "44915f0a61dc9518": "personnalité",
   "9e09d40ef2078af9": "mémoire",
   "e1ad59fe1c3c5015": "chaîne de modèles",
@@ -12910,7 +12917,6 @@
   "5ca31f8a5e4fdd78": "Code et diffs",
   "e69cef7d18483f7d": "Taille de police personnalisée",
   "ba5546045af86fc2": "Taille de police",
-  "0fd6203341cdd1b0": [["size"], " pt"],
   "65ff4c2423e824b4": "Coupure des mots",
   "47918b4364fd4f57": "Terminal",
   "e6bbd3172ca966b4": "Système",
