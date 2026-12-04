@@ -32,7 +32,7 @@ const SIZES = {
 
 export type BotAvatarSize = keyof typeof SIZES;
 
-// Below this a character's motion is illegible, so it gets the same marks as a picture.
+// Below this a character's motion is illegible, so it rests and gets the same marks as a picture.
 const CHARACTER_MOTION_MIN_PX = 28;
 
 const initial = (displayName: string) => displayName.slice(0, 1).toUpperCase();
@@ -261,17 +261,16 @@ function CharacterAvatar({
     );
   }
   const px = SIZES[size].px;
+  const moves = px >= CHARACTER_MOTION_MIN_PX;
   return (
-    <AvatarFrame
-      size={size}
-      activity={activity}
-      state={state}
-      marked={px < CHARACTER_MOTION_MIN_PX}
-      plain
-    >
+    <AvatarFrame size={size} activity={activity} state={state} marked={!moves} plain>
       <Character
         renderer={renderer}
-        frame={{ look: { shape: look.shape, color: look.color }, state, size: px }}
+        frame={{
+          look: { shape: look.shape, color: look.color },
+          state: moves ? state : "idle",
+          size: px,
+        }}
       />
     </AvatarFrame>
   );

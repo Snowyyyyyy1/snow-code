@@ -88,12 +88,16 @@ describe("BotAvatar", () => {
     expect(state.calls.at(-1)).toEqual(["destroy", null]);
   });
 
-  it("marks a small character, whose motion is too small to read", async () => {
+  it("rests a small character and marks it, since its motion is too small to read", async () => {
     setup();
-    await using screen = await render(
+    await using screen = await render(<BotAvatar avatar={owl} displayName="Scout" size="xs" />);
+    await screen.rerender(
       <BotAvatar avatar={owl} displayName="Scout" size="xs" activity="working" />,
     );
     await expect.element(screen.getByRole("img", { name: "Working" })).toBeVisible();
+    expect(state.calls).toEqual([
+      ["mount", { look: { shape: "owl", color: "moss" }, state: "idle", size: 16 }],
+    ]);
   });
 
   it("shows a picture, and the letter when it fails to load", async () => {

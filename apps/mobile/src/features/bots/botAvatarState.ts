@@ -7,7 +7,7 @@ import {
 } from "@t3tools/client-runtime/bot-activity";
 import { useEffect, useState } from "react";
 
-/** A character this small cannot show its state, so it wears a mark like every other avatar. */
+/** A character this small cannot show its state, so it rests and wears a mark like every other avatar. */
 export const BOT_CHARACTER_MARK_MAX_SIZE = 28;
 
 /** The static mark an avatar wears for its state: where it sits and what it means. */

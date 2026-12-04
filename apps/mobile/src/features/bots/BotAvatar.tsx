@@ -60,7 +60,7 @@ export function BotAvatar({ activity = "idle", ...props }: BotAvatarProps) {
           renderer={character}
           shape={avatar.shape}
           color={avatar.color}
-          state={state}
+          state={marked ? "idle" : state}
           size={props.size}
         />
       ) : (
