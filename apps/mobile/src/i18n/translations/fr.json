@@ -5900,6 +5900,8 @@
     ["feature"],
     " ne sont disponibles que dans l’app de bureau."
   ],
+  "a1511217e06dbbc8": "La clé d’hôte a changé. Appairez à nouveau cet environnement avec un nouveau lien.",
+  "6d02323181b62c96": "Cette app n’a pas pu lancer la vérification de la clé d’hôte.",
   "8d312dd412580772": "Reconnectez-vous à cet environnement et réessayez.",
   "083d5ea0ddfdc86c": "Impossible de lire ce fichier.",
   "5cc512fd5cc02f57": "Le fichier local n’est pas disponible.",
@@ -9352,6 +9354,7 @@
   "25f9f18dceae075d": [["scope"], " : non accordé"],
   "b7839c9072cf0aa7": "Ajouter une route",
   "9baafd679777cbfd": "L’hôte a refusé la connexion de cet appareil. Appairez à nouveau cette adresse avec Ajouter une route.",
+  "8b87b5f36edc013c": "Échange de clés classique, non post-quantique",
   "7b7075fbefa09a51": ["Supprimer la route ", ["route"]],
   "8b2c656056276495": "Trouvée automatiquement",
   "d6d44db75e57322b": "Utilisée",
@@ -12766,7 +12769,5 @@
   "729aee320c60dae6": "Tout masquer",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Appels d’outils dans la discussion",
-  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
-  "a1511217e06dbbc8": "The host key changed. Pair this environment again with a new link.",
-  "6d02323181b62c96": "This app could not start host key verification."
+  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours."
 }

@@ -5830,6 +5830,8 @@
   "7869c8cfc8bfe524": [["product"], "-sessionen är inte tillgänglig."],
   "fae7a198c6fa085d": ["Kunde inte läsa in den mobila enhetsidentiteten: ", ["cause"]],
   "4a7775ae5fe46d1b": [["feature"], "-miljöer är bara tillgängliga i skrivbordsappen."],
+  "a1511217e06dbbc8": "Värdnyckeln har ändrats. Parkoppla miljön igen med en ny länk.",
+  "6d02323181b62c96": "Appen kunde inte starta kontrollen av värdnyckeln.",
   "8d312dd412580772": "Återanslut till den här miljön och försök igen.",
   "083d5ea0ddfdc86c": "Kunde inte läsa den här filen.",
   "5cc512fd5cc02f57": "Den lokala filen är inte tillgänglig.",
@@ -9229,6 +9231,7 @@
   "25f9f18dceae075d": [["scope"], ": Inte beviljat"],
   "b7839c9072cf0aa7": "Lägg till rutt",
   "9baafd679777cbfd": "Värden nekade den här enhetens inloggning. Parkoppla adressen igen med Lägg till rutt.",
+  "8b87b5f36edc013c": "Klassiskt nyckelutbyte, inte postkvant",
   "7b7075fbefa09a51": ["Ta bort rutten ", ["route"]],
   "8b2c656056276495": "Hittad automatiskt",
   "d6d44db75e57322b": "Används",
@@ -12586,7 +12589,5 @@
   "729aee320c60dae6": "Dölj alla",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Verktygsanrop i chatten",
-  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
-  "a1511217e06dbbc8": "The host key changed. Pair this environment again with a new link.",
-  "6d02323181b62c96": "This app could not start host key verification."
+  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid."
 }

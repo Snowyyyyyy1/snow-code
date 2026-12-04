@@ -5873,6 +5873,8 @@
     ["feature"],
     " solo están disponibles en la app de escritorio."
   ],
+  "a1511217e06dbbc8": "La clave de host cambió. Vuelve a emparejar este entorno con un enlace nuevo.",
+  "6d02323181b62c96": "Esta app no pudo iniciar la verificación de la clave de host.",
   "8d312dd412580772": "Vuelve a conectarte a este entorno e inténtalo de nuevo.",
   "083d5ea0ddfdc86c": "No se pudo leer este archivo.",
   "5cc512fd5cc02f57": "El archivo local no está disponible.",
@@ -9311,6 +9313,7 @@
   "25f9f18dceae075d": [["scope"], ": no concedido"],
   "b7839c9072cf0aa7": "Añadir ruta",
   "9baafd679777cbfd": "El host rechazó el inicio de sesión de este dispositivo. Vuelve a emparejar esta dirección con Añadir ruta.",
+  "8b87b5f36edc013c": "Intercambio de claves clásico, no poscuántico",
   "7b7075fbefa09a51": ["Quitar la ruta ", ["route"]],
   "8b2c656056276495": "Encontrada automáticamente",
   "d6d44db75e57322b": "En uso",
@@ -12721,7 +12724,5 @@
   "729aee320c60dae6": "Ocultar todo",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Llamadas a herramientas en el chat",
-  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran.",
-  "a1511217e06dbbc8": "The host key changed. Pair this environment again with a new link.",
-  "6d02323181b62c96": "This app could not start host key verification."
+  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran."
 }

@@ -5757,6 +5757,8 @@
   "7869c8cfc8bfe524": ["The ", ["product"], " session is unavailable."],
   "fae7a198c6fa085d": ["Could not load the mobile device identity: ", ["cause"]],
   "4a7775ae5fe46d1b": [["feature"], " environments are only available in the desktop app."],
+  "a1511217e06dbbc8": "The host key changed. Pair this environment again with a new link.",
+  "6d02323181b62c96": "This app could not start host key verification.",
   "8d312dd412580772": "Reconnect to this environment and try again.",
   "083d5ea0ddfdc86c": "Could not read this file.",
   "5cc512fd5cc02f57": "The local file is unavailable.",
@@ -9154,6 +9156,7 @@
   "25f9f18dceae075d": [["scope"], ": Not granted"],
   "b7839c9072cf0aa7": "Add route",
   "9baafd679777cbfd": "The host refused this device's sign-in. Pair this address again with Add route.",
+  "8b87b5f36edc013c": "Classical key exchange, not post-quantum",
   "7b7075fbefa09a51": ["Remove ", ["route"], " route"],
   "8b2c656056276495": "Found automatically",
   "d6d44db75e57322b": "In use",
@@ -12513,7 +12516,5 @@
   "729aee320c60dae6": "Hide all",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Tool calls in chat",
-  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
-  "a1511217e06dbbc8": "The host key changed. Pair this environment again with a new link.",
-  "6d02323181b62c96": "This app could not start host key verification."
+  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show."
 }
