@@ -5,7 +5,8 @@ import { PositiveInt } from "./baseSchemas.ts";
 /**
  * Wire contract between a Snow Code host and a self-hosted VPS relay. The relay reads only the SNI:
  * its own name reaches the agent endpoints below; a host's name is spliced byte for byte onto a
- * stream that host opened in advance, so the relay carries only ciphertext for hosts.
+ * stream that host opened in advance, so the relay carries only ciphertext for hosts. Webhooks
+ * for a host arrive on the relay's own name, because the relay cannot read a host's TLS traffic.
  */
 
 /** Every agent request carries `Authorization: SnowRelay <secret>`. The relay stores only SHA-256 of
@@ -33,9 +34,40 @@ export const VpsRelayStreamAssignment = Schema.Struct({
 });
 export type VpsRelayStreamAssignment = typeof VpsRelayStreamAssignment.Type;
 
+/**
+ * Webhook ingress on the relay name: `POST|PUT|PATCH|GET` to
+ * `/v1/hooks/:hostName/:rawHookId/:rawToken`, with an optional query. The relay stores the request
+ * and answers `202 {"queued":true,"deliveryId"}` whether the host is online or not.
+ */
+export const VPS_RELAY_HOOK_PATH_PREFIX = "/v1/hooks/";
+
+/** A host lists its held webhooks here, and acks one with `${VPS_RELAY_AGENT_HOOKS_PATH}/<deliveryId>/ack`. */
+export const VPS_RELAY_AGENT_HOOKS_PATH = "/v1/agent/hooks";
+
+/** One held webhook. Path segments stay byte-for-byte; the host decodes `hookId` itself. */
+export const VpsRelayHeldHook = Schema.Struct({
+  deliveryId: Schema.String,
+  receivedAt: Schema.String,
+  method: Schema.String,
+  hookId: Schema.String,
+  rawHookId: Schema.String,
+  rawToken: Schema.String,
+  query: Schema.String,
+  headers: Schema.Record(Schema.String, Schema.String),
+  bodyBase64: Schema.String,
+});
+export type VpsRelayHeldHook = typeof VpsRelayHeldHook.Type;
+
+export const VpsRelayHeldHooksPage = Schema.Struct({
+  hooks: Schema.Array(VpsRelayHeldHook),
+});
+export type VpsRelayHeldHooksPage = typeof VpsRelayHeldHooksPage.Type;
+
 export const VpsRelayControlMessage = Schema.Union([
   /** Clients are waiting and no stream is idle: open `count` more streams. */
   Schema.Struct({ type: Schema.Literal("demand"), count: PositiveInt }),
+  /** `count` webhooks are held for this host. Pull them, then ack each one. */
+  Schema.Struct({ type: Schema.Literal("hooks-pending"), count: PositiveInt }),
 ]);
 export type VpsRelayControlMessage = typeof VpsRelayControlMessage.Type;
 
