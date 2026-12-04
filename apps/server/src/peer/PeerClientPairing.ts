@@ -10,12 +10,14 @@ import {
   PeerLinkError,
   type PeerLinkLinkPairingInput,
 } from "@t3tools/contracts";
+import { setHostKeyPinOnUrl, setPairingTokenOnUrl } from "@t3tools/shared/remote";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpApi from "effect/http-api/HttpApi";
@@ -24,6 +26,7 @@ import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PeerLinks from "./PeerLinks.ts";
+import * as PeerTransport from "./PeerTransport.ts";
 
 /** Long enough for the client to reach the linked environment and redeem it, and no longer. */
 const CLIENT_PAIRING_TTL = Duration.minutes(3);
@@ -210,19 +213,25 @@ const make = Effect.gen(function* () {
     });
     // The linked environment refuses this too; asking would only spend a round trip.
     if (access !== "full-access") return unsupported("link_access");
-    const resolved = yield* links.resolve(input.environmentId).pipe(Effect.option);
-    if (Option.isNone(resolved)) return unsupported("unreachable");
-    const peer = resolved.value;
+    const resolved = yield* links.resolve(input.environmentId).pipe(Effect.result);
+    if (Result.isFailure(resolved)) {
+      if (resolved.failure.reason === "pairing_rejected") return yield* resolved.failure;
+      return unsupported("unreachable");
+    }
+    const peer = resolved.success;
     const request = payload(yield* clientLabelOf(sessionId));
     if (
       peer.capabilities.linkClientPairing !== true ||
       // One from before this would read the request as a client's and pair the client instead.
-      (request.link !== undefined && peer.capabilities.linkPairingForLink !== true)
+      (request.link !== undefined && peer.capabilities.linkPairingForLink !== true) ||
+      // The client-pairing response has no pin field. Older clients would send the code without pinning.
+      (request.link === undefined && peer.hostKeyPin !== undefined)
     ) {
       return unsupported("version", peer.link.label);
     }
+    const client = yield* PeerTransport.httpClientFor(httpClient, peer.url, peer.hostKeyPin);
     const api = yield* HttpApiClient.make(ClientPairingApi, { baseUrl: peer.url }).pipe(
-      Effect.provideService(HttpClient.HttpClient, httpClient),
+      Effect.provideService(HttpClient.HttpClient, client),
     );
     return yield* api.peerLink
       .clientPairing({
@@ -235,16 +244,32 @@ const make = Effect.gen(function* () {
           type: "credential",
           environmentId,
           label: peer.link.label,
-          urls,
-          credential: issued.credential,
+          urls:
+            peer.hostKeyPin === undefined
+              ? urls
+              : [peer.url, ...urls.filter((url) => url !== peer.url)],
+          credential:
+            peer.hostKeyPin === undefined
+              ? issued.credential
+              : setHostKeyPinOnUrl(
+                  setPairingTokenOnUrl(new URL(peer.url), issued.credential),
+                  peer.hostKeyPin,
+                ).href,
           expiresAt: issued.expiresAt,
         })),
         // No cause is logged or returned: a response this version cannot read may hold the credential.
-        Effect.catchTags({
-          HttpClientError: () => Effect.succeed(unsupported("unreachable", peer.link.label)),
-          TimeoutError: () => Effect.succeed(unsupported("unreachable", peer.link.label)),
+        Effect.catch((error) => {
+          if (PeerTransport.isPinMismatch(error))
+            return Effect.fail(PeerTransport.pinFailure(peer.url));
+          return Effect.succeed(
+            unsupported(
+              error._tag === "HttpClientError" || error._tag === "TimeoutError"
+                ? "unreachable"
+                : "refused",
+              peer.link.label,
+            ),
+          );
         }),
-        Effect.orElseSucceed(() => unsupported("refused", peer.link.label)),
       );
   });
 

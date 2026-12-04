@@ -28,6 +28,7 @@ import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as PeerLinks from "./PeerLinks.ts";
+import * as PeerTransport from "./PeerTransport.ts";
 
 /**
  * The linked environment sends a heartbeat every 20 seconds, so a stream this quiet has lost its
@@ -83,7 +84,9 @@ const fromLinkError = (error: PeerLinkError, label: string) =>
       error.reason === "expired" ||
       error.reason === "incompatible"
         ? error.reason
-        : "unreachable",
+        : error.reason === "pairing_rejected"
+          ? "rejected"
+          : "unreachable",
     label,
     message: error.message,
     cause: error,
@@ -175,7 +178,12 @@ const make = Effect.gen(function* () {
     }
     const timeout = PeerLinks.probeTimeout(resolved.url);
     const query = new URLSearchParams({ thread: input.threadId, ...params });
-    const response = yield* HttpClient.withScope(httpClient)
+    const client = yield* PeerTransport.httpClientFor(
+      httpClient,
+      resolved.url,
+      resolved.hostKeyPin,
+    );
+    const response = yield* HttpClient.withScope(client)
       .execute(
         HttpClientRequest.get(`${resolved.url}${route}?${query}`).pipe(
           HttpClientRequest.setHeaders({ authorization: `Bearer ${resolved.token}` }),
@@ -185,7 +193,11 @@ const make = Effect.gen(function* () {
         // Bounds the headers only: an open stream stays quiet for as long as the thread does.
         Effect.timeout(timeout),
         // Not recorded: listing checks again whether the peer answers.
-        Effect.mapError((error) => unreachable(label, error)),
+        Effect.mapError((error) =>
+          PeerTransport.isPinMismatch(error)
+            ? fromLinkError(PeerTransport.pinFailure(resolved.url), label)
+            : unreachable(label, error),
+        ),
       );
     if (response.status !== 200) {
       // A refusal whose body never arrives is still the refusal its status names.

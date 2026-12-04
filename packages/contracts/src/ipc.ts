@@ -1126,6 +1126,22 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
+export const DesktopHostKeyPinTrustResult = Schema.Literals([
+  "trusted",
+  "mismatch",
+  "restart-required",
+  "hostname-conflict",
+]);
+export type DesktopHostKeyPinTrustResult = typeof DesktopHostKeyPinTrustResult.Type;
+
+/** A pinned host presented another key; the desktop refused the connection. */
+export interface DesktopHostKeyPinMismatch {
+  readonly origin: string;
+  readonly hostKeyPin: HostKeyPin;
+  /** Null when the certificate could not be read. */
+  readonly presentedKeyPin: HostKeyPin | null;
+}
+
 export interface DesktopBridge {
   getAppBranding: () => DesktopAppBranding | null;
   getDatabaseMigrationProgress?: () => Promise<DatabaseMigrationProgress | null>;
@@ -1247,6 +1263,13 @@ export interface DesktopBridge {
   /** With a version, installs only that downloaded build. */
   installUpdate: (expectedVersion?: string) => Promise<DesktopUpdateActionResult>;
   onUpdateState: (listener: (state: DesktopUpdateState) => void) => () => void;
+  /** Registers an HTTPS origin's pin. Requests can proceed only when the result is "trusted". */
+  trustHostKeyPin?: (input: {
+    origin: string;
+    hostKeyPin: HostKeyPin;
+  }) => Promise<DesktopHostKeyPinTrustResult>;
+  /** Reports a refused TLS key. */
+  onHostKeyPinMismatch?: (listener: (mismatch: DesktopHostKeyPinMismatch) => void) => () => void;
   cliCommand: {
     getState: () => Promise<DesktopCliCommandState>;
     install: () => Promise<DesktopCliCommandState>;

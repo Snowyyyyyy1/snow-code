@@ -5,10 +5,12 @@ import {
   type DesktopBridge,
   type DesktopSshEnvironmentBootstrap,
   type DesktopSshEnvironmentTarget,
+  HostKeyPin,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import { afterEach, vi } from "vite-plus/test";
 import { ClientCapabilities } from "@t3tools/client-runtime/platform";
 import {
@@ -378,6 +380,52 @@ describe("desktop SSH pairing", () => {
 
       expect(error).toMatchObject({ reason: "configuration" });
       expect(calls).toEqual(["ensure", "descriptor"]);
+    }),
+  );
+});
+
+describe("desktop host key pins", () => {
+  const hostKeyPin = HostKeyPin.make(`sha256/${"A".repeat(43)}`);
+  const hostKeyPinTrust = Effect.serviceOption(ClientCapabilities.HostKeyPinTrust).pipe(
+    Effect.provide(layer),
+  );
+
+  it.effect("are checked only by a desktop app that can check them", () =>
+    Effect.gen(function* () {
+      vi.stubGlobal("window", {});
+      expect(Option.isNone(yield* hostKeyPinTrust)).toBe(true);
+      vi.stubGlobal("window", { desktopBridge: makeBridge([]) });
+      expect(Option.isNone(yield* hostKeyPinTrust)).toBe(true);
+
+      const trustHostKeyPin = vi
+        .fn<NonNullable<DesktopBridge["trustHostKeyPin"]>>()
+        .mockResolvedValue("trusted");
+      vi.stubGlobal("window", { desktopBridge: { ...makeBridge([]), trustHostKeyPin } });
+      const trust = Option.getOrThrow(yield* hostKeyPinTrust);
+      yield* trust.trust({ origin: "https://relay.example", hostKeyPin });
+      expect(trustHostKeyPin).toHaveBeenCalledExactlyOnceWith({
+        origin: "https://relay.example",
+        hostKeyPin,
+      });
+
+      trustHostKeyPin.mockRejectedValueOnce(new Error("refused"));
+      const error = yield* trust
+        .trust({ origin: "https://relay.example", hostKeyPin })
+        .pipe(Effect.flip);
+      expect(error).toBeInstanceOf(ConnectionTransientError);
+
+      for (const [result, reason] of [
+        ["mismatch", "authentication"],
+        ["restart-required", "configuration"],
+        ["hostname-conflict", "configuration"],
+      ] as const) {
+        trustHostKeyPin.mockResolvedValueOnce(result);
+        const blocked = yield* trust
+          .trust({ origin: "https://relay.example", hostKeyPin })
+          .pipe(Effect.flip);
+        expect(blocked).toBeInstanceOf(ConnectionBlockedError);
+        expect(blocked).toMatchObject({ reason });
+      }
     }),
   );
 });
