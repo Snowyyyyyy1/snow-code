@@ -878,8 +878,9 @@ describe("connection onboarding", () => {
         const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
         const trusted: Array<{ origin: string; pin: string; requestsBefore: number }> = [];
         const registration = yield* preparePairingRegistration({ pairingUrl: PINNED_LINK }).pipe(
-          Effect.provide(layerPinTrust(trusted, calls)),
-          Effect.provide(layerPairingOnboarding(undefined, calls)),
+          Effect.provide(
+            Layer.merge(layerPinTrust(trusted, calls), layerPairingOnboarding(undefined, calls)),
+          ),
         );
 
         expect(trusted).toEqual([
