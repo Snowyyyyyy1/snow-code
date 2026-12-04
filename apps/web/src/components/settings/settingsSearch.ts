@@ -423,6 +423,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("latex tex katex equations formulas markdown")],
   },
   {
+    id: "seasonal-effects",
+    title: msg("Seasonal effects"),
+    to: "/settings/appearance",
+    searchTerms: [msg("holiday snow frost winter composer decoration")],
+  },
+  {
     id: "panel-animations",
     title: msg("Panel animations"),
     to: "/settings/appearance",

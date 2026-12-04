@@ -271,6 +271,32 @@ export function AppearanceSettingsPanel() {
         />
 
         <SettingsRow
+          {...searchableSetting("seasonal-effects")}
+          description={gt`Show snow and frost around the composer during the holiday season.`}
+          resetAction={
+            settings.seasonalEffectsEnabled !== DEFAULT_UNIFIED_SETTINGS.seasonalEffectsEnabled ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset seasonal effects to default`}
+                onClick={() =>
+                  updateSettings({
+                    seasonalEffectsEnabled: DEFAULT_UNIFIED_SETTINGS.seasonalEffectsEnabled,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.seasonalEffectsEnabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ seasonalEffectsEnabled: Boolean(checked) })
+              }
+              aria-label={gt`Seasonal effects`}
+            />
+          }
+        />
+
+        <SettingsRow
           {...searchableSetting("chat-width")}
           description={gt`Set how wide messages and the composer can grow on large screens.`}
           resetAction={
