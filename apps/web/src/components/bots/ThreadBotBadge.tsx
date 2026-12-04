@@ -1,4 +1,4 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { Bot, ScopedThreadRef } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 
 import { useThreadBot, useThreadBotActivity } from "../../state/bots";
@@ -29,21 +29,22 @@ export function ThreadBotBadge({ threadRef }: { readonly threadRef: ScopedThread
   );
 }
 
-/** The bot at work, beside its thread's working row: the one place large enough for a character to move. */
-export function ThreadBotWorkingAvatar({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
-  const bot = useThreadBot(threadRef);
+/** The bot at work, heading its thread's working row: the one place large enough for a character to move. */
+export function ThreadBotWorkingAvatar({
+  threadRef,
+  bot,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  readonly bot: Bot;
+}) {
   const activity = useThreadBotActivity(threadRef);
-  if (bot === null) return null;
   return (
-    // The negative margin keeps the row's height whether or not a bot works in it.
-    <span className="-my-1 flex self-center">
-      <BotAvatar
-        avatar={bot.avatar}
-        displayName={bot.displayName}
-        source={{ environmentId: threadRef.environmentId, botId: bot.id }}
-        activity={activity}
-        size="md"
-      />
-    </span>
+    <BotAvatar
+      avatar={bot.avatar}
+      displayName={bot.displayName}
+      source={{ environmentId: threadRef.environmentId, botId: bot.id }}
+      activity={activity}
+      size="lg"
+    />
   );
 }

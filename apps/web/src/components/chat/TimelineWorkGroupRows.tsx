@@ -41,6 +41,7 @@ import {
   type TimelineWorkEntry,
   type TimelineRow,
 } from "./timelineRowContext";
+import { useThreadBot } from "../../state/bots";
 import { ThreadBotWorkingAvatar } from "../bots/ThreadBotBadge";
 import { ProviderStartingIcon } from "./ProviderStartingIcon";
 import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts";
@@ -348,6 +349,7 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   const { isCompacting, isPreparingWorktree, backgroundWorktreeSetup } =
     use(TimelineRowActivityCtx);
   const { threadRef } = use(TimelineRowCtx);
+  const bot = useThreadBot(threadRef);
   const compacting = row.compacting === true || isCompacting;
   const shimmer = isPreparingWorktree || compacting;
   const label = isPreparingWorktree ? (
@@ -363,8 +365,15 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   );
   return (
     <div className="border-b border-border/60 pb-2 pt-1">
-      <div className="flex h-6 min-w-0 items-baseline gap-2 px-1 text-sm leading-relaxed text-muted-foreground tabular-nums">
-        {threadRef === null ? null : <ThreadBotWorkingAvatar threadRef={threadRef} />}
+      <div
+        className={cn(
+          "flex min-w-0 gap-2 px-1 text-sm leading-relaxed text-muted-foreground tabular-nums",
+          bot === null ? "h-6 items-baseline" : "items-center",
+        )}
+      >
+        {bot === null || threadRef === null ? null : (
+          <ThreadBotWorkingAvatar threadRef={threadRef} bot={bot} />
+        )}
         <span
           ref={shimmer ? observeVisibleAnimation : undefined}
           className="relative shrink-0 overflow-hidden whitespace-nowrap"

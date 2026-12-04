@@ -3,7 +3,9 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 
 import { useEnvironmentBots, useThreadBotStatus } from "../../state/bots";
 import { BotAvatar } from "./BotAvatar";
-import { BOT_CHARACTER_MARK_MAX_SIZE } from "./botAvatarState";
+
+// Fits inside the 44pt working row without growing it.
+const WORKING_AVATAR_SIZE = 40;
 
 /** The bot at work, beside its thread's working row: the one place large enough for a character to move. */
 export function ThreadBotWorkingAvatar(props: {
@@ -22,7 +24,7 @@ export function ThreadBotWorkingAvatar(props: {
       environmentId={props.environmentId}
       botId={bot.id}
       activity={status.activity}
-      size={BOT_CHARACTER_MARK_MAX_SIZE}
+      size={WORKING_AVATAR_SIZE}
     />
   );
 }
