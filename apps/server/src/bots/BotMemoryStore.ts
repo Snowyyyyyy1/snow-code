@@ -65,7 +65,10 @@ export class BotMemoryStore extends Context.Service<
       botId: BotId,
       query: string,
     ) => Effect.Effect<ReadonlyArray<BotMemoryMatch>, BotError>;
-    /** The `MEMORY.md` text for the bot's identity, one line per entry; empty without memories. */
+    /**
+     * The index for the bot's identity, one line per entry, built from the entry files; empty
+     * without memories. Rewrites `MEMORY.md` when it no longer matches them.
+     */
     readonly memoryIndex: (botId: BotId) => Effect.Effect<string>;
   }
 >()("t3/bots/BotMemoryStore") {}
@@ -204,8 +207,26 @@ const make = Effect.gen(function* () {
       Effect.mapError((cause) => failure(botId, "The memory could not be saved.", cause)),
     );
 
-  const writeIndex = (botId: BotId, index: string) =>
-    writeFile(botId, path.join(memoriesDir(botId), INDEX_FILE), index);
+  const indexPath = (botId: BotId) => path.join(memoriesDir(botId), INDEX_FILE);
+
+  // The entry files are the record and `MEMORY.md` mirrors them, so a failed rewrite only lasts
+  // until the next read or write puts it back.
+  const syncIndexFile = Effect.fn("BotMemoryStore.syncIndexFile")(
+    function* (botId: BotId, index: string) {
+      const onDisk = yield* fs.readFileString(indexPath(botId)).pipe(Effect.option);
+      if (Option.getOrElse(onDisk, () => "") === index) return;
+      yield* writeFile(botId, indexPath(botId), index);
+    },
+    (effect, botId) =>
+      effect.pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("could not rewrite bot memory index", {
+            path: indexPath(botId),
+            cause,
+          }),
+        ),
+      ),
+  );
 
   const indexWithinCap = (botId: BotId, index: string) =>
     Buffer.byteLength(index, "utf8") <= MAX_MEMORY_INDEX_BYTES
@@ -242,9 +263,9 @@ const make = Effect.gen(function* () {
           `A memory's name and description are one line each, and its body is at most ${BOT_MEMORY_BODY_MAX_LENGTH} characters.`,
         );
       }
-      yield* bots.get(botId);
       return yield* writeLock.withPermits(1)(
         Effect.gen(function* () {
+          yield* bots.get(botId);
           const current = yield* listEntries(botId);
           const created = !current.some((existing) => sameKey(existing, entry));
           if (!created && options?.createOnly === true)
@@ -261,7 +282,7 @@ const make = Effect.gen(function* () {
           ]);
           yield* indexWithinCap(botId, index);
           yield* writeFile(botId, entryPath(botId, entry), renderEntryFile(entry));
-          yield* writeIndex(botId, index);
+          yield* syncIndexFile(botId, index);
           return { entry, created };
         }),
       );
@@ -282,7 +303,7 @@ const make = Effect.gen(function* () {
                   : failure(botId, "The memory could not be deleted.", cause),
               ),
             );
-          yield* writeIndex(botId, renderIndex(yield* listEntries(botId)));
+          yield* syncIndexFile(botId, renderIndex(yield* listEntries(botId)));
         }),
       );
     },
@@ -317,19 +338,22 @@ const make = Effect.gen(function* () {
   const memoryIndex: BotMemoryStore["Service"]["memoryIndex"] = Effect.fn(
     "BotMemoryStore.memoryIndex",
   )(function* (botId) {
-    const filePath = path.join(memoriesDir(botId), INDEX_FILE);
-    const info = yield* fs.stat(filePath).pipe(Effect.option);
-    if (info._tag === "None") return "";
-    if (Number(info.value.size) > MAX_MEMORY_INDEX_BYTES) {
-      yield* Effect.logWarning("ignoring oversized bot memory index", { path: filePath });
-      return "";
-    }
-    return yield* fs.readFileString(filePath).pipe(
-      Effect.tapError((cause) =>
-        Effect.logWarning("could not read bot memory index", { path: filePath, cause }),
-      ),
-      Effect.orElseSucceed(() => ""),
-    );
+    return yield* writeLock
+      .withPermits(1)(
+        Effect.gen(function* () {
+          const index = renderIndex(yield* listEntries(botId));
+          yield* syncIndexFile(botId, index);
+          if (Buffer.byteLength(index, "utf8") <= MAX_MEMORY_INDEX_BYTES) return index;
+          yield* Effect.logWarning("ignoring oversized bot memory index", { botId });
+          return "";
+        }),
+      )
+      .pipe(
+        Effect.tapError((cause) =>
+          Effect.logWarning("could not read bot memories", { botId, cause }),
+        ),
+        Effect.orElseSucceed(() => ""),
+      );
   });
 
   return {
