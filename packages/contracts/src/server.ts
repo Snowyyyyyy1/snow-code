@@ -722,6 +722,7 @@ export type ServerDirectEndpoint = typeof ServerDirectEndpoint.Type;
 /** Why a configured VPS relay cannot connect, as categories clients translate. */
 export const VpsRelayProblem = Schema.Literals([
   "missing-secret",
+  "host-key",
   "unauthorized",
   "unreachable",
   "certificate",
