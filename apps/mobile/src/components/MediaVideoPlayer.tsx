@@ -16,6 +16,7 @@ import { type MediaActionsSource } from "../lib/mediaActionsSource";
 import { useMediaVideoPlayback } from "../lib/useMediaVideoPlayback";
 import { MediaActionsMenu } from "./MediaActionsMenu";
 import { createAudioPlaybackSession } from "../lib/audioSession";
+import { pinnedHostUrl } from "../native/hostKeyTransport";
 
 function LoadedMediaVideo(props: {
   readonly uri: string;
@@ -74,9 +75,10 @@ function LoadedMediaVideo(props: {
     const uri = props.resolvePlaybackUri ? await props.resolvePlaybackUri() : props.uri;
     if (signal.aborted) return;
     if (uri === null) throw new Error("Video unavailable");
+    const playbackUri = pinnedHostUrl(uri);
     playback.pause();
     previousPlaybackRequested.current = false;
-    await player.replaceAsync({ uri, contentType: "progressive" });
+    await player.replaceAsync({ uri: playbackUri, contentType: "progressive" });
     if (!signal.aborted && props.playRequested) await playIfUninterrupted();
   });
 

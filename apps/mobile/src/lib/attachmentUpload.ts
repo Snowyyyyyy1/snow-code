@@ -1,4 +1,4 @@
-import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
+import { resolveMobileAssetUrl } from "../native/hostKeyTransport";
 import {
   isAssetAttachmentNotFoundFailure,
   runAttachmentUploadCycle,
@@ -321,7 +321,7 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
       );
       return Option.isNone(connection)
         ? null
-        : resolveAssetUrl(connection.value.httpBaseUrl, relativeUrl);
+        : resolveMobileAssetUrl(connection.value.httpBaseUrl, relativeUrl);
     },
     transport: (url) =>
       Effect.tryPromise({
