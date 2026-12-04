@@ -14,6 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import Constants from "expo-constants";
 import * as Network from "expo-network";
@@ -21,6 +22,7 @@ import { AppState } from "react-native";
 
 import { authClientMetadata } from "../lib/authClientMetadata";
 import * as Runtime from "../lib/runtime";
+import { HostKeyMismatchError, trustPinnedHost } from "../native/hostKeyTransport";
 import * as MobileStorage from "../persistence/mobile-storage";
 import { appAtomRegistry } from "../state/atom-registry";
 import { mobileApplicationActiveWakeup } from "./app-state-wakeups";
@@ -248,6 +250,27 @@ const layerPlatformConnectionSource = Layer.succeed(
   }),
 );
 
+const isHostKeyMismatch = Schema.is(HostKeyMismatchError);
+
+const layerHostKeyPinTrust = Layer.succeed(
+  ClientCapabilities.HostKeyPinTrust,
+  ClientCapabilities.HostKeyPinTrust.of({
+    trust: Effect.fn("ClientCapabilities.HostKeyPinTrust.trust")(({ origin, hostKeyPin }) =>
+      Effect.tryPromise({
+        try: () => trustPinnedHost(origin, hostKeyPin),
+        catch: (error) =>
+          new ConnectionBlockedError({
+            reason: isHostKeyMismatch(error) ? "configuration" : "unsupported",
+            hop: "device",
+            detail: isHostKeyMismatch(error)
+              ? m(msg("The host key changed. Pair this environment again with a new link."))
+              : m(msg("This app could not start host key verification.")),
+          }),
+      }),
+    ),
+  }),
+);
+
 const layerProvidedConnectionStorage = ConnectionStorage.layer.pipe(Layer.provide(Runtime.layer));
 const layerProvidedCapabilities = layerCapabilities.pipe(Layer.provide(Runtime.layer));
 
@@ -257,6 +280,7 @@ type ConnectionPlatformLayerSource =
   | typeof layerConnectivity
   | typeof layerWakeups
   | typeof layerProvidedCapabilities
+  | typeof layerHostKeyPinTrust
   | typeof layerPlatformConnectionSource
   | typeof EnvironmentOwnedDataCleanup.layer;
 
@@ -270,6 +294,7 @@ export const layer: Layer.Layer<
   layerConnectivity,
   layerWakeups,
   layerProvidedCapabilities,
+  layerHostKeyPinTrust,
   layerPlatformConnectionSource,
   EnvironmentOwnedDataCleanup.layer,
 );
