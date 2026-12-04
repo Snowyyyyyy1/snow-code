@@ -9,6 +9,7 @@ import * as Electron from "electron";
 
 import * as ElectronApp from "../../electron/ElectronApp.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
+import { guardHostKeyRequests } from "../../hostKeys/hostKeyRequests.ts";
 import * as HostKeyPins from "../../hostKeys/HostKeyPins.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
 import { HOST_KEY_PIN_MISMATCH_CHANNEL, TRUST_HOST_KEY_PIN_CHANNEL } from "../channels.ts";
@@ -48,6 +49,7 @@ export const installHostKeyPins = Effect.fn("desktop.ipc.installHostKeyPins")(fu
   const electronWindow = yield* ElectronWindow.ElectronWindow;
   const pins = yield* HostKeyPins.HostKeyPins;
   const runFork = Effect.runForkWith(yield* Effect.context());
+  const sessions = new Set<Electron.Session>();
 
   const verifyProc = makeVerifyProc(pins, (mismatch) =>
     runFork(
@@ -56,7 +58,11 @@ export const installHostKeyPins = Effect.fn("desktop.ipc.installHostKeyPins")(fu
       ),
     ),
   );
-  const pinSession = (session: Electron.Session) => session.setCertificateVerifyProc(verifyProc);
+  const pinSession = (session: Electron.Session) => {
+    sessions.add(session);
+    session.setCertificateVerifyProc(verifyProc);
+    guardHostKeyRequests(session, pins);
+  };
   pinSession(Electron.session.defaultSession);
   yield* app.on("session-created", pinSession);
 
@@ -65,7 +71,18 @@ export const installHostKeyPins = Effect.fn("desktop.ipc.installHostKeyPins")(fu
       channel: TRUST_HOST_KEY_PIN_CHANNEL,
       payload: TrustHostKeyPinInput,
       result: DesktopHostKeyPinTrustResult,
-      handler: ({ origin, hostKeyPin }) => Effect.sync(() => pins.trust(origin, hostKeyPin)),
+      handler: Effect.fnUntraced(function* ({ origin, hostKeyPin }) {
+        const alreadyRevoked = pins.lookup(origin).state === "revoked";
+        const result = pins.trust(origin, hostKeyPin);
+        if (result === "restart-required" && !alreadyRevoked) {
+          yield* Effect.forEach(
+            sessions,
+            (session) => Effect.promise(() => session.closeAllConnections()),
+            { discard: true, concurrency: "unbounded" },
+          );
+        }
+        return result;
+      }),
     }),
   );
 });

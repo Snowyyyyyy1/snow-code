@@ -30,6 +30,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Socket from "effect/socket/Socket";
 
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import { guardHostKeyRequests } from "../hostKeys/hostKeyRequests.ts";
 import * as HostKeyPins from "../hostKeys/HostKeyPins.ts";
 import type { HostKeyPinLookup } from "../hostKeys/HostKeyPins.ts";
 import { HostKeyPinMismatchError, PinnedHttpsAgent } from "../hostKeys/pinnedTls.ts";
@@ -67,21 +68,12 @@ const isLoopbackName = (typed: string) => {
   );
 };
 
-// `*://` matches only http and https, so WebSocket schemes are listed separately.
-const UNSPECIFIED_ADDRESS_URLS = ["http", "https", "ws", "wss"].flatMap((scheme) => [
-  `${scheme}://0.0.0.0/*`,
-  `${scheme}://[::]/*`,
-]);
-
-const sendUnspecifiedToLocalhost = (
-  details: Electron.OnBeforeRequestListenerDetails,
-  callback: (response: Electron.CallbackResponse) => void,
-) => {
-  const url = new URL(details.url);
+const sendUnspecifiedToLocalhost = (url: URL): Electron.CallbackResponse => {
+  if (url.hostname !== "0.0.0.0" && url.hostname !== "[::]") return {};
   // A WebSocket handshake can't be redirected.
-  if (url.protocol === "ws:" || url.protocol === "wss:") return callback({ cancel: true });
+  if (url.protocol === "ws:" || url.protocol === "wss:") return { cancel: true };
   url.hostname = "localhost";
-  callback({ redirectURL: url.toString() });
+  return { redirectURL: url.href };
 };
 
 type SocksRequest = { readonly port: number } | { readonly refusal: number };
@@ -728,13 +720,11 @@ const make = Effect.gen(function* () {
               },
         );
         // The bypass rules don't cover the unspecified address, so it would reach this machine.
-        if (port === null) session.webRequest.onBeforeRequest(null);
-        else {
-          session.webRequest.onBeforeRequest(
-            { urls: UNSPECIFIED_ADDRESS_URLS },
-            sendUnspecifiedToLocalhost,
-          );
-        }
+        guardHostKeyRequests(
+          session,
+          hostKeyPins,
+          port === null ? undefined : sendUnspecifiedToLocalhost,
+        );
         await session.closeAllConnections();
       },
       catch: (cause) => new LoopbackTunnelRouteError({ environmentId, cause }),

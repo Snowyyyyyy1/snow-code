@@ -29,12 +29,12 @@ describe("HostKeyPins", () => {
     assert.strictEqual(pins.trust(origin, hostPin), "mismatch");
   });
 
-  it("replaces a pin that Chromium has not decided yet", () => {
+  it("revokes a replaced pin even while the first handshake could still be starting", () => {
     const pins = HostKeyPins.make();
     assert.strictEqual(pins.trust(origin, hostPin), "trusted");
-    assert.strictEqual(pins.trust(origin, otherPin), "trusted");
-    assert.strictEqual(pins.verify("relay.example", otherCert).result, 0);
+    assert.strictEqual(pins.trust(origin, otherPin), "restart-required");
     assert.strictEqual(pins.verify("relay.example", hostCert).result, -2);
+    assert.strictEqual(pins.verify("relay.example", otherCert).result, -2);
   });
 
   it("revokes a pin that changed after Chromium decided the hostname, until restart", () => {
@@ -58,7 +58,7 @@ describe("HostKeyPins", () => {
     const pins = HostKeyPins.make();
     assert.strictEqual(pins.verify("relay.example", hostCert).result, -3);
     assert.strictEqual(pins.trust(origin, hostPin), "restart-required");
-    assert.deepStrictEqual(pins.lookup(origin), { state: "unpinned" });
+    assert.deepStrictEqual(pins.lookup(origin), { state: "revoked" });
   });
 
   it("refuses a second origin that would share the hostname with another key", () => {
