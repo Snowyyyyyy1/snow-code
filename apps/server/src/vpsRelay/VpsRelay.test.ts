@@ -6,6 +6,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
+import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -44,6 +45,11 @@ it.live("reports why a private-network-only server cannot run the relay", () =>
               },
             }),
             ManagedPolicy.layerTest(),
+            Layer.mock(SessionStore.SessionStore)({
+              cookieName: "test",
+              legacyCookieName: undefined,
+              listActive: () => Effect.succeed([]),
+            }),
             Layer.succeed(VpsRelay.VpsRelayConnectionSink, { accept: () => {} }),
           ).pipe(Layer.provideMerge(NodeServices.layer)),
         ),

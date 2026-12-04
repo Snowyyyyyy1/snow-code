@@ -883,7 +883,7 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   Layer.provideMerge(RemoteOpenTargets.layer),
   Layer.provideMerge(DirectEndpoints.layer.pipe(Layer.provide(layerServerEnvironment))),
   Layer.provideMerge(
-    VpsRelay.layer.pipe(Layer.provide(layerServerSettings), Layer.provide(ManagedPolicy.layer)),
+    VpsRelay.layer.pipe(Layer.provide(layerAuth), Layer.provide(layerServerSettings)),
   ),
   Layer.provideMerge(ServerLifecycleEvents.layer),
   // GitVcsDriver.layer is memoized and some of its build sites live outside this file, so the

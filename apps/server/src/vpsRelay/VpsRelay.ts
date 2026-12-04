@@ -16,6 +16,7 @@ import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -49,6 +50,7 @@ const make = Effect.gen(function* () {
   const settings = yield* ServerSettingsService.ServerSettingsService;
   const policy = yield* ManagedPolicy.ManagedPolicy;
   const sink = yield* VpsRelayConnectionSink;
+  const sessions = yield* SessionStore.SessionStore;
   const path = yield* Path.Path;
   const statusRef = yield* SubscriptionRef.make<VpsRelayStatus | undefined>(undefined);
   const setStatus = (status: VpsRelayStatus | undefined) => SubscriptionRef.set(statusRef, status);
@@ -61,10 +63,23 @@ const make = Effect.gen(function* () {
       ? undefined
       : ("managed-policy" as const);
 
-  // Turning the relay off ends its connections but keeps its sessions: settings.json that fails
-  // to parse reads as the defaults, and that must not sign out every device paired through it.
-  const run = Effect.fn("VpsRelay.run")(function* (relay: VpsRelaySettings) {
-    if (!relay.enabled) return yield* setStatus(undefined);
+  const revokeRelaySessions = sessions.listActive().pipe(
+    Effect.flatMap((active) =>
+      Effect.forEach(
+        active.filter((session) => SessionStore.isRelaySession(session.sessionId)),
+        (session) => sessions.revoke(session.sessionId),
+        { discard: true },
+      ),
+    ),
+    Effect.ignore({ log: true }),
+    Effect.uninterruptible,
+  );
+  const run = Effect.fn("VpsRelay.run")(function* (relay: VpsRelaySettings | "off" | "invalid") {
+    if (relay === "off") {
+      yield* revokeRelaySessions;
+      return yield* setStatus(undefined);
+    }
+    if (relay === "invalid") return yield* setStatus(undefined);
     if (blockedBy !== undefined) return yield* setStatus({ state: "blocked", blockedBy });
     if (!isVpsRelayCredential(relay.secret)) {
       return yield* setStatus({ state: "failed", problem: "missing-secret" });
@@ -134,8 +149,21 @@ const make = Effect.gen(function* () {
   yield* Stream.fromEffect(settings.getSettings).pipe(
     Stream.ignoreCause({ log: true }),
     Stream.concat(changes),
-    Stream.map((current) => current.vpsRelay),
-    Stream.changesWith(sameRelay),
+    Stream.mapEffect(({ vpsRelay }) =>
+      vpsRelay.enabled
+        ? Effect.succeed(vpsRelay)
+        : settings
+            .withSettingsSnapshot(
+              ({ vpsRelay }) => Effect.succeed(vpsRelay.enabled ? vpsRelay : ("off" as const)),
+              { requireValidFile: true },
+            )
+            .pipe(Effect.orElseSucceed(() => "invalid" as const)),
+    ),
+    Stream.changesWith((previous, next) =>
+      typeof previous === "string" || typeof next === "string"
+        ? previous === next
+        : sameRelay(previous, next),
+    ),
     Stream.switchMap((relay) => Stream.fromEffect(run(relay))),
     Stream.runDrain,
     Effect.catchCause((cause) => Effect.logError("The VPS relay stopped", { cause })),

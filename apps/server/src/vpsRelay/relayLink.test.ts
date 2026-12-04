@@ -25,6 +25,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
+import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -331,6 +332,11 @@ describe("VpsRelay", () => {
           ServerConfig.layerTest(process.cwd(), { prefix: "t3-vps-relay-link-test-" }),
           ServerSettings.layerTest({ vpsRelay: settings }),
           ManagedPolicy.layerTest(),
+          Layer.mock(SessionStore.SessionStore)({
+            cookieName: "test",
+            legacyCookieName: undefined,
+            listActive: () => Effect.succeed([]),
+          }),
           Layer.succeed(VpsRelay.VpsRelayConnectionSink, { accept: (socket) => socket.destroy() }),
         ).pipe(Layer.provideMerge(NodeServices.layer)),
       ),
