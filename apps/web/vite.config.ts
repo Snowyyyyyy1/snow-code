@@ -309,7 +309,7 @@ export default defineConfig(({ command, mode }) => {
       bootstrapTitlePlugin(),
       devCompressionPlugin(),
       chunkCycleGuardPlugin(),
-      botCharacterPlugin(),
+      botCharacterPlugin({ usePrivate: mode !== "test" }),
       builtDev
         ? undefined
         : thirdPartyLicensesPlugin({
