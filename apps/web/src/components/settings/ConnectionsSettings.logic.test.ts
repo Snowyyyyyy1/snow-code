@@ -1,5 +1,10 @@
-import { type DesktopWslState, EnvironmentId } from "@t3tools/contracts";
+import { type DesktopWslState, EnvironmentId, HostKeyPin } from "@t3tools/contracts";
 import { createAdvertisedEndpoint } from "@t3tools/shared/advertisedEndpoint";
+import {
+  buildPairingAppLink,
+  readPairingAppLink,
+  resolveRemotePairingTarget,
+} from "@t3tools/shared/remote";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   applyWslEnableSelection,
@@ -9,11 +14,35 @@ import {
   parseManualDesktopSshTarget,
   resolveAccessEnvironmentId,
   resolveCurrentOriginPairingUrl,
+  relayPairingEndpoint,
+  resolveAdvertisedEndpointPairingUrl,
   resolveTailscaleServeBaseUrl,
   selectQrEndpointOption,
   togglePairingScopeSelection,
 } from "./ConnectionsSettings.logic";
 import { formatDesktopSshTarget } from "./EnvironmentRow";
+
+it("keeps the relay endpoint and host pin through a pairing app link", () => {
+  const httpBaseUrl = "https://mini.example.com/";
+  const hostKeyPin = HostKeyPin.make("sha256/" + "a".repeat(43));
+  const endpoint = relayPairingEndpoint(
+    { state: "connected", poolSize: 6, endpoint: { httpBaseUrl, hostKeyPin } },
+    "VPS relay",
+  );
+  if (endpoint === null) throw new Error("A connected relay must advertise an endpoint.");
+  const pairingUrl = resolveAdvertisedEndpointPairingUrl(endpoint, "fixture-credential");
+  expect(new URL(pairingUrl).origin).toBe(new URL(httpBaseUrl).origin);
+  expect(
+    resolveRemotePairingTarget({
+      pairingUrl: readPairingAppLink(buildPairingAppLink(pairingUrl))!,
+    }),
+  ).toEqual({
+    httpBaseUrl,
+    wsBaseUrl: "wss://mini.example.com/",
+    credential: "fixture-credential",
+    hostKeyPin,
+  });
+});
 
 describe("togglePairingScopeSelection", () => {
   it.each([

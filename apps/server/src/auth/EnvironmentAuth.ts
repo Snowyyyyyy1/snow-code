@@ -57,6 +57,7 @@ import {
   PEER_LINK_PAIRING_SUBJECT_PREFIX,
 } from "../persistence/AuthPairingLinks.ts";
 import { requestUrl } from "../requestUrl.ts";
+import type { AuthRequestMetadata } from "./utils.ts";
 
 const DEFAULT_SESSION_SUBJECT = "cli-issued-session";
 export const INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT = "administrative-bootstrap";
@@ -508,7 +509,7 @@ export class EnvironmentAuth extends Context.Service<
     ) => Effect.Effect<AuthSessionState, ServerAuthInternalError>;
     readonly createBrowserSession: (
       credential: string,
-      requestMetadata: AuthClientMetadata,
+      requestMetadata: AuthRequestMetadata,
       previousSessionToken?: string,
     ) => Effect.Effect<
       {
@@ -522,7 +523,7 @@ export class EnvironmentAuth extends Context.Service<
     readonly exchangeBootstrapCredentialForAccessToken: (
       credential: string,
       requestedScopes: ReadonlyArray<AuthEnvironmentScope> | undefined,
-      requestMetadata: AuthClientMetadata,
+      requestMetadata: AuthRequestMetadata,
       input?: {
         readonly proofKeyThumbprint?: string;
       },
@@ -1022,6 +1023,7 @@ export const make = Effect.gen(function* () {
           method: "browser-session-cookie",
           subject: grant.subject,
           scopes: grant.scopes,
+          ...(requestMetadata.route === undefined ? {} : { route: requestMetadata.route }),
           ...(previousSession?.method === "browser-session-cookie"
             ? { replaceSessionId: previousSession.sessionId }
             : {}),
@@ -1177,6 +1179,7 @@ export const make = Effect.gen(function* () {
                   method: input?.proofKeyThumbprint ? "dpop-access-token" : "bearer-access-token",
                   subject: grant.subject,
                   scopes: grantedScopes,
+                  ...(requestMetadata.route === undefined ? {} : { route: requestMetadata.route }),
                   ...(input?.proofKeyThumbprint
                     ? {
                         proofKeyThumbprint: input.proofKeyThumbprint,
@@ -1838,6 +1841,7 @@ const revokePairedClientsThePolicyDisallows = Effect.fn(
   const sessions = (yield* stores.sessions.listActive()).filter(
     (session) =>
       disallowed.has(session.subject) ||
+      (!remoteAllowed && SessionStore.isRelaySession(session.sessionId)) ||
       // The startup link also pairs browsers on this machine; only a device elsewhere goes.
       (!remoteAllowed &&
         session.subject === INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT &&

@@ -388,6 +388,13 @@ export const AuthConnectDevice = Schema.Struct({
 });
 export type AuthConnectDevice = typeof AuthConnectDevice.Type;
 
+/**
+ * The TLS key exchange of a connection this host terminated itself, such as one through a VPS
+ * relay: `post-quantum` is a hybrid ML-KEM group, `classical` is not.
+ */
+export const AuthConnectionKeyExchange = Schema.Literals(["post-quantum", "classical"]);
+export type AuthConnectionKeyExchange = typeof AuthConnectionKeyExchange.Type;
+
 export const AuthClientSession = Schema.Struct({
   sessionId: AuthSessionId,
   subject: TrimmedNonEmptyString,
@@ -398,6 +405,8 @@ export const AuthClientSession = Schema.Struct({
   expiresAt: Schema.DateTimeUtc,
   lastConnectedAt: Schema.NullOr(Schema.DateTimeUtc),
   connected: Schema.Boolean,
+  /** Set while the session is connected through a VPS relay; `classical` if any such socket is. */
+  relayKeyExchange: Schema.optionalKey(AuthConnectionKeyExchange),
   current: Schema.Boolean,
 });
 export type AuthClientSession = typeof AuthClientSession.Type;

@@ -6,12 +6,14 @@ import {
   EasDeviceHostConfig,
   type ProviderInstanceConfig,
   type ProviderInstanceId,
+  SECRET_REDACTED,
   type ServerSettings,
   type SettingsSecretValue,
   SimlockDeviceHostConfig,
   TextGeneratorConfig,
   UsageLimitSourceConfig,
   type UsageLimitSourceId,
+  VpsRelaySettings,
   isSecretReference,
   secretSettingsFields,
 } from "@t3tools/contracts";
@@ -29,7 +31,7 @@ import {
   writeSecretFieldValues,
 } from "./sourceControl/sourceControlHostSecrets.ts";
 
-export const SECRET_REDACTED = "\u2022\u2022\u2022\u2022\u2022\u2022";
+export { SECRET_REDACTED };
 
 const providerSecretFields = new Map([
   ["codex", secretSettingsFields(CodexSettings)],
@@ -45,6 +47,7 @@ const textGeneratorSecretFields = secretSettingsFields(TextGeneratorConfig);
 const voiceSecretFields = secretSettingsFields(CloudSpeechCredentials);
 const easDeviceHostSecretFields = secretSettingsFields(EasDeviceHostConfig);
 const simlockDeviceHostSecretFields = secretSettingsFields(SimlockDeviceHostConfig);
+const vpsRelaySecretFields = secretSettingsFields(VpsRelaySettings);
 const encode = (value: string) => Buffer.from(value, "utf8").toString("base64url");
 
 export interface SettingsSecret {
@@ -254,6 +257,11 @@ function mapSecretFieldGroups(
     textGenerators,
     easDeviceHosts,
     simlockDeviceHosts,
+    vpsRelay: mapFields(
+      settings.vpsRelay,
+      vpsRelaySecretFields,
+      () => "vps-relay-secret",
+    ) as ServerSettings["vpsRelay"],
   };
 }
 
@@ -366,5 +374,6 @@ export function withoutRedirectedSecrets(
     simlockDeviceHosts: next.simlockDeviceHosts.map((host) =>
       rebound(host, simlockHosts.get(host.id), "agentToken", "gatewayUrl"),
     ),
+    vpsRelay: rebound(next.vpsRelay, current.vpsRelay, "secret", "endpoint"),
   };
 }

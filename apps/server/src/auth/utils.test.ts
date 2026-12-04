@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { acceptsPrivateNetworkConnection } from "../startupAccess.ts";
+import { displayClientAddress, tagRelayRoute } from "../vpsRelay/relayRoute.ts";
 import { deriveAuthClientMetadata, resolveSessionCookieName } from "./utils.ts";
 
 describe("deriveAuthClientMetadata", () => {
@@ -45,6 +47,29 @@ describe("deriveAuthClientMetadata", () => {
       } as never,
     });
     expect(direct.ipAddress).toBe("192.168.1.20");
+  });
+
+  it.each([
+    ["127.0.0.1", undefined],
+    ["10.0.0.1", undefined],
+    ["8.8.8.8", "8.8.8.8"],
+  ])("classifies a relay reporting %s by the socket route", (claimed, shown) => {
+    const socket = { localAddress: "127.0.0.1", remoteAddress: "127.0.0.1" };
+    expect(acceptsPrivateNetworkConnection(socket)).toBe(true);
+    tagRelayRoute(socket, {
+      kind: "relay",
+      clientAddress: displayClientAddress(claimed),
+      keyExchange: undefined,
+    });
+    const metadata = deriveAuthClientMetadata({
+      request: {
+        source: { socket },
+        headers: { "x-forwarded-for": "9.9.9.9" },
+      } as never,
+    });
+    expect(acceptsPrivateNetworkConnection(socket)).toBe(false);
+    expect(metadata.route).toBe("relay");
+    expect(metadata.ipAddress).toBe(shown);
   });
 
   it.each([

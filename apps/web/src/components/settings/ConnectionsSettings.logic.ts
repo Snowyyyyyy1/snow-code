@@ -4,14 +4,18 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { msg, plural, part as gtPart } from "gt-react";
 
 import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls";
-import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@t3tools/shared/remote";
+import {
+  getPairingTokenFromUrl,
+  setHostKeyPinOnUrl,
+  setPairingTokenOnUrl,
+} from "@t3tools/shared/remote";
 import { readHostedPairingRequest } from "../../hostedPairing";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { formatDateTimeTimestamp } from "../../timestampFormat";
 import {
   isLoopbackHostname,
-  type ServerClientSessionRecord,
   type ServerPairingLinkRecord,
+  type ServerClientSessionRecord,
 } from "~/environments/primary";
 import {
   type AdvertisedEndpoint,
@@ -29,6 +33,7 @@ import {
   type EnvironmentId,
   type ServerAuthPolicy,
   type ServerDirectEndpoint,
+  type VpsRelayStatus,
 } from "@t3tools/contracts";
 import {
   getDesktopUpdateDownloadedVersion,
@@ -345,7 +350,9 @@ export function summarizeAuthorizedClients(
   return parts.filter((part): part is string => part !== null).join(" · ");
 }
 
-export function sortDesktopClientSessions(sessions: ReadonlyArray<ServerClientSessionRecord>) {
+export function sortDesktopClientSessions<T extends ServerClientSessionRecord>(
+  sessions: ReadonlyArray<T>,
+) {
   return [...sessions].toSorted((left, right) => {
     if (left.current !== right.current) {
       return left.current ? -1 : 1;
@@ -366,9 +373,7 @@ export function toDesktopPairingLinkRecord(pairingLink: AuthPairingLink): Server
   };
 }
 
-export function toDesktopClientSessionRecord(
-  clientSession: AuthClientSession,
-): ServerClientSessionRecord {
+export function toDesktopClientSessionRecord(clientSession: AuthClientSession) {
   return {
     ...clientSession,
     scopes: clientSession.permissions ?? clientSession.scopes,
@@ -416,6 +421,7 @@ export function isTailscaleHttpsEndpoint(endpoint: AdvertisedEndpoint): boolean 
 }
 
 export function endpointDefaultPreferenceKey(endpoint: AdvertisedEndpoint): string {
+  if (endpoint.hostKeyPin !== undefined) return endpoint.id;
   if (endpoint.id.startsWith("desktop-loopback:")) {
     return "desktop-core:loopback:http";
   }
@@ -440,10 +446,37 @@ export function endpointDefaultPreferenceKey(endpoint: AdvertisedEndpoint): stri
   return `${endpoint.provider.id}:${endpoint.reachability}:${scheme}:${endpoint.label}`;
 }
 
+export function relayPairingEndpoint(
+  status: VpsRelayStatus | undefined,
+  label: string,
+): AdvertisedEndpoint | null {
+  if (status?.state !== "connected") return null;
+  const { httpBaseUrl, hostKeyPin } = status.endpoint;
+  return {
+    id: "vps-relay",
+    label,
+    provider: { id: "vps-relay", label, kind: "tunnel", isAddon: false },
+    httpBaseUrl,
+    wsBaseUrl: httpBaseUrl.replace(/^https:/, "wss:"),
+    hostKeyPin,
+    reachability: "public",
+    compatibility: {
+      hostedHttpsApp: "requires-configuration",
+      desktopApp: "compatible",
+    },
+    source: "server",
+    status: "available",
+  };
+}
+
 export function resolveAdvertisedEndpointPairingUrl(
   endpoint: AdvertisedEndpoint,
   credential: string,
 ): string {
+  if (endpoint.hostKeyPin !== undefined) {
+    const pairingUrl = new URL(resolveDesktopPairingUrl(endpoint.httpBaseUrl, credential));
+    return setHostKeyPinOnUrl(pairingUrl, endpoint.hostKeyPin).toString();
+  }
   if (endpoint.compatibility.hostedHttpsApp === "compatible") {
     return (
       resolveHostedPairingUrl(endpoint.httpBaseUrl, credential) ??
@@ -479,6 +512,9 @@ export function endpointShareHint(
   url: string,
   resolve: MessageResolver = m,
 ): string {
+  if (endpoint.hostKeyPin !== undefined) {
+    return resolve(msg("Pair in the app with a host key pin"));
+  }
   if (isHostedAppPairingUrl(url)) {
     return resolve(msg("Opens the hosted app, no install needed"));
   }

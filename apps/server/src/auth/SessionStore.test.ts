@@ -86,6 +86,38 @@ const makeDiskSessionStoreLayer = Effect.fn("makeDiskSessionStoreLayer")(functio
 });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.layer", (it) => {
+  it.effect("shows the live key exchange across simultaneous connections", () =>
+    Effect.gen(function* () {
+      const store = yield* SessionStore.SessionStore;
+      const { sessionId } = yield* store.issue();
+      const hybrid = {
+        kind: "relay",
+        clientAddress: undefined,
+        keyExchange: "post-quantum",
+      } as const;
+      const classical = {
+        kind: "relay",
+        clientAddress: undefined,
+        keyExchange: "classical",
+      } as const;
+      const session = () =>
+        store
+          .listActive()
+          .pipe(Effect.map((list) => list.find((item) => item.sessionId === sessionId)));
+
+      yield* store.markConnected(sessionId);
+      yield* store.markConnected(sessionId, hybrid);
+      expect((yield* session())?.relayKeyExchange).toBe("post-quantum");
+      yield* store.markConnected(sessionId, classical);
+      expect((yield* session())?.relayKeyExchange).toBe("classical");
+      yield* store.markDisconnected(sessionId, classical);
+      expect((yield* session())?.relayKeyExchange).toBe("post-quantum");
+      yield* store.markDisconnected(sessionId, hybrid);
+      expect(yield* session()).toMatchObject({ connected: true });
+      expect((yield* session())?.relayKeyExchange).toBeUndefined();
+    }).pipe(Effect.provide(layerSessionStore())),
+  );
+
   it.effect.each(["revoke", "revokeAllExcept", "replace"] as const)(
     "invalidates every connection for a session on %s and leaves other sessions active",
     (operation) =>
