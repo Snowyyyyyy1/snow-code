@@ -4,7 +4,7 @@ import {
   isSharedAddressSpaceHost,
   isTailnetHost,
 } from "@t3tools/shared/hostClassification";
-import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts";
+import type { DesktopSshEnvironmentTarget, HostKeyPin } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 
 import {
@@ -90,6 +90,11 @@ export function routeHttpBaseUrl(route: ConnectionRoute): string | null {
   if (route.target._tag === "PrimaryConnectionTarget") return route.target.httpBaseUrl;
   const profile = Option.getOrNull(route.profile);
   return profile?._tag === "BearerConnectionProfile" ? profile.httpBaseUrl : null;
+}
+
+export function routeHostKeyPin(route: ConnectionRoute): HostKeyPin | undefined {
+  const profile = Option.getOrNull(route.profile);
+  return profile?._tag === "BearerConnectionProfile" ? profile.hostKeyPin : undefined;
 }
 
 function routeHostname(route: ConnectionRoute): string | null {

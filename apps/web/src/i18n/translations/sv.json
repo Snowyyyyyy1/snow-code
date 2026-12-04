@@ -2692,6 +2692,7 @@
     ")."
   ],
   "c8b5aa11f271a13f": ["T3 Code på ", ["host"], " var för upptagen för att svara."],
+  "fe99db12ad41d031": "Den här miljön accepterar bara enheter som kontrollerar dess värdnyckel. Öppna den i appen.",
   "8abbb805af80b2a5": "Uppgifterna för parkopplingen är ogiltiga.",
   "f0d1a3ad1f6a872f": [
     "Den adressen leder till ",
@@ -2702,6 +2703,7 @@
   "78b74c9039fcde9a": "Bara sparade bearer-miljöer kan redigeras.",
   "3aebd53b885b54da": "Den sparade bearer-uppgiften är inte tillgänglig.",
   "91944040850cf263": "Miljöns etikett får inte vara tom.",
+  "8a277a94e08176d9": "Den här miljön kontrollerar sin värdnyckel, så adressen måste börja med https://.",
   "b621c5f18bf15dbe": [
     "Uppdatera T3 Code på ",
     ["host"],

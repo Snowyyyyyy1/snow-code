@@ -2706,6 +2706,7 @@
     ")."
   ],
   "c8b5aa11f271a13f": ["T3 Code auf ", ["host"], " war zu beschäftigt, um zu antworten."],
+  "fe99db12ad41d031": "Diese Umgebung akzeptiert nur Geräte, die ihren Host-Schlüssel prüfen. Öffne sie in der App.",
   "8abbb805af80b2a5": "Die Kopplungsdaten sind ungültig.",
   "f0d1a3ad1f6a872f": [
     "Diese Adresse führt zu ",
@@ -2716,6 +2717,7 @@
   "78b74c9039fcde9a": "Nur gespeicherte Bearer-Umgebungen können bearbeitet werden.",
   "3aebd53b885b54da": "Die gespeicherten Bearer-Zugangsdaten sind nicht verfügbar.",
   "91944040850cf263": "Die Bezeichnung der Umgebung darf nicht leer sein.",
+  "8a277a94e08176d9": "Diese Umgebung prüft ihren Host-Schlüssel, daher muss ihre Adresse mit https:// beginnen.",
   "b621c5f18bf15dbe": [
     "Aktualisiere T3 Code auf ",
     ["host"],

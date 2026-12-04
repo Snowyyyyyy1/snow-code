@@ -2700,6 +2700,7 @@
     ")."
   ],
   "c8b5aa11f271a13f": ["T3 Code sur ", ["host"], " était trop occupé pour répondre."],
+  "fe99db12ad41d031": "Cet environnement n’accepte que les appareils qui vérifient sa clé d’hôte. Ouvrez-le dans l’app.",
   "8abbb805af80b2a5": "Les informations d’appairage ne sont pas valides.",
   "f0d1a3ad1f6a872f": [
     "Cette adresse mène à ",
@@ -2710,6 +2711,7 @@
   "78b74c9039fcde9a": "Seuls les environnements bearer enregistrés peuvent être modifiés.",
   "3aebd53b885b54da": "Les identifiants bearer enregistrés ne sont pas disponibles.",
   "91944040850cf263": "Le libellé de l’environnement ne peut pas être vide.",
+  "8a277a94e08176d9": "Cet environnement vérifie sa clé d’hôte : son adresse doit commencer par https://.",
   "b621c5f18bf15dbe": [
     "Mettez à jour T3 Code sur ",
     ["host"],

@@ -2645,6 +2645,7 @@
     ")."
   ],
   "c8b5aa11f271a13f": ["T3 Code on ", ["host"], " was too busy to answer."],
+  "fe99db12ad41d031": "This environment only accepts devices that check its host key. Open it in the app.",
   "8abbb805af80b2a5": "The pairing details are invalid.",
   "f0d1a3ad1f6a872f": [
     "That address reaches ",
@@ -2655,6 +2656,7 @@
   "78b74c9039fcde9a": "Only saved bearer environments can be edited.",
   "3aebd53b885b54da": "The saved bearer credential is unavailable.",
   "91944040850cf263": "Environment label cannot be empty.",
+  "8a277a94e08176d9": "This environment checks its host key, so its address must start with https://.",
   "b621c5f18bf15dbe": ["Update T3 Code on ", ["host"], " manually; it cannot update itself."],
   "eb5348123c451d7e": [["host"], " did not come back on a compatible T3 Code version."],
   "967e098b5f1cd486": "Available",
