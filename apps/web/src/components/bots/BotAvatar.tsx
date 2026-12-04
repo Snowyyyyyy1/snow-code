@@ -26,6 +26,7 @@ import { useBotCharacterRenderer } from "./botCharacterRenderer";
 const SIZES = {
   xs: { px: 16, className: "size-4 text-2xs", mark: "size-1.5" },
   sm: { px: 20, className: "size-5 text-xs", mark: "size-2" },
+  base: { px: 24, className: "size-6 text-sm", mark: "size-2" },
   md: { px: 32, className: "size-8 text-base", mark: "size-2.5" },
   lg: { px: 56, className: "size-14 text-2xl", mark: "size-3.5" },
 } as const;

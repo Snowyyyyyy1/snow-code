@@ -78,13 +78,13 @@ export function SidebarBotsGroup({ activeThreadKey }: { readonly activeThreadKey
                     displayName={row.bot.displayName}
                     source={{ environmentId, botId: row.bot.id }}
                     activity={botActivityIn(activities, environmentId, row.bot.id)}
-                    size="sm"
+                    size="base"
                   />
                   <span className="min-w-0 truncate">{row.bot.displayName}</span>
                 </>
               ) : (
                 <>
-                  <span className="flex size-5 shrink-0 items-center justify-center">
+                  <span className="flex size-6 shrink-0 items-center justify-center">
                     <UsersIcon aria-hidden className="size-3.5 text-muted-foreground" />
                   </span>
                   <span className="min-w-0 truncate">{row.group.title}</span>
