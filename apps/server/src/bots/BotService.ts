@@ -30,6 +30,7 @@ import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { deletePendingAttachment } from "../assets/AttachmentUpload.ts";
 import * as ServerConfig from "../config.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -97,7 +98,8 @@ export const proposalTaskCommandId = (botId: BotId) => CommandId.make(`bot-propo
 export const layer = Layer.effect(
   BotService,
   Effect.gen(function* () {
-    const { botsDir } = yield* ServerConfig.ServerConfig;
+    const serverConfig = yield* ServerConfig.ServerConfig;
+    const { botsDir } = serverConfig;
     const path = yield* Path.Path;
     const fs = yield* FileSystem.FileSystem;
     const sql = yield* SqlClient.SqlClient;
@@ -288,6 +290,15 @@ export const layer = Layer.effect(
       };
     });
 
+    // Kept until the whole operation succeeds, so a retry can claim the same upload again.
+    const discardAvatarUpload = (avatar: Bot["avatar"] | undefined) =>
+      avatar?.kind === "image"
+        ? deletePendingAttachment(avatar.assetId).pipe(
+            Effect.provideService(ServerConfig.ServerConfig, serverConfig),
+            Effect.provideService(FileSystem.FileSystem, fs),
+          )
+        : Effect.void;
+
     const create: BotService["Service"]["create"] = Effect.fn("BotService.create")(
       function* (input) {
         const projectId = yield* scratchProject;
@@ -315,7 +326,10 @@ export const layer = Layer.effect(
           if (saved.primary) yield* ensureProposalTask(saved, projectId);
           yield* ensureTidyTask(saved, projectId).pipe(logTidyTaskFailure);
           return saved;
-        }).pipe(Effect.tapError(() => botStore.delete(bot.id).pipe(Effect.ignore)));
+        }).pipe(
+          Effect.tapError(() => botStore.delete(bot.id).pipe(Effect.ignore)),
+          Effect.tap(() => discardAvatarUpload(input.avatar)),
+        );
       },
     );
 
@@ -384,6 +398,7 @@ export const layer = Layer.effect(
           );
         }
         const saved = yield* botStore.update(input);
+        yield* discardAvatarUpload(input.avatar);
         yield* ensureTidyTask(saved).pipe(logTidyTaskFailure);
         // Saved first, so no user command can put a thread back in full access while this runs.
         if (input.private === true && before?.private === false) yield* leaveFullAccess(saved);

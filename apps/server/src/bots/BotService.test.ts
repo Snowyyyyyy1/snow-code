@@ -357,6 +357,45 @@ describe("BotService", () => {
     ),
   );
 
+  it.effect("discards a picture upload once the bot is saved, and a retry still succeeds", () =>
+    withService(() =>
+      Effect.gen(function* () {
+        const service = yield* BotService.BotService;
+        const { attachmentsDir, botsDir } = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const png = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+        yield* fs.makeDirectory(attachmentsDir, { recursive: true });
+        const upload = Effect.fnUntraced(function* (uuid: string) {
+          const id = `pending-${uuid}`;
+          const file = path.join(attachmentsDir, `${id}.png`);
+          yield* fs.writeFile(file, png);
+          return { id, file };
+        });
+
+        const first = yield* upload("00000000-0000-4000-8000-000000000001");
+        const bot = yield* service.create({
+          displayName: "Pic",
+          avatar: { kind: "image", assetId: first.id },
+        });
+        assert.isFalse(yield* fs.exists(first.file));
+        assert.equal(bot.avatar.kind, "image");
+
+        const second = yield* upload("00000000-0000-4000-8000-000000000002");
+        const input = { id: bot.id, avatar: { kind: "image" as const, assetId: second.id } };
+        const saved = yield* service.update(input);
+        assert.isFalse(yield* fs.exists(second.file));
+        assert.deepEqual((yield* service.update(input)).avatar, saved.avatar);
+        assert.deepEqual(
+          (yield* fs.readDirectory(path.join(botsDir, bot.id))).filter((name) =>
+            name.startsWith("avatar-"),
+          ),
+          saved.avatar.kind === "image" ? [saved.avatar.assetId] : [],
+        );
+      }),
+    ),
+  );
+
   it.effect("a primary bot gets one daily proposal task in its main thread", () =>
     withService(({ upserts, tasks }) =>
       Effect.gen(function* () {

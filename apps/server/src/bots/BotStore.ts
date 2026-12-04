@@ -1,5 +1,14 @@
-import { Bot, type BotCreateInput, BotError, BotId, type BotUpdateInput } from "@t3tools/contracts";
+import {
+  Bot,
+  BOT_AVATAR_IMAGE_MAX_BYTES,
+  BOT_AVATAR_IMAGE_MIME_TYPES,
+  type BotCreateInput,
+  BotError,
+  BotId,
+  type BotUpdateInput,
+} from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -15,6 +24,12 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import {
+  parseAttachmentUuid,
+  parseThreadSegmentFromAttachmentId,
+  PENDING_ATTACHMENT_THREAD_SEGMENT,
+  resolveAttachmentPathById,
+} from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 
 const BOT_FILE = "bot.json";
@@ -30,6 +45,24 @@ const DEFAULT_CAPABILITIES: Bot["capabilities"] = {
   mcpAllow: [],
   toolAllow: [],
 };
+
+type BotAvatarImageMimeType = (typeof BOT_AVATAR_IMAGE_MIME_TYPES)[number];
+const AVATAR_EXTENSION_BY_MIME_TYPE: Record<BotAvatarImageMimeType, string> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/webp": "webp",
+  "image/gif": "gif",
+};
+const AVATAR_FILE_PATTERN =
+  /^avatar-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.(png|jpg|webp|gif)$/;
+const isAvatarImageMimeType = (mimeType: string | null): mimeType is BotAvatarImageMimeType =>
+  BOT_AVATAR_IMAGE_MIME_TYPES.some((allowed) => allowed === mimeType);
+const avatarFileUuid = (assetId: string) => AVATAR_FILE_PATTERN.exec(assetId)?.[1];
+
+export interface BotAvatarFile {
+  readonly path: string;
+  readonly mimeType: BotAvatarImageMimeType;
+}
 
 const decodeBotJsonExit = Schema.decodeUnknownExit(Schema.fromJsonString(Bot));
 const encodeBotJson = Schema.encodeEffect(fromJsonStringPretty(Bot));
@@ -51,6 +84,8 @@ export class BotStore extends Context.Service<
     readonly update: (input: BotUpdateInput) => Effect.Effect<Bot, BotError>;
     /** Removes the bot's whole directory, memories and workspace included. */
     readonly delete: (id: BotId) => Effect.Effect<void, BotError>;
+    /** The picture file, while `assetId` is the bot's current image avatar; otherwise none. */
+    readonly avatarFile: (id: BotId, assetId: string) => Effect.Effect<BotAvatarFile | undefined>;
     /** Emits the current list, then the list after each change. */
     readonly streamChanges: Stream.Stream<ReadonlyArray<Bot>>;
   }
@@ -64,7 +99,7 @@ const byCreation = (left: Bot, right: Bot) =>
 const notFound = (botId: BotId) => new BotError({ message: `Bot ${botId} does not exist.`, botId });
 
 const make = Effect.gen(function* () {
-  const { botsDir } = yield* ServerConfig.ServerConfig;
+  const { botsDir, attachmentsDir } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
@@ -173,6 +208,69 @@ const make = Effect.gen(function* () {
 
   const now = Effect.map(DateTime.now, DateTime.formatIso);
 
+  /**
+   * Copies a pending upload into the bot's directory under the upload's own uuid, so a retry that
+   * names the same upload finds the picture already in place. The upload itself stays for the
+   * caller to discard once the whole operation succeeds.
+   */
+  const storeAvatar = Effect.fnUntraced(function* (
+    botId: BotId,
+    current: Bot["avatar"] | undefined,
+    avatar: Bot["avatar"],
+  ) {
+    if (avatar.kind !== "image") return avatar;
+    if (current?.kind === "image" && current.assetId === avatar.assetId) return current;
+    const uuid =
+      parseThreadSegmentFromAttachmentId(avatar.assetId) === PENDING_ATTACHMENT_THREAD_SEGMENT
+        ? parseAttachmentUuid(avatar.assetId)
+        : null;
+    if (uuid === null) {
+      return yield* new BotError({ message: "The bot picture must be a new upload.", botId });
+    }
+    if (current?.kind === "image" && avatarFileUuid(current.assetId) === uuid) return current;
+    const uploadPath = resolveAttachmentPathById({
+      attachmentsDir,
+      attachmentId: avatar.assetId,
+    });
+    const tooLarge = new BotError({
+      message: `The bot picture must be ${BOT_AVATAR_IMAGE_MAX_BYTES / 1024 / 1024} MiB or smaller.`,
+      botId,
+    });
+    const notFoundMessage = "The bot picture upload was not found. Upload it again.";
+    const unreadable = (cause: unknown) => new BotError({ message: notFoundMessage, botId, cause });
+    if (uploadPath === null) return yield* new BotError({ message: notFoundMessage, botId });
+    const info = yield* fs.stat(uploadPath).pipe(Effect.mapError(unreadable));
+    if (Number(info.size) > BOT_AVATAR_IMAGE_MAX_BYTES) return yield* tooLarge;
+    const bytes = yield* fs.readFile(uploadPath).pipe(Effect.mapError(unreadable));
+    if (bytes.byteLength > BOT_AVATAR_IMAGE_MAX_BYTES) return yield* tooLarge;
+    const mimeType = imageMimeTypeFromBytes(bytes);
+    if (!isAvatarImageMimeType(mimeType)) {
+      return yield* new BotError({
+        message: "The bot picture must be a PNG, JPEG, WebP or GIF image.",
+        botId,
+      });
+    }
+    const assetId = `avatar-${uuid}.${AVATAR_EXTENSION_BY_MIME_TYPE[mimeType]}`;
+    yield* fs
+      .writeFile(path.join(botDir(botId), assetId), bytes)
+      .pipe(
+        Effect.mapError(
+          (cause) => new BotError({ message: "The bot picture could not be saved.", botId, cause }),
+        ),
+      );
+    return { kind: "image", assetId } satisfies Bot["avatar"];
+  });
+
+  const sameAvatarFile = (left: Bot["avatar"], right: Bot["avatar"]) =>
+    left.kind === "image" && right.kind === "image" && left.assetId === right.assetId;
+
+  const removeAvatarFile = (botId: BotId, avatar: Bot["avatar"]) =>
+    avatar.kind === "image" && avatarFileUuid(avatar.assetId) !== undefined
+      ? fs
+          .remove(path.join(botDir(botId), avatar.assetId), { force: true })
+          .pipe(Effect.ignoreCause({ log: true }))
+      : Effect.void;
+
   const get: BotStore["Service"]["get"] = Effect.fn("BotStore.get")(function* (id) {
     return yield* requireBot(id);
   });
@@ -180,10 +278,10 @@ const make = Effect.gen(function* () {
   const create: BotStore["Service"]["create"] = Effect.fn("BotStore.create")(function* (input) {
     const uuid = yield* random.uuidV7();
     const timestamp = yield* now;
-    const bot: Bot = {
+    const draft: Bot = {
       id: BotId.make(uuid),
       displayName: input.displayName,
-      avatar: input.avatar ?? DEFAULT_AVATAR,
+      avatar: DEFAULT_AVATAR,
       persona: input.persona ?? "",
       rules: input.rules ?? "",
       modelChain: input.modelChain ?? [],
@@ -196,8 +294,8 @@ const make = Effect.gen(function* () {
       createdAt: timestamp,
       updatedAt: timestamp,
     };
-    const directory = botDir(bot.id);
-    yield* writeLock.withPermits(1)(
+    const directory = botDir(draft.id);
+    return yield* writeLock.withPermits(1)(
       Effect.gen(function* () {
         yield* Effect.forEach(BOT_SUBDIRECTORIES, (name) =>
           fs.makeDirectory(path.join(directory, name), { recursive: true }),
@@ -206,8 +304,13 @@ const make = Effect.gen(function* () {
             (cause) => new BotError({ message: "The bot directory could not be created.", cause }),
           ),
         );
+        const bot: Bot =
+          input.avatar === undefined
+            ? draft
+            : { ...draft, avatar: yield* storeAvatar(draft.id, undefined, input.avatar) };
         if (bot.primary) yield* clearOtherPrimaries(bot.id, timestamp);
         yield* persist(bot);
+        return bot;
       }).pipe(
         Effect.tapError(() =>
           fs.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore),
@@ -215,7 +318,6 @@ const make = Effect.gen(function* () {
         Effect.ensuring(publish),
       ),
     );
-    return bot;
   });
 
   const update: BotStore["Service"]["update"] = Effect.fn("BotStore.update")(function* (input) {
@@ -224,9 +326,19 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const current = yield* requireBot(id);
         const timestamp = yield* now;
-        const next: Bot = { ...current, ...patch, updatedAt: timestamp };
-        if (next.primary) yield* clearOtherPrimaries(id, timestamp);
-        yield* persist(next);
+        const avatar =
+          patch.avatar === undefined
+            ? current.avatar
+            : yield* storeAvatar(id, current.avatar, patch.avatar);
+        const next: Bot = { ...current, ...patch, avatar, updatedAt: timestamp };
+        const keepsAvatarFile = sameAvatarFile(current.avatar, avatar);
+        yield* Effect.gen(function* () {
+          if (next.primary) yield* clearOtherPrimaries(id, timestamp);
+          yield* persist(next);
+        }).pipe(
+          Effect.tapError(() => (keepsAvatarFile ? Effect.void : removeAvatarFile(id, avatar))),
+        );
+        if (!keepsAvatarFile) yield* removeAvatarFile(id, current.avatar);
         return next;
       }).pipe(Effect.ensuring(publish)),
     );
@@ -254,12 +366,27 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const avatarFile: BotStore["Service"]["avatarFile"] = Effect.fn("BotStore.avatarFile")(
+    function* (id, assetId) {
+      const avatar = (yield* Ref.get(cache)).get(id)?.avatar;
+      if (avatar?.kind !== "image" || avatar.assetId !== assetId) return undefined;
+      const extension = AVATAR_FILE_PATTERN.exec(assetId)?.[2];
+      const mimeType = BOT_AVATAR_IMAGE_MIME_TYPES.find(
+        (candidate) => AVATAR_EXTENSION_BY_MIME_TYPE[candidate] === extension,
+      );
+      return mimeType === undefined
+        ? undefined
+        : { path: path.join(botDir(id), assetId), mimeType };
+    },
+  );
+
   return {
     list: Effect.map(Ref.get(published), (state) => state.bots),
     get,
     create,
     update,
     delete: deleteBot,
+    avatarFile,
     get streamChanges() {
       return Stream.unwrap(
         Effect.gen(function* () {
