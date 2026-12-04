@@ -1,5 +1,6 @@
 import ExpoModulesCore
 import Foundation
+import T3HostKey
 
 private final class Connection {
   let id: Int
@@ -172,6 +173,15 @@ private final class SessionDelegate: NSObject, URLSessionWebSocketDelegate {
 
   init(module: T3WebSocketModule) {
     self.module = module
+  }
+
+  /// A pinned host is accepted by its key alone; any other host keeps the system's validation.
+  func urlSession(
+    _ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+  ) {
+    let (disposition, credential) = HostKeyPins.shared.answer(challenge)
+    completionHandler(disposition, credential)
   }
 
   func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {
