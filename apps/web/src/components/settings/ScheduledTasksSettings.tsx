@@ -1516,7 +1516,12 @@ function ScheduledTaskBotField({
           <SelectValue>
             {selected ? (
               <span className="flex min-w-0 items-center gap-2">
-                <BotAvatar avatar={selected.avatar} displayName={selected.displayName} size="xs" />
+                <BotAvatar
+                  avatar={selected.avatar}
+                  displayName={selected.displayName}
+                  source={{ environmentId, botId: selected.id }}
+                  size="xs"
+                />
                 <span className="truncate">{selected.displayName}</span>
               </span>
             ) : botId ? (
@@ -1531,7 +1536,12 @@ function ScheduledTaskBotField({
           {bots.map((bot) => (
             <SelectItem key={bot.id} value={bot.id} label={bot.displayName}>
               <span className="flex min-w-0 items-center gap-2">
-                <BotAvatar avatar={bot.avatar} displayName={bot.displayName} size="xs" />
+                <BotAvatar
+                  avatar={bot.avatar}
+                  displayName={bot.displayName}
+                  source={{ environmentId, botId: bot.id }}
+                  size="xs"
+                />
                 <span className="truncate">{bot.displayName}</span>
               </span>
             </SelectItem>

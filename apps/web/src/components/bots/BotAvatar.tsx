@@ -1,31 +1,327 @@
-import type { Bot } from "@t3tools/contracts";
+import type { BotCharacterHandle, BotCharacterRenderer } from "@t3tools/bot-character";
+import {
+  BOT_ACTIVITY_BEAT_MS,
+  type BotActivity,
+  type BotActivityBeat,
+  botActivityBeat,
+  type BotAvatarState,
+  type BotCharacterFrame,
+} from "@t3tools/client-runtime/bot-activity";
+import type { BotAvatar as BotAvatarValue, BotId, EnvironmentId } from "@t3tools/contracts";
+import { useGT } from "gt-react";
+import { CheckIcon } from "lucide-react";
+import {
+  type CSSProperties,
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 
+import { useAssetUrlState } from "~/assets/assetUrls";
 import { cn } from "~/lib/utils";
+import { useBotCharacterRenderer } from "./botCharacterRenderer";
 
-const SIZE_CLASSNAMES = {
-  xs: "size-4 text-2xs",
-  sm: "size-5 text-xs",
-  md: "size-8 text-base",
+const SIZES = {
+  xs: { px: 16, className: "size-4 text-2xs", mark: "size-1.5" },
+  sm: { px: 20, className: "size-5 text-xs", mark: "size-2" },
+  md: { px: 32, className: "size-8 text-base", mark: "size-2.5" },
+  lg: { px: 56, className: "size-14 text-2xl", mark: "size-3.5" },
 } as const;
 
-/** An emoji on its color. An image avatar shows the name's first letter until clients can load it. */
+export type BotAvatarSize = keyof typeof SIZES;
+
+// Below this a character's motion is illegible, so it gets the same marks as a picture.
+const CHARACTER_MOTION_MIN_PX = 28;
+
+const initial = (displayName: string) => displayName.slice(0, 1).toUpperCase();
+
+/** The activity on screen: a beat plays for `BOT_ACTIVITY_BEAT_MS` when work starts or ends. */
+function useBotAvatarState(activity: BotActivity): BotAvatarState {
+  const [shown, setShown] = useState(activity);
+  const [beat, setBeat] = useState<BotActivityBeat | null>(null);
+  if (shown !== activity) {
+    setShown(activity);
+    setBeat(botActivityBeat(shown, activity));
+  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a one-shot timer ends the beat
+  useEffect(() => {
+    if (beat === null) return;
+    const timer = setTimeout(() => setBeat(null), BOT_ACTIVITY_BEAT_MS);
+    return () => clearTimeout(timer);
+  }, [beat]);
+  return beat ?? activity;
+}
+
+export interface BotAvatarProps {
+  readonly avatar: BotAvatarValue;
+  readonly displayName: string;
+  /** Where a picture is minted. A picture without it, or one that fails to load, shows the letter. */
+  readonly source?: { readonly environmentId: EnvironmentId; readonly botId: BotId };
+  /** Shown in place of the stored picture, such as a pending upload's local copy. */
+  readonly previewUrl?: string;
+  readonly activity?: BotActivity;
+  readonly size?: BotAvatarSize;
+}
+
+/** An emoji, a picture or a character, with a mark for what the bot is doing. */
 export function BotAvatar({
   avatar,
   displayName,
+  source,
+  previewUrl,
+  activity = "idle",
   size = "sm",
-}: Pick<Bot, "avatar" | "displayName"> & {
-  readonly size?: keyof typeof SIZE_CLASSNAMES;
-}) {
+}: BotAvatarProps) {
+  const state = useBotAvatarState(activity);
+  if (avatar.kind === "character") {
+    return (
+      <CharacterAvatar
+        look={avatar}
+        displayName={displayName}
+        activity={activity}
+        state={state}
+        size={size}
+      />
+    );
+  }
   return (
-    <span
-      aria-hidden
-      className={cn(
-        "inline-flex shrink-0 select-none items-center justify-center rounded-full bg-muted leading-none",
-        SIZE_CLASSNAMES[size],
-      )}
+    <AvatarFrame
+      size={size}
+      activity={activity}
+      state={state}
       style={avatar.kind === "emoji" ? { backgroundColor: avatar.color } : undefined}
     >
-      {avatar.kind === "emoji" ? avatar.emoji : displayName.slice(0, 1).toUpperCase()}
+      {avatar.kind === "emoji" ? (
+        avatar.emoji
+      ) : (
+        <Picture
+          source={source}
+          assetId={avatar.assetId}
+          previewUrl={previewUrl}
+          displayName={displayName}
+        />
+      )}
+    </AvatarFrame>
+  );
+}
+
+function AvatarFrame({
+  size,
+  activity,
+  state,
+  marked = true,
+  plain = false,
+  style,
+  children,
+}: {
+  readonly size: BotAvatarSize;
+  readonly activity: BotActivity;
+  readonly state: BotAvatarState;
+  /** False where the face shows the activity itself. */
+  readonly marked?: boolean;
+  /** Drops the disc behind the face, for a character that draws its own outline. */
+  readonly plain?: boolean;
+  readonly style?: CSSProperties | undefined;
+  readonly children: ReactNode;
+}) {
+  return (
+    <span className={cn("relative inline-flex shrink-0", SIZES[size].className)}>
+      <span
+        aria-hidden
+        className={cn(
+          "inline-flex size-full select-none items-center justify-center leading-none",
+          !plain && "overflow-hidden rounded-full bg-muted",
+          marked && state === "arrived" && "motion-safe:animate-avatar-pop",
+        )}
+        style={style}
+      >
+        {children}
+      </span>
+      {marked && (state === "finished" || activity !== "idle") ? (
+        <ActivityMark activity={activity} finished={state === "finished"} size={size} />
+      ) : null}
     </span>
   );
+}
+
+function ActivityMark({
+  activity,
+  finished,
+  size,
+}: {
+  readonly activity: BotActivity;
+  readonly finished: boolean;
+  readonly size: BotAvatarSize;
+}) {
+  const gt = useGT();
+  const mark = finished
+    ? { label: gt({ context: "bot status" })`Finished`, className: "bottom-0 bg-success" }
+    : activity === "needsApproval"
+      ? { label: gt({ context: "bot status" })`Needs approval`, className: "top-0 bg-warning" }
+      : activity === "needsAnswer"
+        ? { label: gt({ context: "bot status" })`Needs an answer`, className: "top-0 bg-warning" }
+        : activity === "failed"
+          ? { label: gt({ context: "bot status" })`Failed`, className: "bottom-0 bg-destructive" }
+          : { label: busyLabel(gt, activity), className: "bottom-0 bg-primary" };
+  if (mark.label === null) return null;
+  return (
+    <span
+      role="img"
+      aria-label={mark.label}
+      className={cn(
+        "absolute -right-px inline-flex items-center justify-center rounded-full text-success-foreground ring-1 ring-background",
+        SIZES[size].mark,
+        mark.className,
+      )}
+    >
+      {finished ? <CheckIcon aria-hidden className="size-full p-px" strokeWidth={4} /> : null}
+    </span>
+  );
+}
+
+function busyLabel(gt: ReturnType<typeof useGT>, activity: BotActivity): string | null {
+  switch (activity) {
+    case "thinking":
+      return gt({ context: "bot status" })`Thinking`;
+    case "working":
+      return gt({ context: "bot status" })`Working`;
+    case "searching":
+      return gt({ context: "bot status" })`Searching`;
+    case "recalling":
+      return gt({ context: "bot status: reading its memory" })`Recalling`;
+    case "remembering":
+      return gt({ context: "bot status: writing its memory" })`Remembering`;
+    case "consulting":
+      return gt({ context: "bot status: asking another bot" })`Consulting`;
+    case "handingOff":
+      return gt({ context: "bot status: passing work to another bot" })`Handing off`;
+    default:
+      return null;
+  }
+}
+
+function Picture({
+  source,
+  assetId,
+  previewUrl,
+  displayName,
+}: {
+  readonly source: BotAvatarProps["source"];
+  readonly assetId: string;
+  readonly previewUrl: string | undefined;
+  readonly displayName: string;
+}) {
+  const minted = useAssetUrlState(
+    previewUrl === undefined && source !== undefined ? source.environmentId : null,
+    previewUrl === undefined && source !== undefined
+      ? { _tag: "bot-avatar", botId: source.botId, assetId }
+      : null,
+  );
+  const url = previewUrl ?? (minted._tag === "Success" ? minted.url : null);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  if (url === null || url === failedUrl) return initial(displayName);
+  return (
+    <img
+      src={url}
+      alt=""
+      draggable={false}
+      className="size-full object-cover"
+      onError={() => setFailedUrl(url)}
+    />
+  );
+}
+
+function CharacterAvatar({
+  look,
+  displayName,
+  activity,
+  state,
+  size,
+}: {
+  readonly look: Extract<BotAvatarValue, { kind: "character" }>;
+  readonly displayName: string;
+  readonly activity: BotActivity;
+  readonly state: BotAvatarState;
+  readonly size: BotAvatarSize;
+}) {
+  const renderer = useBotCharacterRenderer();
+  if (!renderer || !renderer.shapes.some((shape) => shape.id === look.shape)) {
+    const color = renderer?.colors.find((option) => option.id === look.color)?.value;
+    return (
+      <AvatarFrame
+        size={size}
+        activity={activity}
+        state={state}
+        style={color === undefined ? undefined : { backgroundColor: color }}
+      >
+        {initial(displayName)}
+      </AvatarFrame>
+    );
+  }
+  const px = SIZES[size].px;
+  return (
+    <AvatarFrame
+      size={size}
+      activity={activity}
+      state={state}
+      marked={px < CHARACTER_MOTION_MIN_PX}
+      plain
+    >
+      <Character
+        renderer={renderer}
+        frame={{ look: { shape: look.shape, color: look.color }, state, size: px }}
+      />
+    </AvatarFrame>
+  );
+}
+
+function Character({
+  renderer,
+  frame,
+}: {
+  readonly renderer: BotCharacterRenderer;
+  readonly frame: BotCharacterFrame;
+}) {
+  const host = useRef<HTMLSpanElement>(null);
+  const handle = useRef<BotCharacterHandle | null>(null);
+  const drawn = useRef<BotCharacterFrame | null>(null);
+  const mount = useEffectEvent((element: HTMLElement) => {
+    drawn.current = frame;
+    return renderer.mount(element, frame);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the renderer owns this span's children until unmount
+  useEffect(() => {
+    if (host.current === null) return;
+    const mounted = mount(host.current);
+    handle.current = mounted;
+    return () => {
+      handle.current = null;
+      mounted.destroy();
+    };
+  }, []);
+  const {
+    look: { shape, color },
+    state,
+    size,
+  } = frame;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands the mounted renderer each new frame
+  useEffect(() => {
+    const previous = drawn.current;
+    if (
+      handle.current === null ||
+      (previous !== null &&
+        previous.look.shape === shape &&
+        previous.look.color === color &&
+        previous.state === state &&
+        previous.size === size)
+    ) {
+      return;
+    }
+    const next = { look: { shape, color }, state, size };
+    drawn.current = next;
+    handle.current.update(next);
+  }, [shape, color, state, size]);
+  return <span ref={host} className="block size-full" />;
 }
