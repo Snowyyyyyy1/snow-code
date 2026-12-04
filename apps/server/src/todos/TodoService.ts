@@ -1,0 +1,330 @@
+import {
+  Todo,
+  TodoError,
+  type TodoDeleteInput,
+  type TodoDeleteResult,
+  type TodoId,
+  type TodoRestoreInput,
+  type TodoRestoreResult,
+  type TodosUpdate,
+  type TodoUpsertInput,
+} from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { pinOrderKeyBetween } from "@t3tools/shared/pinOrderKey";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
+import * as Stream from "effect/Stream";
+
+/** How long `restore` can undo a delete. Older deleted rows are purged on the next delete. */
+const TODO_RESTORE_WINDOW = Duration.minutes(1);
+
+interface TodoRow {
+  readonly todo_id: string;
+  readonly parent_id: string | null;
+  readonly order_key: string;
+  readonly text: string;
+  readonly notes: string | null;
+  readonly project_id: string | null;
+  readonly due_on: string | null;
+  readonly remind_at: string | null;
+  readonly reminder_fired_at: string | null;
+  readonly completed_at: string | null;
+  readonly completed_by: string | null;
+  readonly thread_id: string | null;
+  readonly auto_complete: number;
+  readonly created_at: string;
+  readonly updated_at: string;
+}
+
+const decodeTodo = Schema.decodeUnknownEffect(Todo);
+const rowToTodo = (row: TodoRow) =>
+  decodeTodo({
+    id: row.todo_id,
+    parentId: row.parent_id,
+    orderKey: row.order_key,
+    text: row.text,
+    notes: row.notes,
+    projectId: row.project_id,
+    dueOn: row.due_on,
+    remindAt: row.remind_at,
+    reminderFiredAt: row.reminder_fired_at,
+    completedAt: row.completed_at,
+    completedBy: row.completed_by,
+    threadId: row.thread_id,
+    autoComplete: row.auto_complete === 1,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  });
+
+export class TodoService extends Context.Service<
+  TodoService,
+  {
+    readonly list: Effect.Effect<ReadonlyArray<Todo>, TodoError>;
+    /** The whole list, then each change as it is written. */
+    readonly subscribe: Stream.Stream<TodosUpdate, TodoError>;
+    readonly upsert: (input: TodoUpsertInput) => Effect.Effect<Todo, TodoError>;
+    readonly delete: (input: TodoDeleteInput) => Effect.Effect<TodoDeleteResult, TodoError>;
+    readonly restore: (input: TodoRestoreInput) => Effect.Effect<TodoRestoreResult, TodoError>;
+  }
+>()("t3/todos/TodoService") {}
+
+const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // The fork may not add numbered migrations: upstream adds them daily and the numbers collide.
+  // The `snow_` prefix keeps clear of a `todos` table upstream may add later.
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS snow_todos (
+      todo_id TEXT PRIMARY KEY,
+      parent_id TEXT,
+      order_key TEXT NOT NULL,
+      text TEXT NOT NULL,
+      notes TEXT,
+      project_id TEXT,
+      due_on TEXT,
+      remind_at TEXT,
+      reminder_fired_at TEXT,
+      completed_at TEXT,
+      completed_by TEXT,
+      thread_id TEXT,
+      auto_complete INTEGER NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      deleted_at TEXT
+    )
+  `;
+  yield* sql`
+    CREATE INDEX IF NOT EXISTS idx_snow_todos_parent
+    ON snow_todos(parent_id, order_key)
+    WHERE deleted_at IS NULL
+  `;
+
+  // Upserts read, check, then write; one writer at a time keeps the checks true.
+  const writeLock = yield* Semaphore.make(1);
+  const changes = yield* PubSub.unbounded<TodosUpdate>();
+  const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
+
+  const toPersistenceError = <A, R>(
+    effect: Effect.Effect<A, TodoError | SqlError.SqlError | Schema.SchemaError, R>,
+  ) =>
+    effect.pipe(
+      Effect.catchTags({
+        SqlError: (cause) => Effect.fail(new TodoError({ reason: "persistence", cause })),
+        SchemaError: (cause) => Effect.fail(new TodoError({ reason: "persistence", cause })),
+      }),
+    );
+
+  const findRow = (id: TodoId) =>
+    sql<TodoRow & { readonly deleted_at: string | null }>`
+      SELECT * FROM snow_todos WHERE todo_id = ${id}
+    `.pipe(Effect.map((rows) => rows[0]));
+
+  const isAlive = (id: TodoId) =>
+    sql<{ readonly found: number }>`
+      SELECT 1 AS found FROM snow_todos WHERE todo_id = ${id} AND deleted_at IS NULL
+    `.pipe(Effect.map((rows) => rows.length > 0));
+
+  const lastSiblingKey = (parentId: TodoId | null) =>
+    sql<{ readonly order_key: string | null }>`
+      SELECT MAX(order_key) AS order_key FROM snow_todos
+      WHERE parent_id IS ${parentId} AND deleted_at IS NULL
+    `.pipe(Effect.map((rows) => rows[0]?.order_key ?? null));
+
+  // UNION, not UNION ALL, so a cycle already in the table cannot loop forever.
+  const isAncestorOrSelf = (candidate: TodoId, of: TodoId) =>
+    sql<{ readonly found: number }>`
+      WITH RECURSIVE chain(id) AS (
+        SELECT ${of}
+        UNION
+        SELECT parent_id FROM snow_todos JOIN chain ON snow_todos.todo_id = chain.id
+        WHERE parent_id IS NOT NULL
+      )
+      SELECT 1 AS found FROM chain WHERE id = ${candidate} LIMIT 1
+    `.pipe(Effect.map((rows) => rows.length > 0));
+
+  const aliveSubtree = (id: TodoId) =>
+    sql<{ readonly todo_id: TodoId }>`
+      WITH RECURSIVE subtree(id) AS (
+        SELECT todo_id FROM snow_todos WHERE todo_id = ${id} AND deleted_at IS NULL
+        UNION
+        SELECT todo_id FROM snow_todos JOIN subtree ON snow_todos.parent_id = subtree.id
+        WHERE deleted_at IS NULL
+      )
+      SELECT id AS todo_id FROM subtree
+    `.pipe(Effect.map((rows) => rows.map((row) => row.todo_id)));
+
+  const list: TodoService["Service"]["list"] = sql<TodoRow>`
+    SELECT * FROM snow_todos WHERE deleted_at IS NULL ORDER BY order_key, todo_id
+  `.pipe(
+    NodeSqliteClient.readOnly,
+    Effect.flatMap((rows) => Effect.forEach(rows, rowToTodo)),
+    toPersistenceError,
+    Effect.withSpan("TodoService.list"),
+  );
+
+  const subscribe: TodoService["Service"]["subscribe"] = Stream.unwrap(
+    Effect.gen(function* () {
+      // Subscribe before reading, so a change written meanwhile is sent after the list.
+      // Changes are whole rows by id, so one already in the list applies again harmlessly.
+      const subscription = yield* PubSub.subscribe(changes);
+      const todos = yield* list;
+      return Stream.concat(
+        Stream.succeed<TodosUpdate>({ _tag: "snapshot", todos }),
+        Stream.fromSubscription(subscription),
+      );
+    }),
+  );
+
+  const upsert = Effect.fn("TodoService.upsert")(
+    function* (input: TodoUpsertInput) {
+      const now = yield* nowIso;
+      const existing = yield* findRow(input.id);
+      if (existing !== undefined && existing.deleted_at !== null) {
+        return yield* new TodoError({ reason: "already-exists", todoId: input.id });
+      }
+      const current = existing === undefined ? undefined : yield* rowToTodo(existing);
+
+      const parentId = input.parentId === undefined ? (current?.parentId ?? null) : input.parentId;
+      const moved = current === undefined || parentId !== current.parentId;
+      if (parentId !== null && moved) {
+        if (!(yield* isAlive(parentId))) {
+          return yield* new TodoError({ reason: "parent-not-found", todoId: input.id });
+        }
+        if (current !== undefined && (yield* isAncestorOrSelf(input.id, parentId))) {
+          return yield* new TodoError({ reason: "cycle", todoId: input.id });
+        }
+      }
+      let orderKey = input.orderKey ?? current?.orderKey;
+      if (input.orderKey === undefined && moved) {
+        orderKey = pinOrderKeyBetween(yield* lastSiblingKey(parentId), null) ?? undefined;
+      }
+      if (orderKey === undefined) {
+        return yield* new TodoError({ reason: "order-key-exhausted", todoId: input.id });
+      }
+
+      const wasCompleted = current !== undefined && current.completedAt !== null;
+      const completion = !(input.completed ?? wasCompleted)
+        ? { completedAt: null, completedBy: null }
+        : wasCompleted
+          ? { completedAt: current.completedAt, completedBy: current.completedBy }
+          : { completedAt: now, completedBy: "user" as const };
+      const remindAt = input.remindAt === undefined ? (current?.remindAt ?? null) : input.remindAt;
+      const next: Todo = {
+        id: input.id,
+        parentId,
+        orderKey,
+        text: input.text ?? current?.text ?? "",
+        notes: input.notes === undefined ? (current?.notes ?? null) : input.notes,
+        projectId: input.projectId === undefined ? (current?.projectId ?? null) : input.projectId,
+        dueOn: input.dueOn === undefined ? (current?.dueOn ?? null) : input.dueOn,
+        remindAt,
+        reminderFiredAt:
+          remindAt === (current?.remindAt ?? null) ? (current?.reminderFiredAt ?? null) : null,
+        ...completion,
+        threadId: input.threadId === undefined ? (current?.threadId ?? null) : input.threadId,
+        autoComplete: input.autoComplete ?? current?.autoComplete ?? true,
+        createdAt: current?.createdAt ?? now,
+        updatedAt: now,
+      };
+      yield* sql`
+        INSERT INTO snow_todos (
+          todo_id, parent_id, order_key, text, notes, project_id, due_on, remind_at,
+          reminder_fired_at, completed_at, completed_by, thread_id, auto_complete,
+          created_at, updated_at
+        ) VALUES (
+          ${next.id}, ${next.parentId}, ${next.orderKey}, ${next.text}, ${next.notes},
+          ${next.projectId}, ${next.dueOn}, ${next.remindAt}, ${next.reminderFiredAt},
+          ${next.completedAt}, ${next.completedBy}, ${next.threadId},
+          ${next.autoComplete ? 1 : 0}, ${next.createdAt}, ${next.updatedAt}
+        )
+        ON CONFLICT (todo_id) DO UPDATE SET
+          parent_id = excluded.parent_id,
+          order_key = excluded.order_key,
+          text = excluded.text,
+          notes = excluded.notes,
+          project_id = excluded.project_id,
+          due_on = excluded.due_on,
+          remind_at = excluded.remind_at,
+          reminder_fired_at = excluded.reminder_fired_at,
+          completed_at = excluded.completed_at,
+          completed_by = excluded.completed_by,
+          thread_id = excluded.thread_id,
+          auto_complete = excluded.auto_complete,
+          updated_at = excluded.updated_at
+      `;
+      yield* PubSub.publish(changes, { _tag: "changed", todos: [next], removed: [] });
+      return next;
+    },
+    toPersistenceError,
+    writeLock.withPermits(1),
+  );
+
+  const remove = Effect.fn("TodoService.delete")(
+    function* (input: TodoDeleteInput) {
+      const now = yield* DateTime.now;
+      const ids = yield* aliveSubtree(input.id);
+      if (ids.length === 0) return yield* new TodoError({ reason: "not-found", todoId: input.id });
+      const purgeBefore = DateTime.formatIso(DateTime.subtractDuration(now, TODO_RESTORE_WINDOW));
+      yield* sql.withTransaction(
+        Effect.all([
+          sql`DELETE FROM snow_todos WHERE deleted_at IS NOT NULL AND deleted_at < ${purgeBefore}`,
+          sql`
+            UPDATE snow_todos SET deleted_at = ${DateTime.formatIso(now)}
+            WHERE todo_id IN ${sql.in(ids)}
+          `,
+        ]),
+      );
+      yield* PubSub.publish(changes, { _tag: "changed", todos: [], removed: ids });
+      return { deletedIds: ids };
+    },
+    toPersistenceError,
+    writeLock.withPermits(1),
+  );
+
+  const restore = Effect.fn("TodoService.restore")(
+    function* (input: TodoRestoreInput) {
+      if (input.ids.length === 0) return { restoredIds: [] };
+      const now = yield* nowIso;
+      const rows = yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const deleted = yield* sql<{ readonly todo_id: TodoId }>`
+            SELECT todo_id FROM snow_todos
+            WHERE todo_id IN ${sql.in(input.ids)} AND deleted_at IS NOT NULL
+          `;
+          const ids = deleted.map((row) => row.todo_id);
+          if (ids.length === 0) return [];
+          yield* sql`
+            UPDATE snow_todos SET deleted_at = NULL, updated_at = ${now}
+            WHERE todo_id IN ${sql.in(ids)}
+          `;
+          // A parent deleted separately, or purged, stays gone; its restored children move up.
+          yield* sql`
+            UPDATE snow_todos SET parent_id = NULL
+            WHERE todo_id IN ${sql.in(ids)}
+              AND parent_id IS NOT NULL
+              AND parent_id NOT IN (SELECT todo_id FROM snow_todos WHERE deleted_at IS NULL)
+          `;
+          return yield* sql<TodoRow>`SELECT * FROM snow_todos WHERE todo_id IN ${sql.in(ids)}`;
+        }),
+      );
+      const todos = yield* Effect.forEach(rows, rowToTodo);
+      if (todos.length > 0) {
+        yield* PubSub.publish(changes, { _tag: "changed", todos, removed: [] });
+      }
+      return { restoredIds: todos.map((todo) => todo.id) };
+    },
+    toPersistenceError,
+    writeLock.withPermits(1),
+  );
+
+  return TodoService.of({ list, subscribe, upsert, delete: remove, restore });
+});
+
+export const layer = Layer.effect(TodoService, make);

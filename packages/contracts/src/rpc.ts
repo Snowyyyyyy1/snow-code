@@ -475,6 +475,17 @@ import {
 } from "./scheduledTask.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import {
+  Todo,
+  TodoDeleteInput,
+  TodoDeleteResult,
+  TodoError,
+  TodoRestoreInput,
+  TodoRestoreResult,
+  TodosSubscribeInput,
+  TodosUpdate,
+  TodoUpsertInput,
+} from "./todo.ts";
+import {
   ProjectCloneActionInput,
   ProjectCloneActionResult,
   ProjectCloneListEvent,
@@ -682,6 +693,11 @@ export const WS_METHODS = {
   guestShareCreate: "guestShare.create",
   scheduledTasksListWebhookDeliveries: "scheduledTasks.listWebhookDeliveries",
   scheduledTasksGetWebhookDelivery: "scheduledTasks.getWebhookDelivery",
+
+  todosSubscribe: "todos.subscribe",
+  todosUpsert: "todos.upsert",
+  todosDelete: "todos.delete",
+  todosRestore: "todos.restore",
 
   cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
   cloudInstallRelayClient: "cloud.installRelayClient",
@@ -2549,6 +2565,31 @@ const WsScheduledTasksRotateWebhookTokenRpc = Rpc.make(
   },
 );
 
+const WsTodosSubscribeRpc = Rpc.make(WS_METHODS.todosSubscribe, {
+  payload: TodosSubscribeInput,
+  success: TodosUpdate,
+  error: Schema.Union([TodoError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsTodosUpsertRpc = Rpc.make(WS_METHODS.todosUpsert, {
+  payload: TodoUpsertInput,
+  success: Todo,
+  error: Schema.Union([TodoError, EnvironmentAuthorizationError]),
+});
+
+const WsTodosDeleteRpc = Rpc.make(WS_METHODS.todosDelete, {
+  payload: TodoDeleteInput,
+  success: TodoDeleteResult,
+  error: Schema.Union([TodoError, EnvironmentAuthorizationError]),
+});
+
+const WsTodosRestoreRpc = Rpc.make(WS_METHODS.todosRestore, {
+  payload: TodoRestoreInput,
+  success: TodoRestoreResult,
+  error: Schema.Union([TodoError, EnvironmentAuthorizationError]),
+});
+
 const WsGuestShareCreateRpc = Rpc.make(WS_METHODS.guestShareCreate, {
   payload: GuestShareCreateInput,
   success: GuestShareCreateResult,
@@ -2704,6 +2745,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsSecretsAnswerRequestRpc,
   WsScheduledTasksListWebhookDeliveriesRpc,
   WsScheduledTasksGetWebhookDeliveryRpc,
+  WsTodosSubscribeRpc,
+  WsTodosUpsertRpc,
+  WsTodosDeleteRpc,
+  WsTodosRestoreRpc,
   WsServerReportClientActivityRpc,
   WsCloudGetRelayClientStatusRpc,
   WsCloudInstallRelayClientRpc,
