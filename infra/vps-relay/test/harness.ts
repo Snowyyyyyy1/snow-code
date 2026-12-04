@@ -73,7 +73,10 @@ export interface TestRelay {
   readonly [Symbol.asyncDispose]: () => Promise<void>;
 }
 
-export const startTestRelay = async (limits: Partial<RelayLimits> = {}): Promise<TestRelay> => {
+export const startTestRelay = async (
+  limits: Partial<RelayLimits> = {},
+  options: { readonly databaseFile?: string } = {},
+): Promise<TestRelay> => {
   const log = new EventLog();
   const relay = await startRelay({
     listen: { host: "127.0.0.1", port: 0 },
@@ -86,6 +89,7 @@ export const startTestRelay = async (limits: Partial<RelayLimits> = {}): Promise
       { name: TEST_IDENTITIES.mini.name, secretSha256: sha256(SECRETS.mini) },
       { name: TEST_IDENTITIES.mbp.name, secretSha256: sha256(SECRETS.mbp) },
     ],
+    hooks: { databaseFile: options.databaseFile ?? ":memory:" },
     limits,
     log: log.push,
   });
@@ -138,6 +142,8 @@ export const relayAuthorization = (secret: string) => `${VPS_RELAY_AUTH_SCHEME} 
 export class FakeHost {
   readonly assignments: Array<VpsRelayStreamAssignment> = [];
   readonly demands: Array<number> = [];
+  /** Emits `hooks-pending` with the count the relay announced on the control socket. */
+  readonly notices = new NodeEvents.EventEmitter();
   control: WebSocket | null = null;
   /** Off models a host that lost power: the relay hears nothing back. */
   answerPings = true;
@@ -195,6 +201,10 @@ export class FakeHost {
     });
     control.on("message", (data) => {
       const message = decodeControl(String(data));
+      if (message.type === "hooks-pending") {
+        this.notices.emit("hooks-pending", message.count);
+        return;
+      }
       this.demands.push(message.count);
       if (!this.#options.answerDemand) return;
       for (let index = 0; index < message.count; index++) this.openStream().catch(ignore);
@@ -276,6 +286,61 @@ export const connectPinned = async (port: number, serverName: string, pin: strin
   }
   return socket;
 };
+
+export interface RelayHttpAnswer {
+  readonly status: number;
+  readonly headers: NodeHttp.IncomingHttpHeaders;
+  readonly body: string;
+}
+
+/** An HTTPS request to the relay name, the way a webhook sender or a host reaches the relay. */
+export const relayRequest = (
+  port: number,
+  options: {
+    readonly method: string;
+    readonly path: string;
+    readonly authorization?: string;
+    readonly headers?: Record<string, string>;
+    readonly body?: Buffer;
+    /** Sends the body in chunks with no Content-Length, so only the streamed cap applies. */
+    readonly chunked?: boolean;
+  },
+) =>
+  new Promise<RelayHttpAnswer>((resolve, reject) => {
+    const request = NodeHttps.request(
+      {
+        ...agentTlsOptions(port),
+        method: options.method,
+        path: options.path,
+        agent: false,
+        headers: {
+          ...options.headers,
+          ...(options.authorization === undefined ? {} : { authorization: options.authorization }),
+          ...(options.chunked ? { "transfer-encoding": "chunked" } : {}),
+        },
+      },
+      (response) => {
+        const chunks: Array<Buffer> = [];
+        response.on("data", (chunk: Buffer) => chunks.push(chunk));
+        response.once("end", () =>
+          resolve({
+            status: response.statusCode ?? 0,
+            headers: response.headers,
+            body: Buffer.concat(chunks).toString("utf8"),
+          }),
+        );
+      },
+    );
+    request.once("error", reject);
+    if (options.chunked && options.body) {
+      for (let offset = 0; offset < options.body.length; offset += 65_536) {
+        request.write(options.body.subarray(offset, offset + 65_536));
+      }
+      request.end();
+    } else {
+      request.end(options.body);
+    }
+  });
 
 export const openEcho = async (socket: NodeTls.TLSSocket, serverName: string) => {
   const ws = new WebSocket(`wss://${serverName}/`, { createConnection: () => socket });

@@ -1,7 +1,9 @@
 // @effect-diagnostics nodeBuiltinImport:off - exercises the relay over real loopback sockets.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeEvents from "node:events";
+import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeStream from "node:stream";
 import * as NodeTls from "node:tls";
@@ -63,6 +65,54 @@ describe("host secrets", () => {
       ],
     });
     expect(() => parseRelayConfig(config, "/")).toThrow(/share a secret/);
+  });
+});
+
+describe("hook inbox config", () => {
+  const withCertificates = (run: (directory: string) => void) => {
+    const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "vps-relay-config-"));
+    try {
+      NodeFS.writeFileSync(NodePath.join(directory, "relay.crt"), TEST_IDENTITIES.relay.cert);
+      NodeFS.writeFileSync(NodePath.join(directory, "relay.key"), TEST_IDENTITIES.relay.key);
+      run(directory);
+    } finally {
+      NodeFS.rmSync(directory, { recursive: true });
+    }
+  };
+  const configText = (hooks?: unknown) =>
+    JSON.stringify({
+      listen: { host: "127.0.0.1", port: 443 },
+      relayName: TEST_IDENTITIES.relay.name,
+      tls: { certFile: "relay.crt", keyFile: "relay.key" },
+      hosts: [],
+      ...(hooks === undefined ? {} : { hooks }),
+    });
+
+  it("keeps held webhooks in hooks.sqlite beside the config file by default", () => {
+    withCertificates((directory) => {
+      expect(parseRelayConfig(configText(), directory).hooks.databaseFile).toBe(
+        NodePath.join(directory, "hooks.sqlite"),
+      );
+    });
+  });
+
+  it("resolves a relative databaseFile against the config file and keeps an absolute one", () => {
+    withCertificates((directory) => {
+      expect(
+        parseRelayConfig(configText({ databaseFile: "data/held.sqlite" }), directory).hooks
+          .databaseFile,
+      ).toBe(NodePath.join(directory, "data/held.sqlite"));
+      expect(
+        parseRelayConfig(configText({ databaseFile: "/var/lib/relay/held.sqlite" }), directory)
+          .hooks.databaseFile,
+      ).toBe("/var/lib/relay/held.sqlite");
+    });
+  });
+
+  it("rejects an empty databaseFile", () => {
+    withCertificates((directory) => {
+      expect(() => parseRelayConfig(configText({ databaseFile: "" }), directory)).toThrow();
+    });
   });
 });
 

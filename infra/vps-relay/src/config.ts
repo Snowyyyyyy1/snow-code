@@ -19,6 +19,8 @@ export const RelayConfigFile = Schema.Struct({
   relayName: HostName,
   /** Paths relative to the config file. */
   tls: Schema.Struct({ certFile: Schema.String, keyFile: Schema.String }),
+  /** Held webhooks live here. Omitted means `hooks.sqlite` beside the config file. */
+  hooks: Schema.optionalKey(Schema.Struct({ databaseFile: Schema.NonEmptyString })),
   hosts: Schema.Array(Schema.Struct({ name: HostName, secretSha256: Sha256Hex })),
 });
 export type RelayConfigFile = typeof RelayConfigFile.Type;
@@ -34,6 +36,8 @@ export interface RelayIdentity {
   readonly listen: { readonly host: string; readonly port: number };
   readonly relayName: string;
   readonly tls: { readonly key: Buffer; readonly cert: Buffer };
+  /** Absolute path of the SQLite file that holds webhooks no host has acked. */
+  readonly hooks: { readonly databaseFile: string };
   readonly hosts: ReadonlyArray<RelayHostEntry>;
 }
 
@@ -59,6 +63,9 @@ export const parseRelayConfig = (text: string, configDirectory: string): RelayId
     listen: file.listen,
     relayName: file.relayName,
     tls: { key: read(file.tls.keyFile), cert: read(file.tls.certFile) },
+    hooks: {
+      databaseFile: NodePath.resolve(configDirectory, file.hooks?.databaseFile ?? "hooks.sqlite"),
+    },
     hosts: file.hosts.map((host) => ({
       name: host.name,
       secretSha256: Buffer.from(host.secretSha256, "hex"),
