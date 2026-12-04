@@ -143,6 +143,7 @@ describe("BotImport.importCindy", () => {
           name: "Reply tone",
           description: "Short answers, no filler",
           body: "Keep replies short. Skip pleasantries.",
+          updatedAt: "1970-01-01T00:00:00.000Z",
         });
         assert.equal(
           (yield* memories.read(bot.id, { type: "project", slug: "launch" })).body,
@@ -269,6 +270,7 @@ describe("BotImport.importNowledge", () => {
           name: "发布签名证书",
           description: "签名证书在首次公开发布后不能更换。",
           body: "签名证书在首次公开发布后不能更换。",
+          updatedAt: "1970-01-01T00:00:00.000Z",
         });
       }),
     ),

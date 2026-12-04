@@ -6,10 +6,12 @@ import {
   BotMemoryEntry,
   type BotMemoryKey,
   BotMemorySlug,
+  BotMemorySource,
   type BotMemoryType,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -36,6 +38,7 @@ const FRONTMATTER = /^---\n([\s\S]*?)\n---\n\n?([\s\S]*)$/;
 const decodeEntry = Schema.decodeUnknownOption(BotMemoryEntry);
 const isEntry = Schema.is(BotMemoryEntry);
 const isSlug = Schema.is(BotMemorySlug);
+const isSource = Schema.is(BotMemorySource);
 
 export interface BotMemoryMatch extends BotMemoryKey {
   readonly name: string;
@@ -52,12 +55,13 @@ export class BotMemoryStore extends Context.Service<
     readonly read: (botId: BotId, key: BotMemoryKey) => Effect.Effect<BotMemoryEntry, BotError>;
     /**
      * Creates the entry or replaces the one with its type and slug, then rewrites the index.
-     * With `createOnly`, an existing entry fails the write instead.
+     * With `createOnly`, an existing entry fails the write instead. The saved entry's
+     * `updatedAt` is now and its `source` is `options.source`, whatever `entry` holds.
      */
     readonly write: (
       botId: BotId,
       entry: BotMemoryEntry,
-      options?: { readonly createOnly?: boolean },
+      options?: { readonly createOnly?: boolean; readonly source?: BotMemorySource },
     ) => Effect.Effect<{ readonly entry: BotMemoryEntry; readonly created: boolean }, BotError>;
     readonly delete: (botId: BotId, key: BotMemoryKey) => Effect.Effect<void, BotError>;
     /** Case-insensitive substring match over name, description and body. */
@@ -95,13 +99,15 @@ const renderIndex = (entries: ReadonlyArray<BotMemoryEntry>): string =>
     )
     .join("");
 
-// Values are JSON strings, which YAML reads too, so a name may hold any character.
+// Values are JSON, which YAML reads too, so a name may hold any character.
 const renderEntryFile = (entry: BotMemoryEntry) =>
   [
     "---",
     `name: ${JSON.stringify(entry.name)}`,
     `description: ${JSON.stringify(entry.description)}`,
     `type: ${entry.type}`,
+    ...(entry.updatedAt === undefined ? [] : [`updatedAt: ${JSON.stringify(entry.updatedAt)}`]),
+    ...(entry.source === undefined ? [] : [`source: ${JSON.stringify(entry.source)}`]),
     "---",
     "",
     `${entry.body}\n`,
@@ -109,7 +115,7 @@ const renderEntryFile = (entry: BotMemoryEntry) =>
 
 const parseFrontmatterValue = (raw: string): unknown => {
   const value = raw.trim();
-  if (!value.startsWith('"')) return value;
+  if (!value.startsWith('"') && !value.startsWith("{")) return value;
   try {
     return JSON.parse(value);
   } catch {
@@ -117,7 +123,12 @@ const parseFrontmatterValue = (raw: string): unknown => {
   }
 };
 
-const parseEntryFile = (key: BotMemoryKey, text: string): BotMemoryEntry | undefined => {
+/** `modifiedAt` stands in for `updatedAt` in files written before it was recorded. */
+const parseEntryFile = (
+  key: BotMemoryKey,
+  text: string,
+  modifiedAt: string | undefined,
+): BotMemoryEntry | undefined => {
   const match = FRONTMATTER.exec(text.replaceAll("\r\n", "\n"));
   if (match === null) return undefined;
   const fields = new Map<string, unknown>();
@@ -128,9 +139,19 @@ const parseEntryFile = (key: BotMemoryKey, text: string): BotMemoryEntry | undef
   }
   if (fields.get("type") !== key.type) return undefined;
   const body = match[2]!.endsWith("\n") ? match[2]!.slice(0, -1) : match[2]!;
-  return Option.getOrUndefined(
+  const entry = Option.getOrUndefined(
     decodeEntry({ ...key, name: fields.get("name"), description: fields.get("description"), body }),
   );
+  if (entry === undefined) return undefined;
+  const updatedAt = fields.get("updatedAt");
+  const source = fields.get("source");
+  const recordedAt =
+    typeof updatedAt === "string" && !Number.isNaN(Date.parse(updatedAt)) ? updatedAt : modifiedAt;
+  return {
+    ...entry,
+    ...(recordedAt === undefined ? {} : { updatedAt: recordedAt }),
+    ...(isSource(source) ? { source } : {}),
+  };
 };
 
 const snippetOf = (body: string, at: number) => {
@@ -174,7 +195,8 @@ const make = Effect.gen(function* () {
       return undefined;
     }
     const text = yield* fs.readFileString(filePath).pipe(Effect.option);
-    const entry = text._tag === "Some" ? parseEntryFile(key, text.value) : undefined;
+    const modifiedAt = Option.getOrUndefined(info.value.mtime)?.toISOString();
+    const entry = text._tag === "Some" ? parseEntryFile(key, text.value, modifiedAt) : undefined;
     if (entry === undefined)
       yield* Effect.logWarning("ignoring invalid bot memory", { path: filePath });
     return entry;
@@ -281,9 +303,15 @@ const make = Effect.gen(function* () {
             entry,
           ]);
           yield* indexWithinCap(botId, index);
-          yield* writeFile(botId, entryPath(botId, entry), renderEntryFile(entry));
+          const { updatedAt: _updatedAt, source: _source, ...fields } = entry;
+          const saved: BotMemoryEntry = {
+            ...fields,
+            updatedAt: DateTime.formatIso(yield* DateTime.now),
+            ...(options?.source === undefined ? {} : { source: options.source }),
+          };
+          yield* writeFile(botId, entryPath(botId, saved), renderEntryFile(saved));
           yield* syncIndexFile(botId, index);
-          return { entry, created };
+          return { entry: saved, created };
         }),
       );
     },

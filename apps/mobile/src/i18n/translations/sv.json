@@ -9365,6 +9365,14 @@
   "c71f7d0fb42430db": "Text",
   "5b60a5794e7d70d3": "Spara minne",
   "4828e3bbefa21cf6": "Ta bort minne",
+  "b2370ec950a70fbf": [
+    "Uppdaterad för ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " sedan"
+  ],
   "eeb97d3bdc432b82": "Anslut en miljö för att hantera dess bottar.",
   "88811154ed734369": "Inga miljöer matchar de här filtren. Ändra filtret ovan.",
   "b9be1539fc5b68c9": "En bot har eget namn, egen persona och eget minne. Den arbetar i en huvudtråd, och du kan välja den i vilken tråd som helst.",

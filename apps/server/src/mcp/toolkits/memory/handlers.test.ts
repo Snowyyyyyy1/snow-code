@@ -64,6 +64,12 @@ const threadsTagged = (tagsByThread: ReadonlyMap<ThreadId, ReadonlyArray<string>
         ...liveThreadShell(threadId),
         tags: [...(tagsByThread.get(threadId) ?? [])],
       }),
+    getThreadRecords: (threadId) =>
+      Effect.succeed({
+        runs: [
+          { status: "running", ordinal: 1, userMessageId: MessageId.make(`${threadId}:asked`) },
+        ],
+      } as never),
   });
 
 it.effect("acts only on the calling thread's bot and refuses threads without one", () =>
@@ -125,6 +131,19 @@ it.effect("acts only on the calling thread's bot and refuses threads without one
         matches: [{ ...key, name: "回复风格" }],
       });
       expect((yield* memories.list(scout.id)).map((entry) => entry.slug)).toEqual(["reply-style"]);
+      const source = { threadId: scoutThread, messageId: MessageId.make("thread:scout:asked") };
+      expect(yield* scoutCalls("memory_read", key)).toMatchObject({ source });
+      expect(yield* scoutCalls("memory_list", {})).toEqual({
+        memories: [
+          {
+            ...key,
+            name: "回复风格",
+            description: "简短",
+            updatedAt: "1970-01-01T00:00:00.000Z",
+            source,
+          },
+        ],
+      });
 
       const rangerCalls = yield* as(rangerThread);
       expect(yield* rangerCalls("memory_list", {})).toEqual({ memories: [] });

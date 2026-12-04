@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import {
   ForwardCompatibleArray,
   IsoDateTime,
+  MessageId,
   PositiveInt,
   ThreadId,
   TrimmedNonEmptyString,
@@ -181,12 +182,23 @@ export const BOT_MEMORY_BODY_MAX_LENGTH = 4_000;
 export const BotMemoryKey = Schema.Struct({ type: BotMemoryType, slug: BotMemorySlug });
 export type BotMemoryKey = typeof BotMemoryKey.Type;
 
+/** The bot thread whose turn wrote a memory, and the user message that started that turn. */
+export const BotMemorySource = Schema.Struct({
+  threadId: ThreadId,
+  messageId: Schema.optionalKey(MessageId),
+});
+export type BotMemorySource = typeof BotMemorySource.Type;
+
 export const BotMemoryEntry = Schema.Struct({
   ...BotMemoryKey.fields,
   name: SingleLine(100),
   /** The entry's line in the memory index. */
   description: SingleLine(200),
   body: Schema.String.check(Schema.isMaxLength(BOT_MEMORY_BODY_MAX_LENGTH)),
+  /** Set by the server on every write; a writer's own value is ignored. */
+  updatedAt: Schema.optionalKey(IsoDateTime),
+  /** Set by the server when a bot writes from its thread; absent for the user's edits. */
+  source: Schema.optionalKey(BotMemorySource),
 });
 export type BotMemoryEntry = typeof BotMemoryEntry.Type;
 

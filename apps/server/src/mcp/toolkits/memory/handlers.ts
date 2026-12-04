@@ -7,9 +7,11 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
 import * as BotMemoryStore from "../../../bots/BotMemoryStore.ts";
 import * as BotRecall from "../../../bots/BotRecall.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { loadCaller } from "../../threadAccess.ts";
@@ -26,6 +28,24 @@ const callerBot = Effect.gen(function* () {
     });
   }
   return botId;
+});
+
+// The calling thread, and the user message whose turn is writing when one is live.
+const writerSource = Effect.gen(function* () {
+  const { caller, threads } = yield* loadCaller();
+  if (caller === undefined) return undefined;
+  const records = yield* threads
+    .getThreadRecords(caller.id, ["runs"], {
+      runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
+    })
+    .pipe(Effect.option);
+  const run = Option.isSome(records)
+    ? ThreadManagementService.latestActiveRun(records.value)
+    : undefined;
+  return {
+    threadId: caller.id,
+    ...(run === undefined ? {} : { messageId: run.userMessageId }),
+  };
 });
 
 const refused = (error: BotError) =>
@@ -133,8 +153,10 @@ export const layer = McpToolAccess.toLayer(MemoryToolkit, {
   memory_write: McpToolAccess.actsAsCaller((entry) =>
     Effect.gen(function* () {
       const memories = yield* BotMemoryStore.BotMemoryStore;
+      const botId = yield* callerBot;
+      const source = yield* writerSource;
       const { created } = yield* memories
-        .write(yield* callerBot, entry)
+        .write(botId, entry, source === undefined ? {} : { source })
         .pipe(Effect.mapError(refused));
       return { type: entry.type, slug: entry.slug, created };
     }),
@@ -150,12 +172,7 @@ export const layer = McpToolAccess.toLayer(MemoryToolkit, {
       const memories = yield* BotMemoryStore.BotMemoryStore;
       const entries = yield* memories.list(yield* callerBot).pipe(Effect.mapError(refused));
       return {
-        memories: entries.map(({ type, slug, name, description }) => ({
-          type,
-          slug,
-          name,
-          description,
-        })),
+        memories: entries.map(({ body: _body, ...summary }) => summary),
       };
     }),
   ),

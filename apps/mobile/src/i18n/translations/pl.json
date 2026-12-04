@@ -10408,6 +10408,14 @@
   "c71f7d0fb42430db": "Treść",
   "5b60a5794e7d70d3": "Zapisz wpis",
   "4828e3bbefa21cf6": "Usuń wpis",
+  "b2370ec950a70fbf": [
+    "Zaktualizowano ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " temu"
+  ],
   "eeb97d3bdc432b82": "Połącz środowisko, aby zarządzać jego botami.",
   "88811154ed734369": "Żadne środowiska nie pasują do tych filtrów. Zmień filtr powyżej.",
   "b9be1539fc5b68c9": "Bot ma własną nazwę, personę i pamięć. Pracuje w wątku głównym, a wybrać go możesz w każdym wątku.",

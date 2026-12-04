@@ -1,11 +1,13 @@
-import { BotId, type BotMemoryEntry } from "@t3tools/contracts";
+import { BotId, type BotMemoryEntry, MessageId, ThreadId } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import * as BotMemoryStore from "./BotMemoryStore.ts";
@@ -79,16 +81,16 @@ describe("BotMemoryStore", () => {
         );
         assert.equal(
           file,
-          '---\nname: "Reply style"\ndescription: "Short answers, no preamble"\ntype: feedback\n---\n\nThe user asked for short answers on 2026-12-01.\n',
+          '---\nname: "Reply style"\ndescription: "Short answers, no preamble"\ntype: feedback\nupdatedAt: "1970-01-01T00:00:00.000Z"\n---\n\nThe user asked for short answers on 2026-12-01.\n',
         );
         const index =
           "- [user/name] 名字: 用户叫小雪\n- [feedback/reply-style] Reply style: Short answers, no preamble\n";
         assert.equal(yield* readIndexFile(bot.id), index);
         assert.equal(yield* memories.memoryIndex(bot.id), index);
-        assert.deepEqual(
-          yield* memories.read(bot.id, { type: "feedback", slug: "reply-style" }),
-          entry(),
-        );
+        assert.deepEqual(yield* memories.read(bot.id, { type: "feedback", slug: "reply-style" }), {
+          ...entry(),
+          updatedAt: "1970-01-01T00:00:00.000Z",
+        });
 
         const replaced = yield* memories.write(
           bot.id,
@@ -112,6 +114,48 @@ describe("BotMemoryStore", () => {
           .delete(bot.id, { type: "user", slug: "name" })
           .pipe(Effect.flip);
         assert.include(missing.message, "does not exist");
+      }),
+    ),
+  );
+
+  it.effect("records when and from which thread each entry was written", () =>
+    withMemories(
+      Effect.gen(function* () {
+        const memories = yield* BotMemoryStore.BotMemoryStore;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const bot = yield* newBot;
+        const source = { threadId: ThreadId.make("thread:bot"), messageId: MessageId.make("m-1") };
+        yield* TestClock.adjust("1 hour");
+        const { entry: saved } = yield* memories.write(
+          bot.id,
+          entry({
+            updatedAt: "2000-01-01T00:00:00.000Z",
+            source: { threadId: ThreadId.make("x") },
+          }),
+          { source },
+        );
+        assert.deepEqual(saved, { ...entry(), updatedAt: "1970-01-01T01:00:00.000Z", source });
+        const key = { type: "feedback", slug: "reply-style" } as const;
+        assert.deepEqual(yield* memories.read(bot.id, key), saved);
+        const index = yield* memories.memoryIndex(bot.id);
+        assert.equal(index, "- [feedback/reply-style] Reply style: Short answers, no preamble\n");
+
+        // The user's own edit carries no source.
+        yield* memories.write(bot.id, saved);
+        assert.notProperty(yield* memories.read(bot.id, key), "source");
+
+        // A file from before these fields existed dates from its last change.
+        const file = path.join(yield* memoriesDir(bot.id), "user_old.md");
+        yield* fs.writeFileString(
+          file,
+          '---\nname: "Old"\ndescription: "From before"\ntype: user\n---\n\nOld.\n',
+        );
+        const november = DateTime.toEpochMillis(DateTime.makeUnsafe("2026-11-01T00:00:00Z")) / 1000;
+        yield* fs.utimes(file, november, november);
+        const old = yield* memories.read(bot.id, { type: "user", slug: "old" });
+        assert.equal(old.updatedAt, "2026-11-01T00:00:00.000Z");
+        assert.notProperty(old, "source");
       }),
     ),
   );
