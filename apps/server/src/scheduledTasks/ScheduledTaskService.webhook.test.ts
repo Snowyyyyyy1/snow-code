@@ -756,6 +756,40 @@ it.effect("a held request already delivered directly runs only once", () =>
   ),
 );
 
+it.effect("a restart releases a claim that never reached acceptance", () =>
+  withService(({ service, sql }) =>
+    Effect.gen(function* () {
+      const { task } = yield* service.upsert(yield* webhookTaskInput());
+      const seenAt = "2026-01-01T00:00:00.000Z";
+      yield* sql`
+        INSERT INTO scheduled_task_webhook_relay_deliveries
+          (relay_delivery_id, task_id, seen_at, accepted_at)
+        VALUES
+          ('orphaned', ${task.id}, ${seenAt}, NULL),
+          ('accepted', ${task.id}, ${seenAt}, ${seenAt})
+      `;
+
+      yield* withService(
+        ({ service: restarted, launches }) =>
+          Effect.gen(function* () {
+            const retried = yield* restarted.triggerWebhook(
+              requestFor(task, { relayDeliveryId: "orphaned" }),
+            );
+            assert.equal(retried._tag === "accepted" && retried.outcome, "accepted");
+            yield* Queue.take(launches);
+
+            const replayed = yield* restarted.triggerWebhook(
+              requestFor(task, { relayDeliveryId: "accepted" }),
+            );
+            assert.equal(replayed._tag === "accepted" && replayed.outcome, "duplicate");
+            assert.equal(yield* Queue.size(launches), 0);
+          }),
+        { sql, workers: new Map() },
+      );
+    }),
+  ),
+);
+
 it.effect("relay retries recover failed acceptance without releasing another request's claim", () =>
   withService(({ service, launches, sql }) =>
     Effect.gen(function* () {

@@ -2295,6 +2295,22 @@ export const layer = Layer.effect(
                 DELETE FROM scheduled_task_webhook_relay_deliveries
                 WHERE relay_delivery_id = ${request.relayDeliveryId}
               `.pipe(Effect.ignore, Effect.as(result));
+      const markClaimAccepted =
+        request.relayDeliveryId === undefined
+          ? Effect.void
+          : sql`
+                UPDATE scheduled_task_webhook_relay_deliveries
+                SET accepted_at = ${iso(now)}
+                WHERE relay_delivery_id = ${request.relayDeliveryId}
+              `.pipe(
+              Effect.asVoid,
+              Effect.mapError((cause) =>
+                taskError("Could not record webhook delivery acceptance.", {
+                  taskId: task.id,
+                  cause,
+                }),
+              ),
+            );
       // From the claim until the run is forked nothing may interrupt: a
       // request dropped in between (the relay hangs up after its timeout)
       // would leave a claimed delivery that never runs, or a queue slot that
@@ -2489,6 +2505,12 @@ export const layer = Layer.effect(
                       yield* log(outcome === "pending" ? "accepted" : outcome, {
                         signatureVerified: signature !== null,
                       });
+                    if (
+                      outcome === "pending" ||
+                      outcome === "coalesced" ||
+                      outcome === "coalesced_unlogged"
+                    )
+                      yield* markClaimAccepted;
                     return outcome;
                   }),
                 );
@@ -2571,12 +2593,14 @@ export const layer = Layer.effect(
               if (outcome === "duplicate") {
                 if (yield* takeDedupeLogSlot(task.id, DateTime.toEpochMillis(now)))
                   yield* log("duplicate", { signatureVerified: signature !== null });
-              } else
+              } else {
                 yield* log("accepted", {
                   signatureVerified: signature !== null,
                   missing: rendered.missing,
                   renderedPrompt: rendered.prompt,
                 });
+                yield* markClaimAccepted;
+              }
               return outcome;
             }),
           ).pipe(Effect.onError(() => release));
@@ -2738,6 +2762,11 @@ export const layer = Layer.effect(
         { discard: true },
       );
     });
+    // Claims from the previous process that never reached durable acceptance are
+    // crash residue, not delivered work; release them so the relay retries.
+    yield* sql`DELETE FROM scheduled_task_webhook_relay_deliveries WHERE accepted_at IS NULL`.pipe(
+      Effect.mapError((cause) => taskError("Could not reconcile relay webhook claims.", { cause })),
+    );
     yield* scheduler.register("webhook-coalescing", dispatchPending());
 
     return ScheduledTaskService.of({

@@ -50,7 +50,7 @@ Certificate and database paths are relative to the config file. `hooks` may be o
 ## Webhooks
 
 - `GET|POST|PUT|PATCH https://<relayName>/v1/hooks/<host>/<hookId>/<token>[?query]` stores the request and answers `202 {"queued":true,"deliveryId":"…"}`, online or offline. Path segments are kept byte-for-byte. The relay does not check the token; it keys caps and rate limits on the decoded hook id and token.
-- Refusals: `404` for an unknown host or a malformed path, `405` for other methods (HEAD included), `413` for a body over 1 MiB, `429` past 60 per hook or 600 per host a minute, `503 inbox_full` past 1000 rows, 100 per hook, or 50 MiB of bodies.
+- Refusals: `404` for an unknown host or a malformed path, `405` for other methods (HEAD included), `413` for a body over 1 MiB, `429` past 60 per hook or 600 per host a minute, `503 inbox_full` past 1000 rows, 200 rows or 10 MiB per host, 100 rows per hook, or 50 MiB of bodies.
 - Rows last 24 hours. Headers that relay, transport, proxy, cookie, or trace logic owns are dropped; webhook signature headers are kept.
 - A host sends `Authorization: SnowRelay <secret>` to `GET /v1/agent/hooks?limit=N` (default and maximum 20, oldest first) and to `POST /v1/agent/hooks/<deliveryId>/ack`. A pull does not remove anything. Only an ack does, so a host that crashes before its ack gets the webhook again and dedupes by `deliveryId`.
 - The control socket sends `{"type":"hooks-pending","count":N}` when a webhook is stored for an online host, and when a host attaches with webhooks waiting. Use a separate name for `relayName` rather than a host's name: cookies do not separate by port.

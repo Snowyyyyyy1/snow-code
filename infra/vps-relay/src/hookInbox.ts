@@ -18,7 +18,7 @@ export interface HeldHook {
   readonly body: Uint8Array;
 }
 
-export type HookRefusal = "inbox-rows" | "hook-rows" | "inbox-bytes";
+export type HookRefusal = "inbox-rows" | "host-rows" | "hook-rows" | "inbox-bytes" | "host-bytes";
 
 export type StoreResult =
   | { readonly stored: true; readonly pending: number }
@@ -27,8 +27,10 @@ export type StoreResult =
 export const HOOK_INBOX_TTL_MS = 24 * 60 * 60 * 1000;
 /** The relay cannot verify tokens, so one noisy hook must not fill the inbox for the others. */
 export const HOOK_INBOX_MAX_ROWS = 1_000;
+export const HOOK_INBOX_MAX_ROWS_PER_HOST = 200;
 export const HOOK_INBOX_MAX_ROWS_PER_HOOK = 100;
 export const HOOK_INBOX_MAX_BYTES = 50 * 1024 * 1024;
+export const HOOK_INBOX_MAX_BYTES_PER_HOST = 10 * 1024 * 1024;
 
 /** The host name and the decoded hook id. JSON keeps the pair unambiguous for any id bytes. */
 const hookKeyOf = (hostName: string, hookId: string) => JSON.stringify([hostName, hookId]);
@@ -54,6 +56,7 @@ export class HookInbox {
   readonly #db: NodeSqlite.DatabaseSync;
   readonly #expireStatement: NodeSqlite.StatementSync;
   readonly #totalsStatement: NodeSqlite.StatementSync;
+  readonly #perHostStatement: NodeSqlite.StatementSync;
   readonly #perHookStatement: NodeSqlite.StatementSync;
   readonly #insertStatement: NodeSqlite.StatementSync;
   readonly #pendingStatement: NodeSqlite.StatementSync;
@@ -83,6 +86,9 @@ export class HookInbox {
     this.#totalsStatement = this.#db.prepare(
       "SELECT count(*) AS rows, coalesce(sum(length(body)), 0) AS bytes FROM held_hooks",
     );
+    this.#perHostStatement = this.#db.prepare(
+      "SELECT count(*) AS rows, coalesce(sum(length(body)), 0) AS bytes FROM held_hooks WHERE host = ?",
+    );
     this.#perHookStatement = this.#db.prepare(
       "SELECT count(*) AS rows FROM held_hooks WHERE hook_key = ?",
     );
@@ -108,14 +114,21 @@ export class HookInbox {
     this.expire(nowMs);
     const totals = this.#totalsStatement.get() as { rows: number; bytes: number };
     if (totals.rows >= HOOK_INBOX_MAX_ROWS) return { stored: false, refusal: "inbox-rows" };
+    const perHost = this.#perHostStatement.get(hook.hostName) as { rows: number; bytes: number };
     const perHook = this.#perHookStatement.get(hookKeyOf(hook.hostName, hook.hookId)) as {
       rows: number;
     };
     if (perHook.rows >= HOOK_INBOX_MAX_ROWS_PER_HOOK) {
       return { stored: false, refusal: "hook-rows" };
     }
+    if (perHost.rows >= HOOK_INBOX_MAX_ROWS_PER_HOST) {
+      return { stored: false, refusal: "host-rows" };
+    }
     if (totals.bytes + hook.body.byteLength > HOOK_INBOX_MAX_BYTES) {
       return { stored: false, refusal: "inbox-bytes" };
+    }
+    if (perHost.bytes + hook.body.byteLength > HOOK_INBOX_MAX_BYTES_PER_HOST) {
+      return { stored: false, refusal: "host-bytes" };
     }
     this.#insertStatement.run(
       hook.deliveryId,

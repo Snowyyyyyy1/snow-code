@@ -215,7 +215,7 @@ describe("webhook ingress", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(FIXED_NOW);
     try {
-      // Pre-fill the file the relay will open: ten hook ids, each at its per-hook cap.
+      // Pre-fill the file the relay will open: five hosts with two hook ids each, every hook at its cap.
       const prefill = new HookInbox(file);
       const now = FIXED_NOW;
       for (let hook = 0; hook < HOOK_INBOX_MAX_ROWS / HOOK_INBOX_MAX_ROWS_PER_HOOK; hook++) {
@@ -223,7 +223,7 @@ describe("webhook ingress", () => {
           prefill.store(
             {
               deliveryId: `prefill-${hook}-${index}`,
-              hostName: MINI,
+              hostName: hook < 2 ? MINI : `prefill${Math.floor(hook / 2)}.snow.test`,
               receivedAtMs: now,
               method: "POST",
               hookId: `prefill${hook}`,

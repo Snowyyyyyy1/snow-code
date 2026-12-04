@@ -123,10 +123,8 @@ const make = Effect.gen(function* () {
         bodyText: request.bodyText,
         ...(request.relayDeliveryId === undefined
           ? {}
-          : {
-              relayDeliveryId: request.relayDeliveryId,
-              ...(request.untrustedRelay === true ? { requireSignature: true } : {}),
-            }),
+          : { relayDeliveryId: request.relayDeliveryId }),
+        ...(request.untrustedRelay === true ? { requireSignature: true } : {}),
         ...(request.receivedAt === undefined ? {} : { receivedAt: request.receivedAt }),
       })
       .pipe(

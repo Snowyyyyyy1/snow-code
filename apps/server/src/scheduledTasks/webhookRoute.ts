@@ -8,6 +8,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as Metrics from "../observability/Metrics.ts";
+import { relayRouteFromRequestSource } from "../vpsRelay/relayRoute.ts";
 import * as RelayDeliveryProof from "./RelayDeliveryProof.ts";
 import * as WebhookDelivery from "./webhookDelivery.ts";
 
@@ -101,6 +102,11 @@ export const layer = HttpApiBuilder.group(
         bodyText: new TextDecoder().decode(body.value),
         ...(relayDeliveryId ? { relayDeliveryId } : {}),
         ...(relayReceivedAt ? { receivedAt: relayReceivedAt } : {}),
+        // A caller through the self-hosted relay may be the relay operator itself: it can open a
+        // TLS client connection through its own splice, so inbox bypasses get no direct-hook trust.
+        ...(relayRouteFromRequestSource(request.source) === undefined
+          ? {}
+          : { untrustedRelay: true as const }),
       });
 
       switch (result._tag) {

@@ -8,8 +8,9 @@
 # The pack step bundles every dependency into one JavaScript file, so the
 # runtime image carries no node_modules at all.
 
-# Pinned to the repo's engines.node and packageManager versions.
-FROM node:26.13.1-alpine3.24 AS build
+# Pinned to the repo's engines.node and packageManager versions. The digest is the
+# multi-architecture index for node:26.13.1-alpine3.24, so a retagged release cannot change the build.
+FROM node:26.13.1-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS build
 RUN npm install --global pnpm@12.14.0
 WORKDIR /t3code
 
@@ -34,7 +35,7 @@ RUN pnpm --filter @t3tools/vps-relay build
 
 # node:sqlite is part of Node itself and ws runs without its optional native
 # accelerators, so the runtime needs nothing beyond Node and the bundle.
-FROM node:26.13.1-alpine3.24
+FROM node:26.13.1-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
 LABEL org.opencontainers.image.title="t3-vps-relay" \
       org.opencontainers.image.description="Self-hosted SNI relay for T3 Code hosts" \
       org.opencontainers.image.source="https://github.com/pingdotgg/t3code"

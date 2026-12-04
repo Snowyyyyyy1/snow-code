@@ -34,6 +34,7 @@ import { WEBHOOK_MAX_BODY_BYTES } from "./webhookRoute.ts";
 import * as WebhookRoute from "./webhookRoute.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as Workflows from "../workflows/Workflows.ts";
+import { tagRelayRoute } from "../vpsRelay/relayRoute.ts";
 
 class WebhookTestApi extends HttpApi.make("environment").add(EnvironmentHttpApi.groups.webhooks) {}
 
@@ -131,6 +132,18 @@ const post = (
   body: string | Uint8Array<ArrayBuffer>,
   headers: Record<string, string> = {},
 ) => new Request(`http://env.local${path}`, { method: "POST", body, headers });
+
+const postThroughVpsRelay = (
+  path: string,
+  body: string | Uint8Array<ArrayBuffer>,
+  headers: Record<string, string> = {},
+) => {
+  const request = post(path, body, headers);
+  const socket = {};
+  Object.defineProperty(request, "socket", { value: socket });
+  tagRelayRoute(socket, { kind: "relay", clientAddress: undefined, keyExchange: undefined });
+  return request;
+};
 
 describe("webhook route", () => {
   it.live("a workflow's hook starts a run and never reaches the scheduled tasks", () =>
@@ -233,6 +246,24 @@ describe("webhook route", () => {
       expect(received[0]?.relayDeliveryId).toBeUndefined();
     }),
   );
+
+  it("marks a direct request spliced through the VPS relay as untrusted", async () => {
+    let seen: WebhookTriggerRequest | undefined;
+    const { handler, dispose } = handlerFor((request) =>
+      Effect.sync(() => {
+        seen = request;
+        return { _tag: "not_found" as const };
+      }),
+    );
+    try {
+      const response = await handler(postThroughVpsRelay("/api/hooks/id/tok", "hello"));
+      expect(response.status).toBe(404);
+      expect(seen?.relayDeliveryId).toBeUndefined();
+      expect(seen?.requireSignature).toBe(true);
+    } finally {
+      await dispose();
+    }
+  });
 
   it("keeps a browser's session cookie out of the request a task reads", async () => {
     const received: Array<WebhookTriggerRequest> = [];

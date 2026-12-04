@@ -87,7 +87,7 @@ sudo infra/vps-relay/install.sh --relay-name relay.example.com --host mini.examp
 
 Repeat `--host` for every host you want to serve. The script:
 
-1. installs Docker if missing (via the official get.docker.com script),
+1. installs Docker if missing (via the official get.docker.com script, which runs as root like any system package installer),
 2. validates and copies the certificate — by default certbot's `fullchain.pem`/`privkey.pem` for the relay name, or pass `--cert`/`--key`,
 3. builds the relay image from the checkout,
 4. mints one random secret per host and writes `/etc/vps-relay/config.json`,
@@ -212,7 +212,7 @@ with `GET`, `POST`, `PUT`, or `PATCH` and any query string. The host fills in th
 
 - The relay answers `202 {"queued":true,"deliveryId":"…"}` whether the host is online or not. It does not validate the token — it can't, only the host can — so treat the URL itself as the bearer secret it is and don't embed it anywhere public.
 - Delivery is at-least-once: a host that crashes after processing but before acknowledging sees the webhook again and deduplicates by `deliveryId`. Rows are only deleted by acknowledgment.
-- Caps per relay: 1000 held webhooks, 100 per hook, 50 MiB of bodies, 1 MiB per request, 24-hour expiry. Past the caps new webhooks get `503 inbox_full`; abuse rates get `429`. An offline-too-long host shows up as a full inbox — check `host-down` in the logs.
+- Caps per relay: 1000 held webhooks, 200 per host, 100 per hook, 50 MiB of bodies (at most 10 MiB per host), 1 MiB per request, 24-hour expiry. Past the caps new webhooks get `503 inbox_full`; abuse rates get `429`. An offline-too-long host shows up as a full inbox — check `host-down` in the logs.
 - Transport, proxy, cookie, and tracing headers are dropped before storage; webhook signature headers are preserved so the host can verify the sender.
 
 ## Security notes

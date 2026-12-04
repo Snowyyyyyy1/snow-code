@@ -56,6 +56,22 @@ describe("WebhookDelivery", () => {
     }),
   );
 
+  it.effect("requires a signature for an untrusted relay even without inbox metadata", () =>
+    Effect.gen(function* () {
+      let requireSignature: boolean | undefined;
+      const layer = makeLayer({
+        triggerWebhook: (request) =>
+          Effect.sync(() => {
+            requireSignature = request.requireSignature;
+            return { _tag: "not_found" as const };
+          }),
+      });
+      const delivery = yield* WebhookDelivery.WebhookDelivery.pipe(Effect.provide(layer));
+      yield* delivery.deliver({ ...baseRequest, untrustedRelay: true });
+      expect(requireSignature).toBe(true);
+    }),
+  );
+
   it.effect("does not mark managed relay hooks as untrusted", () =>
     Effect.gen(function* () {
       let requireSignature: boolean | undefined;

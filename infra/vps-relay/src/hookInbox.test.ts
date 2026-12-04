@@ -8,7 +8,9 @@ import { afterEach, describe, expect, it } from "vite-plus/test";
 import {
   HOOK_INBOX_MAX_BYTES,
   HOOK_INBOX_MAX_ROWS,
+  HOOK_INBOX_MAX_ROWS_PER_HOST,
   HOOK_INBOX_MAX_ROWS_PER_HOOK,
+  HOOK_INBOX_MAX_BYTES_PER_HOST,
   HOOK_INBOX_TTL_MS,
   HookInbox,
   type HeldHook,
@@ -114,6 +116,23 @@ describe("hook inbox", () => {
     inbox.close();
   });
 
+  it("caps each host at 200 rows without filling the shared inbox", () => {
+    const inbox = new HookInbox(":memory:");
+    for (let id = 0; id < HOOK_INBOX_MAX_ROWS_PER_HOST; id++) {
+      expect(inbox.store(hook({ hostName: "noisy.snow.test", hookId: `id${id}` }), T0).stored).toBe(
+        true,
+      );
+    }
+    expect(inbox.store(hook({ hostName: "noisy.snow.test", hookId: "extra" }), T0)).toEqual({
+      stored: false,
+      refusal: "host-rows",
+    });
+    expect(inbox.store(hook({ hostName: "quiet.snow.test", hookId: "first" }), T0).stored).toBe(
+      true,
+    );
+    inbox.close();
+  });
+
   it("caps each hook at 100 rows without letting it block another hook or host", () => {
     const inbox = new HookInbox(":memory:");
     for (let index = 0; index < HOOK_INBOX_MAX_ROWS_PER_HOOK; index++) {
@@ -134,16 +153,42 @@ describe("hook inbox", () => {
   it("caps the bodies at 50 MiB in total", () => {
     const inbox = new HookInbox(":memory:");
     const megabyte = new Uint8Array(MIB);
-    const fits = HOOK_INBOX_MAX_BYTES / MIB;
+    const fitsPerHost = HOOK_INBOX_MAX_BYTES_PER_HOST / MIB;
+    for (let host = 0; host < HOOK_INBOX_MAX_BYTES / HOOK_INBOX_MAX_BYTES_PER_HOST; host++) {
+      for (let index = 0; index < fitsPerHost; index++) {
+        expect(
+          inbox.store(
+            hook({ hostName: `big${host}.snow.test`, hookId: `big${index}`, body: megabyte }),
+            T0,
+          ).stored,
+        ).toBe(true);
+      }
+    }
+    expect(
+      inbox.store(hook({ hostName: "empty.snow.test", hookId: "one-more", body: megabyte }), T0),
+    ).toEqual({ stored: false, refusal: "inbox-bytes" });
+    inbox.close();
+  });
+
+  it("caps each host's bodies at 10 MiB without filling the shared byte budget", () => {
+    const inbox = new HookInbox(":memory:");
+    const megabyte = new Uint8Array(MIB);
+    const fits = HOOK_INBOX_MAX_BYTES_PER_HOST / MIB;
     for (let index = 0; index < fits; index++) {
       expect(
-        inbox.store(hook({ hostName: "mini.snow.test", hookId: `big${index}`, body: megabyte }), T0)
-          .stored,
+        inbox.store(
+          hook({ hostName: "noisy.snow.test", hookId: `big${index}`, body: megabyte }),
+          T0,
+        ).stored,
       ).toBe(true);
     }
     expect(
-      inbox.store(hook({ hostName: "mini.snow.test", hookId: "one-more", body: megabyte }), T0),
-    ).toEqual({ stored: false, refusal: "inbox-bytes" });
+      inbox.store(hook({ hostName: "noisy.snow.test", hookId: "one-more", body: megabyte }), T0),
+    ).toEqual({ stored: false, refusal: "host-bytes" });
+    expect(
+      inbox.store(hook({ hostName: "quiet.snow.test", hookId: "first", body: megabyte }), T0)
+        .stored,
+    ).toBe(true);
     inbox.close();
   });
 
