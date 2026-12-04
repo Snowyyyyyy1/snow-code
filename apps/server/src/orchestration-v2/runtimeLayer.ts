@@ -65,6 +65,7 @@ import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import * as ThreadForkService from "./ThreadForkService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as WebhookDelivery from "../scheduledTasks/webhookDelivery.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
@@ -347,6 +348,11 @@ const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
     ),
   ),
 );
+// Webhook routes and the VPS relay drain share this one delivery path; memoization keeps the
+// same scheduled-task and workflow instances they use directly.
+const layerWebhookDeliveryProvided = WebhookDelivery.layer.pipe(
+  Layer.provide(Layer.merge(layerScheduledTaskProvided, layerWorkflowsProvided)),
+);
 const layerThreadWorkspaceServiceProvided = ThreadWorkspaceService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -444,6 +450,7 @@ export const layerProduction = Layer.mergeAll(
   layerThreadImportProvided,
   layerScheduledTaskProvided,
   layerWorkflowsProvided,
+  layerWebhookDeliveryProvided,
   layerThreadWorkspaceServiceProvided,
   layerSecretRequestsProvided,
   GuestShareService.layer.pipe(
