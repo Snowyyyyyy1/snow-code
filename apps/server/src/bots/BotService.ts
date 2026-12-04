@@ -15,6 +15,8 @@ import {
   type ProviderInteractionMode,
   type RunId,
   type RuntimeMode,
+  type ScheduledTask,
+  scheduledTaskThreadMode,
   ThreadId,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -71,7 +73,10 @@ export class BotService extends Context.Service<
     readonly update: (input: BotUpdateInput) => Effect.Effect<Bot, BotError>;
     /** Deletes the bot's tasks and files and untags its threads, archived ones too; threads stay. */
     readonly delete: (id: BotId) => Effect.Effect<void, BotError>;
-    /** Gives every bot its weekly memory tidy task once and archives its idle one-off threads. */
+    /**
+     * Gives every bot its weekly memory tidy task once, moves an older tidy task out of the main
+     * thread into new threads, and archives the bot's idle one-off threads.
+     */
     readonly maintain: Effect.Effect<void>;
     /** Starts a thread as the bot: tagged, in its workspace, on the first available chain model. */
     readonly launchThread: (
@@ -129,6 +134,7 @@ export const layer = Layer.effect(
         readonly title: string;
         readonly prompt: string;
         readonly cron: string;
+        readonly threadMode: "continue" | "new_thread";
       },
     ) {
       const { tasks } = yield* scheduledTasks.list();
@@ -144,7 +150,7 @@ export const layer = Layer.effect(
         schedule: { type: "cron", expression: task.cron },
         projectId,
         // With no thread of its own, a bot's continue task runs in the bot's main thread.
-        threadMode: "continue",
+        threadMode: task.threadMode,
         workspaceStrategy: workspaceStrategy(bot.id),
         modelSelection: pick.selection,
         runtimeMode: "auto",
@@ -163,6 +169,7 @@ export const layer = Layer.effect(
         title: "Daily proposals",
         prompt: PROPOSAL_TASK_PROMPT,
         cron: "0 9 * * *",
+        threadMode: "continue",
       }).pipe(
         Effect.mapError(
           (cause) =>
@@ -183,6 +190,8 @@ export const layer = Layer.effect(
           title: "Weekly memory tidy",
           prompt: BotTidy.TIDY_TASK_PROMPT,
           cron: BotTidy.TIDY_TASK_CRON,
+          // Each run gets its own thread, which idle-thread archiving later clears.
+          threadMode: "new_thread",
         });
         yield* fs.writeFileString(marker, "");
       },
@@ -194,6 +203,37 @@ export const layer = Layer.effect(
           }),
       ),
     );
+
+    // Tidy tasks made before they ran in new threads ran in the bot's main thread.
+    const moveTidyTaskToNewThreads = Effect.fn("BotService.moveTidyTaskToNewThreads")(function* (
+      bot: Bot,
+      tasks: ReadonlyArray<ScheduledTask>,
+    ) {
+      const task = tasks.find((candidate) => candidate.id === BotTidy.tidyTaskId(bot.id));
+      if (
+        task === undefined ||
+        task.threadId !== null ||
+        scheduledTaskThreadMode(task) !== "continue"
+      ) {
+        return;
+      }
+      yield* scheduledTasks.upsert({
+        id: task.id,
+        requireExisting: true,
+        title: task.title,
+        prompt: task.prompt,
+        enabled: task.enabled,
+        schedule: task.schedule,
+        projectId: task.projectId,
+        threadMode: "new_thread",
+        workspaceStrategy: task.workspaceStrategy,
+        modelSelection: task.modelSelection,
+        runtimeMode: task.runtimeMode,
+        interactionMode: task.interactionMode,
+        createdBy: task.createdBy,
+        creationSource: task.creationSource,
+      });
+    });
 
     // Maintenance retries the task, so a failure here never blocks the bot.
     const logTidyTaskFailure = Effect.catchCause((cause: Cause.Cause<BotError>) =>
@@ -390,6 +430,16 @@ export const layer = Layer.effect(
         (bot) =>
           ensureTidyTask(bot).pipe(
             logTidyTaskFailure,
+            Effect.andThen(
+              moveTidyTaskToNewThreads(bot, tasks).pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("could not move a bot's memory tidy task to new threads", {
+                    botId: bot.id,
+                    cause,
+                  }),
+                ),
+              ),
+            ),
             Effect.andThen(archiveIdleScheduledThreads(bot, tasks)),
             Effect.catchCause((cause) =>
               Effect.logWarning("could not archive a bot's idle scheduled threads", {

@@ -47,7 +47,7 @@ interface Harness {
   readonly notices: Ref.Ref<
     ReadonlyArray<{ readonly threadId: ThreadId; readonly message: string }>
   >;
-  readonly tasks: Ref.Ref<ReadonlyArray<Pick<ScheduledTask, "id" | "botId">>>;
+  readonly tasks: Ref.Ref<ReadonlyArray<Pick<ScheduledTask, "id"> & Partial<ScheduledTask>>>;
   readonly upserts: Ref.Ref<ReadonlyArray<ScheduledTaskUpsertInput>>;
 }
 
@@ -75,7 +75,7 @@ const withService = <A, E>(
       notices: yield* Ref.make<
         ReadonlyArray<{ readonly threadId: ThreadId; readonly message: string }>
       >([]),
-      tasks: yield* Ref.make<ReadonlyArray<Pick<ScheduledTask, "id" | "botId">>>([]),
+      tasks: yield* Ref.make<ReadonlyArray<Pick<ScheduledTask, "id"> & Partial<ScheduledTask>>>([]),
       upserts: yield* Ref.make<ReadonlyArray<ScheduledTaskUpsertInput>>([]),
     };
     const dependencies = Layer.mergeAll(
@@ -133,10 +133,17 @@ const withService = <A, E>(
         upsert: (input) =>
           Effect.gen(function* () {
             yield* Ref.update(harness.upserts, (all) => [...all, input]);
-            const id = ScheduledTaskService.scheduledTaskIdForCommand(input.commandId!);
+            const id = input.id ?? ScheduledTaskService.scheduledTaskIdForCommand(input.commandId!);
+            const stored = (yield* Ref.get(harness.tasks)).find((task) => task.id === id);
             yield* Ref.update(harness.tasks, (all) => [
               ...all.filter((task) => task.id !== id),
-              { id, ...(input.botId == null ? {} : { botId: input.botId }) },
+              {
+                ...stored,
+                ...input,
+                id,
+                threadId: input.threadId ?? stored?.threadId ?? null,
+                ...(input.botId == null ? {} : { botId: input.botId }),
+              } as Pick<ScheduledTask, "id"> & Partial<ScheduledTask>,
             ]);
             return {} as never;
           }),
@@ -435,7 +442,7 @@ describe("BotService", () => {
             enabled: true,
             schedule: { type: "cron", expression: "0 4 * * 0" },
             projectId: SCRATCH_PROJECT,
-            threadMode: "continue",
+            threadMode: "new_thread",
             workspaceStrategy: {
               type: "existing_worktree",
               worktreePath: path.join(botsDir, bot.id, "workspace"),
@@ -456,6 +463,42 @@ describe("BotService", () => {
           assert.deepEqual(yield* Ref.get(tasks), []);
         }),
       ),
+  );
+
+  it.effect("maintenance moves a tidy task that ran in the main thread to new threads", () =>
+    withService(({ upserts, tasks }) =>
+      Effect.gen(function* () {
+        const service = yield* BotService.BotService;
+        const bot = yield* service.create({ displayName: "Scout" });
+        const proposal = BotService.proposalTaskCommandId(bot.id);
+        yield* service.update({ id: bot.id, primary: true });
+        // As tasks made before tidy runs had threads of their own were stored.
+        yield* Ref.update(tasks, (all) =>
+          all.map((task) =>
+            task.id === BotTidy.tidyTaskId(bot.id)
+              ? { ...task, threadMode: "continue" as const, title: "Renamed by the user" }
+              : task,
+          ),
+        );
+        yield* Ref.set(upserts, []);
+
+        yield* service.maintain;
+        yield* service.maintain;
+        const moved = yield* Ref.get(upserts);
+        assert.lengthOf(moved, 1);
+        assert.deepInclude(moved[0], {
+          id: BotTidy.tidyTaskId(bot.id),
+          requireExisting: true,
+          title: "Renamed by the user",
+          prompt: BotTidy.TIDY_TASK_PROMPT,
+          threadMode: "new_thread",
+        });
+        const proposalTask = (yield* Ref.get(tasks)).find(
+          (task) => task.id === ScheduledTaskService.scheduledTaskIdForCommand(proposal),
+        );
+        assert.equal(proposalTask?.threadMode, "continue");
+      }),
+    ),
   );
 
   it.effect("maintenance gives a bot made before tidy tasks its task, once", () =>
