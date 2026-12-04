@@ -71,6 +71,24 @@ const decodeAssignment = Schema.decodeUnknownOption(
   Schema.fromJsonString(VpsRelayStreamAssignment),
 );
 
+/** Reads one control frame: stream demand grows the pool, held webhooks wake the drain. */
+const controlMessageAction = (
+  data: string,
+  actions: {
+    readonly openStreams: (count: number) => void;
+    readonly hooksPending: (count: number) => void;
+  },
+): void => {
+  const message = decodeControlMessage(data);
+  if (Option.isNone(message)) return;
+  if (message.value.type === "hooks-pending") {
+    actions.hooksPending(message.value.count);
+    return;
+  }
+  // The relay already nets out the streams it asked for and has not received yet.
+  actions.openStreams(Math.min(message.value.count, MAX_DEMAND));
+};
+
 interface RelayLinkInput {
   readonly relay: VpsRelaySettings;
   readonly secureContext: NodeTls.SecureContext;
@@ -78,6 +96,8 @@ interface RelayLinkInput {
   readonly ca?: string;
   readonly onPoolChange: (idleStreams: number, problem?: VpsRelayProblem) => void;
   readonly onClient: (socket: NodeTls.TLSSocket) => void;
+  /** Runs when the relay says webhooks are held; it never opens streams. */
+  readonly onHooksPending: (count: number) => void;
 }
 
 /** Opens the link and returns its close; `onDisconnect` runs once unless close runs first. */
@@ -248,11 +268,12 @@ const openRelayLink = (
   });
   control.on("message", (data, isBinary) => {
     if (closed || isBinary) return;
-    const message = decodeControlMessage(data.toString());
-    if (Option.isNone(message)) return;
-    // The relay already nets out the streams it asked for and has not received yet.
-    const count = Math.min(message.value.count, MAX_DEMAND);
-    for (let index = 0; index < count; index++) openStream();
+    controlMessageAction(data.toString(), {
+      openStreams: (count) => {
+        for (let index = 0; index < count; index++) openStream();
+      },
+      hooksPending: input.onHooksPending,
+    });
   });
   control.on("unexpected-response", (_request, response) => {
     response.destroy();

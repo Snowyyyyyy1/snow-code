@@ -882,9 +882,6 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   Layer.provideMerge(ExternalLauncher.layer),
   Layer.provideMerge(RemoteOpenTargets.layer),
   Layer.provideMerge(DirectEndpoints.layer.pipe(Layer.provide(layerServerEnvironment))),
-  Layer.provideMerge(
-    VpsRelay.layer.pipe(Layer.provide(layerServerSettings), Layer.provide(ManagedPolicy.layer)),
-  ),
   Layer.provideMerge(ServerLifecycleEvents.layer),
   // GitVcsDriver.layer is memoized and some of its build sites live outside this file, so the
   // fetch interval goes in context here, before the first build captures it.
@@ -1440,6 +1437,12 @@ const layerMakeServer = Layer.unwrap(
 
     return layerServerApplication.pipe(
       Layer.provide(CloudLink.layer.pipe(Layer.provideMerge(ConnectReachability.layer))),
+      // The relay drains held webhooks through the orchestration runtime, so it provides the
+      // routes from inside the runtime services its drain consumes: its own requirements
+      // propagate outward and the runtime services satisfy them.
+      Layer.provideMerge(
+        VpsRelay.layer.pipe(Layer.provide(layerServerSettings), Layer.provide(ManagedPolicy.layer)),
+      ),
       Layer.provideMerge(layerRuntimeServices),
       Layer.provideMerge(
         McpSessionRegistry.layer.pipe(

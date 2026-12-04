@@ -9,19 +9,26 @@ import {
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as WebhookDelivery from "../scheduledTasks/webhookDelivery.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
+import { drainHeldHooksOnce, makeHeldHooksClient } from "./heldHooks.ts";
 import { loadHostIdentity } from "./hostIdentity.ts";
 import { connectRelayLink, reconnectDelay } from "./relayLink.ts";
+
+/** Held hooks poll on this cadence; a hooks-pending control message wakes the drain sooner. */
+const HELD_HOOKS_DELAY = Duration.seconds(30);
 
 /** Hands a relay connection, still before its TLS handshake, to the app's own HTTP server. */
 export class VpsRelayConnectionSink extends Context.Service<
@@ -48,6 +55,7 @@ const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const settings = yield* ServerSettingsService.ServerSettingsService;
   const policy = yield* ManagedPolicy.ManagedPolicy;
+  const webhookDelivery = yield* WebhookDelivery.WebhookDelivery;
   const sink = yield* VpsRelayConnectionSink;
   const path = yield* Path.Path;
   const statusRef = yield* SubscriptionRef.make<VpsRelayStatus | undefined>(undefined);
@@ -98,6 +106,27 @@ const make = Effect.gen(function* () {
       sink.accept(socket);
     };
 
+    // Held webhooks drain in delivery order: each is acked only after a definitive local
+    // outcome, so a restart or a lost ack redelivers and the dedupe keys absorb it. The fiber
+    // dies with this settings generation; the sliding wake coalesces hooks-pending bursts.
+    const hookWakes = yield* Queue.sliding<void>(1);
+    const hookClient = makeHeldHooksClient({ endpoint: relay.endpoint, secret: relay.secret });
+    yield* Effect.gen(function* () {
+      while (true) {
+        const drained = yield* drainHeldHooksOnce({
+          client: hookClient,
+          deliver: webhookDelivery.deliver,
+        });
+        if (drained._tag === "retry" && drained.reason === "relay") {
+          yield* Effect.logWarning("Could not reach the VPS relay's held webhooks", {
+            operation: drained.error.operation,
+            problem: drained.error.problem,
+          });
+        }
+        yield* Effect.race(Queue.take(hookWakes), Effect.sleep(HELD_HOOKS_DELAY));
+      }
+    }).pipe(Effect.forkScoped);
+
     yield* setStatus({ state: "connecting", endpoint });
     let attempt = 0;
     while (true) {
@@ -107,6 +136,7 @@ const make = Effect.gen(function* () {
           relay,
           secureContext,
           onClient,
+          onHooksPending: () => Queue.offerUnsafe(hookWakes, undefined),
           onPoolChange: (poolSize, problem) =>
             runSync(
               setStatus({

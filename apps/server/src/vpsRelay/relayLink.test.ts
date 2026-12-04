@@ -10,10 +10,12 @@ import * as NodeTls from "node:tls";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import {
+  VPS_RELAY_AGENT_HOOKS_PATH,
   VPS_RELAY_AUTH_SCHEME,
   VPS_RELAY_CONTROL_PATH,
   VPS_RELAY_STREAM_PATH,
   VPS_RELAY_STREAM_PROTOCOL,
+  type VpsRelayHeldHook,
   type VpsRelaySettings,
   type VpsRelayStatus,
 } from "@t3tools/contracts";
@@ -27,6 +29,7 @@ import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as WebhookDelivery from "../scheduledTasks/webhookDelivery.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { connectRelayLink } from "./relayLink.ts";
 import { relayRouteOf } from "./relayRoute.ts";
@@ -58,6 +61,9 @@ class FakeRelay {
   readonly idle: Array<NodeStream.Duplex> = [];
   readonly authorizations: Array<string | undefined> = [];
   readonly sockets = new Set<NodeNet.Socket>();
+  readonly heldHooks: Array<VpsRelayHeldHook> = [];
+  readonly acks: Array<string> = [];
+  pulls = 0;
   control: NodeWS.WebSocket | undefined;
   streamsOpened = 0;
 
@@ -72,13 +78,50 @@ class FakeRelay {
   static start = () =>
     Effect.acquireRelease(
       Effect.promise(async () => {
-        const server = NodeHttps.createServer({
-          key: relayIdentity.key,
-          cert: relayIdentity.cert,
-          minVersion: "TLSv1.3",
-        });
+        // The request listener reads the relay through this cell: the server exists before
+        // the object that owns it, and no request can arrive before listening starts.
+        let self: FakeRelay | undefined;
+        const server = NodeHttps.createServer(
+          {
+            key: relayIdentity.key,
+            cert: relayIdentity.cert,
+            minVersion: "TLSv1.3",
+          },
+          (request, response) => {
+            const relay = self;
+            if (relay === undefined) {
+              response.writeHead(503).end();
+              return;
+            }
+            if (request.headers.authorization !== `${VPS_RELAY_AUTH_SCHEME} ${SECRET}`) {
+              response.writeHead(401).end();
+              return;
+            }
+            const url = new URL(request.url ?? "/", "https://localhost");
+            if (request.method === "GET" && url.pathname === VPS_RELAY_AGENT_HOOKS_PATH) {
+              relay.pulls += 1;
+              const limit = Number(url.searchParams.get("limit") ?? "20");
+              response.writeHead(200, { "content-type": "application/json" });
+              response.end(JSON.stringify({ hooks: relay.heldHooks.slice(0, limit) }));
+              relay.events.emit("change");
+              return;
+            }
+            const ack = url.pathname.match(/^\/v1\/agent\/hooks\/([^/]+)\/ack$/);
+            if (request.method === "POST" && ack) {
+              const deliveryId = decodeURIComponent(ack[1]!);
+              relay.acks.push(deliveryId);
+              const index = relay.heldHooks.findIndex((hook) => hook.deliveryId === deliveryId);
+              if (index >= 0) relay.heldHooks.splice(index, 1);
+              response.writeHead(204).end();
+              relay.events.emit("change");
+              return;
+            }
+            response.writeHead(404).end();
+          },
+        );
         const clients = NodeNet.createServer();
         const relay = new FakeRelay(server, clients);
+        self = relay;
         // Upgraded and spliced sockets leave the servers' own bookkeeping, so close tracks them.
         const track = (socket: NodeNet.Socket) => {
           relay.sockets.add(socket);
@@ -264,6 +307,7 @@ describe("connectRelayLink", () => {
         }),
         onPoolChange: (idle) => pools.push(idle),
         onClient: (socket) => server.emit("connection", socket),
+        onHooksPending: () => {},
       }).pipe(Effect.forkScoped);
       yield* relay.until(() => relay.idle.length === 6);
 
@@ -297,10 +341,34 @@ describe("connectRelayLink", () => {
         secureContext: NodeTls.createSecureContext({ key: host.key, cert: host.cert }),
         onPoolChange: () => {},
         onClient: (socket) => socket.destroy(),
+        onHooksPending: () => {},
       }).pipe(Effect.forkScoped);
       yield* relay.until(() => relay.idle.length === 6);
       relay.control!.send(JSON.stringify({ type: "demand", count: 3 }));
       yield* relay.until(() => relay.idle.length === 9);
+    }),
+  );
+
+  it.live("invokes the hooks callback instead of opening streams for hooks-pending", () =>
+    Effect.gen(function* () {
+      const relay = yield* FakeRelay.start();
+      const host = identity(HOST_NAME);
+      const pending: Array<number> = [];
+      yield* connectRelayLink({
+        relay: settingsFor(relay),
+        secureContext: NodeTls.createSecureContext({ key: host.key, cert: host.cert }),
+        onPoolChange: () => {},
+        onClient: (socket) => socket.destroy(),
+        onHooksPending: (count) => pending.push(count),
+      }).pipe(Effect.forkScoped);
+      yield* relay.until(() => relay.idle.length === 6);
+      // Control frames arrive in order, so once the demand streams exist the hooks-pending
+      // frame was already read; it must have opened none of the streams itself.
+      relay.control!.send(JSON.stringify({ type: "hooks-pending", count: 2 }));
+      relay.control!.send(JSON.stringify({ type: "demand", count: 1 }));
+      yield* relay.until(() => relay.idle.length === 7);
+      expect(pending).toEqual([2]);
+      expect(relay.streamsOpened).toBe(7);
     }),
   );
 
@@ -313,6 +381,7 @@ describe("connectRelayLink", () => {
         secureContext: NodeTls.createSecureContext({ key: host.key, cert: host.cert }),
         onPoolChange: () => {},
         onClient: (socket) => socket.destroy(),
+        onHooksPending: () => {},
       }).pipe(Effect.flip);
       expect(relay.authorizations).toEqual([`${VPS_RELAY_AUTH_SCHEME} a-wrong-secret`]);
       expect({ problem: error.problem, connected: error.connected }).toEqual({
@@ -324,17 +393,39 @@ describe("connectRelayLink", () => {
 });
 
 describe("VpsRelay", () => {
-  const statusLayer = (settings: VpsRelaySettings) =>
+  const layerWebhookDelivery = (
+    deliver: WebhookDelivery.WebhookDelivery["Service"]["deliver"] = () =>
+      Effect.succeed({ _tag: "not_found" as const }),
+  ) =>
+    Layer.succeed(WebhookDelivery.WebhookDelivery, WebhookDelivery.WebhookDelivery.of({ deliver }));
+
+  const statusLayer = (
+    settings: VpsRelaySettings,
+    deliver?: WebhookDelivery.WebhookDelivery["Service"]["deliver"],
+  ) =>
     VpsRelay.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
           ServerConfig.layerTest(process.cwd(), { prefix: "t3-vps-relay-link-test-" }),
           ServerSettings.layerTest({ vpsRelay: settings }),
           ManagedPolicy.layerTest(),
+          layerWebhookDelivery(deliver),
           Layer.succeed(VpsRelay.VpsRelayConnectionSink, { accept: (socket) => socket.destroy() }),
         ).pipe(Layer.provideMerge(NodeServices.layer)),
       ),
     );
+
+  const heldHook = (deliveryId: string, token: string): VpsRelayHeldHook => ({
+    deliveryId,
+    receivedAt: "2026-01-01T00:00:00.000Z",
+    method: "POST",
+    hookId: "hook-one",
+    rawHookId: "hook-one",
+    rawToken: encodeURIComponent(token),
+    query: "a=1",
+    headers: { "x-github-event": "push", "content-type": "application/json" },
+    bodyBase64: Buffer.from(JSON.stringify({ ref: "main" })).toString("base64"),
+  });
 
   it.live("dials again after the relay drops its control connection", () =>
     Effect.gen(function* () {
@@ -362,6 +453,51 @@ describe("VpsRelay", () => {
       }).pipe(Effect.provide(statusLayer(settingsFor(relay))));
       expect(states.at(-1)).toBe("connected");
       expect(states).toContain("connecting:unreachable");
+    }),
+  );
+
+  it.live("drains held webhooks in order, acking each before the next delivery", () =>
+    Effect.gen(function* () {
+      const relay = yield* FakeRelay.start();
+      relay.heldHooks.push(heldHook("d1", "tok/en"), heldHook("d2", "tok2"));
+      const delivered: Array<{ token: string; acksAtDelivery: Array<string> }> = [];
+      const deliver: WebhookDelivery.WebhookDelivery["Service"]["deliver"] = (request) =>
+        Effect.sync(() => {
+          delivered.push({ token: request.token, acksAtDelivery: [...relay.acks] });
+          return { _tag: "workflow_accepted" as const, runId: "run-1" };
+        });
+      yield* Effect.gen(function* () {
+        yield* VpsRelay.VpsRelay;
+        yield* relay.until(() => relay.acks.length === 2);
+      }).pipe(Effect.provide(statusLayer(settingsFor(relay), deliver)));
+
+      // In pull order, each acked before the next delivery; the token came from the raw segment.
+      expect(delivered.map((entry) => entry.token)).toEqual(["tok/en", "tok2"]);
+      expect(delivered[0]!.acksAtDelivery).toEqual([]);
+      expect(delivered[1]!.acksAtDelivery).toEqual(["d1"]);
+      expect(relay.acks).toEqual(["d1", "d2"]);
+      expect(relay.heldHooks).toEqual([]);
+    }),
+  );
+
+  it.live("wakes the drain when the control socket announces held webhooks", () =>
+    Effect.gen(function* () {
+      const relay = yield* FakeRelay.start();
+      const delivered = yield* Deferred.make<string>();
+      const deliver: WebhookDelivery.WebhookDelivery["Service"]["deliver"] = (request) =>
+        Deferred.succeed(delivered, request.relayDeliveryId ?? "").pipe(
+          Effect.as({ _tag: "workflow_accepted" as const, runId: "run-1" }),
+        );
+      yield* Effect.gen(function* () {
+        yield* VpsRelay.VpsRelay;
+        // The first drain pulls an empty inbox, then waits as long as 30 seconds; only the
+        // control message can deliver the hook within this test.
+        yield* relay.until(() => relay.pulls >= 1 && relay.control !== undefined);
+        relay.heldHooks.push(heldHook("d3", "tok3"));
+        relay.control!.send(JSON.stringify({ type: "hooks-pending", count: 1 }));
+        expect(yield* Deferred.await(delivered)).toBe("d3");
+        yield* relay.until(() => relay.acks.includes("d3"));
+      }).pipe(Effect.provide(statusLayer(settingsFor(relay), deliver)));
     }),
   );
 });

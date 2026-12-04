@@ -8,6 +8,7 @@ import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as WebhookDelivery from "../scheduledTasks/webhookDelivery.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { reconnectDelay } from "./relayLink.ts";
 import * as VpsRelay from "./VpsRelay.ts";
@@ -44,6 +45,12 @@ it.live("reports why a private-network-only server cannot run the relay", () =>
               },
             }),
             ManagedPolicy.layerTest(),
+            Layer.succeed(
+              WebhookDelivery.WebhookDelivery,
+              WebhookDelivery.WebhookDelivery.of({
+                deliver: () => Effect.succeed({ _tag: "not_found" as const }),
+              }),
+            ),
             Layer.succeed(VpsRelay.VpsRelayConnectionSink, { accept: () => {} }),
           ).pipe(Layer.provideMerge(NodeServices.layer)),
         ),
