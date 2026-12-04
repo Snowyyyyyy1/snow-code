@@ -122,8 +122,10 @@
     },
     "apps/mobile": {
       // Expo loads plugins and the fingerprint config by string; Metro embeds the browser entry in the native WebView.
+      // botCharacterResolver.js resolves the character stub by path.
       "entry": [
         "index.ts!",
+        "src/features/bots/characterStub.ts!",
         "fingerprint.config.js",
         "plugins/*.cjs",
         "scripts/generate-device-stream.mts",
