@@ -1,5 +1,4 @@
 import { useAtom } from "@effect/atom-react";
-import { useViewabilityAmount } from "@legendapp/list/react-native";
 import type { BotActivity } from "@t3tools/client-runtime/bot-activity";
 import {
   BOT_FEET_AT,
@@ -14,7 +13,7 @@ import {
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { Bot, ScopedThreadRef } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
-import { useCallback, useEffectEvent, useLayoutEffect, useState } from "react";
+import { useContext, useEffectEvent, useLayoutEffect } from "react";
 import { useWindowDimensions, View, type ViewInstance } from "react-native";
 import Reanimated, {
   type AnimatedRef,
@@ -30,6 +29,7 @@ import Reanimated, {
 import { scheduleOnRN } from "react-native-worklets";
 
 import { useEnvironmentBots, useThreadBotStatus } from "../../state/bots";
+import { ThreadMediaVisibleContext } from "../threads/ThreadMarkdownVideo";
 import { BotAvatar } from "./BotAvatar";
 import { useThreadBotSize } from "./threadBotSize";
 
@@ -173,8 +173,7 @@ function RowSeat({
   const size = useThreadBotSize();
   const slot = useAnimatedRef<ViewInstance>();
   const { height: windowHeight } = useWindowDimensions();
-  const [visible, setVisible] = useState(false);
-  useViewabilityAmount(useCallback((token) => setVisible(token.sizeVisible > 0), []));
+  const visible = useContext(ThreadMediaVisibleContext);
   const giveBack = useEffectEvent(() => {
     const rect = slot.current?.getBoundingClientRect();
     // A row already taken off screen has no place left, so the bot just appears on the composer.
