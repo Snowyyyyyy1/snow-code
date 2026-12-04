@@ -141,6 +141,36 @@ describe("BotMemoryStore", () => {
     ),
   );
 
+  it.effect("rebuilds the index from the entry files when MEMORY.md drifts", () =>
+    withMemories(
+      Effect.gen(function* () {
+        const memories = yield* BotMemoryStore.BotMemoryStore;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const bot = yield* newBot;
+        yield* memories.write(bot.id, entry());
+        const dir = yield* memoriesDir(bot.id);
+        // An entry saved without its index line, as when the index write fails.
+        yield* fs.writeFileString(
+          path.join(dir, "user_name.md"),
+          '---\nname: "Name"\ndescription: "Called Snow"\ntype: user\n---\n\nSnow.\n',
+        );
+        const index =
+          "- [user/name] Name: Called Snow\n- [feedback/reply-style] Reply style: Short answers, no preamble\n";
+        assert.equal(yield* memories.memoryIndex(bot.id), index);
+        assert.equal(yield* readIndexFile(bot.id), index);
+
+        yield* fs.writeFileString(path.join(dir, "MEMORY.md"), "- [user/gone] Stale: line\n");
+        assert.equal(yield* memories.memoryIndex(bot.id), index);
+        assert.equal(yield* readIndexFile(bot.id), index);
+
+        yield* fs.remove(path.join(dir, "MEMORY.md"));
+        assert.equal(yield* memories.memoryIndex(bot.id), index);
+        assert.equal(yield* readIndexFile(bot.id), index);
+      }),
+    ),
+  );
+
   it.effect("keeps each bot's memories apart", () =>
     withMemories(
       Effect.gen(function* () {
