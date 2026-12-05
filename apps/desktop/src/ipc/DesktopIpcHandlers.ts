@@ -66,6 +66,12 @@ import {
   showContextMenu,
 } from "./methods/window.ts";
 import {
+  closeTodayCompanion,
+  getTodayCompanionState,
+  openTodayCompanion,
+  setTodayCompanionAlwaysOnTop,
+} from "./methods/todayCompanion.ts";
+import {
   acknowledgeSnapShot,
   checkSnapShotShortcut,
   dismissSnapShotAnimation,
@@ -173,6 +179,10 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(appleSpeechTranscribe);
   yield* ipc.handle(pasteAsText);
   yield* ipc.handle(revealWindow);
+  yield* ipc.handle(openTodayCompanion);
+  yield* ipc.handle(closeTodayCompanion);
+  yield* ipc.handle(getTodayCompanionState);
+  yield* ipc.handle(setTodayCompanionAlwaysOnTop);
   yield* ipc.handle(syncHtmlFullscreen);
   yield* ipc.handle(probeRemoteEditors);
   yield* ipc.handle(getUpdateState);

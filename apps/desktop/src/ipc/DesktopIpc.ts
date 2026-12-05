@@ -5,6 +5,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
+import type * as Electron from "electron";
+
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 
 export interface DesktopIpcInvokeEvent {
@@ -184,14 +186,19 @@ export const layer = (ipcMain: DesktopIpcMain) =>
     DesktopIpc,
     Effect.gen(function* () {
       const electronWindow = yield* ElectronWindow.ElectronWindow;
+      // The Today companion loads the same app origin, so its renderer is trusted like the main one.
+      const isSenderFrame = (
+        window: Option.Option<Electron.BrowserWindow>,
+        event: DesktopIpcInvokeEvent,
+      ) =>
+        Option.isSome(window) &&
+        window.value.webContents.id === event.sender.id &&
+        window.value.webContents.mainFrame === event.senderFrame;
       return make(ipcMain, (event) =>
-        Effect.map(
-          electronWindow.main,
-          (main) =>
-            Option.isSome(main) &&
-            main.value.webContents.id === event.sender.id &&
-            main.value.webContents.mainFrame === event.senderFrame,
-        ),
+        Effect.gen(function* () {
+          if (isSenderFrame(yield* electronWindow.main, event)) return true;
+          return isSenderFrame(yield* electronWindow.companion, event);
+        }),
       );
     }),
   );

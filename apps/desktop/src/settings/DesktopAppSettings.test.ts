@@ -227,6 +227,8 @@ describe("DesktopSettings", () => {
           localEnvironmentEnabled: true,
           mainWindowBounds: { x: 120, y: 80, width: 1280, height: 900 },
           mainWindowMaximized: false,
+          todayCompanionBounds: null,
+          todayCompanionAlwaysOnTop: false,
           serverExposureMode: "network-accessible",
           tailscaleServeEnabled: true,
           tailscaleServePort: 8443,
@@ -236,6 +238,32 @@ describe("DesktopSettings", () => {
           wslOnly: false,
           wslDistro: null,
         } satisfies DesktopAppSettings.DesktopSettings);
+      }),
+    ),
+  );
+
+  it.effect("keeps Today companion bounds at or above its minimum and its always-on-top flag", () =>
+    withSettings(
+      Effect.gen(function* () {
+        const environment = yield* DesktopEnvironment.DesktopEnvironment;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
+        // Width 300 is below the companion's 320 minimum, so the saved bounds are dropped.
+        yield* fileSystem.writeFileString(
+          environment.desktopSettingsPath,
+          `{ "todayCompanionBounds": { "x": 10, "y": 20, "width": 300, "height": 500 }, "todayCompanionAlwaysOnTop": true }\n`,
+        );
+
+        const loaded = yield* settings.load;
+        assert.isNull(loaded.todayCompanionBounds);
+        assert.isTrue(loaded.todayCompanionAlwaysOnTop);
+
+        yield* settings.setTodayCompanionBounds({ x: 10, y: 20, width: 440, height: 760 });
+        assert.include(
+          yield* fileSystem.readFileString(environment.desktopSettingsPath),
+          `"todayCompanionBounds":{"x":10,"y":20,"width":440,"height":760}`,
+        );
       }),
     ),
   );
@@ -380,6 +408,8 @@ describe("DesktopSettings", () => {
           localEnvironmentEnabled: true,
           mainWindowBounds: null,
           mainWindowMaximized: false,
+          todayCompanionBounds: null,
+          todayCompanionAlwaysOnTop: false,
           serverExposureMode: "local-only",
           tailscaleServeEnabled: false,
           tailscaleServePort: 443,
@@ -409,6 +439,8 @@ describe("DesktopSettings", () => {
           localEnvironmentEnabled: true,
           mainWindowBounds: null,
           mainWindowMaximized: false,
+          todayCompanionBounds: null,
+          todayCompanionAlwaysOnTop: false,
           serverExposureMode: "local-only",
           tailscaleServeEnabled: false,
           tailscaleServePort: 443,

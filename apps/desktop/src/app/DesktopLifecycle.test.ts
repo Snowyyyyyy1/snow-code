@@ -75,6 +75,9 @@ function layerElectronWindow(destroyAll: Effect.Effect<void> = Effect.void) {
     currentMainOrFirst: Effect.die("unexpected current window read"),
     focusedMainOrFirst: Effect.die("unexpected focused window read"),
     setMain: () => Effect.void,
+    companion: Effect.succeedNone,
+    setCompanion: () => Effect.void,
+    clearCompanion: () => Effect.void,
     clearMain: () => Effect.void,
     prepareReveal: () => Effect.succeed(false),
     reveal: () => Effect.void,
@@ -92,6 +95,10 @@ function layerDesktopWindow(
 ) {
   return Layer.succeed(DesktopWindow.DesktopWindow, {
     createMain: Effect.die("unexpected window creation"),
+    openTodayCompanion: Effect.die("unexpected companion open"),
+    closeTodayCompanion: Effect.void,
+    getTodayCompanionState: Effect.succeed({ open: false, alwaysOnTop: false }),
+    setTodayCompanionAlwaysOnTop: () => Effect.die("unexpected companion setting"),
     ensureMain: Effect.die("unexpected window creation"),
     revealOrCreateMain: Effect.die("unexpected window creation"),
     activate: input.activate ?? Effect.void,

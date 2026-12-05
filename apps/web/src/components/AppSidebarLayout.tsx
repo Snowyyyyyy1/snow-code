@@ -18,7 +18,11 @@ import {
   threadUndoClaimsShortcut,
   undoLatestThreadAction,
 } from "../hooks/showThreadUndoNotice";
-import { getLocalStorageItem, removeLocalStorageItem } from "../hooks/useLocalStorage";
+import {
+  getLocalStorageItem,
+  removeLocalStorageItem,
+  useLocalStorage,
+} from "../hooks/useLocalStorage";
 import {
   isRichTextBoldShortcut,
   isSidebarToggleShortcut,
@@ -43,6 +47,8 @@ import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import ThreadSidebar from "./Sidebar";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
+import { TodayPinnedColumn } from "./todos/TodayPinnedColumn";
+import { isTodayCompanionSearch, TODAY_COLUMN_PINNED_STORAGE_KEY } from "./todos/todayColumn";
 import { isAppModalPage } from "./sidebar/mainAppLocation";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
 import { useSidebarStageBackdropVariant } from "./SidebarStageBackdrop";
@@ -442,6 +448,15 @@ export function AppSidebarLayout({
   );
   const routePanelAnimationsActive = panelAnimationsActive && !panelAnimationsSuppressed;
   const isMacosDesktop = isElectron && isMacPlatform(navigator.platform);
+  // The companion window is the Today page alone: it has no app sidebar and no pinned column.
+  const todayCompanionPage = useLocation({
+    select: (location) => location.pathname === "/todos" && isTodayCompanionSearch(location.search),
+  });
+  const onTodayPage = useLocation({ select: (location) => location.pathname === "/todos" });
+  const [todayPinned] = useLocalStorage(TODAY_COLUMN_PINNED_STORAGE_KEY, false, Schema.Boolean);
+  const showMainSidebar = showSidebar && !todayCompanionPage;
+  // The Today page itself is the column's content, so the pinned copy hides there.
+  const showTodayColumn = showMainSidebar && todayPinned && !onTodayPage;
   const [sidebarWidth, setSidebarWidth] = useState(readInitialThreadSidebarWidth);
   // A clamped drag may not change width, so viewport changes need a separate subscription.
   const viewportWidth = useSyncExternalStore(subscribeToViewportWidth, readViewportWidth);
@@ -480,7 +495,7 @@ export function AppSidebarLayout({
         storageKey="chat_thread_sidebar_open"
         style={sidebarProviderStyle}
       >
-        {showSidebar ? (
+        {showMainSidebar ? (
           <>
             <SidebarBrandWidthProbe isElectron={isElectron} onWidthChange={setBrandWidth} />
             <Sidebar
@@ -508,8 +523,9 @@ export function AppSidebarLayout({
           </>
         ) : null}
         {children}
+        {showTodayColumn ? <TodayPinnedColumn /> : null}
         <BackgroundThreadAnnouncer />
-        <SidebarControl showSidebar={showSidebar} />
+        <SidebarControl showSidebar={showMainSidebar} />
         {isElectron ? <HistorySwipeNavigation /> : null}
       </SidebarProvider>
     </PanelAnimationSuppressionProvider>

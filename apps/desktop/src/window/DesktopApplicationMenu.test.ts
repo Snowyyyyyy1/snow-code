@@ -94,6 +94,10 @@ const layerDesktopUpdates = ({ checkResult }: MenuServices) =>
 
 const layerDesktopWindow = (selectedAction: Deferred.Deferred<string>) =>
   Layer.succeed(DesktopWindow.DesktopWindow, {
+    openTodayCompanion: Effect.die("unexpected companion open"),
+    closeTodayCompanion: Effect.void,
+    getTodayCompanionState: Effect.succeed({ open: false, alwaysOnTop: false }),
+    setTodayCompanionAlwaysOnTop: () => Effect.die("unexpected companion setting"),
     createMain: Effect.die("unexpected createMain"),
     ensureMain: Effect.die("unexpected ensureMain"),
     revealOrCreateMain: Effect.die("unexpected revealOrCreateMain"),

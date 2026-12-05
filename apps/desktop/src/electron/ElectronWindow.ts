@@ -116,6 +116,10 @@ export class ElectronWindow extends Context.Service<
       behavior?: { readonly auxiliary?: boolean },
     ) => Effect.Effect<Electron.BrowserWindow, ElectronWindowCreateError>;
     readonly main: Effect.Effect<Option.Option<Electron.BrowserWindow>>;
+    /** The Today companion window, which the desktop IPC trusts beside the main window. */
+    readonly companion: Effect.Effect<Option.Option<Electron.BrowserWindow>>;
+    readonly setCompanion: (window: Electron.BrowserWindow) => Effect.Effect<void>;
+    readonly clearCompanion: (window: Option.Option<Electron.BrowserWindow>) => Effect.Effect<void>;
     readonly currentMainOrFirst: Effect.Effect<Option.Option<Electron.BrowserWindow>>;
     readonly focusedMainOrFirst: Effect.Effect<Option.Option<Electron.BrowserWindow>>;
     readonly setMain: (window: Electron.BrowserWindow) => Effect.Effect<void>;
@@ -147,6 +151,7 @@ export const make = Effect.gen(function* () {
   const captureRevealWindows = new Set<number>();
   yield* Effect.addFinalizer(() => Effect.sync(() => windowsForegroundFocus?.close()));
   const mainWindowRef = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+  const companionWindowRef = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
   const auxiliaryWindows = new WeakSet<Electron.BrowserWindow>();
   const titleBarOverlayWindows = new WeakSet<Electron.BrowserWindow>();
 
@@ -181,6 +186,14 @@ export const make = Effect.gen(function* () {
       return Option.none<Electron.BrowserWindow>();
     }
     return main;
+  });
+
+  const liveCompanion = Effect.gen(function* () {
+    const companion = yield* Ref.get(companionWindowRef);
+    if (Option.isNone(companion) || (yield* isWindowDestroyed(companion.value))) {
+      return Option.none<Electron.BrowserWindow>();
+    }
+    return companion;
   });
 
   const currentMainOrFirst = Effect.gen(function* () {
@@ -254,6 +267,21 @@ export const make = Effect.gen(function* () {
       });
     }),
     main: liveMain,
+    companion: liveCompanion,
+    setCompanion: Effect.fn("ElectronWindow.setCompanion")(function (window) {
+      return Ref.set(companionWindowRef, Option.some(window));
+    }),
+    clearCompanion: Effect.fn("ElectronWindow.clearCompanion")(function (window) {
+      return Ref.update(companionWindowRef, (current) => {
+        if (Option.isNone(current)) {
+          return current;
+        }
+        if (Option.isSome(window) && current.value !== window.value) {
+          return current;
+        }
+        return Option.none();
+      });
+    }),
     currentMainOrFirst,
     focusedMainOrFirst,
     setMain: Effect.fn("ElectronWindow.setMain")(function (window) {

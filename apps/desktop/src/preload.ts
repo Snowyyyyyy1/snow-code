@@ -134,6 +134,11 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     return () => ipcRenderer.removeListener(IpcChannels.TRACKPAD_SCROLL_END_CHANNEL, handler);
   },
   revealWindow: () => ipcRenderer.invoke(IpcChannels.REVEAL_WINDOW_CHANNEL),
+  openTodayCompanion: () => ipcRenderer.invoke(IpcChannels.OPEN_TODAY_COMPANION_CHANNEL),
+  closeTodayCompanion: () => ipcRenderer.invoke(IpcChannels.CLOSE_TODAY_COMPANION_CHANNEL),
+  getTodayCompanionState: () => ipcRenderer.invoke(IpcChannels.GET_TODAY_COMPANION_STATE_CHANNEL),
+  setTodayCompanionAlwaysOnTop: (enabled) =>
+    ipcRenderer.invoke(IpcChannels.SET_TODAY_COMPANION_ALWAYS_ON_TOP_CHANNEL, enabled),
   getPrimaryPasteEnabled: () => primaryPasteEnabled,
   getSystemLocale: () => {
     const result = ipcRenderer.sendSync(IpcChannels.GET_SYSTEM_LOCALE_CHANNEL);

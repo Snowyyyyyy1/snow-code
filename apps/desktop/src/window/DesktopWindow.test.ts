@@ -269,6 +269,8 @@ function layerTest(input: {
 }) {
   let desktopSettings = input.desktopSettings ?? DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS;
   const layerDesktopAppSettings = Layer.succeed(DesktopAppSettings.DesktopAppSettings, {
+    setTodayCompanionBounds: () => Effect.die("unexpected companion settings write"),
+    setTodayCompanionAlwaysOnTop: () => Effect.die("unexpected companion settings write"),
     get: Effect.sync(() => desktopSettings),
     load: Effect.sync(() => desktopSettings),
     setMainWindowBounds: (bounds, isMaximized) =>
@@ -303,6 +305,9 @@ function layerTest(input: {
   } satisfies DesktopAppSettings.DesktopAppSettings["Service"]);
 
   const layerElectronWindow = Layer.succeed(ElectronWindow.ElectronWindow, {
+    companion: Effect.succeedNone,
+    setCompanion: () => Effect.void,
+    clearCompanion: () => Effect.void,
     create: (options) =>
       Effect.sync(() => {
         input.createdWindowOptions?.push(options);
@@ -414,6 +419,9 @@ const makeSplashScenario = (createOutcomes: readonly (Electron.BrowserWindow | n
     });
 
     const electronWindowShape = {
+      companion: Effect.succeedNone,
+      setCompanion: () => Effect.void,
+      clearCompanion: () => Effect.void,
       create: () =>
         Effect.gen(function* () {
           const index = yield* Ref.getAndUpdate(createCalls, (count) => count + 1);
