@@ -10,7 +10,7 @@ import * as SpeechService from "../../speech/SpeechService.ts";
 export const VOICE_NOTE_PREFIX = "[voice note]";
 export const MAX_VOICE_NOTE_SECONDS = SpeechService.MAX_SPEECH_DURATION_SECONDS;
 export const VOICE_SETUP_NOTE =
-  "Voice notes need transcription. In T3 Code, open Settings → Voice and download a local model or add an OpenAI or xAI key.";
+  "Voice notes need transcription. In Snow Code, open Settings → Voice and download a local model or add an OpenAI or xAI key.";
 export const VOICE_BUSY_NOTE =
   "Voice transcription is busy right now. Send the voice note again in a minute.";
 export const VOICE_EMPTY_NOTE = "Nothing was heard in that voice note.";

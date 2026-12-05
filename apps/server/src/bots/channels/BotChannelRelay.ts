@@ -42,7 +42,7 @@ export const NO_REPLY = "NO_REPLY";
 export const NOT_OWNER_NOTICE = "Only the bot's owner can answer this.";
 export const ALREADY_ANSWERED_NOTICE = "This request was already answered.";
 const NO_LONGER_WAITING_NOTICE = "This request is no longer waiting for an answer.";
-const ANSWER_FAILED_NOTICE = "The answer could not be sent. Answer it in T3 Code.";
+const ANSWER_FAILED_NOTICE = "The answer could not be sent. Answer it in Snow Code.";
 
 const WAIT_SLICE_MS = 60_000;
 // Telegram allows 4096; the rest leaves room for the outcome appended on answer.
@@ -185,7 +185,7 @@ function describeRequest(item: RequestItem): { text: string; choices: ReadonlyAr
     only.options.length > 0;
   const questions = item.questions.map((question) => `${question.header}\n${question.question}`);
   return {
-    text: [...questions, ...(answerable ? [] : ["Answer it in T3 Code."])].join("\n\n"),
+    text: [...questions, ...(answerable ? [] : ["Answer it in Snow Code."])].join("\n\n"),
     choices: answerable
       ? only.options.map((option) => ({
           label: option.label,

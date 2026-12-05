@@ -195,7 +195,7 @@ const setup = Effect.fnUntraced(function* (
 });
 
 const systemReports = <T extends { readonly text: string }>(messages: ReadonlyArray<T>) =>
-  messages.filter((message) => message.text.includes("T3 Code server report"));
+  messages.filter((message) => message.text.includes("Snow Code server report"));
 
 describe("BotReportReactor", () => {
   it.effect("queues one system report when a main-thread run completes without a report", () =>

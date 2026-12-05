@@ -88,7 +88,7 @@ const make = Effect.gen(function* () {
       );
       const state = endState(run.status);
       const text = [
-        `[T3 Code server report: ${link} ${state} without sending a report here. This is a system report, not a message from the user.]`,
+        `[Snow Code server report: ${link} ${state} without sending a report here. This is a system report, not a message from the user.]`,
         "",
         `End state: ${run.status}`,
         "Last assistant answer:",
