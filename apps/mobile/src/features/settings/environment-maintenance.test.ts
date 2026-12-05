@@ -69,10 +69,10 @@ describe("environment release checks", () => {
         url === "https://github.com/Snowyyyyyy1/snow-code/releases.atom"
           ? feed(
               "desktop-preview",
-              "v1.0.0-preview.20260924.3",
-              "v1.0.0-nightly.20260924.2",
-              "v1.0.0",
-              "v1.0.0-nightly.20260923.1",
+              "snw-v1.0.0-preview.20260924.3",
+              "snw-v1.0.0-nightly.20260924.2",
+              "snw-v1.0.0",
+              "snw-v1.0.0-nightly.20260923.1",
             )
           : new Response(null, { status: 403 }),
       ),
