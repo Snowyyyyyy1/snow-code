@@ -121,6 +121,7 @@ internal class PinnedForwarder(
         socket.close()
         continue
       }
+      socket.keepAlive = true
       thread(name = "t3-host-key-client", isDaemon = true) {
         try {
           serve(Wire(socket))
@@ -181,6 +182,9 @@ internal class PinnedForwarder(
     try {
       client.write(rewriteResponse(response, upstreamHead.requestLine?.second ?: "/").bytes())
       if (response.status == 101) {
+        watchdog.unwatchUpstream(upstream)
+        watchdog.stop()
+        client.onActivity = null
         pipe(client, upstream)
         return false
       }
@@ -225,6 +229,7 @@ internal class PinnedForwarder(
   private fun openTls(): Wire {
     val plain = Socket()
     try {
+      plain.keepAlive = true
       plain.connect(InetSocketAddress(host, port), UPSTREAM_CONNECT_TIMEOUT_MS)
       val tls = tlsFactory.createSocket(plain, host, port, true) as SSLSocket
       tls.soTimeout = UPSTREAM_CONNECT_TIMEOUT_MS

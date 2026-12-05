@@ -157,7 +157,9 @@ final class T3PinnedForwarder {
   }
 
   private func listen() async throws -> UInt16 {
-    let parameters = NWParameters.tcp
+    let tcp = NWProtocolTCP.Options()
+    tcp.enableKeepalive = true
+    let parameters = NWParameters(tls: nil, tcp: tcp)
     let requested = lock.withLock { boundPort }.flatMap(NWEndpoint.Port.init(rawValue:)) ?? .any
     parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: requested)
     let listener = try NWListener(using: parameters)
@@ -266,6 +268,9 @@ final class T3PinnedForwarder {
     do {
       try await client.write(rewriteResponse(response, target: upstreamHead.requestLine?.1 ?? "/").bytes)
       if response.status == 101 {
+        watchdog.unwatchUpstream(upstream)
+        watchdog.stop()
+        client.onActivity = nil
         await Self.pipe(client, upstream)
         return false
       }
@@ -617,6 +622,7 @@ final class Wire {
     }, queue)
     let tcp = NWProtocolTCP.Options()
     tcp.connectionTimeout = timeout
+    tcp.enableKeepalive = true
     guard let endpointPort = NWEndpoint.Port(rawValue: UInt16(port)) else { throw ForwarderError.connectFailed }
     let connection = NWConnection(
       host: NWEndpoint.Host(host), port: endpointPort, using: NWParameters(tls: tls, tcp: tcp)
