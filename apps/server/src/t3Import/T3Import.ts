@@ -270,12 +270,11 @@ const stage = Effect.fn("T3Import.stage")(function* (plan: ImportPlan) {
         .makeDirectory(path.dirname(target), { recursive: true })
         .pipe(Effect.mapError(fail));
       if (item.kind === "sqlite") {
+        const immutable = sourceIsQuiet(source);
         const before = databaseFileStamp(source);
-        yield* snapshotDatabase(source, target, { immutable: sourceIsQuiet(source) }).pipe(
-          Effect.mapError(fail),
-        );
+        yield* snapshotDatabase(source, target, { immutable }).pipe(Effect.mapError(fail));
         // An immutable read is only consistent if T3 Code did not start writing meanwhile.
-        if (databaseFileStamp(source) !== before) {
+        if (immutable && databaseFileStamp(source) !== before) {
           return yield* refuse("T3 Code changed its database during the copy. Import again.");
         }
         continue;
