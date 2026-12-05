@@ -227,6 +227,25 @@ describe("drag planning and optimistic state", () => {
     expect(optimistic).toEqual([]);
   });
 
+  it("predicts a moved reminder as not yet fired, as the server does", () => {
+    const todos = [
+      scoped("a", {
+        remindAt: "2026-12-04T11:00:00.000Z",
+        reminderFiredAt: "2026-12-04T11:00:02.000Z",
+      }),
+    ];
+    const pending = (remindAt: string | null) =>
+      pendingFor(
+        { environmentId, upsert: { id: TodoId.make("a"), remindAt } },
+        todos,
+        "2026-12-04T12:00:00.000Z",
+      )[0]![1]!.todo;
+
+    expect(pending("2026-12-04T13:00:00.000Z").reminderFiredAt).toBeNull();
+    expect(pending(null).reminderFiredAt).toBeNull();
+    expect(pending("2026-12-04T11:00:00.000Z").reminderFiredAt).toBe("2026-12-04T11:00:02.000Z");
+  });
+
   it("merges unsaved text into a structural update instead of overwriting it", () => {
     const todos = [scoped("a", { text: "server" }), scoped("b")];
     const rows = outline(todos);

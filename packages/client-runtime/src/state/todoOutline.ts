@@ -587,12 +587,24 @@ export function pendingFor(
             completedBy: base.completedBy ?? ("user" as const),
           }
         : { completedAt: null, completedBy: null };
+  // Mirrors TodoService.upsert: a moved or cleared reminder has not fired.
+  const reminderFields =
+    fields.remindAt === undefined || fields.remindAt === base.remindAt
+      ? {}
+      : { reminderFiredAt: null };
   return [
     [
       key,
       {
         environmentId: change.environmentId,
-        todo: { ...base, ...fields, orderKey, ...completedFields, updatedAt: now },
+        todo: {
+          ...base,
+          ...fields,
+          orderKey,
+          ...completedFields,
+          ...reminderFields,
+          updatedAt: now,
+        },
       },
     ],
   ];
