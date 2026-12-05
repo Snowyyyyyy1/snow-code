@@ -1,14 +1,24 @@
 import { useAtomValue } from "@effect/atom-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { useGT } from "gt-react";
-import { ChevronDownIcon, ChevronRightIcon, GripVerticalIcon, Trash2Icon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  GripVerticalIcon,
+  MessageSquarePlusIcon,
+  Trash2Icon,
+} from "lucide-react";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { cn, isMacPlatform } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
+import { useQuietThreadShell } from "~/state/entities";
 import { todoEnvironment } from "~/state/todos";
+
+import { TodoThreadChip } from "./TodoThreadChip";
 
 import {
   resolveOutlineKey,
@@ -37,6 +47,7 @@ function formatDueOn(dueOn: string, today: string): string {
 export function TodoOutlineRow(props: {
   readonly row: OutlineRow;
   readonly today: string;
+  readonly now: string;
   readonly projectLabel: string | null;
   readonly environmentLabel: string | null;
   readonly focus: TodoFocusRequest | null;
@@ -46,6 +57,7 @@ export function TodoOutlineRow(props: {
   readonly onToggleComplete: (row: OutlineRow) => void;
   readonly onToggleCollapsed: (key: string, collapsed: boolean) => void;
   readonly onFocusHandled: (key: string) => void;
+  readonly onConvert: (row: OutlineRow) => void;
 }) {
   const { row } = props;
   const gt = useGT();
@@ -54,6 +66,11 @@ export function TodoOutlineRow(props: {
   const [draft, setDraft] = useState<string | null>(null);
   const canEdit = useAtomValue(todoEnvironment.upsert.permissionAtom(row.environmentId));
   const completed = row.todo.completedAt !== null;
+  const threadShell = useQuietThreadShell(
+    row.todo.threadId === null ? null : scopeThreadRef(row.environmentId, row.todo.threadId),
+  );
+  // A draft never sent, or a deleted thread, leaves no shell; converting again relinks.
+  const linkedThread = threadShell !== null && threadShell.deletedAt === null ? threadShell : null;
   const value = draft ?? row.todo.text;
   const {
     attributes,
@@ -198,8 +215,21 @@ export function TodoOutlineRow(props: {
             {props.environmentLabel}
           </span>
         ) : null}
+        {linkedThread !== null ? <TodoThreadChip shell={linkedThread} now={props.now} /> : null}
         {canEdit ? (
-          <span className="opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+          <span className="flex items-center opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+            {linkedThread === null ? (
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost-muted"
+                aria-label={gt`Turn into a thread`}
+                title={gt`Turn into a thread`}
+                onClick={() => props.onConvert(row)}
+              >
+                <MessageSquarePlusIcon />
+              </Button>
+            ) : null}
             <Button
               type="button"
               size="icon-xs"

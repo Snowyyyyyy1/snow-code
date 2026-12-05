@@ -343,6 +343,10 @@
       "types": "./src/state/todoOutline.ts",
       "default": "./src/state/todoOutline.ts"
     },
+    "./state/todoThread": {
+      "types": "./src/state/todoThread.ts",
+      "default": "./src/state/todoThread.ts"
+    },
     "./state/todos": {
       "types": "./src/state/todos.ts",
       "default": "./src/state/todos.ts"

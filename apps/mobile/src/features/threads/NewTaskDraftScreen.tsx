@@ -167,10 +167,14 @@ export function NewTaskDraftScreen(props: {
   };
   readonly draftId?: string;
   readonly incomingShareId?: string;
+  readonly threadId?: string;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const [creationMetadata] = useState(makeTurnCommandMetadata);
+  const [creationMetadata] = useState(() => ({
+    ...makeTurnCommandMetadata(),
+    ...(props.threadId === undefined ? {} : { threadId: props.threadId }),
+  }));
   const projects = useProjects();
   const flow = useNewTaskFlow();
   const navigation = useNavigation();

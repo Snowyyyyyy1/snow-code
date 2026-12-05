@@ -13,7 +13,8 @@ import {
   type PendingTodo,
   type TodoView,
 } from "@t3tools/client-runtime/state/todoOutline";
-import { type EnvironmentId, TodoId } from "@t3tools/contracts";
+import { renderTodoPrompt } from "@t3tools/client-runtime/state/todoThread";
+import { type EnvironmentId, type ProjectId, ThreadId, TodoId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { useGT } from "gt-react-native";
 import { useContext, useRef, useState } from "react";
@@ -26,6 +27,8 @@ import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { Toast } from "../../components/ui/Toast";
 import { uuidv4 } from "../../lib/uuid";
+import { createNewTaskDraft, setComposerDraftText } from "../../state/use-composer-drafts";
+import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useProjects } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { todoEnvironment } from "../../state/todos";
@@ -62,9 +65,11 @@ export function TodosScreen() {
   const [newText, setNewText] = useState("");
   const [undo, setUndo] = useState<UndoNotice | null>(null);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const selectDetail = useSelectWorkspaceDetail();
 
   const now = DateTime.setZone(DateTime.nowUnsafe(), DateTime.zoneMakeLocal());
   const today = DateTime.formatIsoDate(now);
+  const nowIso = DateTime.formatIso(now);
   const shownTodos = applyPending(todosView.todos, pending);
   const rows = buildOutline(shownTodos, { view, project: null, now, collapsed });
   const projectLabels = new Map(
@@ -151,6 +156,30 @@ export function TodosScreen() {
     }
   };
 
+  const convertToThread = (row: OutlineRow, projectId: ProjectId) => {
+    const project = projects.find(
+      (candidate) => candidate.environmentId === row.environmentId && candidate.id === projectId,
+    );
+    if (project === undefined) return;
+    const environmentTodos = shownTodos
+      .filter((scoped) => scoped.environmentId === row.environmentId)
+      .map((scoped) => scoped.todo);
+    const draftKey = createNewTaskDraft({ environmentId: row.environmentId, projectId });
+    setComposerDraftText(
+      draftKey,
+      renderTodoPrompt(environmentTodos, row.todo.id, { includeAncestors: false }),
+    );
+    // The draft is created with this id when sent, so the to-do follows the thread from its first turn.
+    const threadId = ThreadId.make(uuidv4());
+    commit([
+      { environmentId: row.environmentId, upsert: { id: row.todo.id, threadId, projectId } },
+    ]);
+    selectDetail({
+      name: "Thread",
+      params: { draft: { draftId: draftKey, threadId, title: project.title } },
+    });
+  };
+
   const createTodo = () => {
     const text = newText.trim();
     if (text === "" || primaryEnvironmentId === null || !canCreate) return;
@@ -226,6 +255,7 @@ export function TodosScreen() {
               key={row.key}
               row={row}
               today={today}
+              now={nowIso}
               editing={editingKey === row.key}
               canEdit={canCreate}
               projectLabel={
@@ -246,6 +276,18 @@ export function TodosScreen() {
               }
               onToggleCollapsed={() => toggleCollapsed(row.key, !row.collapsed)}
               onCommand={(command) => run(command, row, row.todo.text)}
+              projects={projects.filter((project) => project.environmentId === row.environmentId)}
+              onConvert={(projectId) => convertToThread(row, projectId)}
+              onOpenThread={() => {
+                if (row.todo.threadId === null) return;
+                selectDetail({
+                  name: "Thread",
+                  params: {
+                    environmentId: String(row.environmentId),
+                    threadId: String(row.todo.threadId),
+                  },
+                });
+              }}
             />
           ))
         )}

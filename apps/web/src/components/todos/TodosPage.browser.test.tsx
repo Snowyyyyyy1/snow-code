@@ -8,7 +8,7 @@ import {
   type TodoUpsertInput,
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { ToastProvider } from "../ui/toast";
@@ -26,6 +26,8 @@ const testState = vi.hoisted(() => {
     },
     todos: [] as ScopedTodo[],
     deleted: [] as ScopedTodo[],
+    projects: [] as Array<{ environmentId: EnvironmentId; id: string; title: string }>,
+    openedThreads: [] as Array<{ projectId: string; prompt: string | undefined }>,
     view: { todos: [], waiting: false, failedEnvironmentIds: [] } as {
       todos: ScopedTodo[];
       waiting: boolean;
@@ -73,8 +75,21 @@ vi.mock(import("~/state/environments"), async (original) => {
 
 vi.mock(import("~/state/entities"), async (original) => {
   const actual = await original();
-  return { ...actual, useProjects: (() => []) as never };
+  return {
+    ...actual,
+    useProjects: (() => testState.projects) as never,
+    useQuietThreadShell: () => null,
+  };
 });
+
+vi.mock(import("~/hooks/useHandleNewThread"), async (original) => ({
+  ...(await original()),
+  useNewThreadHandler: (() =>
+    (projectRef: { projectId: string }, options?: { prompt?: string }) => {
+      testState.openedThreads.push({ projectId: projectRef.projectId, prompt: options?.prompt });
+      return Promise.resolve({ draftId: "draft-1", threadId: "thread-1" });
+    }) as never,
+}));
 
 vi.mock(import("~/state/use-atom-command"), async (original) => {
   const actual = await original();
@@ -274,5 +289,36 @@ describe("TodosPage outline editing", () => {
     await vi.waitFor(() =>
       expect(inputs(screen.container).map((input) => input.value)).toEqual(["Plan", "A", "B"]),
     );
+  });
+
+  it("turns a to-do with subtasks into a thread draft and links it", async () => {
+    testState.todos = [];
+    testState.openedThreads = [];
+    testState.projects = [
+      { environmentId: EnvironmentId.make("home"), id: "project-1", title: "Site" },
+    ];
+    refreshView();
+    await using screen = await render(<TodosPage />, { router: "/todos" });
+
+    await writeOutline(screen as never, "{Enter}Write tests{Tab}");
+    await vi.waitFor(() => expect(inputs(screen.container)).toHaveLength(2));
+    await userEvent.hover(inputs(screen.container)[0]!);
+    await userEvent.click(screen.getByRole("button", { name: "Turn into a thread" }).first());
+
+    const dialog = page.getByRole("dialog");
+    const prompt = dialog.getByRole("textbox", { name: "Prompt" });
+    await expect.element(prompt).toHaveValue("Plan\n\n- [ ] Write tests");
+    // base-ui's inert layer defeats Playwright's hit test here; the real click is checked live.
+    (dialog.getByRole("button", { name: "Open thread draft" }).element() as HTMLElement).click();
+
+    await vi.waitFor(() =>
+      expect(testState.todos.find(({ todo }) => todo.text === "Plan")?.todo).toMatchObject({
+        threadId: "thread-1",
+        projectId: "project-1",
+      }),
+    );
+    expect(testState.openedThreads).toEqual([
+      { projectId: "project-1", prompt: "Plan\n\n- [ ] Write tests" },
+    ]);
   });
 });

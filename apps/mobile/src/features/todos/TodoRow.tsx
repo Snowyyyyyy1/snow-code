@@ -1,5 +1,7 @@
 import type { MenuAction } from "@react-native-menu/menu";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { OutlineCommand, OutlineRow } from "@t3tools/client-runtime/state/todoOutline";
+import type { ProjectId } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
@@ -9,9 +11,12 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
 import { cn } from "../../lib/cn";
+import { useQuietThreadShell } from "../../state/entities";
+import { TodoThreadChip } from "./TodoThreadChip";
 
 const INDENT_PER_LEVEL = 22;
 const SWIPE_FAIL_OFFSET_Y: [number, number] = [-12, 12];
+const CONVERT_PREFIX = "convert:";
 
 /** Commands the long-press menu offers; the keyboard has the rest. */
 export type TodoMenuCommand = Extract<
@@ -31,9 +36,12 @@ function formatDueOn(dueOn: string, today: string): string {
 export function TodoRow(props: {
   readonly row: OutlineRow;
   readonly today: string;
+  readonly now: string;
   readonly editing: boolean;
   readonly canEdit: boolean;
   readonly projectLabel: string | null;
+  /** Projects in the to-do's environment a thread can start in. */
+  readonly projects: ReadonlyArray<{ readonly id: ProjectId; readonly title: string }>;
   readonly onStartEditing: () => void;
   /** Return pressed: keep the text and start the next line. */
   readonly onSubmit: (text: string) => void;
@@ -41,6 +49,8 @@ export function TodoRow(props: {
   readonly onToggleComplete: () => void;
   readonly onToggleCollapsed: () => void;
   readonly onCommand: (command: TodoMenuCommand) => void;
+  readonly onConvert: (projectId: ProjectId) => void;
+  readonly onOpenThread: () => void;
 }) {
   const gt = useGT();
   const { row } = props;
@@ -48,7 +58,29 @@ export function TodoRow(props: {
   const completed = todo.completedAt !== null;
   const overdue = !completed && todo.dueOn !== null && todo.dueOn < props.today;
   const [draft, setDraft] = useState(todo.text);
+  const threadShell = useQuietThreadShell(
+    todo.threadId === null ? null : scopeThreadRef(row.environmentId, todo.threadId),
+  );
+  // A draft never sent, or a deleted thread, leaves no shell; converting again relinks.
+  const linkedThread = threadShell !== null && threadShell.deletedAt === null ? threadShell : null;
+  const ownProject = props.projects.find((project) => project.id === todo.projectId);
+  const convertTitle = gt`Turn into a thread`;
+  const convertAction: MenuAction | null =
+    linkedThread !== null || props.projects.length === 0
+      ? null
+      : ownProject !== undefined
+        ? { id: `${CONVERT_PREFIX}${ownProject.id}`, title: convertTitle, image: "bubble.left" }
+        : {
+            id: "convert",
+            title: convertTitle,
+            image: "bubble.left",
+            subactions: props.projects.map((project) => ({
+              id: `${CONVERT_PREFIX}${project.id}`,
+              title: project.title,
+            })),
+          };
   const actions: MenuAction[] = [
+    ...(convertAction === null ? [] : [convertAction]),
     { id: "indent", title: gt`Indent`, image: "increase.indent" },
     { id: "outdent", title: gt`Outdent`, image: "decrease.indent" },
     { id: "moveUp", title: gt`Move up`, image: "arrow.up" },
@@ -143,6 +175,9 @@ export function TodoRow(props: {
               : formatDueOn(todo.dueOn, props.today)}
           </Text>
         ) : null}
+        {linkedThread === null ? null : (
+          <TodoThreadChip shell={linkedThread} now={props.now} onPress={props.onOpenThread} />
+        )}
         {props.projectLabel === null ? null : (
           <Text className="max-w-24 text-xs text-foreground-muted" numberOfLines={1}>
             {props.projectLabel}
@@ -173,6 +208,12 @@ export function TodoRow(props: {
         title={todo.text}
         actions={actions}
         onPressAction={({ nativeEvent }) => {
+          if (nativeEvent.event.startsWith(CONVERT_PREFIX)) {
+            const projectId = nativeEvent.event.slice(CONVERT_PREFIX.length);
+            const project = props.projects.find((candidate) => candidate.id === projectId);
+            if (project !== undefined) props.onConvert(project.id);
+            return;
+          }
           const command = actions.find((action) => action.id === nativeEvent.event)?.id;
           if (
             command === "indent" ||

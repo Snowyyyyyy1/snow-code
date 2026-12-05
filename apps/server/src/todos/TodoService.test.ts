@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { TodoId, type TodosUpdate } from "@t3tools/contracts";
+import { ThreadId, TodoId, type TodosUpdate } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -185,4 +185,95 @@ it.effect("sends the list first, then each change", () =>
       c,
     ]);
   }).pipe(Effect.scoped, Effect.provide(layerMemory)),
+);
+
+it.effect(
+  "follows a linked thread: settle completes, unsettle reopens only its own, delete unlinks",
+  () =>
+    Effect.gen(function* () {
+      const todos = yield* TodoService.TodoService;
+      const thread = ThreadId.make("thread-1");
+      const other = ThreadId.make("thread-2");
+      yield* todos.upsert({ id: a, text: "auto", threadId: thread });
+      yield* todos.upsert({ id: b, text: "manual", threadId: thread, autoComplete: false });
+      yield* todos.upsert({ id: c, text: "checked by hand", threadId: thread, completed: true });
+      yield* todos.upsert({ id: d, text: "another thread", threadId: other });
+      const state = () =>
+        todos.list.pipe(
+          Effect.map((list) =>
+            list.map((todo) => [todo.id, todo.completedBy, todo.threadId] as const),
+          ),
+        );
+
+      const cases: ReadonlyArray<{
+        readonly change: TodoService.TodoThreadChange;
+        readonly changed: ReadonlyArray<TodoId>;
+        readonly expected: ReadonlyArray<readonly [TodoId, string | null, ThreadId | null]>;
+      }> = [
+        {
+          change: "settled",
+          changed: [a],
+          expected: [
+            [a, "thread", thread],
+            [b, null, thread],
+            [c, "user", thread],
+            [d, null, other],
+          ],
+        },
+        {
+          change: "settled",
+          changed: [],
+          expected: [
+            [a, "thread", thread],
+            [b, null, thread],
+            [c, "user", thread],
+            [d, null, other],
+          ],
+        },
+        {
+          change: "unsettled",
+          changed: [a],
+          expected: [
+            [a, null, thread],
+            [b, null, thread],
+            [c, "user", thread],
+            [d, null, other],
+          ],
+        },
+        {
+          change: "deleted",
+          changed: [a, b, c],
+          expected: [
+            [a, null, null],
+            [b, null, null],
+            [c, "user", null],
+            [d, null, other],
+          ],
+        },
+      ];
+      for (const { change, changed, expected } of cases) {
+        const result = yield* todos.followThread(change, thread);
+        assert.deepStrictEqual(
+          result.map((todo) => todo.id).toSorted(),
+          [...changed].toSorted(),
+          change,
+        );
+        assert.deepStrictEqual(yield* state(), expected, change);
+      }
+    }).pipe(Effect.provide(layerMemory)),
+);
+
+it.effect("leaves a deleted to-do alone when its thread settles", () =>
+  Effect.gen(function* () {
+    const todos = yield* TodoService.TodoService;
+    const thread = ThreadId.make("thread-1");
+    yield* todos.upsert({ id: a, text: "gone", threadId: thread });
+    yield* todos.delete({ id: a });
+    assert.deepStrictEqual(yield* todos.followThread("settled", thread), []);
+    assert.deepStrictEqual(yield* todos.followThread("deleted", thread), []);
+    yield* todos.restore({ ids: [a] });
+    const [restored] = yield* todos.list;
+    assert.strictEqual(restored?.completedAt, null);
+    assert.strictEqual(restored?.threadId, null);
+  }).pipe(Effect.provide(layerMemory)),
 );

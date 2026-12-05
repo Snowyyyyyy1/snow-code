@@ -8,6 +8,7 @@ import {
   type TodoRestoreResult,
   type TodosUpdate,
   type TodoUpsertInput,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { pinOrderKeyBetween } from "@t3tools/shared/pinOrderKey";
@@ -25,6 +26,8 @@ import * as Stream from "effect/Stream";
 
 /** How long `restore` can undo a delete. Older deleted rows are purged on the next delete. */
 const TODO_RESTORE_WINDOW = Duration.minutes(1);
+
+export type TodoThreadChange = "settled" | "unsettled" | "deleted";
 
 interface TodoRow {
   readonly todo_id: string;
@@ -73,6 +76,14 @@ export class TodoService extends Context.Service<
     readonly upsert: (input: TodoUpsertInput) => Effect.Effect<Todo, TodoError>;
     readonly delete: (input: TodoDeleteInput) => Effect.Effect<TodoDeleteResult, TodoError>;
     readonly restore: (input: TodoRestoreInput) => Effect.Effect<TodoRestoreResult, TodoError>;
+    /**
+     * Follows a linked thread: settling completes to-dos that auto-complete, unsettling reopens
+     * only what settling completed, and deleting the thread unlinks it. Returns the changed to-dos.
+     */
+    readonly followThread: (
+      change: TodoThreadChange,
+      threadId: ThreadId,
+    ) => Effect.Effect<ReadonlyArray<Todo>, TodoError>;
   }
 >()("t3/todos/TodoService") {}
 
@@ -324,7 +335,41 @@ const make = Effect.gen(function* () {
     writeLock.withPermits(1),
   );
 
-  return TodoService.of({ list, subscribe, upsert, delete: remove, restore });
+  const followThread = Effect.fn("TodoService.followThread")(
+    function* (change: TodoThreadChange, threadId: ThreadId) {
+      const now = yield* nowIso;
+      const rows =
+        change === "settled"
+          ? yield* sql<TodoRow>`
+              UPDATE snow_todos
+              SET completed_at = ${now}, completed_by = 'thread', updated_at = ${now}
+              WHERE thread_id = ${threadId} AND deleted_at IS NULL
+                AND auto_complete = 1 AND completed_at IS NULL
+              RETURNING *
+            `
+          : change === "unsettled"
+            ? yield* sql<TodoRow>`
+                UPDATE snow_todos
+                SET completed_at = NULL, completed_by = NULL, updated_at = ${now}
+                WHERE thread_id = ${threadId} AND deleted_at IS NULL AND completed_by = 'thread'
+                RETURNING *
+              `
+            : yield* sql<TodoRow & { readonly deleted_at: string | null }>`
+                UPDATE snow_todos SET thread_id = NULL, updated_at = ${now}
+                WHERE thread_id = ${threadId}
+                RETURNING *
+              `.pipe(Effect.map((all) => all.filter((row) => row.deleted_at === null)));
+      const todos = yield* Effect.forEach(rows, rowToTodo);
+      if (todos.length > 0) {
+        yield* PubSub.publish(changes, { _tag: "changed", todos, removed: [] });
+      }
+      return todos;
+    },
+    toPersistenceError,
+    writeLock.withPermits(1),
+  );
+
+  return TodoService.of({ list, subscribe, upsert, delete: remove, restore, followThread });
 });
 
 export const layer = Layer.effect(TodoService, make);

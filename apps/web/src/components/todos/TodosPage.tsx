@@ -9,6 +9,7 @@ import {
 } from "@dnd-kit/core";
 import { restrictToParentElement, restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ProjectId, TodoId } from "@t3tools/contracts";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
@@ -17,6 +18,7 @@ import { ListTodoIcon, PlusIcon } from "lucide-react";
 import { useContext, useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { isElectron } from "~/env";
+import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { m } from "~/i18n/messages";
 import { randomUUID } from "~/lib/utils";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
@@ -51,6 +53,7 @@ import { toastManager } from "~/components/ui/toast";
 import { stackedThreadToast } from "~/components/ui/toastHelpers";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 
+import { ConvertTodoDialog, type ConvertTodoTarget } from "./ConvertTodoDialog";
 import { TodoOutlineRow, type TodoFocusRequest, type TodoRowKeyInput } from "./TodoOutlineRow";
 import {
   applyPending,
@@ -106,6 +109,8 @@ export function TodosPage() {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [focusRequest, setFocusRequest] = useState<TodoFocusRequest | null>(null);
   const [newText, setNewText] = useState("");
+  const [converting, setConverting] = useState<ConvertTodoTarget | null>(null);
+  const openNewThread = useNewThreadHandler();
   const composerRef = useRef<HTMLInputElement>(null);
   const initialComposerFocusPending = useRef(true);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
@@ -114,6 +119,7 @@ export function TodosPage() {
   const shownTodos = applyPending(serverTodos, pending);
   const now = DateTime.setZone(DateTime.nowUnsafe(), DateTime.zoneMakeLocal());
   const today = DateTime.formatIsoDate(now);
+  const nowIso = DateTime.formatIso(now);
   const projectFilter: TodoProjectFilter | null =
     search.environmentId === undefined || search.projectId === undefined
       ? null
@@ -176,7 +182,6 @@ export function TodosPage() {
     }
     if (changes.length === 0) return;
 
-    const nowIso = DateTime.formatIso(DateTime.nowUnsafe());
     const entriesByChange = changes.map(
       (change) => [change, pendingFor(change, shownTodos, nowIso)] as const,
     );
@@ -300,6 +305,19 @@ export function TodosPage() {
     });
   };
 
+  const convertTodo = async (projectId: ProjectId, prompt: string) => {
+    if (converting === null) return;
+    const { environmentId, todo } = converting;
+    const opened = await openNewThread(scopeProjectRef(environmentId, projectId), { prompt });
+    if (opened === null) return;
+    setConverting(null);
+    // The draft keeps this thread id when sent, so the to-do follows the thread from its first turn.
+    void upsert({
+      environmentId,
+      input: { id: todo.id, threadId: opened.threadId, projectId },
+    });
+  };
+
   const onComposerKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
     event.preventDefault();
@@ -418,6 +436,7 @@ export function TodosPage() {
                         key={row.key}
                         row={row}
                         today={today}
+                        now={nowIso}
                         projectLabel={
                           row.todo.projectId === null
                             ? null
@@ -455,6 +474,9 @@ export function TodosPage() {
                         onFocusHandled={(key) => {
                           if (focusRequest?.key === key) setFocusRequest(null);
                         }}
+                        onConvert={(target) =>
+                          setConverting({ environmentId: target.environmentId, todo: target.todo })
+                        }
                       />
                     ))}
                   </ol>
@@ -476,6 +498,15 @@ export function TodosPage() {
           </div>
         </div>
       </div>
+      <ConvertTodoDialog
+        target={converting}
+        todos={shownTodos
+          .filter((scoped) => scoped.environmentId === converting?.environmentId)
+          .map((scoped) => scoped.todo)}
+        projects={projects.filter((project) => project.environmentId === converting?.environmentId)}
+        onClose={() => setConverting(null)}
+        onConvert={convertTodo}
+      />
     </SidebarInset>
   );
 }
