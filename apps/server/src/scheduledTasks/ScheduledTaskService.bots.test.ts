@@ -83,7 +83,8 @@ interface Notice {
 /** Chain entries on these instances are unavailable. */
 const MISSING_INSTANCES: ReadonlySet<string> = new Set(["gone"]);
 
-const withService = <A, E>(
+/** Builds the service over whatever database the caller provides, so a test can restart it. */
+const withServiceOn = <A, E>(
   body: (input: {
     readonly service: ScheduledTaskService.ScheduledTaskService["Service"];
     readonly notices: Ref.Ref<ReadonlyArray<Notice>>;
@@ -163,7 +164,10 @@ const withService = <A, E>(
         globalPerHour: 300,
       }),
     );
-  }).pipe(Effect.provide(SqlitePersistence.layerMemory));
+  });
+
+const withService = <A, E>(...args: Parameters<typeof withServiceOn<A, E>>) =>
+  withServiceOn(...args).pipe(Effect.provide(SqlitePersistence.layerMemory));
 
 it.effect(
   "a bot's new-thread run takes its tag and first available model, and notes the skip",
@@ -336,87 +340,107 @@ it.effect("a run gate skips a due occurrence to the next one, and a manual run i
   }),
 );
 
-/** Runs a task once, ends its run quietly, then lets the run complete; returns the commands sent. */
-const runQuietly = (threadMode: "new_thread" | "continue") =>
+/**
+ * Runs a task once, ends its run quietly, then lets the run complete; returns the commands sent.
+ * With `restart`, the server stops before the run ends and a fresh one settles it.
+ */
+const runQuietly = (threadMode: "new_thread" | "continue", restart = false) =>
   Effect.gen(function* () {
     const runId = RunId.make("run:quiet");
     const sentMessage = yield* Ref.make<MessageId | null>(null);
     const snoozedUntil = yield* Ref.make<DateTime.Utc | null>(null);
+    // Stands in for the command receipt store, which outlives the service.
+    const receipts = yield* Ref.make<ReadonlySet<string>>(new Set());
     const commands = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand["type"]>>([]);
     const runEnds = yield* Deferred.make<void>();
     const settled = yield* Deferred.make<void>();
-    yield* withService(
-      ({ service }) =>
-        Effect.gen(function* () {
-          const { task } = yield* service.upsert(
-            yield* taskInput(`quiet-${threadMode}`, { threadMode }),
-          );
-          const { threadId } = yield* service.runNow({ id: task.id });
-          yield* service.endRunQuietly({ threadId: threadId!, runId });
-          expect(yield* Ref.get(commands)).toEqual(["thread.snooze"]);
-          yield* Deferred.succeed(runEnds, undefined);
-          yield* Deferred.await(settled);
-        }),
-      {
-        bots: [bot(BOT_ID)],
-        launch: (input) =>
-          Ref.set(sentMessage, input.initialMessage?.messageId ?? null).pipe(
-            Effect.as({ threadId: ThreadId.make("thread:bot-run") } as never),
+    const dependencies: Parameters<typeof withServiceOn>[1] = {
+      bots: [bot(BOT_ID)],
+      launch: (input) =>
+        Ref.set(sentMessage, input.initialMessage?.messageId ?? null).pipe(
+          Effect.as({ threadId: ThreadId.make("thread:bot-run") } as never),
+        ),
+      threads: {
+        sendToThread: (input) =>
+          Ref.set(sentMessage, input.messageId).pipe(
+            Effect.as({ run: { id: runId, status: "queued" } } as never),
           ),
-        threads: {
-          sendToThread: (input) =>
-            Ref.set(sentMessage, input.messageId).pipe(
-              Effect.as({ run: { id: runId, status: "queued" } } as never),
+        getThreadShell: (threadId) =>
+          Ref.get(snoozedUntil).pipe(
+            Effect.map(
+              (until) =>
+                ({ id: threadId, projectId: "project-bots", snoozedUntil: until }) as never,
             ),
-          getThreadShell: (threadId) =>
-            Ref.get(snoozedUntil).pipe(
-              Effect.map(
-                (until) =>
-                  ({ id: threadId, projectId: "project-bots", snoozedUntil: until }) as never,
-              ),
+          ),
+        getProjectThreadRecords: () =>
+          Ref.get(sentMessage).pipe(
+            Effect.map(
+              (messageId) =>
+                ({
+                  runs: [{ id: runId, status: "running", userMessageId: messageId }],
+                  messages: [{ id: messageId, scheduledTaskId: "scheduled-task:any" }],
+                  turnItems: [],
+                }) as never,
             ),
-          getProjectThreadRecords: () =>
-            Ref.get(sentMessage).pipe(
-              Effect.map(
-                (messageId) =>
-                  ({
-                    runs: [{ id: runId, status: "running", userMessageId: messageId }],
-                    messages: [{ id: messageId, scheduledTaskId: "scheduled-task:any" }],
-                    turnItems: [],
-                  }) as never,
-              ),
-            ),
-          waitForThread: () =>
-            Deferred.await(runEnds).pipe(
-              Effect.as({ run: { id: runId, status: "completed" }, timedOut: false } as never),
-            ),
-          dispatch: (command) =>
-            Effect.gen(function* () {
-              yield* Ref.update(commands, (all) => [...all, command.type]);
-              if (command.type === "thread.snooze") {
-                yield* Ref.set(snoozedUntil, DateTime.makeUnsafe(command.snoozedUntil));
-              }
-              if (command.type === "thread.archive" || command.type === "thread.unsnooze") {
-                yield* Deferred.succeed(settled, undefined);
-              }
-              return {} as never;
-            }),
-        },
+          ),
+        waitForThread: () =>
+          Deferred.await(runEnds).pipe(
+            Effect.as({ run: { id: runId, status: "completed" }, timedOut: false } as never),
+          ),
+        hasReceipt: (commandId) => Ref.get(receipts).pipe(Effect.map((all) => all.has(commandId))),
+        dispatch: (command) =>
+          Effect.gen(function* () {
+            yield* Ref.update(commands, (all) => [...all, command.type]);
+            yield* Ref.update(receipts, (all) => new Set(all).add(command.commandId));
+            if (command.type === "thread.snooze") {
+              yield* Ref.set(snoozedUntil, DateTime.makeUnsafe(command.snoozedUntil));
+            }
+            if (command.type === "thread.archive" || command.type === "thread.unsnooze") {
+              yield* Deferred.succeed(settled, undefined);
+            }
+            return {} as never;
+          }),
       },
+    };
+    const startQuietRun = ({
+      service,
+    }: {
+      readonly service: ScheduledTaskService.ScheduledTaskService["Service"];
+    }) =>
+      Effect.gen(function* () {
+        const { task } = yield* service.upsert(
+          yield* taskInput(`quiet-${threadMode}`, { threadMode }),
+        );
+        const { threadId } = yield* service.runNow({ id: task.id });
+        yield* service.endRunQuietly({ threadId: threadId!, runId });
+        expect(yield* Ref.get(commands)).toEqual(["thread.snooze"]);
+      });
+    const endRun = Deferred.succeed(runEnds, undefined).pipe(
+      Effect.andThen(Deferred.await(settled)),
     );
+    yield* restart
+      ? Effect.gen(function* () {
+          yield* withServiceOn(startQuietRun, dependencies);
+          yield* withServiceOn(() => endRun, dependencies);
+        }).pipe(Effect.provide(SqlitePersistence.layerMemory))
+      : withService((input) => startQuietRun(input).pipe(Effect.andThen(endRun)), dependencies);
     return yield* Ref.get(commands);
   });
 
-it.effect("a quiet run stays snoozed while it runs, then its own new thread is archived", () =>
-  Effect.gen(function* () {
-    expect(yield* runQuietly("new_thread")).toEqual(["thread.snooze", "thread.archive"]);
-  }),
+it.effect.each([false, true])(
+  "a quiet run stays snoozed while it runs, then its own new thread is archived (restart: %s)",
+  (restart) =>
+    Effect.gen(function* () {
+      expect(yield* runQuietly("new_thread", restart)).toEqual(["thread.snooze", "thread.archive"]);
+    }),
 );
 
-it.effect("a quiet run in a bound thread wakes that thread when it ends", () =>
-  Effect.gen(function* () {
-    expect(yield* runQuietly("continue")).toEqual(["thread.snooze", "thread.unsnooze"]);
-  }),
+it.effect.each([false, true])(
+  "a quiet run in a bound thread wakes that thread when it ends (restart: %s)",
+  (restart) =>
+    Effect.gen(function* () {
+      expect(yield* runQuietly("continue", restart)).toEqual(["thread.snooze", "thread.unsnooze"]);
+    }),
 );
 
 it.effect("only a run a task started can end quietly", () =>

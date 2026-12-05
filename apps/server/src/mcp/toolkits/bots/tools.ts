@@ -12,6 +12,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
+import * as BotConsultAnswers from "../../../bots/BotConsultAnswers.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import * as BotStore from "../../../bots/BotStore.ts";
 import { BotSkillInput } from "../../../bots/BotSkills.ts";
@@ -28,6 +29,7 @@ const shared = {
     ThreadManagementService.ThreadManagementService,
     BotStore.BotStore,
     BotService.BotService,
+    BotConsultAnswers.BotConsultAnswers,
     ScheduledTaskService.ScheduledTaskService,
     ServerConfig.ServerConfig,
     FileSystem.FileSystem,

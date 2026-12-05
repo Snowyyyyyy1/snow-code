@@ -17,11 +17,15 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import * as BotConsultAnswers from "../../../bots/BotConsultAnswers.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import { BOT_SKILL_BODY_MAX_LENGTH, saveBotSkill } from "../../../bots/BotSkills.ts";
 import * as BotStore from "../../../bots/BotStore.ts";
@@ -83,6 +87,7 @@ const callTools = Effect.fnUntraced(function* (input: {
         Layer.mergeAll(
           threads,
           input.scheduledTasks ?? unusedScheduledTasks,
+          Layer.mock(BotConsultAnswers.BotConsultAnswers)({}),
           Layer.succeed(McpInvocationContext.McpInvocationContext, threadScope(input.threadId)),
         ),
       ),
@@ -221,6 +226,10 @@ const makeWorld = Effect.gen(function* () {
   /** Bots whose consults answer late. */
   const lateBots = new Set<string>();
   const firstSend = yield* Deferred.make<ThreadManagement.ThreadManagementSendInput>();
+  /** Late answers finish when this completes; a test swaps in a pending one to hold them. */
+  const answered = yield* Deferred.make<void>();
+  yield* Deferred.succeed(answered, undefined);
+  const lateAnswers = yield* Ref.make(answered);
   const runThread = (runId: RunId) => ThreadId.make(runId.slice("run:".length));
 
   const threadService = Layer.mock(ThreadManagement.ThreadManagementService)({
@@ -269,15 +278,19 @@ const makeWorld = Effect.gen(function* () {
       );
     }) as never,
     waitForThread: (input) =>
-      Effect.succeed(
-        threads.get(input.threadId)?.late === true && input.timeoutMs <= 45_000
-          ? { threadId: input.threadId, run: null, timedOut: true }
-          : {
-              threadId: input.threadId,
-              run: { id: input.runId, status: "completed", activeAttemptId: null } as never,
-              timedOut: false,
-            },
-      ) as never,
+      Effect.gen(function* () {
+        const late = threads.get(input.threadId)?.late === true;
+        if (late && input.timeoutMs <= 45_000) {
+          return { threadId: input.threadId, run: null, timedOut: true };
+        }
+        if (late) yield* Deferred.await(yield* Ref.get(lateAnswers));
+        return {
+          threadId: input.threadId,
+          run: { id: input.runId, status: "completed", activeAttemptId: null } as never,
+          timedOut: false,
+        };
+      }) as never,
+    hasReceipt: (commandId) => Effect.succeed(sends.some((send) => send.commandId === commandId)),
     sendToThread: (input) =>
       Effect.gen(function* () {
         sends.push(input);
@@ -308,6 +321,40 @@ const makeWorld = Effect.gen(function* () {
       }),
   });
 
+  /** Completes when the server removes a waiting consult's file, once its answers are sent. */
+  const removed = yield* Deferred.make<string>();
+  const fs = yield* FileSystem.FileSystem;
+  const watchedFs = Layer.succeed(
+    FileSystem.FileSystem,
+    FileSystem.FileSystem.of({
+      ...fs,
+      remove: (path, options) =>
+        fs
+          .remove(path, options)
+          .pipe(
+            Effect.andThen(path.endsWith(".json") ? Deferred.succeed(removed, path) : Effect.void),
+          ),
+    }),
+  );
+  // The server's own instance, which a restart replaces.
+  const startServer = Effect.gen(function* () {
+    const scope = yield* Scope.make();
+    const context = yield* Layer.buildWithScope(
+      BotConsultAnswers.layer.pipe(Layer.provide(threadService), Layer.provide(watchedFs)),
+      scope,
+    );
+    return { scope, context };
+  });
+  const server = yield* Ref.make(yield* startServer);
+  yield* Effect.addFinalizer(() =>
+    Ref.get(server).pipe(Effect.flatMap(({ scope }) => Scope.close(scope, Exit.void))),
+  );
+  /** Stops the server while late answers are still running, then starts a fresh one. */
+  const restartServer = Effect.gen(function* () {
+    yield* Scope.close((yield* Ref.get(server)).scope, Exit.void);
+    yield* Ref.set(server, yield* startServer);
+  });
+
   const toolkit = yield* BotsToolkit.pipe(
     Effect.provide(McpToolAccess.HandlersLayer.layer(BotsHandlers.layer)),
   );
@@ -326,6 +373,7 @@ const makeWorld = Effect.gen(function* () {
           botService,
           unusedScheduledTasks,
           Layer.succeed(McpInvocationContext.McpInvocationContext, threadScope(threadId)),
+          Layer.effectContext(Ref.get(server).pipe(Effect.map(({ context }) => context))),
         ),
       ),
     );
@@ -342,7 +390,10 @@ const makeWorld = Effect.gen(function* () {
     launches,
     sends,
     lateBots,
+    lateAnswers,
     firstSend,
+    removed,
+    restartServer,
     call,
     bot,
     ownerThread,
@@ -587,6 +638,38 @@ it.effect("asks several bots at once and sends the late answers together to the 
       expect(delivered.text).toContain("Slow answers.");
       expect(delivered.text).toContain("Slower answers.");
       expect(delivered.text).not.toContain("Fast answers.");
+    }),
+  ),
+);
+
+it.effect("late answers still reach the asker after the server restarts", () =>
+  withBotState(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { botsDir } = yield* ServerConfig.ServerConfig;
+      const world = yield* makeWorld;
+      const lead = yield* world.bot("Lead");
+      yield* world.bot("Slow");
+      world.lateBots.add("Slow");
+      const held = yield* Deferred.make<void>();
+      yield* Ref.set(world.lateAnswers, held);
+      const from = world.ownerThread(lead);
+
+      yield* world.call(from, "bot_consult", { bots: ["Slow"], question: "Ship it?" });
+      const waiting = path.join(botsDir, lead.id, "consult-answers");
+      expect(yield* fs.readDirectory(waiting)).toHaveLength(1);
+
+      yield* world.restartServer;
+      expect(world.sends).toHaveLength(0);
+      yield* Deferred.succeed(held, undefined);
+
+      const delivered = yield* Deferred.await(world.firstSend);
+      expect(delivered).toMatchObject({ threadId: from, mode: "queue" });
+      expect(delivered.text).toContain("Slow answers.");
+      expect(delivered.messageId).toContain(lead.id);
+      yield* Deferred.await(world.removed);
+      expect(yield* fs.readDirectory(waiting)).toEqual([]);
     }),
   ),
 );

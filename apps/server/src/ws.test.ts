@@ -99,6 +99,7 @@ import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as BotImport from "./bots/BotImport.ts";
 import * as BotMemoryStore from "./bots/BotMemoryStore.ts";
+import * as BotConsultAnswers from "./bots/BotConsultAnswers.ts";
 import * as BotService from "./bots/BotService.ts";
 import * as BotGroups from "./bots/BotGroups.ts";
 import * as TelegramChannel from "./bots/channels/TelegramChannel.ts";
@@ -1009,6 +1010,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(BotMemoryStore.BotMemoryStore)({}),
   Layer.mock(BotImport.BotImport)({}),
   Layer.mock(BotService.BotService)({}),
+  Layer.mock(BotConsultAnswers.BotConsultAnswers)({}),
   Layer.mock(BotGroups.BotGroups)({
     postOwnerMessage: () => Effect.succeed(null),
   }),

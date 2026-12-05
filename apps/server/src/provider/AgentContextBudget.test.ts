@@ -14,6 +14,7 @@ import { McpSchema, McpServer } from "effect/ai";
 import { AssetSigner } from "../assets/AssetSigner.ts";
 import { BotMemoryStore } from "../bots/BotMemoryStore.ts";
 import { BotRecall } from "../bots/BotRecall.ts";
+import { BotConsultAnswers } from "../bots/BotConsultAnswers.ts";
 import { BotService } from "../bots/BotService.ts";
 import { BotStore } from "../bots/BotStore.ts";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
@@ -112,6 +113,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(BotMemoryStore)({}),
   Layer.mock(BotRecall)({}),
   Layer.mock(BotService)({}),
+  Layer.mock(BotConsultAnswers)({}),
   Layer.mock(BotStore)({}),
   Layer.mock(VcsStatusBroadcaster)({}),
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));

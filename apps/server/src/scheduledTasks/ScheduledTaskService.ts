@@ -622,8 +622,6 @@ export const layer = Layer.effect(
     // Kept in memory: a restart forgets them, as it forgets the webhook rate windows.
     const runStarts = yield* Ref.make<RunStarts>({ all: [], byTask: new Map(), byBot: new Map() });
     const failureStreaks = yield* Ref.make<ReadonlyMap<ScheduledTaskId, number>>(new Map());
-    // The snooze each quiet run set, by run. Lost on restart, when the snooze simply runs out.
-    const quietRuns = yield* Ref.make<ReadonlyMap<RunId, number>>(new Map());
     const cappedDeferrals = yield* Ref.make<ReadonlyMap<ScheduledTaskId, number>>(new Map());
     // Notifications re-emit the full list; slow subscribers need only the newest dirty signal.
     const changesPubSub = yield* PubSub.sliding<void>(1);
@@ -1141,9 +1139,6 @@ export const layer = Layer.effect(
           threadId,
           snoozedUntil: iso(snoozedUntil),
         });
-        yield* Ref.update(quietRuns, (snoozes) =>
-          new Map(snoozes).set(runId, DateTime.toEpochMillis(snoozedUntil)),
-        );
       },
       Effect.mapError((cause) =>
         isScheduledTaskError(cause)
@@ -1153,18 +1148,18 @@ export const layer = Layer.effect(
     );
 
     // After a quiet run, a thread it opened for itself is archived; a bound thread wakes, unless
-    // something else snoozed it since.
+    // something snoozed it longer since. The snooze's command receipt marks the run quiet, so
+    // this still settles after a restart.
     const settleQuietRun = Effect.fn("ScheduledTaskService.settleQuietRun")(
       function* (
         threadId: ThreadId,
         run: { readonly id: RunId; readonly status: string },
         opensThread: boolean,
       ) {
-        const snoozedUntil = yield* Ref.modify(quietRuns, (snoozes) => [
-          snoozes.get(run.id),
-          withoutKey(snoozes, run.id),
-        ]);
-        if (snoozedUntil === undefined) return;
+        const quiet = yield* threadManagement.hasReceipt(
+          CommandId.make(`scheduled-run-quiet:${run.id}`),
+        );
+        if (!quiet) return;
         if (run.status === "completed" && opensThread) {
           yield* threadManagement.dispatch({
             type: "thread.archive",
@@ -1174,9 +1169,10 @@ export const layer = Layer.effect(
           return;
         }
         const shell = yield* threadManagement.getThreadShell(threadId);
+        const latestQuietWake = DateTime.addDuration(yield* DateTime.now, QUIET_RUN_SNOOZE);
         if (
           shell?.snoozedUntil == null ||
-          DateTime.toEpochMillis(shell.snoozedUntil) !== snoozedUntil
+          DateTime.isGreaterThan(shell.snoozedUntil, latestQuietWake)
         ) {
           return;
         }
