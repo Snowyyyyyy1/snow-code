@@ -4,12 +4,14 @@ import {
   type Todo,
   TodoId,
   type TodoDeleteInput,
+  type TodoRestoreInput,
   type TodoUpsertInput,
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
+import { ToastProvider } from "../ui/toast";
 
 const testState = vi.hoisted(() => {
   const todosAtom = {};
@@ -23,6 +25,7 @@ const testState = vi.hoisted(() => {
       restore: { permissionAtom: () => permissionAtom },
     },
     todos: [] as ScopedTodo[],
+    deleted: [] as ScopedTodo[],
     view: { todos: [], waiting: false, failedEnvironmentIds: [] } as {
       todos: ScopedTodo[];
       waiting: boolean;
@@ -92,8 +95,19 @@ function refreshView() {
 function execute(command: unknown, value: unknown) {
   const envelope = value as {
     environmentId: EnvironmentId;
-    input: TodoUpsertInput | TodoDeleteInput;
+    input: TodoUpsertInput | TodoDeleteInput | TodoRestoreInput;
   };
+  if (command === testState.commands.restore) {
+    const ids = new Set((envelope.input as TodoRestoreInput).ids);
+    const restored = testState.deleted.filter((scoped) => ids.has(scoped.todo.id));
+    testState.deleted = testState.deleted.filter((scoped) => !ids.has(scoped.todo.id));
+    testState.todos.push(...restored);
+    refreshView();
+    return Promise.resolve({
+      _tag: "Success" as const,
+      value: { restoredIds: restored.map((scoped) => scoped.todo.id) },
+    });
+  }
   if (command === testState.commands.delete) {
     const input = envelope.input as TodoDeleteInput;
     const removed = new Set<TodoId>([input.id]);
@@ -108,9 +122,10 @@ function execute(command: unknown, value: unknown) {
         }
       }
     }
-    testState.todos = testState.todos.filter(
-      (scoped) => scoped.environmentId !== envelope.environmentId || !removed.has(scoped.todo.id),
-    );
+    const gone = (scoped: ScopedTodo) =>
+      scoped.environmentId === envelope.environmentId && removed.has(scoped.todo.id);
+    testState.deleted.push(...testState.todos.filter(gone));
+    testState.todos = testState.todos.filter((scoped) => !gone(scoped));
     refreshView();
     return Promise.resolve({ _tag: "Success" as const, value: { deletedIds: [...removed] } });
   }
@@ -168,6 +183,23 @@ const inputs = (container: HTMLElement) => [
   ...container.querySelectorAll<HTMLInputElement>("[data-todo-input-key]"),
 ];
 
+async function writeOutline(screen: { getByRole: (...args: never[]) => unknown }, keys: string) {
+  await userEvent.type(
+    (screen.getByRole as (role: string, options: { name: string }) => HTMLElement)("textbox", {
+      name: "Add a to-do",
+    }),
+    "Plan",
+  );
+  await userEvent.keyboard(`{Enter}${keys}`);
+}
+
+const textsAndParents = () => {
+  const byId = new Map(testState.todos.map(({ todo }) => [todo.id, todo]));
+  return testState.todos
+    .map(({ todo }) => [todo.text, todo.parentId === null ? null : byId.get(todo.parentId)?.text])
+    .toSorted((left, right) => String(left[0]).localeCompare(String(right[0])));
+};
+
 describe("TodosPage outline editing", () => {
   it("writes a three-level outline and checks off the leaf without leaving the keyboard", async () => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
@@ -199,6 +231,48 @@ describe("TodosPage outline editing", () => {
       expect(
         testState.todos.find(({ todo }) => todo.text === "Second")?.todo.completedAt,
       ).not.toBeNull(),
+    );
+  });
+
+  it("moves, outdents and deletes with undo from the keyboard", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    testState.todos = [];
+    testState.deleted = [];
+    refreshView();
+    await using screen = await render(
+      <ToastProvider>
+        <TodosPage />
+      </ToastProvider>,
+      { router: "/todos" },
+    );
+
+    await writeOutline(screen as never, "{Enter}A{Tab}{Enter}B");
+    await vi.waitFor(() => expect(inputs(screen.container)).toHaveLength(3));
+    expect(inputs(screen.container).map((input) => input.value)).toEqual(["Plan", "A", "B"]);
+
+    await userEvent.keyboard("{Control>}{Shift>}{ArrowUp}{/Shift}{/Control}");
+    await vi.waitFor(() =>
+      expect(inputs(screen.container).map((input) => input.value)).toEqual(["Plan", "B", "A"]),
+    );
+    expect(document.activeElement).toBe(inputs(screen.container)[1]);
+
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    await vi.waitFor(() =>
+      expect(textsAndParents()).toEqual([
+        ["A", "Plan"],
+        ["B", null],
+        ["Plan", null],
+      ]),
+    );
+
+    await userEvent.click(inputs(screen.container)[0]!);
+    await userEvent.keyboard("{Control>}{Shift>}{Backspace}{/Shift}{/Control}");
+    await vi.waitFor(() =>
+      expect(inputs(screen.container).map((input) => input.value)).toEqual(["B"]),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await vi.waitFor(() =>
+      expect(inputs(screen.container).map((input) => input.value)).toEqual(["Plan", "A", "B"]),
     );
   });
 });

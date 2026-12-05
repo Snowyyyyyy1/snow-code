@@ -64,6 +64,7 @@ import {
   type PendingTodo,
   type TodoProjectFilter,
   type TodoView,
+  todoKey,
 } from "./todoOutline.logic";
 
 const EVERY_PROJECT = "every-project";
@@ -237,7 +238,14 @@ export function TodosPage() {
               children: gt`Undo`,
               onClick: () => {
                 toastManager.close(toastId);
-                void restoreTodos({ environmentId, input: { ids: deletedIds } });
+                const restoredKeys = deletedIds.map((id) => todoKey(environmentId, id));
+                void restoreTodos({ environmentId, input: { ids: deletedIds } }).then(() =>
+                  setPending((current) => {
+                    const next = new Map(current);
+                    for (const key of restoredKeys) next.delete(key);
+                    return next;
+                  }),
+                );
               },
             },
           }),
@@ -271,7 +279,7 @@ export function TodosPage() {
           },
         },
       ],
-      { focus: { key: `${environmentId}|${id}`, caret: "end" } },
+      { focus: { key: todoKey(environmentId, id), caret: "end" } },
     );
     setNewText("");
   };

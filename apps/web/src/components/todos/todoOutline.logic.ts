@@ -14,7 +14,7 @@ import type * as DateTime from "effect/DateTime";
 
 export type TodoView = "today" | "all";
 
-const todoKey = (environmentId: EnvironmentId, id: TodoId) => `${environmentId}|${id}`;
+export const todoKey = (environmentId: EnvironmentId, id: TodoId) => `${environmentId}|${id}`;
 const keyOf = (scoped: ScopedTodo) => todoKey(scoped.environmentId, scoped.todo.id);
 
 export interface TodoProjectFilter {

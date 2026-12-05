@@ -2,10 +2,11 @@ import { useAtomValue } from "@effect/atom-react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { useGT } from "gt-react";
-import { ChevronDownIcon, ChevronRightIcon, GripVerticalIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, GripVerticalIcon, Trash2Icon } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { cn, isMacPlatform } from "~/lib/utils";
+import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
 import { todoEnvironment } from "~/state/todos";
 
@@ -191,6 +192,21 @@ export function TodoOutlineRow(props: {
         {props.environmentLabel !== null ? (
           <span className="max-w-24 truncate rounded-sm bg-muted/40 px-1 py-0.5">
             {props.environmentLabel}
+          </span>
+        ) : null}
+        {canEdit ? (
+          <span className="opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-label={gt`Delete to-do`}
+              onClick={() =>
+                props.onCommand("delete", row.key, { text: value, caret: value.length })
+              }
+            >
+              <Trash2Icon />
+            </Button>
           </span>
         ) : null}
       </span>
