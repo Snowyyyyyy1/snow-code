@@ -97,6 +97,8 @@ export class BotRecall extends Context.Service<
       botId: BotId,
       input: RecallThreadPageInput,
     ) => Effect.Effect<RecallWindow | null, BotRecallError>;
+    /** When the owner last wrote in one of the bot's threads, or null if never. Task prompts do not count. */
+    readonly latestOwnerMessageAt: (botId: BotId) => Effect.Effect<string | null, BotRecallError>;
   }
 >()("t3/bots/BotRecall") {}
 
@@ -440,6 +442,29 @@ export const layer = Layer.effect(
       Effect.mapError(failed),
     );
 
-    return { search, listThreads, readAround, readThread } satisfies BotRecall["Service"];
+    const latestOwnerMessageAt: BotRecall["Service"]["latestOwnerMessageAt"] = Effect.fn(
+      "BotRecall.latestOwnerMessageAt",
+    )(function* (botId) {
+      const [row] = yield* sql<{ readonly at: string | null }>`
+        WITH ${botThreads(botId)}
+        SELECT max(messages.created_at) AS at
+        FROM bot_threads
+        CROSS JOIN orchestration_v2_projection_messages AS messages
+        WHERE messages.thread_id = bot_threads.thread_id
+          AND messages.role = 'user'
+          AND ${shown}
+          AND coalesce(json_extract(messages.payload_json, '$.createdBy'), 'user') NOT IN ('agent', 'system')
+          AND json_extract(messages.payload_json, '$.scheduledTaskId') IS NULL
+      `.pipe(NodeSqliteClient.readOnly, Effect.mapError(failed));
+      return row?.at ?? null;
+    });
+
+    return {
+      search,
+      listThreads,
+      readAround,
+      readThread,
+      latestOwnerMessageAt,
+    } satisfies BotRecall["Service"];
   }),
 );

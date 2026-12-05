@@ -22,6 +22,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as BotMemoryStore from "./BotMemoryStore.ts";
+import * as BotRunGate from "./BotRunGate.ts";
 import * as BotStore from "./BotStore.ts";
 import * as BotTidy from "./BotTidy.ts";
 
@@ -37,10 +38,11 @@ const withGate = <A, E>(
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-bot-tidy-" });
     return yield* body.pipe(
       Effect.provide(
-        BotTidy.layerRunGate.pipe(
+        BotRunGate.layer.pipe(
           Layer.provideMerge(BotMemoryStore.layer),
           Layer.provideMerge(BotStore.layer),
           Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
+          Layer.provide(SqlitePersistence.layerMemory),
         ),
       ),
     );

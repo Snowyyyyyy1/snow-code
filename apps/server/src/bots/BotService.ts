@@ -39,6 +39,7 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import { forkParked } from "../serverActivation.ts";
 import * as BotStore from "./BotStore.ts";
 import * as BotThreads from "./BotThreads.ts";
+import * as BotMemoryReview from "./BotMemoryReview.ts";
 import * as BotTidy from "./BotTidy.ts";
 
 export const BOT_MAIN_THREAD_RUNTIME_MODE: RuntimeMode = "auto";
@@ -75,7 +76,7 @@ export class BotService extends Context.Service<
     /** Deletes the bot's tasks and files and untags its threads, archived ones too; threads stay. */
     readonly delete: (id: BotId) => Effect.Effect<void, BotError>;
     /**
-     * Gives every bot its weekly memory tidy task once, moves an older tidy task out of the main
+     * Gives every bot its memory tidy and review tasks once, moves an older tidy task out of the main
      * thread into new threads, and archives the bot's idle one-off threads.
      */
     readonly maintain: Effect.Effect<void>;
@@ -89,7 +90,7 @@ export class BotService extends Context.Service<
 export const PROPOSAL_TASK_PROMPT = [
   "Daily check-in. Review recent work: your own recent threads (recall with no query), and the user's open threads and pull requests if your tools can see them.",
   "Then propose up to three next steps you could take, one line each with the reason.",
-  "Do not start any of them. Wait for the user to pick one. If nothing is worth proposing, say so in one line.",
+  "Do not start any of them. Wait for the user to pick one. If nothing is worth proposing, call bot_end_quietly, then say so in one line.",
 ].join("\n");
 
 /** The id the primary bot's proposal task is saved under, so it is created at most once per bot. */
@@ -182,25 +183,40 @@ export const layer = Layer.effect(
         ),
       );
 
-    // Once per bot: a task the user deleted stays deleted.
-    const ensureTidyTask = Effect.fn("BotService.ensureTidyTask")(
+    // Once per bot each: a task the user deleted stays deleted.
+    const ensureMemoryTasks = Effect.fn("BotService.ensureMemoryTasks")(
       function* (bot: Bot, projectId?: ProjectId) {
-        const marker = path.join(botsDir, bot.id, BotTidy.TIDY_TASK_MARKER_FILE);
-        if (yield* fs.exists(marker)) return;
-        yield* ensureOwnedTask(bot, projectId ?? (yield* scratchProject), {
-          commandId: BotTidy.tidyTaskCommandId(bot.id),
-          title: "Weekly memory tidy",
-          prompt: BotTidy.TIDY_TASK_PROMPT,
-          cron: BotTidy.TIDY_TASK_CRON,
-          // Each run gets its own thread, which idle-thread archiving later clears.
-          threadMode: "new_thread",
-        });
-        yield* fs.writeFileString(marker, "");
+        const tasks = [
+          {
+            marker: BotTidy.TIDY_TASK_MARKER_FILE,
+            commandId: BotTidy.tidyTaskCommandId(bot.id),
+            title: "Weekly memory tidy",
+            prompt: BotTidy.TIDY_TASK_PROMPT,
+            cron: BotTidy.TIDY_TASK_CRON,
+          },
+          {
+            marker: BotMemoryReview.REVIEW_TASK_MARKER_FILE,
+            commandId: BotMemoryReview.reviewTaskCommandId(bot.id),
+            title: "Memory review",
+            prompt: BotMemoryReview.REVIEW_TASK_PROMPT,
+            cron: BotMemoryReview.REVIEW_TASK_CRON,
+          },
+        ];
+        for (const { marker, ...task } of tasks) {
+          const markerPath = path.join(botsDir, bot.id, marker);
+          if (yield* fs.exists(markerPath)) continue;
+          // Each run gets its own thread, which a quiet end or idle-thread archiving later clears.
+          yield* ensureOwnedTask(bot, projectId ?? (yield* scratchProject), {
+            ...task,
+            threadMode: "new_thread",
+          });
+          yield* fs.writeFileString(markerPath, "");
+        }
       },
       Effect.mapError(
         (cause) =>
           new BotError({
-            message: "The bot's weekly memory tidy task could not be created.",
+            message: "The bot's memory tasks could not be created.",
             cause,
           }),
       ),
@@ -237,9 +253,9 @@ export const layer = Layer.effect(
       });
     });
 
-    // Maintenance retries the task, so a failure here never blocks the bot.
-    const logTidyTaskFailure = Effect.catchCause((cause: Cause.Cause<BotError>) =>
-      Effect.logWarning("could not create a bot's memory tidy task", { cause }),
+    // Maintenance retries the tasks, so a failure here never blocks the bot.
+    const logMemoryTaskFailure = Effect.catchCause((cause: Cause.Cause<BotError>) =>
+      Effect.logWarning("could not create a bot's memory tasks", { cause }),
     );
 
     const launchThread: BotService["Service"]["launchThread"] = Effect.fn(
@@ -324,7 +340,7 @@ export const layer = Layer.effect(
           );
           const saved = yield* botStore.update({ id: bot.id, mainThreadId: threadId });
           if (saved.primary) yield* ensureProposalTask(saved, projectId);
-          yield* ensureTidyTask(saved, projectId).pipe(logTidyTaskFailure);
+          yield* ensureMemoryTasks(saved, projectId).pipe(logMemoryTaskFailure);
           return saved;
         }).pipe(
           Effect.tapError(() => botStore.delete(bot.id).pipe(Effect.ignore)),
@@ -399,7 +415,7 @@ export const layer = Layer.effect(
         }
         const saved = yield* botStore.update(input);
         yield* discardAvatarUpload(input.avatar);
-        yield* ensureTidyTask(saved).pipe(logTidyTaskFailure);
+        yield* ensureMemoryTasks(saved).pipe(logMemoryTaskFailure);
         // Saved first, so no user command can put a thread back in full access while this runs.
         if (input.private === true && before?.private === false) yield* leaveFullAccess(saved);
         return saved;
@@ -443,8 +459,8 @@ export const layer = Layer.effect(
       yield* Effect.forEach(
         bots,
         (bot) =>
-          ensureTidyTask(bot).pipe(
-            logTidyTaskFailure,
+          ensureMemoryTasks(bot).pipe(
+            logMemoryTaskFailure,
             Effect.andThen(
               moveTidyTaskToNewThreads(bot, tasks).pipe(
                 Effect.catchCause((cause) =>

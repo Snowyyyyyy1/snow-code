@@ -15,7 +15,6 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -42,7 +41,7 @@ export const TIDY_TASK_PROMPT = [
   "4. Delete entries that no longer hold.",
   `5. Keep the index short: fewer than ${BotMemoryStore.MAX_MEMORY_ENTRIES_PER_BOT} entries, one short description each.`,
   `Make at most ${TIDY_MAX_CHANGES_PER_RUN} changes (writes plus deletes) in this run; leave the rest for next week.`,
-  "Change nothing that does not need it. End with one line: what you changed, or that nothing needed changing.",
+  "Change nothing that does not need it. If nothing needed changing, call bot_end_quietly. End with one line: what you changed, or that nothing needed changing.",
 ].join("\n");
 
 /** The key the bot's tidy task is saved under, so it is created at most once per bot. */
@@ -61,77 +60,76 @@ const decodeTidyState = Schema.decodeUnknownOption(TidyState);
 const encodeTidyState = Schema.encodeSync(TidyState);
 
 /**
- * Skips a bot's tidy occurrence when its memory is empty or unchanged since its last tidy
- * completed. Writes made by other threads while a tidy runs count as tidied.
+ * The tidy task's part of the run gate. It skips a bot's tidy occurrence when its memory is empty
+ * or unchanged since its last tidy completed. Writes made by other threads while a tidy runs count
+ * as tidied.
  */
-export const layerRunGate = Layer.effect(
-  ScheduledTaskService.ScheduledTaskRunGate,
-  Effect.gen(function* () {
-    const { botsDir } = yield* ServerConfig.ServerConfig;
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const memories = yield* BotMemoryStore.BotMemoryStore;
-    const digest = yield* Digest.Digest;
+export const makeRunGate = Effect.gen(function* () {
+  const { botsDir } = yield* ServerConfig.ServerConfig;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const memories = yield* BotMemoryStore.BotMemoryStore;
+  const digest = yield* Digest.Digest;
 
-    const statePath = (botId: BotId) => path.join(botsDir, botId, TIDY_STATE_FILE);
-    const fingerprint = (botId: BotId) =>
-      memories
-        .list(botId)
-        .pipe(
-          Effect.flatMap((entries) =>
-            entries.length === 0
-              ? Effect.succeed(null)
-              : digest
-                  .digest(Digest.sha256, new TextEncoder().encode(JSON.stringify(entries)))
-                  .pipe(Effect.map(Hex.encode)),
-          ),
+  const statePath = (botId: BotId) => path.join(botsDir, botId, TIDY_STATE_FILE);
+  const fingerprint = (botId: BotId) =>
+    memories
+      .list(botId)
+      .pipe(
+        Effect.flatMap((entries) =>
+          entries.length === 0
+            ? Effect.succeed(null)
+            : digest
+                .digest(Digest.sha256, new TextEncoder().encode(JSON.stringify(entries)))
+                .pipe(Effect.map(Hex.encode)),
+        ),
+      );
+
+  const skipReason: ScheduledTaskService.ScheduledTaskRunGate["Service"]["skipReason"] = Effect.fn(
+    "BotTidy.skipReason",
+  )(
+    function* (task) {
+      if (!isTidyTask(task)) return null;
+      const current = yield* fingerprint(task.botId);
+      if (current === null) return "The bot has no memories to tidy.";
+      const stored = yield* fs.readFileString(statePath(task.botId)).pipe(
+        Effect.map((text) => decodeTidyState(text)),
+        Effect.catchIf(
+          (error) => error.reason._tag === "NotFound",
+          () => Effect.succeedNone,
+        ),
+      );
+      return stored._tag === "Some" && stored.value.memoryFingerprint === current
+        ? "No memory changed since the last tidy."
+        : null;
+    },
+    Effect.catchCause((cause) =>
+      Effect.logWarning("could not check a bot's memory tidy, running it", { cause }).pipe(
+        Effect.as(null),
+      ),
+    ),
+  );
+
+  const runSucceeded: ScheduledTaskService.ScheduledTaskRunGate["Service"]["runSucceeded"] =
+    Effect.fn("BotTidy.runSucceeded")(
+      function* (task) {
+        if (!isTidyTask(task)) return;
+        const memoryFingerprint = (yield* fingerprint(task.botId)) ?? "";
+        yield* writeFileStringAtomically({
+          filePath: statePath(task.botId),
+          contents: encodeTidyState({ memoryFingerprint }),
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.provideService(Path.Path, path),
         );
+      },
+      Effect.catchCause((cause) =>
+        Effect.logWarning("could not record a bot's memory tidy", { cause }),
+      ),
+    );
 
-    const skipReason: ScheduledTaskService.ScheduledTaskRunGate["Service"]["skipReason"] =
-      Effect.fn("BotTidy.skipReason")(
-        function* (task) {
-          if (!isTidyTask(task)) return null;
-          const current = yield* fingerprint(task.botId);
-          if (current === null) return "The bot has no memories to tidy.";
-          const stored = yield* fs.readFileString(statePath(task.botId)).pipe(
-            Effect.map((text) => decodeTidyState(text)),
-            Effect.catchIf(
-              (error) => error.reason._tag === "NotFound",
-              () => Effect.succeedNone,
-            ),
-          );
-          return stored._tag === "Some" && stored.value.memoryFingerprint === current
-            ? "No memory changed since the last tidy."
-            : null;
-        },
-        Effect.catchCause((cause) =>
-          Effect.logWarning("could not check a bot's memory tidy, running it", { cause }).pipe(
-            Effect.as(null),
-          ),
-        ),
-      );
-
-    const runSucceeded: ScheduledTaskService.ScheduledTaskRunGate["Service"]["runSucceeded"] =
-      Effect.fn("BotTidy.runSucceeded")(
-        function* (task) {
-          if (!isTidyTask(task)) return;
-          const memoryFingerprint = (yield* fingerprint(task.botId)) ?? "";
-          yield* writeFileStringAtomically({
-            filePath: statePath(task.botId),
-            contents: encodeTidyState({ memoryFingerprint }),
-          }).pipe(
-            Effect.provideService(FileSystem.FileSystem, fs),
-            Effect.provideService(Path.Path, path),
-          );
-        },
-        Effect.catchCause((cause) =>
-          Effect.logWarning("could not record a bot's memory tidy", { cause }),
-        ),
-      );
-
-    return { skipReason, runSucceeded };
-  }),
-);
+  return { skipReason, runSucceeded };
+});
 
 /**
  * Archives the bot's threads that its own new-thread tasks started, or whose first message its

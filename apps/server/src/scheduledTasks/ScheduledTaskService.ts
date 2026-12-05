@@ -5,6 +5,7 @@ import {
   MessageId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type ProjectId,
+  type RunId,
   ScheduledTask,
   ScheduledTaskError,
   ScheduledTaskId,
@@ -163,6 +164,8 @@ export class ScheduledTaskRunGate extends Context.Service<
   {
     /** Why this occurrence should not run, or null to run it. */
     readonly skipReason: (task: ScheduledTask) => Effect.Effect<string | null>;
+    /** The prompt a run of the task sends: the task's own, or one the owner fills in. */
+    readonly prompt: (task: ScheduledTask) => Effect.Effect<string>;
     /** The run's turn completed. */
     readonly runSucceeded: (task: Pick<ScheduledTask, "id" | "botId">) => Effect.Effect<void>;
   }
@@ -361,6 +364,14 @@ export class ScheduledTaskService extends Context.Service<
     readonly triggerWebhook: (
       request: WebhookTriggerRequest,
     ) => Effect.Effect<WebhookTriggerResult, ScheduledTaskError>;
+    /**
+     * Ends a run a task started without alerting anyone. The thread stays snoozed until the run
+     * ends; then a new-thread run's thread is archived and a bound thread wakes.
+     */
+    readonly endRunQuietly: (input: {
+      readonly threadId: ThreadId;
+      readonly runId: RunId;
+    }) => Effect.Effect<void, ScheduledTaskError>;
   }
 >()("t3/scheduledTasks/ScheduledTaskService") {}
 
@@ -377,6 +388,8 @@ function iso(value: DateTime.DateTime): string {
 }
 
 const RUN_OUTCOME_WAIT_MS = 24 * 60 * 60 * 1_000;
+// Outlasts the turn's last line after the quiet call; the run's end wakes the thread sooner.
+const QUIET_RUN_SNOOZE = Duration.minutes(15);
 const HELD_OCCURRENCE_ERROR =
   "A previous occurrence is held in the thread queue. Resume or remove it to run this task again.";
 const UNSUCCESSFUL_RUN_ERRORS = {
@@ -602,6 +615,8 @@ export const layer = Layer.effect(
     // Kept in memory: a restart forgets them, as it forgets the webhook rate windows.
     const runStarts = yield* Ref.make<RunStarts>({ all: [], byTask: new Map(), byBot: new Map() });
     const failureStreaks = yield* Ref.make<ReadonlyMap<ScheduledTaskId, number>>(new Map());
+    // The snooze each quiet run set, by run. Lost on restart, when the snooze simply runs out.
+    const quietRuns = yield* Ref.make<ReadonlyMap<RunId, number>>(new Map());
     const cappedDeferrals = yield* Ref.make<ReadonlyMap<ScheduledTaskId, number>>(new Map());
     // Notifications re-emit the full list; slow subscribers need only the newest dirty signal.
     const changesPubSub = yield* PubSub.sliding<void>(1);
@@ -1082,6 +1097,86 @@ export const layer = Layer.effect(
       ),
     );
 
+    const endRunQuietly: ScheduledTaskService["Service"]["endRunQuietly"] = Effect.fn(
+      "ScheduledTaskService.endRunQuietly",
+    )(
+      function* ({ threadId, runId }) {
+        const shell = yield* threadManagement.getThreadShell(threadId);
+        if (shell === null) return yield* taskError("The thread was not found.");
+        const thread = { projectId: shell.projectId, threadId };
+        const { runs } = yield* threadManagement.getProjectThreadRecords(thread, ["runs"], {
+          runIds: [runId],
+        });
+        const run = runs.find((candidate) => candidate.id === runId);
+        if (run === undefined || ThreadManagementService.isTerminalRunStatus(run.status)) {
+          return yield* taskError("This run already ended.");
+        }
+        const { messages } = yield* threadManagement.getProjectThreadRecords(thread, ["messages"], {
+          messageIds: [run.userMessageId],
+        });
+        if (messages[0]?.scheduledTaskId === undefined) {
+          return yield* taskError(
+            "Only a run that a scheduled task or webhook started can end quietly. Answer the user.",
+          );
+        }
+        const snoozedUntil = DateTime.addDuration(yield* DateTime.now, QUIET_RUN_SNOOZE);
+        yield* threadManagement.dispatch({
+          type: "thread.snooze",
+          commandId: CommandId.make(`scheduled-run-quiet:${runId}`),
+          threadId,
+          snoozedUntil: iso(snoozedUntil),
+        });
+        yield* Ref.update(quietRuns, (snoozes) =>
+          new Map(snoozes).set(runId, DateTime.toEpochMillis(snoozedUntil)),
+        );
+      },
+      Effect.mapError((cause) =>
+        isScheduledTaskError(cause)
+          ? cause
+          : taskError("The run could not end quietly.", { cause }),
+      ),
+    );
+
+    // After a quiet run, a thread it opened for itself is archived; a bound thread wakes, unless
+    // something else snoozed it since.
+    const settleQuietRun = Effect.fn("ScheduledTaskService.settleQuietRun")(
+      function* (
+        threadId: ThreadId,
+        run: { readonly id: RunId; readonly status: string },
+        threadMode: ScheduledTaskThreadMode,
+      ) {
+        const snoozedUntil = yield* Ref.modify(quietRuns, (snoozes) => [
+          snoozes.get(run.id),
+          withoutKey(snoozes, run.id),
+        ]);
+        if (snoozedUntil === undefined) return;
+        if (run.status === "completed" && threadMode === "new_thread") {
+          yield* threadManagement.dispatch({
+            type: "thread.archive",
+            commandId: CommandId.make(`scheduled-run-quiet-archive:${run.id}`),
+            threadId,
+          });
+          return;
+        }
+        const shell = yield* threadManagement.getThreadShell(threadId);
+        if (
+          shell?.snoozedUntil == null ||
+          DateTime.toEpochMillis(shell.snoozedUntil) !== snoozedUntil
+        ) {
+          return;
+        }
+        yield* threadManagement.dispatch({
+          type: "thread.unsnooze",
+          commandId: CommandId.make(`scheduled-run-quiet-wake:${run.id}`),
+          threadId,
+          reason: "user",
+        });
+      },
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not settle a quiet scheduled run.", { cause }),
+      ),
+    );
+
     // A dispatch is recorded once the message is accepted; the provider can still
     // reject the turn after that, so follow the run and record its failure. A one-time
     // task whose turn completed at or after its runAt is spent, so it is removed; its
@@ -1091,6 +1186,7 @@ export const layer = Layer.effect(
       startedAtIso: string,
       threadId: ThreadId,
       messageId: MessageId,
+      threadMode: ScheduledTaskThreadMode,
     ) {
       const shell = yield* threadManagement.getThreadShell(threadId);
       if (shell === null) return;
@@ -1104,6 +1200,7 @@ export const layer = Layer.effect(
         timeoutMs: RUN_OUTCOME_WAIT_MS,
       });
       if (run === null || !ThreadManagementService.isTerminalRunStatus(run.status)) return;
+      yield* settleQuietRun(threadId, run, threadMode);
       const taskId = task.id;
       const clearHeldWarning = () =>
         sql`
@@ -1300,7 +1397,9 @@ export const layer = Layer.effect(
             : `${active.id}:webhook:${webhook.deliveryId}`;
         const commandId = CommandId.make(`scheduled-task:${fireKey}`);
         const messageId = MessageId.make(`scheduled-task-message:${fireKey}`);
-        const prompt = webhook?.prompt ?? active.prompt;
+        const prompt =
+          webhook?.prompt ??
+          (runGate === undefined ? active.prompt : yield* runGate.prompt(active));
         const botLaunch =
           bot === null || botThreads === undefined || targetThreadId !== null
             ? null
@@ -1476,7 +1575,7 @@ export const layer = Layer.effect(
           yield* recordFailedRun(active, lastRunError ?? UNSUCCESSFUL_RUN_ERRORS.failed);
         }
         if (written && threadId !== null) {
-          yield* recordRunOutcome(active, startedAtIso, threadId, messageId).pipe(
+          yield* recordRunOutcome(active, startedAtIso, threadId, messageId, threadMode).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("Could not record scheduled run outcome", {
                 taskId: active.id,
@@ -2980,6 +3079,7 @@ export const layer = Layer.effect(
       listWebhookDeliveries,
       getWebhookDelivery,
       triggerWebhook,
+      endRunQuietly,
     });
   }),
 );

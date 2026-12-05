@@ -33,6 +33,7 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import * as BotService from "./BotService.ts";
 import * as BotStore from "./BotStore.ts";
 import * as BotThreads from "./BotThreads.ts";
+import * as BotMemoryReview from "./BotMemoryReview.ts";
 import * as BotTidy from "./BotTidy.ts";
 
 const SCRATCH_PROJECT = ProjectId.make("project:scratch");
@@ -536,6 +537,34 @@ describe("BotService", () => {
           (task) => task.id === ScheduledTaskService.scheduledTaskIdForCommand(proposal),
         );
         assert.equal(proposalTask?.threadMode, "continue");
+      }),
+    ),
+  );
+
+  it.effect("every bot gets one hourly memory review task in new threads, made once", () =>
+    withService(({ upserts }) =>
+      Effect.gen(function* () {
+        const service = yield* BotService.BotService;
+        const store = yield* BotStore.BotStore;
+        const created = yield* service.create({ displayName: "Scout" });
+        const older = yield* store.create({ displayName: "Older" });
+        const reviewsOf = (botId: BotId) =>
+          upsertsFor(upserts, BotMemoryReview.reviewTaskCommandId(botId));
+
+        const [task] = yield* reviewsOf(created.id);
+        assert.deepInclude(task, {
+          prompt: BotMemoryReview.REVIEW_TASK_PROMPT,
+          schedule: { type: "cron", expression: "23 * * * *" },
+          threadMode: "new_thread",
+          runtimeMode: "auto",
+          botId: created.id,
+        });
+        assert.deepEqual(yield* reviewsOf(older.id), []);
+
+        yield* service.maintain;
+        yield* service.maintain;
+        assert.lengthOf(yield* reviewsOf(created.id), 1);
+        assert.lengthOf(yield* reviewsOf(older.id), 1);
       }),
     ),
   );
