@@ -39,6 +39,18 @@
     ". T3 Code lo vuelve a intentar en segundo plano. Registros: ",
     ["logDir"]
   ],
+  "fbecd088fa73cff9": "Importar",
+  "9145a516edab8a43": "Ahora no",
+  "2a55ad1d6a8c89b7": ["¿Importar tus datos de ", ["app"], "?"],
+  "9559df57a0341158": [
+    "Snow Code puede copiar tus hilos, proyectos, ajustes y archivos adjuntos de ",
+    ["app"],
+    ". ",
+    ["app"],
+    " y sus datos no cambian. Los dispositivos vinculados con ",
+    ["app"],
+    " deben vincularse de nuevo. También puedes importar más tarde desde Ajustes."
+  ],
   "4f12f349194f1c68": "El backend de WSL sigue sin estar disponible",
   "1f0546c43b56fda7": "T3 Code usará el backend de Windows en este inicio y volverá a intentar WSL la próxima vez que se abra la app.",
   "1d2cdba7f33a334f": "No se pudo iniciar el backend de WSL",

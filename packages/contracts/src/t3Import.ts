@@ -1,5 +1,8 @@
 import * as Schema from "effect/Schema";
 
+/** Upstream T3 Code's name, passed to copy as a value so product-name substitution leaves it alone. */
+export const T3_IMPORT_SOURCE_APP_NAME = "T3 Code";
+
 /** Upstream T3 Code's state directory, relative to the home directory. */
 export const T3_IMPORT_DEFAULT_SOURCE_SEGMENTS = [".t3", "userdata"] as const;
 
