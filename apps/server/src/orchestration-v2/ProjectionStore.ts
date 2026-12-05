@@ -1973,7 +1973,9 @@ export function threadShellFromProjection(
         DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
     );
   const latestUserAuthoredMessageAt =
-    userMessages.find((message) => message.createdBy === "user")?.updatedAt ?? null;
+    userMessages.find(
+      (message) => message.createdBy === "user" && message.scheduledTaskId === undefined,
+    )?.updatedAt ?? null;
   const latestCompletedRunRequestedAt =
     runs
       .filter((run) => run.status === "completed")
@@ -9249,6 +9251,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE message.thread_id = t.thread_id
                   AND message.role = 'user'
                   AND json_extract(message.payload_json, '$.createdBy') = 'user'
+                  AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
                   AND NOT ${isIdleCompactionMessage("message")}
                 ORDER BY message.updated_at DESC, message.message_id DESC
                 LIMIT 1
@@ -9674,6 +9677,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     SELECT 1 FROM orchestration_v2_projection_messages message
                     WHERE message.thread_id = t.thread_id AND message.role = 'user'
                       AND json_extract(message.payload_json, '$.createdBy') = 'user'
+                      AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
                       AND NOT ${isIdleCompactionMessage("message")}
                       AND message.updated_at > COALESCE(
                         json_extract(link.payload_json, '$.startedAt'), link.updated_at

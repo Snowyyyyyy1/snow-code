@@ -9821,6 +9821,8 @@
   "2b36dc7c5be8ad4e": "Média suivant",
   "49e543f73bb88d18": "Reconnectez-vous à cet environnement et ouvrez à nouveau le média.",
   "d6b607cda6d4b09c": "L’environnement a renvoyé une URL de média non valide.",
+  "a2d36524ccd2b5fb": ["Lignes ", ["lineStart"], "–", ["lineEnd"]],
+  "f63fb71a692af97e": "Contenu du fichier",
   "a74ff7b09cc64019": [
     [
       "count",
@@ -10385,7 +10387,6 @@
   "80c1884a08d542b2": "interrompu",
   "a004925201ea5f96": ["Extrait du terminal, ", ["label"]],
   "f983c86e40757526": ["Ligne ", ["lineStart"]],
-  "a2d36524ccd2b5fb": ["Lignes ", ["lineStart"], "–", ["lineEnd"]],
   "5ab46cb99970414f": "Sortie du terminal capturée",
   "557a3ede45db441c": ["Extrait du terminal, ", ["label"], ", expiré"],
   "ebd68575d384a0ee": [
@@ -12382,7 +12383,6 @@
       }
     ]
   ],
-  "f63fb71a692af97e": "Contenu du fichier",
   "ae286e68c57057fb": "Impossible de lire le fichier",
   "ef170ae189520528": "Impossible de charger l’aperçu du fichier.",
   "bc03e11dd5872fd5": "Impossible de charger l’image de l’espace de travail.",
@@ -16821,6 +16821,7 @@
   "72a07b3f7c9cb16d": "Sous-processus",
   "a87be252d4ce5239": "Agent",
   "ac786bcaa3edca41": "Processus",
+  "a12ba629b93d7100": ["Détails de ", ["label"]],
   "a8f05727e4d69325": "ID de trace copié",
   "2cf70b56d2730517": "Copier l’ID de trace complet",
   "9af1bc483925f286": ["Réduire ", ["name"]],
@@ -19513,8 +19514,20 @@
   "df39fd80b3b9e7e7": "Résultats de la recherche dans les paramètres",
   "be82bbfef472ab44": "Aucun paramètre trouvé",
   "6dc60d2bf74253b3": "Afficher tous les éléments de navigation",
-  "16e1ad980b8f2122": ["Afficher ", ["entry"], " dans la navigation"],
+  "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"],
   "e164e8883d084536": "Choisissez les liens de la barre latérale. Les paramètres restent toujours visibles. Enregistré sur cet appareil.",
+  "7d79f3ae32610465": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " sur ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " activés"
+  ],
   "f9f538bd9cc68303": "Choisissez ce qu’affichent les cartes de fil de la barre latérale, et où.",
   "333f3ccf5decfe2b": "Réinitialiser les lignes de fil de la barre latérale",
   "5493cf82a84deb83": [["item"], " retiré."],
@@ -20814,18 +20827,6 @@
   "fa7d4ad3c25e571f": "Choisissez ce qu’affiche la carte des détails du fil. Sur la carte, faites un clic droit pour cette liste ou faites glisser un élément pour le déplacer.",
   "924e03e2b25540c1": "Réinitialiser les détails du fil à la valeur par défaut",
   "6376ba05eace0f70": ["Détails du fil : ", ["enabled"], " sur ", ["total"], " activés"],
-  "7d79f3ae32610465": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " sur ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " activés"
-  ],
   "101fae6e491fcc9e": "Ajouté au prompt pour les titres de fil nouveaux ou régénérés.",
   "c8d5543577ecec87": "Réinitialiser les instructions de titre des fils à la valeur par défaut",
   "4a1a459e284d0d3e": "Limiter les titres à quelques mots. Commencer par le sujet principal.",
@@ -22166,10 +22167,6 @@
   "2f94bc6466445a0b": "Inclure les tâches parentes",
   "3c6e7b02cb4c62de": "Prompt",
   "3941f81a1626b5a2": "Ouvrir le brouillon du fil",
-  "3dcbd348a630166e": "Mention a thread",
-  "367fab878cfd0424": "No matching threads",
-  "31a015355ca74dc7": "Thread unavailable",
-  "841207e5d9488af7": "Remove thread mention",
   "33f65229a25b5738": "Redimensionner la colonne Aujourd'hui",
   "74f70a0c8191cb5d": "Détacher Aujourd'hui",
   "546fd24dadd4500b": "Rouvrir la tâche",
@@ -22178,6 +22175,10 @@
   "db046871e24073f1": "Aujourd'hui",
   "f34ace9b6b6bbd9c": "Rien de prévu pour aujourd'hui.",
   "a2f401dd34db2a11": "Ouvrir Aujourd'hui",
+  "3dcbd348a630166e": "Mention a thread",
+  "367fab878cfd0424": "No matching threads",
+  "31a015355ca74dc7": "Thread unavailable",
+  "841207e5d9488af7": "Remove thread mention",
   "e8a2eaf13e0aced3": "Faire glisser la tâche",
   "e202c5a00be8a667": "Développer les sous-tâches",
   "b7d41a538c6dfe13": "Réduire les sous-tâches",

@@ -9791,6 +9791,8 @@
   "2b36dc7c5be8ad4e": "Próxima mídia",
   "49e543f73bb88d18": "Reconecte-se a este ambiente e abra a mídia novamente.",
   "d6b607cda6d4b09c": "O ambiente retornou uma URL de mídia inválida.",
+  "a2d36524ccd2b5fb": ["Linhas ", ["lineStart"], "–", ["lineEnd"]],
+  "f63fb71a692af97e": "Conteúdo do arquivo",
   "a74ff7b09cc64019": [
     [
       "count",
@@ -10349,7 +10351,6 @@
   "80c1884a08d542b2": "interrompido",
   "a004925201ea5f96": ["Trecho do terminal, ", ["label"]],
   "f983c86e40757526": ["Linha ", ["lineStart"]],
-  "a2d36524ccd2b5fb": ["Linhas ", ["lineStart"], "–", ["lineEnd"]],
   "5ab46cb99970414f": "Saída do terminal capturada",
   "557a3ede45db441c": ["Trecho do terminal, ", ["label"], ", expirado"],
   "ebd68575d384a0ee": [
@@ -12344,7 +12345,6 @@
       }
     ]
   ],
-  "f63fb71a692af97e": "Conteúdo do arquivo",
   "ae286e68c57057fb": "Não foi possível ler o arquivo",
   "ef170ae189520528": "Não foi possível carregar a pré-visualização do arquivo.",
   "bc03e11dd5872fd5": "Não foi possível carregar a imagem do workspace.",
@@ -16776,6 +16776,7 @@
   "72a07b3f7c9cb16d": "Subprocesso",
   "a87be252d4ce5239": "Agente",
   "ac786bcaa3edca41": "Processo",
+  "a12ba629b93d7100": ["Detalhes de ", ["label"]],
   "a8f05727e4d69325": "ID do trace copiado",
   "2cf70b56d2730517": "Copiar ID completo do trace",
   "9af1bc483925f286": ["Recolher ", ["name"]],
@@ -19443,8 +19444,20 @@
   "df39fd80b3b9e7e7": "Resultados da pesquisa de configurações",
   "be82bbfef472ab44": "Nenhuma configuração encontrada",
   "6dc60d2bf74253b3": "Mostrar todos os itens de navegação",
-  "16e1ad980b8f2122": ["Mostrar ", ["entry"], " na navegação"],
+  "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"],
   "e164e8883d084536": "Escolha os links da barra lateral. Configurações fica sempre visível. Salvo neste dispositivo.",
+  "7d79f3ae32610465": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " de ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ativados"
+  ],
   "f9f538bd9cc68303": "Escolha o que os cartões de thread da barra lateral mostram e onde.",
   "333f3ccf5decfe2b": "Redefinir as linhas de thread da barra lateral para o padrão",
   "5493cf82a84deb83": [["item"], " removido."],
@@ -20724,18 +20737,6 @@
   "fa7d4ad3c25e571f": "Escolha o que o cartão de detalhes da conversa mostra. No cartão, clique com o botão direito para ver esta lista ou arraste um item para movê-lo.",
   "924e03e2b25540c1": "Redefinir os detalhes da thread para o padrão",
   "6376ba05eace0f70": ["Detalhes da thread: ", ["enabled"], " de ", ["total"], " ativados"],
-  "7d79f3ae32610465": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " de ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " ativados"
-  ],
   "101fae6e491fcc9e": "Acrescentado ao prompt de títulos de threads novos e regenerados.",
   "c8d5543577ecec87": "Redefinir as instruções de título da thread para o padrão",
   "4a1a459e284d0d3e": "Mantenha os títulos com poucas palavras. Comece pelo assunto principal.",
@@ -22075,10 +22076,6 @@
   "2f94bc6466445a0b": "Incluir as tarefas acima dela",
   "3c6e7b02cb4c62de": "Prompt",
   "3941f81a1626b5a2": "Abrir rascunho da thread",
-  "3dcbd348a630166e": "Mention a thread",
-  "367fab878cfd0424": "No matching threads",
-  "31a015355ca74dc7": "Thread unavailable",
-  "841207e5d9488af7": "Remove thread mention",
   "33f65229a25b5738": "Redimensionar a coluna Hoje",
   "74f70a0c8191cb5d": "Desafixar Hoje",
   "546fd24dadd4500b": "Reabrir tarefa",
@@ -22087,6 +22084,10 @@
   "db046871e24073f1": "Hoje",
   "f34ace9b6b6bbd9c": "Nada planejado para hoje.",
   "a2f401dd34db2a11": "Abrir Hoje",
+  "3dcbd348a630166e": "Mention a thread",
+  "367fab878cfd0424": "No matching threads",
+  "31a015355ca74dc7": "Thread unavailable",
+  "841207e5d9488af7": "Remove thread mention",
   "e8a2eaf13e0aced3": "Arrastar tarefa",
   "e202c5a00be8a667": "Expandir subtarefas",
   "b7d41a538c6dfe13": "Recolher subtarefas",
