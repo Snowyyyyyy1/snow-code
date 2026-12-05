@@ -28,6 +28,8 @@ import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { resolveWorkspaceTabOrder } from "../layout/workspace/workspace-tabs-state";
 
+const MOBILE_OPTIONAL_NAVIGATION_ENTRIES = [...OPTIONAL_NAVIGATION_ENTRIES, "todos"] as const;
+
 export function SettingsNavigationRouteScreen() {
   const gt = useGT();
   const m = useMessages();
@@ -58,7 +60,8 @@ export function SettingsNavigationRouteScreen() {
         <SettingsSection title={customizable ? gt`Tab order` : gt`Navigation entries`}>
           {order
             .filter(
-              (tab) => customizable || OPTIONAL_NAVIGATION_ENTRIES.some((entry) => entry === tab),
+              (tab) =>
+                customizable || MOBILE_OPTIONAL_NAVIGATION_ENTRIES.some((entry) => entry === tab),
             )
             .map((tab, index) => (
               <View key={tab} className="flex-row items-center gap-3 px-4 py-3">
