@@ -16,6 +16,11 @@ describe("scheduleDraftForTask", () => {
     expect(scheduleFromDraft(draft)).toEqual({ type: "interval", everyMs: 60_000 });
   });
 
+  it("keeps a cron schedule, such as a bot's memory review, when saved", () => {
+    const schedule = { type: "cron", expression: "23 * * * *", timeZone: "Europe/Berlin" } as const;
+    expect(scheduleFromDraft(scheduleDraftForTask({ schedule }))).toEqual(schedule);
+  });
+
   it("round-trips dedupe settings and rejects invalid windows", () => {
     const dedupe = {
       replayKey: "{{headers.delivery-id}}",
