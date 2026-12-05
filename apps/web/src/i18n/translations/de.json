@@ -20034,6 +20034,21 @@
     "."
   ],
   "ebd02b9a9541a0a0": ["Importiert ", ["when"], "."],
+  "786074338e30c810": [
+    "Geplante Aufgaben aus ",
+    ["app"],
+    " sind pausiert und „Threads nach Neustarts fortsetzen“ ist aus, damit nichts von selbst läuft. Du kannst beides in den Einstellungen wieder einschalten."
+  ],
+  "f360b447e68bfa52": [
+    "Geplante Aufgaben aus ",
+    ["app"],
+    " sind pausiert, damit sie nicht von selbst laufen. Du kannst sie in den Einstellungen fortsetzen."
+  ],
+  "aecf828e48b88c55": [
+    "„Threads nach Neustarts fortsetzen“ ist aus, damit Threads aus ",
+    ["app"],
+    " nicht von selbst weiterlaufen. Du kannst es in den Einstellungen wieder einschalten."
+  ],
   "f12ee58646b67b68": "Snow Code startet neu, um die Daten zu importieren.",
   "a3fbcb4631d1284f": [
     "Der Import läuft beim nächsten Start von Snow Code. Starte Snow Code auf ",

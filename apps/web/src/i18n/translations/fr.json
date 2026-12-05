@@ -20071,6 +20071,21 @@
     "."
   ],
   "ebd02b9a9541a0a0": ["Importé le ", ["when"], "."],
+  "786074338e30c810": [
+    "Les tâches planifiées de ",
+    ["app"],
+    " sont en pause et « Poursuivre les fils après un redémarrage » est désactivé : rien ne s’exécute tout seul. Vous pouvez les réactiver dans les Paramètres."
+  ],
+  "f360b447e68bfa52": [
+    "Les tâches planifiées de ",
+    ["app"],
+    " sont en pause : elles ne s’exécutent pas toutes seules. Vous pouvez les reprendre dans les Paramètres."
+  ],
+  "aecf828e48b88c55": [
+    "« Poursuivre les fils après un redémarrage » est désactivé : les fils de ",
+    ["app"],
+    " ne reprennent pas tout seuls. Vous pouvez le réactiver dans les Paramètres."
+  ],
   "f12ee58646b67b68": "Snow Code redémarre pour importer les données.",
   "a3fbcb4631d1284f": [
     "L’importation aura lieu au prochain démarrage de Snow Code. Redémarrez Snow Code sur ",

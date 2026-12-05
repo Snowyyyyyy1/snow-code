@@ -108,12 +108,22 @@ function T3ImportRow({
         : lastResult !== undefined
           ? gt`Imported ${{ when: finishedAt }}.`
           : undefined;
+  const paused = lastResult?.failure === undefined ? lastResult?.paused : undefined;
+  const pausedTasks = (paused?.scheduledTasks ?? 0) > 0;
+  const pausedNote =
+    pausedTasks && paused?.restartContinuation === true
+      ? gt`Scheduled tasks from ${{ app }} are paused and Continue threads after restarts is off, so nothing runs on its own. You can turn them back on in Settings.`
+      : pausedTasks
+        ? gt`Scheduled tasks from ${{ app }} are paused, so they don't run on their own. You can resume them in Settings.`
+        : paused?.restartContinuation === true
+          ? gt`Continue threads after restarts is off, so threads from ${{ app }} don't resume on their own. You can turn it back on in Settings.`
+          : undefined;
   const description = status.pending
     ? status.canRestart
       ? gt`Snow Code is restarting to import the data.`
       : gt`The import runs the next time Snow Code starts. Restart Snow Code on ${{ environment: label }}.`
     : blocked !== undefined || outcome !== undefined
-      ? [blocked, outcome].filter((line) => line !== undefined).join(" ")
+      ? [blocked, outcome, pausedNote].filter((line) => line !== undefined).join(" ")
       : gt`Copy threads, projects, settings, and attachments from ${{ folder: status.sourceDir }}. ${{ app }} and its data are not changed.`;
 
   const start = async () => {

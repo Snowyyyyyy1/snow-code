@@ -19744,6 +19744,21 @@
   "f5176ed90cf59e47": ["The last import failed: ", ["reason"]],
   "6b5bc469d7e82e16": ["Imported ", ["when"], ". The data it replaced is in ", ["folder"], "."],
   "ebd02b9a9541a0a0": ["Imported ", ["when"], "."],
+  "786074338e30c810": [
+    "Scheduled tasks from ",
+    ["app"],
+    " are paused and Continue threads after restarts is off, so nothing runs on its own. You can turn them back on in Settings."
+  ],
+  "f360b447e68bfa52": [
+    "Scheduled tasks from ",
+    ["app"],
+    " are paused, so they don't run on their own. You can resume them in Settings."
+  ],
+  "aecf828e48b88c55": [
+    "Continue threads after restarts is off, so threads from ",
+    ["app"],
+    " don't resume on their own. You can turn it back on in Settings."
+  ],
   "f12ee58646b67b68": "Snow Code is restarting to import the data.",
   "a3fbcb4631d1284f": [
     "The import runs the next time Snow Code starts. Restart Snow Code on ",

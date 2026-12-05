@@ -21423,6 +21423,21 @@
   "f5176ed90cf59e47": ["Ostatni import się nie powiódł: ", ["reason"]],
   "6b5bc469d7e82e16": ["Zaimportowano ", ["when"], ". Zastąpione dane są w ", ["folder"], "."],
   "ebd02b9a9541a0a0": ["Zaimportowano ", ["when"], "."],
+  "786074338e30c810": [
+    "Zaplanowane zadania z ",
+    ["app"],
+    " są wstrzymane, a „Kontynuuj wątki po restartach” jest wyłączone, więc nic nie uruchamia się samo. Możesz je ponownie włączyć w Ustawieniach."
+  ],
+  "f360b447e68bfa52": [
+    "Zaplanowane zadania z ",
+    ["app"],
+    " są wstrzymane, więc nie uruchamiają się same. Możesz je wznowić w Ustawieniach."
+  ],
+  "aecf828e48b88c55": [
+    "„Kontynuuj wątki po restartach” jest wyłączone, więc wątki z ",
+    ["app"],
+    " nie wznawiają się same. Możesz to ponownie włączyć w Ustawieniach."
+  ],
   "f12ee58646b67b68": "Snow Code uruchamia się ponownie, aby zaimportować dane.",
   "a3fbcb4631d1284f": [
     "Import zostanie wykonany przy następnym uruchomieniu Snow Code. Uruchom ponownie Snow Code na ",

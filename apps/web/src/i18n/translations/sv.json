@@ -19864,6 +19864,21 @@
   "f5176ed90cf59e47": ["Den senaste importen misslyckades: ", ["reason"]],
   "6b5bc469d7e82e16": ["Importerat ", ["when"], ". De ersatta data finns i ", ["folder"], "."],
   "ebd02b9a9541a0a0": ["Importerat ", ["when"], "."],
+  "786074338e30c810": [
+    "Schemalagda uppgifter från ",
+    ["app"],
+    " är pausade och ”Fortsätt trådar efter omstarter” är av, så inget körs av sig självt. Du kan slå på dem igen i Inställningar."
+  ],
+  "f360b447e68bfa52": [
+    "Schemalagda uppgifter från ",
+    ["app"],
+    " är pausade, så de körs inte av sig själva. Du kan återuppta dem i Inställningar."
+  ],
+  "aecf828e48b88c55": [
+    "”Fortsätt trådar efter omstarter” är av, så trådar från ",
+    ["app"],
+    " återupptas inte av sig själva. Du kan slå på det igen i Inställningar."
+  ],
   "f12ee58646b67b68": "Snow Code startar om för att importera data.",
   "a3fbcb4631d1284f": [
     "Importen körs nästa gång Snow Code startar. Starta om Snow Code på ",

@@ -19968,6 +19968,21 @@
     "."
   ],
   "ebd02b9a9541a0a0": ["Importado el ", ["when"], "."],
+  "786074338e30c810": [
+    "Las tareas programadas de ",
+    ["app"],
+    " están en pausa y «Continuar los hilos tras los reinicios» está desactivado, así que nada se ejecuta por sí solo. Puedes volver a activarlos en Ajustes."
+  ],
+  "f360b447e68bfa52": [
+    "Las tareas programadas de ",
+    ["app"],
+    " están en pausa, así que no se ejecutan por sí solas. Puedes reanudarlas en Ajustes."
+  ],
+  "aecf828e48b88c55": [
+    "«Continuar los hilos tras los reinicios» está desactivado, así que los hilos de ",
+    ["app"],
+    " no se reanudan por sí solos. Puedes volver a activarlo en Ajustes."
+  ],
   "f12ee58646b67b68": "Snow Code se está reiniciando para importar los datos.",
   "a3fbcb4631d1284f": [
     "La importación se ejecuta la próxima vez que se inicie Snow Code. Reinicia Snow Code en ",

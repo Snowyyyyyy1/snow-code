@@ -20001,6 +20001,21 @@
     "."
   ],
   "ebd02b9a9541a0a0": ["Importado em ", ["when"], "."],
+  "786074338e30c810": [
+    "As tarefas agendadas do ",
+    ["app"],
+    " estão pausadas e \"Continuar threads após reinícios\" está desativado, então nada é executado sozinho. Você pode reativá-los em Configurações."
+  ],
+  "f360b447e68bfa52": [
+    "As tarefas agendadas do ",
+    ["app"],
+    " estão pausadas, então não são executadas sozinhas. Você pode retomá-las em Configurações."
+  ],
+  "aecf828e48b88c55": [
+    "\"Continuar threads após reinícios\" está desativado, então as threads do ",
+    ["app"],
+    " não são retomadas sozinhas. Você pode reativá-lo em Configurações."
+  ],
   "f12ee58646b67b68": "O Snow Code está reiniciando para importar os dados.",
   "a3fbcb4631d1284f": [
     "A importação será executada na próxima vez que o Snow Code iniciar. Reinicie o Snow Code em ",
