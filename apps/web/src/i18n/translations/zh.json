@@ -18403,12 +18403,16 @@
   "8c92f29a2b29adb5": "未提交的改动",
   "deb572d6e83f3818": "已编辑的跟踪文件",
   "f3083752eaf6a312": ["从 ", ["app"], " 导入"],
-  "f12ee58646b67b68": "Snow Code 正在重启以导入数据。",
-  "05dbdff5b5e24c1a": ["在 ", ["environment"], " 上重启 Snow Code 以完成导入。"],
+  "218df62cf5a7edee": ["无法导入：", ["reason"]],
   "f5176ed90cf59e47": ["上次导入失败：", ["reason"]],
   "6b5bc469d7e82e16": ["已于 ", ["when"], " 导入。被替换的数据位于 ", ["folder"], "。"],
   "ebd02b9a9541a0a0": ["已于 ", ["when"], " 导入。"],
-  "218df62cf5a7edee": ["无法导入：", ["reason"]],
+  "f12ee58646b67b68": "Snow Code 正在重启以导入数据。",
+  "a3fbcb4631d1284f": [
+    "导入会在 Snow Code 下次启动时进行。请在 ",
+    ["environment"],
+    " 上重启 Snow Code。"
+  ],
   "252e1cd72473476c": [
     "从 ",
     ["folder"],

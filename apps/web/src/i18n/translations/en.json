@@ -19435,12 +19435,16 @@
   "8c92f29a2b29adb5": "Uncommitted changes",
   "deb572d6e83f3818": "Edited tracked files",
   "f3083752eaf6a312": ["Import from ", ["app"]],
-  "f12ee58646b67b68": "Snow Code is restarting to import the data.",
-  "05dbdff5b5e24c1a": ["Restart Snow Code on ", ["environment"], " to finish the import."],
+  "218df62cf5a7edee": ["Can't import: ", ["reason"]],
   "f5176ed90cf59e47": ["The last import failed: ", ["reason"]],
   "6b5bc469d7e82e16": ["Imported ", ["when"], ". The data it replaced is in ", ["folder"], "."],
   "ebd02b9a9541a0a0": ["Imported ", ["when"], "."],
-  "218df62cf5a7edee": ["Can't import: ", ["reason"]],
+  "f12ee58646b67b68": "Snow Code is restarting to import the data.",
+  "a3fbcb4631d1284f": [
+    "The import runs the next time Snow Code starts. Restart Snow Code on ",
+    ["environment"],
+    "."
+  ],
   "252e1cd72473476c": [
     "Copy threads, projects, settings, and attachments from ",
     ["folder"],

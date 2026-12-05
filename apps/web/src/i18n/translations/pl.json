@@ -21089,16 +21089,16 @@
   "8c92f29a2b29adb5": "Niezacommitowane zmiany",
   "deb572d6e83f3818": "Edytowane pliki śledzone",
   "f3083752eaf6a312": ["Import z ", ["app"]],
-  "f12ee58646b67b68": "Snow Code uruchamia się ponownie, aby zaimportować dane.",
-  "05dbdff5b5e24c1a": [
-    "Uruchom ponownie Snow Code na ",
-    ["environment"],
-    ", aby dokończyć import."
-  ],
+  "218df62cf5a7edee": ["Nie można zaimportować: ", ["reason"]],
   "f5176ed90cf59e47": ["Ostatni import się nie powiódł: ", ["reason"]],
   "6b5bc469d7e82e16": ["Zaimportowano ", ["when"], ". Zastąpione dane są w ", ["folder"], "."],
   "ebd02b9a9541a0a0": ["Zaimportowano ", ["when"], "."],
-  "218df62cf5a7edee": ["Nie można zaimportować: ", ["reason"]],
+  "f12ee58646b67b68": "Snow Code uruchamia się ponownie, aby zaimportować dane.",
+  "a3fbcb4631d1284f": [
+    "Import zostanie wykonany przy następnym uruchomieniu Snow Code. Uruchom ponownie Snow Code na ",
+    ["environment"],
+    "."
+  ],
   "252e1cd72473476c": [
     "Kopiuje wątki, projekty, ustawienia i załączniki z ",
     ["folder"],

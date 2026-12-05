@@ -19754,12 +19754,7 @@
   "8c92f29a2b29adb5": "Modifications non commitées",
   "deb572d6e83f3818": "Fichiers suivis modifiés",
   "f3083752eaf6a312": ["Importer depuis ", ["app"]],
-  "f12ee58646b67b68": "Snow Code redémarre pour importer les données.",
-  "05dbdff5b5e24c1a": [
-    "Redémarrez Snow Code sur ",
-    ["environment"],
-    " pour terminer l’importation."
-  ],
+  "218df62cf5a7edee": ["Importation impossible : ", ["reason"]],
   "f5176ed90cf59e47": ["La dernière importation a échoué : ", ["reason"]],
   "6b5bc469d7e82e16": [
     "Importé le ",
@@ -19769,7 +19764,12 @@
     "."
   ],
   "ebd02b9a9541a0a0": ["Importé le ", ["when"], "."],
-  "218df62cf5a7edee": ["Importation impossible : ", ["reason"]],
+  "f12ee58646b67b68": "Snow Code redémarre pour importer les données.",
+  "a3fbcb4631d1284f": [
+    "L’importation aura lieu au prochain démarrage de Snow Code. Redémarrez Snow Code sur ",
+    ["environment"],
+    "."
+  ],
   "252e1cd72473476c": [
     "Copie les conversations, projets, paramètres et pièces jointes depuis ",
     ["folder"],

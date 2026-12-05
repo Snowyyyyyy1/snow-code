@@ -86,31 +86,39 @@ function T3ImportRow({
     serverEnvironment.t3ImportStatus({ environmentId, input: {} }),
   );
   const [confirming, setConfirming] = useState(false);
-  const [requested, setRequested] = useState(false);
-  const waiting = requested || status.pending;
   const lastResult = status.lastResult;
+  // A request counts as waiting only until the status it was made from changes.
+  const statusKey = `${status.pending}:${lastResult?.finishedAt ?? ""}`;
+  const [requestedAt, setRequestedAt] = useState<string | null>(null);
+  const waiting = status.pending || requestedAt === statusKey;
   const finishedAt =
     lastResult === undefined
       ? ""
       : formatDateTimeTimestamp(new Date(lastResult.finishedAt).toISOString(), timestampFormat);
 
-  const description = status.pending
-    ? status.canRestart
-      ? gt`Snow Code is restarting to import the data.`
-      : gt`Restart Snow Code on ${{ environment: label }} to finish the import.`
-    : lastResult?.failure !== undefined
+  const blocked =
+    status.blockedReason === undefined
+      ? undefined
+      : gt`Can't import: ${{ reason: status.blockedReason }}`;
+  const outcome =
+    lastResult?.failure !== undefined
       ? gt`The last import failed: ${{ reason: lastResult.failure }}`
       : lastResult !== undefined && lastResult.backupDir !== undefined
         ? gt`Imported ${{ when: finishedAt }}. The data it replaced is in ${{ folder: lastResult.backupDir }}.`
         : lastResult !== undefined
           ? gt`Imported ${{ when: finishedAt }}.`
-          : status.blockedReason !== undefined
-            ? gt`Can't import: ${{ reason: status.blockedReason }}`
-            : gt`Copy threads, projects, settings, and attachments from ${{ folder: status.sourceDir }}. ${{ app }} and its data are not changed.`;
+          : undefined;
+  const description = status.pending
+    ? status.canRestart
+      ? gt`Snow Code is restarting to import the data.`
+      : gt`The import runs the next time Snow Code starts. Restart Snow Code on ${{ environment: label }}.`
+    : blocked !== undefined || outcome !== undefined
+      ? [blocked, outcome].filter((line) => line !== undefined).join(" ")
+      : gt`Copy threads, projects, settings, and attachments from ${{ folder: status.sourceDir }}. ${{ app }} and its data are not changed.`;
 
   const start = async () => {
     setConfirming(false);
-    setRequested(true);
+    setRequestedAt(statusKey);
     const result = await requestImport({ environmentId, input: {} });
     if (result._tag === "Success") {
       toastManager.add({
@@ -120,11 +128,11 @@ function T3ImportRow({
           ? gt`Snow Code there restarts and imports the data. This can take a few minutes.`
           : gt`Restart Snow Code on ${{ environment: label }} to import the data.`,
       });
-      if (!result.value.restarting) setRequested(false);
+      if (!result.value.restarting) setRequestedAt(null);
       refreshStatus();
       return;
     }
-    setRequested(false);
+    setRequestedAt(null);
     if (isAtomCommandInterrupted(result)) return;
     const error = squashAtomCommandFailure(result);
     toastManager.add({
@@ -146,10 +154,10 @@ function T3ImportRow({
           <Button
             variant="outline"
             size="xs"
-            disabled={waiting || status.blockedReason !== undefined || !status.sourceFound}
+            disabled={waiting || blocked !== undefined || !status.sourceFound}
             onClick={() => setConfirming(true)}
           >
-            {waiting ? gt`Importing…` : gt`Import…`}
+            {waiting && status.canRestart ? gt`Importing…` : gt`Import…`}
           </Button>
           <AlertDialog open={confirming} onOpenChange={setConfirming}>
             <AlertDialogPopup>

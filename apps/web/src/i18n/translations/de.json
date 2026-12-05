@@ -19717,12 +19717,7 @@
   "8c92f29a2b29adb5": "Nicht committete Änderungen",
   "deb572d6e83f3818": "Bearbeitete versionierte Dateien",
   "f3083752eaf6a312": ["Import aus ", ["app"]],
-  "f12ee58646b67b68": "Snow Code startet neu, um die Daten zu importieren.",
-  "05dbdff5b5e24c1a": [
-    "Starte Snow Code auf ",
-    ["environment"],
-    " neu, um den Import abzuschließen."
-  ],
+  "218df62cf5a7edee": ["Import nicht möglich: ", ["reason"]],
   "f5176ed90cf59e47": ["Der letzte Import ist fehlgeschlagen: ", ["reason"]],
   "6b5bc469d7e82e16": [
     "Importiert ",
@@ -19732,7 +19727,12 @@
     "."
   ],
   "ebd02b9a9541a0a0": ["Importiert ", ["when"], "."],
-  "218df62cf5a7edee": ["Import nicht möglich: ", ["reason"]],
+  "f12ee58646b67b68": "Snow Code startet neu, um die Daten zu importieren.",
+  "a3fbcb4631d1284f": [
+    "Der Import läuft beim nächsten Start von Snow Code. Starte Snow Code auf ",
+    ["environment"],
+    " neu."
+  ],
   "252e1cd72473476c": [
     "Kopiert Threads, Projekte, Einstellungen und Anhänge aus ",
     ["folder"],

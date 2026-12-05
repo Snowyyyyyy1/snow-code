@@ -19564,12 +19564,16 @@
   "8c92f29a2b29adb5": "Ej committade ändringar",
   "deb572d6e83f3818": "Redigerade spårade filer",
   "f3083752eaf6a312": ["Importera från ", ["app"]],
-  "f12ee58646b67b68": "Snow Code startar om för att importera data.",
-  "05dbdff5b5e24c1a": ["Starta om Snow Code på ", ["environment"], " för att slutföra importen."],
+  "218df62cf5a7edee": ["Kan inte importera: ", ["reason"]],
   "f5176ed90cf59e47": ["Den senaste importen misslyckades: ", ["reason"]],
   "6b5bc469d7e82e16": ["Importerat ", ["when"], ". De ersatta data finns i ", ["folder"], "."],
   "ebd02b9a9541a0a0": ["Importerat ", ["when"], "."],
-  "218df62cf5a7edee": ["Kan inte importera: ", ["reason"]],
+  "f12ee58646b67b68": "Snow Code startar om för att importera data.",
+  "a3fbcb4631d1284f": [
+    "Importen körs nästa gång Snow Code startar. Starta om Snow Code på ",
+    ["environment"],
+    "."
+  ],
   "252e1cd72473476c": [
     "Kopierar trådar, projekt, inställningar och bilagor från ",
     ["folder"],

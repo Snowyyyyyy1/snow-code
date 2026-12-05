@@ -19651,8 +19651,7 @@
   "8c92f29a2b29adb5": "Cambios sin commit",
   "deb572d6e83f3818": "Archivos con seguimiento editados",
   "f3083752eaf6a312": ["Importar desde ", ["app"]],
-  "f12ee58646b67b68": "Snow Code se está reiniciando para importar los datos.",
-  "05dbdff5b5e24c1a": ["Reinicia Snow Code en ", ["environment"], " para terminar la importación."],
+  "218df62cf5a7edee": ["No se puede importar: ", ["reason"]],
   "f5176ed90cf59e47": ["La última importación falló: ", ["reason"]],
   "6b5bc469d7e82e16": [
     "Importado el ",
@@ -19662,7 +19661,12 @@
     "."
   ],
   "ebd02b9a9541a0a0": ["Importado el ", ["when"], "."],
-  "218df62cf5a7edee": ["No se puede importar: ", ["reason"]],
+  "f12ee58646b67b68": "Snow Code se está reiniciando para importar los datos.",
+  "a3fbcb4631d1284f": [
+    "La importación se ejecuta la próxima vez que se inicie Snow Code. Reinicia Snow Code en ",
+    ["environment"],
+    "."
+  ],
   "252e1cd72473476c": [
     "Copia hilos, proyectos, ajustes y archivos adjuntos desde ",
     ["folder"],
