@@ -94,6 +94,22 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.todosUpsert]: AuthOrchestrationOperateScope,
   [WS_METHODS.todosDelete]: AuthOrchestrationOperateScope,
   [WS_METHODS.todosRestore]: AuthOrchestrationOperateScope,
+  // A bot's persona and rules are settings that every thread bound to it runs under.
+  [WS_METHODS.botsCreate]: AuthSettingsWriteScope,
+  [WS_METHODS.botsUpdate]: AuthSettingsWriteScope,
+  [WS_METHODS.botsDelete]: AuthSettingsWriteScope,
+  [WS_METHODS.botsMemoryWrite]: AuthSettingsWriteScope,
+  [WS_METHODS.botsMemoryDelete]: AuthSettingsWriteScope,
+  // Imports read a path on the server and write the bot's persona, rules and memories.
+  [WS_METHODS.botsImportCindy]: AuthSettingsWriteScope,
+  [WS_METHODS.botsImportNowledge]: AuthSettingsWriteScope,
+  // A channel token is a credential, read or written under the bar that saves other secrets.
+  [WS_METHODS.botsTelegramTokenGet]: AuthSettingsWriteScope,
+  [WS_METHODS.botsTelegramTokenSet]: AuthSettingsWriteScope,
+  // A group decides which bots answer the owner's messages in its thread.
+  [WS_METHODS.botsGroupsCreate]: AuthSettingsWriteScope,
+  [WS_METHODS.botsGroupsUpdate]: AuthSettingsWriteScope,
+  [WS_METHODS.botsGroupsDelete]: AuthSettingsWriteScope,
   [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: AuthOrchestrationOperateScope,
   // An answer, a resume and a cancel each decide what a run's agents do next.
   [WS_METHODS.workflowsAnswer]: AuthOrchestrationOperateScope,

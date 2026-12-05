@@ -1,6 +1,7 @@
 import Constants from "expo-constants";
 import { relayClerkTokenOptions } from "@t3tools/shared/relayAuth";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
+import { T3_CLOUD_ENABLED } from "@t3tools/shared/t3Cloud";
 import * as Schema from "effect/Schema";
 
 export class CloudPublicConfigMissingError extends Schema.TaggedError<CloudPublicConfigMissingError>()(
@@ -39,6 +40,12 @@ function trimNonEmpty(value: unknown): string | null {
 }
 
 export function resolveCloudPublicConfig(extra: ExpoExtra = Constants.expoConfig?.extra) {
+  if (!T3_CLOUD_ENABLED) {
+    return {
+      clerk: { publishableKey: null, jwtTemplate: null },
+      relay: { url: null },
+    } satisfies CloudPublicConfig;
+  }
   return {
     clerk: {
       publishableKey: trimNonEmpty(extra?.clerk?.publishableKey),

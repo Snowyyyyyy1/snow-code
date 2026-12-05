@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as BotStore from "../bots/BotStore.ts";
 
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -43,10 +44,13 @@ const readBare = (
     Effect.flip,
     Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
     Effect.provide(
-      Layer.mock(ThreadManagement.ThreadManagementService)({
-        getThreadShell: (threadId) =>
-          Effect.succeed(shells.find((shell) => shell.id === threadId) ?? null),
-      }),
+      Layer.merge(
+        Layer.mock(BotStore.BotStore)({ list: Effect.succeed([]) }),
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          getThreadShell: (threadId) =>
+            Effect.succeed(shells.find((shell) => shell.id === threadId) ?? null),
+        }),
+      ),
     ),
   );
 };

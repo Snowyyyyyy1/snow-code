@@ -2215,6 +2215,36 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
+  it.effect("keeps the relay secret out of settings.json and drops it for a new relay", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const relay = (endpoint: string, secret: string) => ({
+        vpsRelay: { enabled: true, endpoint, hostName: "mini.relay.example.com", secret },
+      });
+
+      const saved = yield* service.updateSettings(
+        relay("https://relay.example.com", "relay-fixture"),
+      );
+      assert.equal(saved.vpsRelay.secret, "relay-fixture");
+      assert.notInclude(yield* fs.readFileString(config.settingsPath), "relay-fixture");
+      const client = ServerSettingsModule.redactServerSettingsForClient(saved, {
+        secretReferences: true,
+      });
+      assert.equal(client.vpsRelay.secret, SECRET_REDACTED);
+
+      const kept = yield* service.updateSettings(
+        relay("https://relay.example.com/", SECRET_REDACTED),
+      );
+      assert.equal(kept.vpsRelay.secret, "relay-fixture");
+      const moved = yield* service.updateSettings(
+        relay("https://other.example.com", SECRET_REDACTED),
+      );
+      assert.equal(moved.vpsRelay.secret, "");
+    }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+  );
+
   it.effect("removing a secret provider unsets every field that read from it", () =>
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;
@@ -3324,6 +3354,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.isFalse(settings.enableAgentBrowserAccess);
       assert.equal(settings.defaultRuntimeMode, "approval-required");
       assert.deepEqual(settings.projectSettingsOverrides, {});
+
+      const strictRead = yield* serverSettings
+        .withSettingsSnapshot(() => Effect.die("Invalid settings must not drive revocation."), {
+          requireValidFile: true,
+        })
+        .pipe(Effect.flip);
+      assert.equal(strictRead.operation, "read-file");
 
       assert.equal(yield* fileSystem.readFileString(serverConfig.settingsPath), broken);
     }).pipe(Effect.provide(layerServerSettings())),

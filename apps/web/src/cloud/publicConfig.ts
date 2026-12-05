@@ -3,6 +3,7 @@ import {
   relayClerkTokenOptions,
 } from "@t3tools/shared/relayAuth";
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
+import { T3_CLOUD_ENABLED } from "@t3tools/shared/t3Cloud";
 import * as Schema from "effect/Schema";
 
 export class CloudPublicConfigMissingError extends Schema.TaggedError<CloudPublicConfigMissingError>()(
@@ -27,6 +28,9 @@ export function trimNonEmpty(value: string | undefined): string | null {
 }
 
 export function resolveCloudPublicConfig(): CloudPublicConfig {
+  if (!T3_CLOUD_ENABLED) {
+    return { clerkPublishableKey: null, clerkJwtTemplate: null, relayUrl: null };
+  }
   return {
     clerkPublishableKey: trimNonEmpty(
       import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | undefined,

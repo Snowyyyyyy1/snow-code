@@ -114,6 +114,10 @@ function headline(
       return resolve(msg`${{ host }} runs an older T3 Code`);
     case "clock_skew":
       return resolve(msg("This device's clock is off"));
+    case "host_key_mismatch":
+      return resolve(msg`${{ host }} presented a different host key`);
+    case "host_key_restart_required":
+      return resolve(msg`Restart this app before pairing ${{ host }} again`);
     case "not_linked":
       return resolve(msg`${{ host }} is not linked to your T3 Connect account`);
     case "relay_error":
@@ -201,6 +205,19 @@ function steps(
       return [
         resolve(
           msg`Turn on automatic date and time on this device and on ${{ host }}, then retry.`,
+        ),
+      ];
+    case "host_key_mismatch":
+      return [
+        resolve(
+          msg`Do not use the saved connection. Someone may be intercepting it, or ${{ host }} was reinstalled.`,
+        ),
+        resolve(msg`Pair this environment again with a new pairing link from ${{ host }}.`),
+      ];
+    case "host_key_restart_required":
+      return [
+        resolve(
+          msg`Quit and reopen this app, then pair ${{ host }} again with a new pairing link.`,
         ),
       ];
     case "not_linked":

@@ -45,6 +45,9 @@ const runImportT3 = Effect.fn("cli.import.t3")(function* (input: {
       ? `Snow Code's current data that the import replaces is moved to ${path.join(plan.stateDir, "backups")} first. T3 Code's data is not changed.`
       : "T3 Code's data is not changed.",
   );
+  yield* Console.log(
+    "Quit T3 Code before importing. A thread you continue in Snow Code continues the same Claude or Codex session it used in T3 Code, so don't continue the same thread in both apps at the same time.",
+  );
 
   if (!input.assumeYes) {
     if (!(process.stdin.isTTY && process.stdout.isTTY)) {
@@ -82,6 +85,22 @@ const runImportT3 = Effect.fn("cli.import.t3")(function* (input: {
   if (result.backupDir !== undefined) {
     yield* Console.log(
       `Snow Code's previous data is in ${path.join(input.stateDir, result.backupDir)}.`,
+    );
+  }
+  const scheduledTasks = result.paused?.scheduledTasks ?? 0;
+  if (scheduledTasks > 0) {
+    yield* Console.log(
+      `Paused ${scheduledTasks} scheduled ${scheduledTasks === 1 ? "task" : "tasks"} from T3 Code so nothing runs on its own. Resume them in Settings → Scheduled tasks.`,
+    );
+  }
+  if (result.paused?.restartContinuation === true) {
+    yield* Console.log(
+      "Turned off Continue threads after restarts so interrupted threads do not resume on their own. Turn it back on in Settings → Maintenance.",
+    );
+  }
+  if (result.paused?.autoResumeOnLimit === true) {
+    yield* Console.log(
+      "Turned off Resume after usage limits so threads do not resume on their own when a limit resets. Turn it back on in Settings → Usage limits.",
     );
   }
 });

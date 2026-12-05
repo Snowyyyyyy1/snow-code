@@ -1,0 +1,77 @@
+// @effect-diagnostics nodeBuiltinImport:off - the relay is a plain Node program; Effect only decodes its config.
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
+import * as Schema from "effect/Schema";
+
+const HostName = Schema.String.check(
+  Schema.isPattern(/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/),
+);
+const Sha256Hex = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
+
+export const RelayConfigFile = Schema.Struct({
+  listen: Schema.Struct({
+    host: Schema.String,
+    port: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65_535 })),
+  }),
+  /** SNI that reaches the relay's own agent endpoints instead of a host. */
+  relayName: HostName,
+  /** Paths relative to the config file. */
+  tls: Schema.Struct({ certFile: Schema.String, keyFile: Schema.String }),
+  /** Held webhooks live here. Omitted means `hooks.sqlite` beside the config file. */
+  hooks: Schema.optionalKey(Schema.Struct({ databaseFile: Schema.NonEmptyString })),
+  hosts: Schema.Array(Schema.Struct({ name: HostName, secretSha256: Sha256Hex })),
+});
+export type RelayConfigFile = typeof RelayConfigFile.Type;
+
+const decodeConfigFile = Schema.decodeUnknownSync(Schema.fromJsonString(RelayConfigFile));
+
+export interface RelayHostEntry {
+  readonly name: string;
+  readonly secretSha256: Buffer;
+}
+
+export interface RelayIdentity {
+  readonly listen: { readonly host: string; readonly port: number };
+  readonly relayName: string;
+  readonly tls: { readonly key: Buffer; readonly cert: Buffer };
+  /** Absolute path of the SQLite file that holds webhooks no host has acked. */
+  readonly hooks: { readonly databaseFile: string };
+  readonly hosts: ReadonlyArray<RelayHostEntry>;
+}
+
+export const sha256 = (secret: string): Buffer =>
+  NodeCrypto.createHash("sha256").update(secret).digest();
+
+export const generateHostSecret = (): string => NodeCrypto.randomBytes(32).toString("base64url");
+
+export const parseRelayConfig = (text: string, configDirectory: string): RelayIdentity => {
+  const file = decodeConfigFile(text);
+  const names = new Set([file.relayName]);
+  const digests = new Set<string>();
+  for (const host of file.hosts) {
+    if (names.has(host.name))
+      throw new Error(`Host name ${host.name} appears twice or equals relayName.`);
+    if (digests.has(host.secretSha256))
+      throw new Error(`Hosts must not share a secret (${host.name}).`);
+    names.add(host.name);
+    digests.add(host.secretSha256);
+  }
+  const read = (path: string) => NodeFS.readFileSync(NodePath.resolve(configDirectory, path));
+  return {
+    listen: file.listen,
+    relayName: file.relayName,
+    tls: { key: read(file.tls.keyFile), cert: read(file.tls.certFile) },
+    hooks: {
+      databaseFile: NodePath.resolve(configDirectory, file.hooks?.databaseFile ?? "hooks.sqlite"),
+    },
+    hosts: file.hosts.map((host) => ({
+      name: host.name,
+      secretSha256: Buffer.from(host.secretSha256, "hex"),
+    })),
+  };
+};
+
+export const loadRelayConfig = (path: string): RelayIdentity =>
+  parseRelayConfig(NodeFS.readFileSync(path, "utf8"), NodePath.dirname(path));

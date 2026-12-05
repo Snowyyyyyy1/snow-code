@@ -17,5 +17,7 @@ describe("provider auth return destinations", () => {
     "snowcode://attacker/welcome",
     "snowcode://app/welcome/../evil",
     "https://attacker.example/welcome",
+    // T3's hosted app is not a return destination while T3's cloud is off.
+    "https://app.t3.codes/welcome#agents:machine-id",
   ])("rejects %s", (url) => expect(providerAuthReturnUrl(url)).toBeUndefined());
 });

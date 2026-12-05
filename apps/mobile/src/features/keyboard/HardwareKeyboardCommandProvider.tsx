@@ -1,6 +1,7 @@
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { msg, useMessages } from "gt-react-native";
 import { Platform } from "react-native";
+import * as Option from "effect/Option";
 import { resolveThreadReferenceCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import {
   createContext,
@@ -23,6 +24,7 @@ import {
 } from "../layout/workspace/workspace-selection-store";
 import { T3KeyboardCommands } from "../../native/T3KeyboardCommands";
 import { useThreadShell } from "../../state/entities";
+import { usePreparedConnection } from "../../state/session";
 import type { GitActionProgress } from "../../state/use-vcs-action-state";
 import { GitActionProgressOverlay } from "../threads/GitActionProgressOverlay";
 import { CommandPalette } from "./CommandPalette";
@@ -60,22 +62,24 @@ export function HardwareKeyboardCommandProvider({
   const closePalette = useCallback(() => setPaletteOpen(false), []);
   const activeThreadRef = useMemo(() => parseActiveThreadPath(pathname), [pathname]);
   const activeThread = useThreadShell(activeThreadRef);
-  const copyTarget = useMemo(
-    () =>
-      activeThreadRef === null
-        ? null
-        : resolveThreadReferenceCopyTarget(
-            {
-              threadRef: activeThreadRef,
-              title: activeThread?.title ?? "",
-              pullRequests: activeThread?.pullRequests,
-              linkedPullRequestUrl:
-                (activeThread?.linkedPullRequest ?? activeThread?.branchPullRequest)?.url ?? null,
-            },
-            messages,
-          ),
-    [activeThread, activeThreadRef, messages],
-  );
+  const preparedConnection = usePreparedConnection(activeThreadRef?.environmentId ?? null);
+  const appOrigin = Option.isSome(preparedConnection) ? preparedConnection.value.httpBaseUrl : null;
+  const copyTarget = useMemo(() => {
+    if (activeThreadRef === null) return null;
+    const target = resolveThreadReferenceCopyTarget(
+      {
+        threadRef: activeThreadRef,
+        title: activeThread?.title ?? "",
+        pullRequests: activeThread?.pullRequests,
+        linkedPullRequestUrl:
+          (activeThread?.linkedPullRequest ?? activeThread?.branchPullRequest)?.url ?? null,
+        ...(appOrigin === null ? {} : { hostedAppUrl: appOrigin }),
+      },
+      messages,
+    );
+    // A pull request link needs no app origin; a thread link does.
+    return target?.kind === "thread" && appOrigin === null ? null : target;
+  }, [activeThread, activeThreadRef, appOrigin, messages]);
   const [copyFeedback, setCopyFeedback] = useState<GitActionProgress>(EMPTY_COPY_FEEDBACK);
   const copyRequestIdRef = useRef(0);
   const copyFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);

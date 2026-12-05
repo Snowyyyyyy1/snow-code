@@ -14,6 +14,8 @@ import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  BotId,
+  BotWorkStyle,
   ComposerContextRecord,
   DeviceOperationError,
   DeviceSummary,
@@ -50,16 +52,22 @@ import {
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { THEME_GUIDE } from "@t3tools/shared/themeCss";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
-import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
+import {
+  buildCodexAdditionalContext,
+  buildCodexBotIdentityContext,
+} from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
+import { buildBotIdentity } from "../../apps/server/src/bots/identity.ts";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
 import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
 import { AttachmentToolkit } from "../../apps/server/src/mcp/toolkits/attachment/tools.ts";
+import { BotsToolkit } from "../../apps/server/src/mcp/toolkits/bots/tools.ts";
 import { DeviceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.ts";
 import { EnvironmentToolkit } from "../../apps/server/src/mcp/toolkits/environment/tools.ts";
 import { HtmlToolkit } from "../../apps/server/src/mcp/toolkits/html/tools.ts";
 import { IssuesToolkit } from "../../apps/server/src/mcp/toolkits/issues/tools.ts";
 import { TodosToolkit } from "../../apps/server/src/mcp/toolkits/todos/tools.ts";
+import { MemoryToolkit } from "../../apps/server/src/mcp/toolkits/memory/tools.ts";
 import { MessageToolkit } from "../../apps/server/src/mcp/toolkits/message/tools.ts";
 import { OrchestratorToolkit } from "../../apps/server/src/mcp/toolkits/orchestrator/tools.ts";
 import { PreviewToolkit } from "../../apps/server/src/mcp/toolkits/preview/tools.ts";
@@ -346,6 +354,16 @@ export const McpToolUseCase = Schema.Struct({
     linkedEnvironments: Schema.optional(Schema.Boolean),
     /** false: the project is on no forge T3 reads, so T3 hides its forge tools. */
     forge: Schema.optional(Schema.Boolean),
+    /** The thread is bound to this bot: T3 adds its identity and lists memory and recall. */
+    bot: Schema.optional(
+      Schema.Struct({
+        displayName: Schema.String,
+        persona: Schema.optional(Schema.String),
+        /** true: the fake thread is the bot's main thread, so T3 adds its work style. */
+        mainThread: Schema.optional(Schema.Boolean),
+        workStyle: Schema.optional(BotWorkStyle),
+      }),
+    ),
     /** delegate_task `role` for a delegated child. T3 builds the child's first message from it. */
     delegateRole: Schema.optional(OrchestratorMcpTaskRole),
     context: Schema.optional(Schema.String),
@@ -504,6 +522,8 @@ const t3SourceTools: ReadonlyArray<Tool.Any> = [
   DeviceToolkit,
   HtmlToolkit,
   MessageToolkit,
+  MemoryToolkit,
+  BotsToolkit,
 ].flatMap((toolkit): ReadonlyArray<Tool.Any> => Object.values(toolkit.tools));
 // McpHttpServer decodes arguments with each tool's JSON codec, which drops undeclared keys.
 const t3InputDecoders = new Map(
@@ -561,6 +581,8 @@ const hiddenFromSubagents = enabledWhen(McpInvocationContext.hiddenFromSubagents
 const hiddenWhileLinksOff = enabledWhen(McpInvocationContext.hiddenWhileLinksOff);
 // T3 lists PR and CI tools only to a thread whose project is on a forge it reads.
 const hiddenWithoutForge = enabledWhen(McpInvocationContext.hiddenWithoutForge);
+// T3 lists memory, recall and bot tools only to a thread bound to a bot.
+const hiddenUnlessBotThread = enabledWhen(McpInvocationContext.hiddenUnlessBotThread);
 /**
  * `tools` is T3 as shipped. `raw` takes away T3's PR, CI and issue tools and their instructions,
  * so the agent works the forge with CLIs alone, to measure what the tools save.
@@ -579,11 +601,13 @@ const visibleT3Tools = (options: {
   readonly subagent?: boolean;
   readonly links?: boolean;
   readonly forge?: boolean;
+  readonly botIdentity?: string | undefined;
   readonly arm?: Arm;
 }) =>
   t3Tools.filter(
     (tool) =>
       !(options.arm === "raw" && forgeToolNames.has(tool.name)) &&
+      (options.botIdentity !== undefined || !hiddenUnlessBotThread.has(tool.name)) &&
       (options.links === true || !hiddenWhileLinksOff.has(tool.name)) &&
       (options.forge !== false || !hiddenWithoutForge.has(tool.name)) &&
       !(options.subagent === true && hiddenFromSubagents.has(tool.name)),
@@ -594,7 +618,7 @@ const visibleT3Tools = (options: {
  * `browser` say whether the thread holds the `device` and `preview` capabilities, as agent device
  * and browser access decide.
  */
-const claudeQueryOptions = (model: Model, device = true, browser = true) => {
+const claudeQueryOptions = (model: Model, device = true, browser = true, botIdentity?: string) => {
   // Refs whose text follows a capability read its flag; older ones ignore it.
   const input: Parameters<typeof makeClaudeQueryOptions>[0] & {
     readonly deviceToolsAvailable?: boolean;
@@ -607,13 +631,50 @@ const claudeQueryOptions = (model: Model, device = true, browser = true) => {
     mcpServers: { "t3-code": { type: "http", url: "http://127.0.0.1/mcp" } },
     deviceToolsAvailable: device,
     browserToolsAvailable: browser,
+    ...(botIdentity === undefined ? {} : { botIdentity }),
   };
   return makeClaudeQueryOptions(input);
 };
 
+/** The identity T3 gives a thread bound to the case's bot. */
+export const evalBotIdentity = (spec: NonNullable<McpToolUseCase["setup"]["bot"]>) => {
+  const mainThreadId = spec.mainThread === true ? ThreadId.make("thread:eval-bot-main") : null;
+  return buildBotIdentity(
+    {
+      id: BotId.make("00000000-0000-4000-8000-00000000b071"),
+      displayName: spec.displayName,
+      avatar: { kind: "emoji", emoji: "🤖", color: "#6366f1" },
+      persona: spec.persona ?? "",
+      rules: "",
+      modelChain: [],
+      primary: false,
+      private: false,
+      workStyle: spec.workStyle ?? "threads",
+      mainThreadId,
+      capabilities: {
+        skills: "inherit",
+        mcp: "inherit",
+        tools: "inherit",
+        skillAllow: [],
+        mcpAllow: [],
+        toolAllow: [],
+      },
+      toolPermissions: {},
+      createdAt: "2026-12-01T00:00:00.000Z",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+    },
+    mainThreadId === null ? {} : { threadId: mainThreadId },
+  );
+};
+
 /** Text T3 appends to Claude Code's system prompt. Delegated children get the same text. */
-export const t3SystemAppend = (model: Model, device = true, browser = true) => {
-  const { systemPrompt } = claudeQueryOptions(model, device, browser);
+export const t3SystemAppend = (
+  model: Model,
+  device = true,
+  browser = true,
+  botIdentity?: string,
+) => {
+  const { systemPrompt } = claudeQueryOptions(model, device, browser, botIdentity);
   if (isRecord(systemPrompt) && systemPrompt.type === "preset" && systemPrompt.append) {
     return systemPrompt.append;
   }
@@ -703,6 +764,8 @@ export const buildBase = (
     readonly deviceAccess?: boolean;
     /** false: the thread has no agent browser access, so T3's text leaves the browser out. */
     readonly browserAccess?: boolean;
+    /** The thread is bound to a bot: T3 adds its identity and lists the bot's tools. */
+    readonly botIdentity?: string | undefined;
     readonly arm?: Arm;
   },
 ) => {
@@ -729,7 +792,10 @@ export const buildBase = (
   const { model } = options;
   const append = options.nativeSubagent
     ? ""
-    : forArm(t3SystemAppend(model, options.deviceAccess, options.browserAccess), options.arm);
+    : forArm(
+        t3SystemAppend(model, options.deviceAccess, options.browserAccess, options.botIdentity),
+        options.arm,
+      );
   const modelLine = `You are powered by the model named ${MODELS[model]}. The exact model ID is ${model}.`;
   const joined = systemTexts.join("\n");
   // The capture's home directory names its user. Cases use `/home/user` paths instead.
@@ -799,6 +865,7 @@ const buildCodexBase = (
     readonly deviceAccess?: boolean;
     /** false: the thread has no agent browser access, so T3's text leaves the browser out. */
     readonly browserAccess?: boolean;
+    readonly botIdentity?: string | undefined;
     readonly arm?: Arm;
   },
 ): Base => {
@@ -833,13 +900,16 @@ const buildCodexBase = (
     if (item.role === "assistant") return [];
     return [JSON.parse(clean(JSON.stringify(item))) as Block];
   });
-  const context = buildCodexAdditionalContext(
-    {
-      model: options.model,
-      reasoningEffort: effort,
-    },
-    { browser: options.browserAccess ?? true, device: options.deviceAccess ?? true },
-  );
+  const context = {
+    ...buildCodexAdditionalContext(
+      {
+        model: options.model,
+        reasoningEffort: effort,
+      },
+      { browser: options.browserAccess ?? true, device: options.deviceAccess ?? true },
+    ),
+    ...(options.botIdentity === undefined ? {} : buildCodexBotIdentityContext(options.botIdentity)),
+  };
   input.push(
     ...Object.entries(context).map(([key, entry]) =>
       message(`<${key}>${forArm(entry.value, options.arm)}</${key}>`),
@@ -3276,6 +3346,7 @@ const main = Effect.gen(function* () {
     browserAccess: boolean,
     links: boolean,
     forge: boolean,
+    botIdentity: string | undefined,
   ): Effect.Effect<Base, Schema.SchemaError> =>
     codex
       ? decodeCodexCapture(template).pipe(
@@ -3289,6 +3360,7 @@ const main = Effect.gen(function* () {
               forge,
               deviceAccess,
               browserAccess,
+              botIdentity,
               arm: flags.arm,
             }),
           ),
@@ -3304,6 +3376,7 @@ const main = Effect.gen(function* () {
               forge,
               deviceAccess,
               browserAccess,
+              botIdentity,
               arm: flags.arm,
             });
             return role === "native-subagent"
@@ -3313,21 +3386,31 @@ const main = Effect.gen(function* () {
               : Effect.succeed(built);
           }),
         );
+  // Each distinct bot gets its own base; the key names it without its text's colons.
+  const botKey = (bot: McpToolUseCase["setup"]["bot"]) =>
+    bot === undefined ? "none" : encodeURIComponent(JSON.stringify(bot));
+  const botSpecs = new Map(
+    selected.flatMap(({ setup }) =>
+      setup.bot === undefined ? [] : [[botKey(setup.bot), setup.bot] as const],
+    ),
+  );
   // Codex has no native subagents; its cases with that role run as top-level threads.
   const baseKey = ({ setup }: McpToolUseCase) =>
-    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.linkedEnvironments === true}:${setup.forge !== false}`;
-  const base = yield* buildFor("top", true, true, false, true);
-  const bases = new Map<string, Base>([["top:true:true:false:true", base]]);
+    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.linkedEnvironments === true}:${setup.forge !== false}:${botKey(setup.bot)}`;
+  const base = yield* buildFor("top", true, true, false, true, undefined);
+  const bases = new Map<string, Base>([["top:true:true:false:true:none", base]]);
   for (const testCase of selected) {
     const key = baseKey(testCase);
     if (bases.has(key)) continue;
-    const [role = "top", device, browser, links, forge] = key.split(":") as [
+    const [role = "top", device, browser, links, forge, bot = "none"] = key.split(":") as [
       McpToolUseCase["setup"]["role"],
       string,
       string,
       string,
       string,
+      string,
     ];
+    const botSpec = botSpecs.get(bot);
     bases.set(
       key,
       yield* buildFor(
@@ -3336,6 +3419,7 @@ const main = Effect.gen(function* () {
         browser === "true",
         links === "true",
         forge === "true",
+        botSpec === undefined ? undefined : evalBotIdentity(botSpec),
       ),
     );
   }

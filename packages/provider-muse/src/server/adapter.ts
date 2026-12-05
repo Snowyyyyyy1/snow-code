@@ -2209,12 +2209,16 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                 input: [
                   {
                     type: "text",
-                    text: buildRuntimeInstructions({
-                      harness: "Muse Code",
-                      model: session.model ?? undefined,
-                      reasoningEffort: effort,
-                      runtimePolicy: turnInput.runtimePolicy,
-                    }),
+                    // MSP has no system prompt, so the bot identity shares this hidden part.
+                    text: [
+                      buildRuntimeInstructions({
+                        harness: "Muse Code",
+                        model: session.model ?? undefined,
+                        reasoningEffort: effort,
+                        runtimePolicy: turnInput.runtimePolicy,
+                      }),
+                      ...(turnInput.botIdentity === undefined ? [] : [turnInput.botIdentity]),
+                    ].join("\n\n"),
                   },
                   ...parts,
                 ],

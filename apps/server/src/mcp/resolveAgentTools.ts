@@ -13,7 +13,10 @@ import {
 import { applyThreadToolOverrides, isSkillDisabled } from "@t3tools/shared/agentTools";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 
-import type { McpProviderSessionTools } from "@t3tools/provider-core/server/mcpSession";
+import type {
+  BotSessionTools,
+  McpProviderSessionTools,
+} from "@t3tools/provider-core/server/mcpSession";
 
 /**
  * A thread's tools from secret-materialized settings: project overrides, then
@@ -24,6 +27,7 @@ export function resolveAgentTools(
   settings: ServerSettings,
   projectId: ProjectId | null,
   threadOverrides?: ThreadToolOverrides,
+  bot?: BotSessionTools,
 ): McpProviderSessionTools {
   const effective = applyThreadToolOverrides(
     resolveProjectSettings(settings, projectId).settings,
@@ -33,19 +37,20 @@ export function resolveAgentTools(
     .filter(([, server]) => server.enabled)
     .map(([name, server]) => ({ name, transport: server.transport }))
     .toSorted((left, right) => left.name.localeCompare(right.name));
-  return agentTools(servers, effective.disabledSkills);
+  return agentTools(servers, effective.disabledSkills, bot);
 }
 
 export function agentTools(
   servers: ReadonlyArray<ResolvedMcpServer>,
   skills: ReadonlyArray<string>,
+  bot?: BotSessionTools,
 ): McpProviderSessionTools {
   const disabledSkills = [...new Set(skills)].toSorted();
   const fingerprint =
-    servers.length === 0 && disabledSkills.length === 0
+    servers.length === 0 && disabledSkills.length === 0 && bot === undefined
       ? ""
-      : JSON.stringify({ servers, disabledSkills });
-  return { servers, disabledSkills, fingerprint };
+      : JSON.stringify({ servers, disabledSkills, bot });
+  return { servers, disabledSkills, ...(bot === undefined ? {} : { bot }), fingerprint };
 }
 
 const byName = (left: { readonly name: string }, right: { readonly name: string }) =>

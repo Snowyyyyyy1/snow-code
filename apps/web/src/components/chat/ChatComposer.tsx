@@ -125,6 +125,7 @@ import {
 } from "../../composerDraftStore";
 import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../../threadRoutes";
 import { ComposerStashBadge } from "./ComposerStashBadge";
+import { SeasonalComposerFrost, SeasonalComposerSnow } from "./SeasonalComposerEffects";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { useComposerTriggerState } from "./useComposerTriggerState";
 import { useComposerMenuItems } from "./useComposerMenuItems";
@@ -4036,6 +4037,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         />
       ) : null}
       <div className="relative">
+        <SeasonalComposerSnow />
         <div
           data-chat-composer-main-surface="true"
           className={composerMainSurfaceClassName(composerProviderState.composerFrameClassName)}
@@ -4054,6 +4056,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               composerProviderState.composerSurfaceClassName,
             )}
           >
+            <SeasonalComposerFrost />
             {showCollapsedMobilePromptRow ? (
               <div className="flex items-center justify-between gap-2 px-3 py-2">
                 <button

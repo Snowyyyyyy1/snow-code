@@ -16,9 +16,11 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as EffectScheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
@@ -329,6 +331,20 @@ it("builds the relay hook URL from the managed tunnel's key, never the environme
   }
 });
 
+it("builds the self-hosted relay webhook base from its public endpoint", () => {
+  const relay = {
+    enabled: true,
+    endpoint: "https://relay.example.com:28443/",
+    hostName: "mini.example.com",
+  };
+  assert.equal(
+    ScheduledTaskService.vpsRelayHookBaseUrl(relay),
+    "https://relay.example.com:28443/v1/hooks/mini.example.com",
+  );
+  assert.isNull(ScheduledTaskService.vpsRelayHookBaseUrl({ ...relay, enabled: false }));
+  assert.isNull(ScheduledTaskService.vpsRelayHookBaseUrl({ ...relay, endpoint: "not a url" }));
+});
+
 it.effect("gives webhook tasks a relay URL when the environment has a managed tunnel", () =>
   withService(
     ({ service }) =>
@@ -429,6 +445,43 @@ it.effect("checks the configured signature and keeps the secret write-only", () 
         ["accepted", true],
         ["rejected_signature", false],
       ]);
+    }),
+  ),
+);
+
+it.effect("rejects an unsigned delivery when the carrier requires a signature", () =>
+  withService(({ service, launches }) =>
+    Effect.gen(function* () {
+      const unsignedTask = yield* service.upsert(yield* webhookTaskInput());
+      const unsigned = yield* service.triggerWebhook(
+        requestFor(unsignedTask.task, { relayDeliveryId: "unsigned", requireSignature: true }),
+      );
+      assert.equal(unsigned._tag, "rejected_signature");
+      assert.equal(yield* Queue.size(launches), 0);
+
+      const signedTask = yield* service.upsert(
+        yield* webhookTaskInput({
+          schedule: {
+            type: "webhook",
+            signature: {
+              header: "x-hub-signature-256",
+              encoding: "hex",
+              prefix: "sha256=",
+              secret: "s3cret",
+            },
+          },
+        }),
+      );
+      const signature = `sha256=${NodeCrypto.createHmac("sha256", "s3cret").update(pullRequestBody).digest("hex")}`;
+      const signed = yield* service.triggerWebhook(
+        requestFor(signedTask.task, {
+          relayDeliveryId: "signed",
+          requireSignature: true,
+          headers: { "content-type": "application/json", "x-hub-signature-256": signature },
+        }),
+      );
+      assert.equal(signed._tag, "accepted");
+      yield* Queue.take(launches);
     }),
   ),
 );
@@ -705,6 +758,45 @@ it.effect("a held request already delivered directly runs only once", () =>
   ),
 );
 
+it.effect("a restart keeps a durable claim and retries a delivery never accepted", () =>
+  withService(({ service, sql, launches }) =>
+    Effect.gen(function* () {
+      const { task } = yield* service.upsert(yield* webhookTaskInput());
+      assert.deepEqual(
+        (yield* sql<{
+          readonly name: string;
+        }>`PRAGMA table_info(scheduled_task_webhook_relay_deliveries)`).map(
+          (column) => column.name,
+        ),
+        ["relay_delivery_id", "task_id", "seen_at"],
+      );
+      const accepted = yield* service.triggerWebhook(
+        requestFor(task, { relayDeliveryId: "accepted" }),
+      );
+      assert.equal(accepted._tag === "accepted" && accepted.outcome, "accepted");
+      yield* Queue.take(launches);
+
+      yield* withService(
+        ({ service: restarted, launches: restartedLaunches }) =>
+          Effect.gen(function* () {
+            const replayed = yield* restarted.triggerWebhook(
+              requestFor(task, { relayDeliveryId: "accepted" }),
+            );
+            assert.equal(replayed._tag === "accepted" && replayed.outcome, "duplicate");
+            assert.equal(yield* Queue.size(restartedLaunches), 0);
+
+            const retried = yield* restarted.triggerWebhook(
+              requestFor(task, { relayDeliveryId: "never-accepted" }),
+            );
+            assert.equal(retried._tag === "accepted" && retried.outcome, "accepted");
+            yield* Queue.take(restartedLaunches);
+          }),
+        { sql, workers: new Map() },
+      );
+    }),
+  ),
+);
+
 it.effect("relay retries recover failed acceptance without releasing another request's claim", () =>
   withService(({ service, launches, sql }) =>
     Effect.gen(function* () {
@@ -717,13 +809,22 @@ it.effect("relay retries recover failed acceptance without releasing another req
           SELECT RAISE(FAIL, 'injected delivery log failure');
         END
       `;
+      yield* sql`
+        CREATE TRIGGER fail_relay_claim_release
+        BEFORE DELETE ON scheduled_task_webhook_relay_deliveries
+        BEGIN
+          SELECT RAISE(FAIL, 'injected claim release failure');
+        END
+      `;
       const error = yield* service.triggerWebhook(request).pipe(Effect.flip);
       assert.equal(error.message, "Could not record webhook delivery.");
       assert.equal(yield* Queue.size(launches), 0);
       assert.isEmpty(
         (yield* service.listWebhookDeliveries({ id: task.id, acceptAnyOutcome: true })).deliveries,
       );
+      assert.isEmpty(yield* sql`SELECT * FROM scheduled_task_webhook_relay_deliveries`);
       yield* sql`DROP TRIGGER fail_webhook_delivery_log`;
+      yield* sql`DROP TRIGGER fail_relay_claim_release`;
 
       const retried = yield* Effect.all(
         [service.triggerWebhook(request), service.triggerWebhook(request)],
@@ -742,16 +843,23 @@ it.effect("relay retries recover failed acceptance without releasing another req
           SELECT RAISE(FAIL, 'injected claim failure');
         END
       `;
-      const retryError = yield* service.triggerWebhook(request).pipe(Effect.flip);
+      const failing = requestFor(task, { relayDeliveryId: "claim-insert-failure" });
+      const retryError = yield* service.triggerWebhook(failing).pipe(Effect.flip);
       assert.equal(retryError.message, "Could not record webhook delivery.");
+      assert.equal(
+        (yield* sql`SELECT 1 FROM scheduled_task_webhook_relay_deliveries WHERE relay_delivery_id = 'claim-insert-failure'`)
+          .length,
+        0,
+      );
       yield* sql`DROP TRIGGER fail_webhook_claim`;
-      const replayed = yield* service.triggerWebhook(request);
-      assert.equal(replayed._tag === "accepted" ? replayed.outcome : replayed._tag, "duplicate");
+      const replayed = yield* service.triggerWebhook(failing);
+      assert.equal(replayed._tag === "accepted" ? replayed.outcome : replayed._tag, "accepted");
+      assert.include((yield* Queue.take(launches)).commandId, failing.relayDeliveryId!);
       assert.equal(yield* Queue.size(launches), 0);
       assert.equal(
         (yield* service.listWebhookDeliveries({ id: task.id, acceptAnyOutcome: true })).deliveries
           .length,
-        1,
+        2,
       );
     }),
   ),
@@ -2220,3 +2328,35 @@ it.effect("filters run before replay and coalescing without claiming ignored del
     { workers },
   );
 });
+
+it.effect("pauses a webhook task that goes over its hourly run limit", () =>
+  withService(({ service, launches }) =>
+    Effect.gen(function* () {
+      const { task } = yield* service.upsert(yield* webhookTaskInput());
+      for (let run = 0; run < 2; run++) {
+        yield* service.triggerWebhook(requestFor(task));
+        yield* Queue.take(launches);
+      }
+      const paused = yield* service.subscribeList().pipe(
+        Stream.filter(({ tasks }) => tasks[0]?.enabled === false),
+        Stream.runHead,
+        Effect.forkChild,
+      );
+      yield* service.triggerWebhook(requestFor(task));
+      const listed = yield* Fiber.join(paused);
+      assert.deepInclude(Option.getOrThrow(listed).tasks[0], {
+        enabled: false,
+        lastRunStatus: "failed",
+        lastRunError: "Paused. This task reached its limit of 2 runs an hour.",
+      });
+      const refused = yield* service.triggerWebhook(requestFor(task));
+      assert.equal(refused._tag, "disabled");
+    }),
+  ).pipe(
+    Effect.provideService(ScheduledTaskService.ScheduledTaskRunLimits, {
+      perTaskPerHour: 2,
+      perBotPerHour: 100,
+      globalPerHour: 300,
+    }),
+  ),
+);

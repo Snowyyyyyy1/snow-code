@@ -19,10 +19,12 @@ import type {
 import { ConnectionTransientError } from "./model.ts";
 import { isHostCredentialRefusal } from "./errors.ts";
 import * as ConnectionResolver from "./resolver.ts";
+import { trustHostKey } from "./hostKeyTrust.ts";
 import {
   connectionRouteId,
   connectionRoutes,
   routeEntry,
+  routeHostKeyPin,
   routeHttpBaseUrl,
   routeKeepsItsHost,
   sendsTokenInClear,
@@ -252,7 +254,13 @@ export const make = Effect.gen(function* () {
   const checkRoute = (entry: ConnectionCatalogEntry, route: ConnectionRoute) => {
     const httpBaseUrl = routeHttpBaseUrl(route);
     if (httpBaseUrl === null) return Effect.succeed<RouteCheck>("unchecked");
-    return checkDescriptor(httpBaseUrl, entry.target.environmentId, routeKeepsItsHost(route)).pipe(
+    return trustHostKey(httpBaseUrl, routeHostKeyPin(route)).pipe(
+      Effect.matchEffect({
+        // The connect that follows reports why the key could not be checked.
+        onFailure: () => Effect.succeed<RouteCheck>("unchecked"),
+        onSuccess: () =>
+          checkDescriptor(httpBaseUrl, entry.target.environmentId, routeKeepsItsHost(route)),
+      }),
       Effect.withSpan("ConnectionDriver.checkRoute", {
         attributes: { "connection.target.kind": route.target._tag },
       }),

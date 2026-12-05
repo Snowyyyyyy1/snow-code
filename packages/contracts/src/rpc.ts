@@ -484,6 +484,35 @@ import {
   ScheduledTaskUpsertInput,
   ScheduledTaskMutationResult,
 } from "./scheduledTask.ts";
+import {
+  BotCreateInput,
+  BotDeleteInput,
+  BotDeleteResult,
+  BotError,
+  BotGetInput,
+  BotGroupCreateInput,
+  BotGroupDeleteInput,
+  BotGroupDeleteResult,
+  BotGroupListInput,
+  BotGroupListResult,
+  BotGroupMutationResult,
+  BotGroupUpdateInput,
+  BotImportInput,
+  BotImportResult,
+  BotListInput,
+  BotListResult,
+  BotMemoryDeleteInput,
+  BotMemoryDeleteResult,
+  BotMemoryListInput,
+  BotMemoryListResult,
+  BotMemoryWriteInput,
+  BotMemoryWriteResult,
+  BotMutationResult,
+  BotTelegramTokenGetInput,
+  BotTelegramTokenSetInput,
+  BotTelegramTokenStatus,
+  BotUpdateInput,
+} from "./bots.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import {
   Todo,
@@ -717,6 +746,23 @@ export const WS_METHODS = {
   todosUpsert: "todos.upsert",
   todosDelete: "todos.delete",
   todosRestore: "todos.restore",
+  botsList: "bots.list",
+  botsSubscribe: "bots.subscribe",
+  botsGet: "bots.get",
+  botsCreate: "bots.create",
+  botsUpdate: "bots.update",
+  botsDelete: "bots.delete",
+  botsMemoryList: "bots.memory.list",
+  botsMemoryWrite: "bots.memory.write",
+  botsMemoryDelete: "bots.memory.delete",
+  botsImportCindy: "bots.import.cindy",
+  botsImportNowledge: "bots.import.nowledge",
+  botsTelegramTokenGet: "bots.telegramToken.get",
+  botsTelegramTokenSet: "bots.telegramToken.set",
+  botsGroupsList: "bots.groups.list",
+  botsGroupsCreate: "bots.groups.create",
+  botsGroupsUpdate: "bots.groups.update",
+  botsGroupsDelete: "bots.groups.delete",
 
   cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
   cloudInstallRelayClient: "cloud.installRelayClient",
@@ -2688,6 +2734,109 @@ const WsScheduledTasksGetWebhookDeliveryRpc = Rpc.make(
   },
 );
 
+const WsBotsListRpc = Rpc.make(WS_METHODS.botsList, {
+  payload: BotListInput,
+  success: BotListResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsSubscribeRpc = Rpc.make(WS_METHODS.botsSubscribe, {
+  payload: BotListInput,
+  success: BotListResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsBotsGetRpc = Rpc.make(WS_METHODS.botsGet, {
+  payload: BotGetInput,
+  success: BotMutationResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsCreateRpc = Rpc.make(WS_METHODS.botsCreate, {
+  payload: BotCreateInput,
+  success: BotMutationResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsUpdateRpc = Rpc.make(WS_METHODS.botsUpdate, {
+  payload: BotUpdateInput,
+  success: BotMutationResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsDeleteRpc = Rpc.make(WS_METHODS.botsDelete, {
+  payload: BotDeleteInput,
+  success: BotDeleteResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsMemoryListRpc = Rpc.make(WS_METHODS.botsMemoryList, {
+  payload: BotMemoryListInput,
+  success: BotMemoryListResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsMemoryWriteRpc = Rpc.make(WS_METHODS.botsMemoryWrite, {
+  payload: BotMemoryWriteInput,
+  success: BotMemoryWriteResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsMemoryDeleteRpc = Rpc.make(WS_METHODS.botsMemoryDelete, {
+  payload: BotMemoryDeleteInput,
+  success: BotMemoryDeleteResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsImportCindyRpc = Rpc.make(WS_METHODS.botsImportCindy, {
+  payload: BotImportInput,
+  success: BotImportResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsImportNowledgeRpc = Rpc.make(WS_METHODS.botsImportNowledge, {
+  payload: BotImportInput,
+  success: BotImportResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsTelegramTokenGetRpc = Rpc.make(WS_METHODS.botsTelegramTokenGet, {
+  payload: BotTelegramTokenGetInput,
+  success: BotTelegramTokenStatus,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsTelegramTokenSetRpc = Rpc.make(WS_METHODS.botsTelegramTokenSet, {
+  payload: BotTelegramTokenSetInput,
+  success: BotTelegramTokenStatus,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsGroupsListRpc = Rpc.make(WS_METHODS.botsGroupsList, {
+  payload: BotGroupListInput,
+  success: BotGroupListResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsGroupsCreateRpc = Rpc.make(WS_METHODS.botsGroupsCreate, {
+  payload: BotGroupCreateInput,
+  success: BotGroupMutationResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsGroupsUpdateRpc = Rpc.make(WS_METHODS.botsGroupsUpdate, {
+  payload: BotGroupUpdateInput,
+  success: BotGroupMutationResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsGroupsDeleteRpc = Rpc.make(WS_METHODS.botsGroupsDelete, {
+  payload: BotGroupDeleteInput,
+  success: BotGroupDeleteResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
 const WsSubscribeAuthAccessRpc = Rpc.make(WS_METHODS.subscribeAuthAccess, {
   payload: Schema.Struct({}),
   success: AuthAccessStreamEvent,
@@ -2821,6 +2970,23 @@ export const WsRpcGroup = RpcGroup.make(
   WsTodosUpsertRpc,
   WsTodosDeleteRpc,
   WsTodosRestoreRpc,
+  WsBotsListRpc,
+  WsBotsSubscribeRpc,
+  WsBotsGetRpc,
+  WsBotsCreateRpc,
+  WsBotsUpdateRpc,
+  WsBotsDeleteRpc,
+  WsBotsMemoryListRpc,
+  WsBotsMemoryWriteRpc,
+  WsBotsMemoryDeleteRpc,
+  WsBotsImportCindyRpc,
+  WsBotsImportNowledgeRpc,
+  WsBotsTelegramTokenGetRpc,
+  WsBotsTelegramTokenSetRpc,
+  WsBotsGroupsListRpc,
+  WsBotsGroupsCreateRpc,
+  WsBotsGroupsUpdateRpc,
+  WsBotsGroupsDeleteRpc,
   WsServerReportClientActivityRpc,
   WsCloudGetRelayClientStatusRpc,
   WsCloudInstallRelayClientRpc,

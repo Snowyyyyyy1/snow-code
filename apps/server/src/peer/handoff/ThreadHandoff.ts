@@ -41,6 +41,7 @@ import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityRes
 import { forkParked } from "../../serverActivation.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
+import * as PeerTransport from "../PeerTransport.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 
 /** What the thread there starts with, unless the move names its own. */
@@ -331,7 +332,12 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
-    const response = yield* httpClient
+    const client = yield* PeerTransport.httpClientFor(
+      httpClient,
+      resolved.url,
+      resolved.hostKeyPin,
+    );
+    const response = yield* client
       .execute(
         HttpClientRequest.post(`${resolved.url}${prepared.relativeUrl}`).pipe(
           HttpClientRequest.setBody(HttpBody.uint8Array(bytes, "application/x-git-bundle")),
@@ -339,10 +345,12 @@ const make = Effect.gen(function* () {
       )
       .pipe(
         Effect.mapError(
-          () =>
+          (error) =>
             new ThreadHandoffError({
               reason: "failed",
-              message: "The linked environment stopped answering mid-upload.",
+              message: PeerTransport.isPinMismatch(error)
+                ? PeerTransport.pinFailure(resolved.url).message
+                : "The linked environment stopped answering mid-upload.",
             }),
         ),
       );

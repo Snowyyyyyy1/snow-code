@@ -3,6 +3,8 @@ import * as NodeFSP from "node:fs/promises";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import { expect, it } from "@effect/vitest";
 import {
+  type Bot,
+  type BotId,
   EnvironmentId,
   GitCommandError,
   ProjectId,
@@ -31,6 +33,7 @@ import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as BotStore from "../../../bots/BotStore.ts";
 import * as DocumentText from "../../../provider/DocumentText.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
@@ -71,6 +74,9 @@ const clientLaunchHarness = (input: {
   readonly refusedByCeiling?: true;
   /** A thread making the call, instead of a client. */
   readonly callerThread?: OrchestrationV2ThreadShell;
+  readonly bots?: ReadonlyArray<Pick<Bot, "id" | "mainThreadId">>;
+  /** Threads the caller opened that are running work. */
+  readonly runningOpenedThreads?: number;
 }) => {
   const projectId = ProjectId.make("project:client-target");
   const modelSelection = {
@@ -135,7 +141,11 @@ const clientLaunchHarness = (input: {
       issuedAt: 0,
       capabilities: new Set(["orchestration" as const]),
     }),
+    Layer.mock(BotStore.BotStore)({
+      list: Effect.succeed((input.bots ?? []) as ReadonlyArray<Bot>),
+    }),
     Layer.mock(ThreadManagement.ThreadManagementService)({
+      countActiveThreadsStartedBy: () => Effect.succeed(input.runningOpenedThreads ?? 0),
       // A thread exists once a launch started it.
       getThreadShell: (threadId) => {
         if (threadId === input.callerThread?.id) return Effect.succeed(input.callerThread);
@@ -447,6 +457,90 @@ it.effect("a worker launched by a thread starts with that thread's tool override
       .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
 
     expect(launched[0]?.toolOverrides).toEqual(toolOverrides);
+  }),
+);
+
+it.effect("a worker launched by a thread inherits only that thread's bot tag", () =>
+  Effect.gen(function* () {
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const botTag = "bot:6f1c2a52-4c4e-4d8e-9a43-1b2f9d1c0a01";
+    const { projectId, modelSelection, dependencies } = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched,
+      callerThread: {
+        id: ThreadId.make("thread:bot"),
+        projectId: ProjectId.make("project:client-target"),
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          model: "claude-opus",
+        },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        tags: ["private", botTag],
+        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+        activeRunId: "run:bot",
+        archivedAt: null,
+        deletedAt: null,
+      } as unknown as OrchestrationV2ThreadShell,
+    });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    yield* toolkit
+      .handle("t3_thread_launch", { projectId, title: "Worker", modelSelection })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+
+    expect(launched[0]?.tags).toEqual([botTag]);
+  }),
+);
+
+it.effect.each([
+  { running: 3, refused: false },
+  { running: 4, refused: true },
+])("a bot main thread stops launching at $running running opened threads", ({ running, refused }) =>
+  Effect.gen(function* () {
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const botId = "6f1c2a52-4c4e-4d8e-9a43-1b2f9d1c0a01" as BotId;
+    const mainThreadId = ThreadId.make("thread:bot-main");
+    const { projectId, modelSelection, dependencies } = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched,
+      bots: [{ id: botId, mainThreadId }],
+      runningOpenedThreads: running,
+      callerThread: {
+        id: mainThreadId,
+        projectId: ProjectId.make("project:client-target"),
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          model: "claude-opus",
+        },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        tags: [`bot:${botId}`],
+        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+        activeRunId: "run:bot",
+        archivedAt: null,
+        deletedAt: null,
+      } as unknown as OrchestrationV2ThreadShell,
+    });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const result = yield* toolkit
+      .handle("t3_thread_launch", { projectId, title: "Worker", modelSelection })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+
+    if (refused) {
+      expect(result.at(-1)?.result).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("4 opened threads running work"),
+      });
+    }
+    expect(launched).toHaveLength(refused ? 0 : 1);
   }),
 );
 

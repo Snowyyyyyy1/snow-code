@@ -10,6 +10,7 @@ import {
   AuthStandardClientScopes,
   AuthTerminalOperateScope,
   type ExecutionEnvironmentDescriptor,
+  HostKeyPin,
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
@@ -56,25 +57,40 @@ const serveBox = (descriptor: ExecutionEnvironmentDescriptor = box) =>
   );
 
 /** The laptop: its links, its own clients, and what answers a client asking to pair with a link. */
-const makeLaptop = Effect.gen(function* () {
-  const linking = yield* Layer.build(layerLinkingEnvironment(laptop));
-  const authContext = yield* Layer.build(layerEnvironmentAuth("t3-peer-link-here-auth-"));
-  const auth = Context.get(authContext, EnvironmentAuth.EnvironmentAuth);
-  const pairing = yield* PeerClientPairing.layer.pipe(
-    Layer.provide(Layer.succeedContext(linking)),
-    Layer.provide(Layer.succeed(EnvironmentAuth.EnvironmentAuth, auth)),
-    Layer.provide(FetchHttpClient.layer),
-    Layer.build,
-  );
-  return {
-    links: Context.get(linking, PeerLinks.PeerLinks),
-    settings: Context.get(linking, ServerSettings.ServerSettingsService),
-    pairing: Context.get(pairing, PeerClientPairing.PeerClientPairing),
-    /** A client paired with the laptop, such as a phone. */
-    client: (scopes: ReadonlyArray<AuthEnvironmentScope>) =>
-      auth.issueSession({ scopes, label: "Phone" }),
-  };
-});
+const makeLaptopWithPin = (pin?: HostKeyPin) =>
+  Effect.gen(function* () {
+    const linking = yield* Layer.build(layerLinkingEnvironment(laptop));
+    const authContext = yield* Layer.build(layerEnvironmentAuth("t3-peer-link-here-auth-"));
+    const auth = Context.get(authContext, EnvironmentAuth.EnvironmentAuth);
+    const links = Context.get(linking, PeerLinks.PeerLinks);
+    const pairing = yield* PeerClientPairing.layer.pipe(
+      Layer.provide(
+        Layer.succeed(
+          PeerLinks.PeerLinks,
+          pin === undefined
+            ? links
+            : {
+                ...links,
+                resolve: (id) =>
+                  links.resolve(id).pipe(Effect.map((peer) => ({ ...peer, hostKeyPin: pin }))),
+              },
+        ),
+      ),
+      Layer.provide(Layer.succeed(EnvironmentAuth.EnvironmentAuth, auth)),
+      Layer.provide(FetchHttpClient.layer),
+      Layer.build,
+    );
+    return {
+      links,
+      settings: Context.get(linking, ServerSettings.ServerSettingsService),
+      pairing: Context.get(pairing, PeerClientPairing.PeerClientPairing),
+      /** A client paired with the laptop, such as a phone. */
+      client: (scopes: ReadonlyArray<AuthEnvironmentScope>) =>
+        auth.issueSession({ scopes, label: "Phone" }),
+    };
+  });
+
+const makeLaptop = makeLaptopWithPin();
 
 const metadata = { deviceType: "mobile" as const };
 
@@ -156,6 +172,33 @@ it.effect(
         expect(late._tag).toBe("ServerAuthInvalidCredentialError");
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("does not mint a credential for a pinned peer without recipient pin support", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveBox();
+      const a = yield* makeLaptopWithPin(HostKeyPin.make(`sha256/${"A".repeat(43)}`));
+      yield* linkTo(a.links, b, "full-access");
+      const phone = yield* a.client(AuthStandardClientScopes);
+
+      expect(yield* a.pairing.request({ environmentId: box.environmentId }, phone)).toMatchObject({
+        type: "unsupported",
+        reason: "version",
+      });
+      expect(
+        yield* a.pairing.requestForLink(
+          { environmentId: box.environmentId, access: "auto" },
+          phone,
+        ),
+      ).toMatchObject({
+        type: "unsupported",
+        reason: "version",
+      });
+      expect(yield* b.auth.listPairingLinks()).toEqual([]);
+      expect(yield* Ref.get(b.bearers)).toEqual([]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect.each(["read-only", "approval-required", "auto"] as const)(

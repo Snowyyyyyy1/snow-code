@@ -1,9 +1,11 @@
 import ExpoModulesCore
 import Foundation
+import T3HostKey
 
 private final class Connection {
   let id: Int
   var task: URLSessionWebSocketTask?
+  var pinnedSession: URLSession?
   var finished = false
   var requestedCloseCode: Int?
   var failure: String?
@@ -38,8 +40,16 @@ public final class T3WebSocketModule: Module {
         self.connections[connection.id] = connection
         return connection
       }
-      let session = self.session ?? self.makeSession()
-      self.session = session
+      let session = self.withLock {
+        if HostKeyPins.shared.isPinnedWebSocket(url) {
+          let pinned = self.makeSession(pinned: true)
+          connection.pinnedSession = pinned
+          return pinned
+        }
+        let shared = self.session ?? self.makeSession()
+        self.session = shared
+        return shared
+      }
       let task = protocols.isEmpty
         ? session.webSocketTask(with: url)
         : session.webSocketTask(with: url, protocols: protocols)
@@ -79,15 +89,18 @@ public final class T3WebSocketModule: Module {
     }
 
     OnDestroy {
-      self.session?.invalidateAndCancel()
+      let sessions = self.withLock {
+        self.connections.values.compactMap(\.pinnedSession) + [self.session].compactMap { $0 }
+      }
+      for session in sessions { session.invalidateAndCancel() }
     }
   }
 
-  private func makeSession() -> URLSession {
-    let configuration = URLSessionConfiguration.default
+  private func makeSession(pinned: Bool = false) -> URLSession {
+    let configuration = pinned ? URLSessionConfiguration.ephemeral : .default
     // Dev clients register URLProtocol classes that intercept the upgrade and drop the socket.
     configuration.protocolClasses = []
-    return URLSession(configuration: configuration, delegate: SessionDelegate(module: self), delegateQueue: delegateQueue)
+    return URLSession(configuration: configuration, delegate: SessionDelegate(module: self, pinned: pinned), delegateQueue: delegateQueue)
   }
 
   private func connection(_ id: Int) -> Connection? {
@@ -147,12 +160,13 @@ public final class T3WebSocketModule: Module {
   fileprivate func didComplete(task: URLSessionTask, error: Error?) {
     guard let connection = connection(for: task) else { return }
     let (requested, failure) = withLock { (connection.requestedCloseCode, connection.failure) }
-    if requested == nil, let message = failure ?? error?.localizedDescription {
+    let mismatch = (task.originalRequest?.url).map(HostKeyPins.shared.hasWebSocketMismatch) == true
+    if requested == nil, let message = mismatch ? "host key mismatch" : (failure ?? error?.localizedDescription) {
       sendEvent("error", ["id": connection.id, "message": message])
     }
     // A task that ends without a close frame is an abnormal closure, as in browsers; one we
     // cancelled ourselves reports the code we asked for.
-    finish(connection, code: requested ?? (error == nil && failure == nil ? 1005 : 1006), reason: "", clean: requested != nil)
+    finish(connection, code: requested ?? (error == nil && failure == nil ? 1005 : 1006), reason: mismatch ? "host key mismatch" : "", clean: requested != nil)
   }
 
   private func finish(_ connection: Connection, code: Int, reason: String, clean: Bool) {
@@ -163,6 +177,7 @@ public final class T3WebSocketModule: Module {
       return true
     }
     guard first else { return }
+    connection.pinnedSession?.finishTasksAndInvalidate()
     sendEvent("close", ["id": connection.id, "code": code, "reason": reason, "wasClean": clean])
   }
 }
@@ -170,8 +185,27 @@ public final class T3WebSocketModule: Module {
 private final class SessionDelegate: NSObject, URLSessionWebSocketDelegate {
   weak var module: T3WebSocketModule?
 
-  init(module: T3WebSocketModule) {
+  private let pinned: Bool
+
+  init(module: T3WebSocketModule, pinned: Bool) {
     self.module = module
+    self.pinned = pinned
+  }
+
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
+  ) {
+    completionHandler(pinned ? nil : request)
+  }
+
+  /// A pinned host is accepted by its key alone; any other host keeps the system's validation.
+  func urlSession(
+    _ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+  ) {
+    let (disposition, credential) = HostKeyPins.shared.answer(challenge)
+    completionHandler(disposition, credential)
   }
 
   func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {

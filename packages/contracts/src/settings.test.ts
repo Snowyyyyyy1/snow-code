@@ -10,6 +10,8 @@ import {
 import {
   ClientSettingsSchema,
   ClientSettingsPatch,
+  MAX_THREAD_BOT_SIZE,
+  MIN_THREAD_BOT_SIZE,
   ClientServerSettingsPatch,
   ClaudeSettings,
   DEFAULT_SERVER_SETTINGS,
@@ -17,6 +19,7 @@ import {
   idleCompactionPatch,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   requiredScopesForProjectMutation,
+  requiredScopesForServerSettingsPatch,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
   resolveProviderInstanceEnabled,
@@ -135,6 +138,15 @@ describe("ClientSettings terminal close confirmation", () => {
   });
 });
 
+describe("ClientSettings seasonal effects", () => {
+  it("defaults enabled and accepts a device preference patch", () => {
+    expect(decodeClientSettings({}).seasonalEffectsEnabled).toBe(true);
+    expect(decodeClientSettingsPatch({ seasonalEffectsEnabled: false })).toEqual({
+      seasonalEffectsEnabled: false,
+    });
+  });
+});
+
 describe("ServerSettings usage price overrides", () => {
   const prices = { inputCostPerMillionTokens: 2, outputCostPerMillionTokens: 8 };
 
@@ -167,6 +179,63 @@ it("drops a hand-edited non-string hidden tag and keeps the rest of the settings
   });
   expect(settings.hiddenThreadTags).toEqual(["private"]);
   expect(settings.hideTaggedThreads).toBe(true);
+});
+
+describe("ServerSettings VPS relay", () => {
+  const relay = {
+    enabled: true,
+    endpoint: "https://relay.example.com",
+    hostName: "mini.relay.example.com",
+    secret: "relay-secret",
+  };
+
+  it("defaults to off and accepts a complete relay", () => {
+    expect(decodeServerSettings({}).vpsRelay).toEqual({
+      enabled: false,
+      endpoint: "",
+      hostName: "",
+      secret: "",
+    });
+    expect(decodeServerSettings({ vpsRelay: relay }).vpsRelay).toEqual(relay);
+    expect(
+      decodeServerSettings({ vpsRelay: { ...relay, endpoint: "https://relay.example.com:8443/" } })
+        .vpsRelay.endpoint,
+    ).toBe("https://relay.example.com:8443/");
+  });
+
+  it.each([
+    ["a plain-http endpoint", { endpoint: "http://relay.example.com" }],
+    ["an endpoint with a path", { endpoint: "https://relay.example.com/v1" }],
+    ["a normalized-away path", { endpoint: "https://relay.example.com/." }],
+    ["an empty query", { endpoint: "https://relay.example.com?" }],
+    ["an empty fragment", { endpoint: "https://relay.example.com#" }],
+    ["a malformed secret", { secret: "no\r\nnewlines" }],
+    ["a non-ASCII secret", { secret: "秘密" }],
+    ["an overlong secret", { secret: "a".repeat(1025) }],
+    ["an endpoint with credentials", { endpoint: "https://user:pw@relay.example.com" }],
+    ["an IP host name", { hostName: "203.0.113.7" }],
+    ["a host name with capitals", { hostName: "Mini.relay.example.com" }],
+    ["a single-label host name", { hostName: "mini" }],
+    ["the endpoint's own name", { hostName: "relay.example.com" }],
+    ["the same name with a trailing dot", { endpoint: "https://mini.relay.example.com." }],
+    ["no host name while enabled", { hostName: "" }],
+    ["no endpoint while enabled", { endpoint: "" }],
+  ])("rejects %s", (_name, change) => {
+    expect(() => decodeServerSettings({ vpsRelay: { ...relay, ...change } })).toThrow();
+  });
+
+  it("keeps an incomplete relay while it is off", () => {
+    expect(
+      decodeServerSettings({ vpsRelay: { enabled: false, endpoint: "https://relay.example.com" } })
+        .vpsRelay.endpoint,
+    ).toBe("https://relay.example.com");
+  });
+
+  it("needs access authority to change, since it opens the host to the internet", () => {
+    expect(requiredScopesForServerSettingsPatch({ vpsRelay: { enabled: true } })).toEqual([
+      "access:write",
+    ]);
+  });
 });
 
 describe("ServerSettings secret providers", () => {
@@ -567,5 +636,17 @@ describe("server model preferences", () => {
     const input = { favorites: [], providerModelPreferences: {} };
     expect(encodeServerSettings(decodeServerSettings(input))).toMatchObject(input);
     expect(decodeServerSettingsPatch(input)).toEqual(input);
+  });
+});
+
+describe("ClientSettings thread bot size", () => {
+  it("defaults to the working row's size and takes whole pixels between the bounds", () => {
+    expect(decodeClientSettings({}).threadBotSize).toBe(56);
+    for (const threadBotSize of [MIN_THREAD_BOT_SIZE, MAX_THREAD_BOT_SIZE]) {
+      expect(decodeClientSettingsPatch({ threadBotSize })).toEqual({ threadBotSize });
+    }
+    for (const threadBotSize of [MIN_THREAD_BOT_SIZE - 1, MAX_THREAD_BOT_SIZE + 1, 56.5]) {
+      expect(() => decodeClientSettingsPatch({ threadBotSize })).toThrow();
+    }
   });
 });

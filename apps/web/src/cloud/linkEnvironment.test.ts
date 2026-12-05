@@ -28,6 +28,9 @@ import { __resetDesktopPrimaryAuthForTests } from "../environments/primary/deskt
 
 import { readCloudLinkState, unlinkEnvironmentFromCloud } from "./linkEnvironment";
 
+// The cloud code stays for upstream merges; these tests cover it with Snow Code's switch flipped.
+vi.mock("@t3tools/shared/t3Cloud", () => ({ T3_CLOUD_ENABLED: true }));
+
 const TARGET = {
   environmentId: "environment-1",
   label: "Desktop",

@@ -164,6 +164,23 @@ describe("presentConnectionDiagnosis", () => {
     expect(diagnosis?.steps.join(" ")).toContain("snw auth connect-device approve K7QM-2XFD");
   });
 
+  it("leads a host key mismatch to re-pairing instead of ordinary network checks", () => {
+    const diagnosis = diagnose(
+      backoff(
+        new ConnectionBlockedError({
+          reason: "authentication",
+          detail: "The host key changed.",
+          hop: "device",
+          failureCause: "host_key_mismatch",
+        }),
+      ),
+      "direct",
+    );
+    expect(diagnosis?.headline).toBe("Mac mini presented a different host key");
+    expect(diagnosis?.steps.join(" ")).toContain("new pairing link");
+    expect(diagnosis?.steps.join(" ")).not.toContain("VPN");
+  });
+
   it("tells a host that refused this device's login to sign in again, not to start T3 Code", () => {
     const failure = mapRemoteEnvironmentError(
       new EnvironmentAuthInvalidError({

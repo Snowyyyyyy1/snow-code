@@ -66,6 +66,7 @@ export async function loadMcpBridge(
   } = {},
 ) {
   const handlers = new Map<string, AgentStartHook>();
+  const commands = new Map<string, (args: string) => Promise<void>>();
   const tools: RegisteredTool[] = [];
   const requests: Array<{ readonly method: string; readonly params?: unknown }> = [];
   let activeTools = ["read"];
@@ -101,6 +102,7 @@ export async function loadMcpBridge(
     ),
   );
   await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
+    Buffer,
     process: {
       env: {
         T3_MCP_URL: "http://fixture.invalid/mcp",
@@ -141,7 +143,8 @@ export async function loadMcpBridge(
     },
     pi: {
       on: (name: string, handler: AgentStartHook) => handlers.set(name, handler),
-      registerCommand: () => {},
+      registerCommand: (name: string, options: { handler: (args: string) => Promise<void> }) =>
+        commands.set(name, options.handler),
       registerTool: (tool: RegisteredTool) => {
         if (options.allowsTool && !options.allowsTool(tool.name)) return;
         const index = tools.findIndex((current) => current.name === tool.name);
@@ -205,6 +208,7 @@ export async function loadMcpBridge(
   };
   return {
     handlers,
+    commands,
     tools,
     declaredTools,
     callableTools: () => callableTools().map((tool) => tool.name),

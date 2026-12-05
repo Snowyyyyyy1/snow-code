@@ -12,8 +12,27 @@ export const T3_IMPORT_REQUEST_FILE = "t3-import-requested.json";
 /** In the state directory: a staged import the server publishes at its next start. */
 export const T3_IMPORT_READY_DIR = ".t3-import-ready";
 
+/** In the state directory: how the last import ended. */
+export const T3_IMPORT_RESULT_FILE = "t3-import-result.json";
+
 export const T3ImportRequest = Schema.Struct({ sourceDir: Schema.String });
 export type T3ImportRequest = typeof T3ImportRequest.Type;
+
+/** What an import turned off so nothing from T3 Code runs on its own; Settings turns each back on. */
+export const T3ImportPaused = Schema.Struct({
+  /** Scheduled tasks paused, as pausing one in Settings does. */
+  scheduledTasks: Schema.Number,
+  /** Whether Continue threads after restarts was on, globally or for a project, and is now off. */
+  restartContinuation: Schema.Boolean,
+  /**
+   * Delegated task results, pending completion wakes, unread steers and usage-limit auto-resumes
+   * that no longer start a turn. Their threads stay as they were; the user continues them.
+   */
+  threadWakes: Schema.optionalKey(Schema.Number),
+  /** Whether Resume after usage limits was on and is now off. */
+  autoResumeOnLimit: Schema.optionalKey(Schema.Boolean),
+});
+export type T3ImportPaused = typeof T3ImportPaused.Type;
 
 export const T3ImportResult = Schema.Struct({
   sourceDir: Schema.String,
@@ -21,6 +40,7 @@ export const T3ImportResult = Schema.Struct({
   /** Where this machine's replaced data went, relative to its state directory. */
   backupDir: Schema.optionalKey(Schema.String),
   failure: Schema.optionalKey(Schema.String),
+  paused: Schema.optionalKey(T3ImportPaused),
 });
 export type T3ImportResult = typeof T3ImportResult.Type;
 

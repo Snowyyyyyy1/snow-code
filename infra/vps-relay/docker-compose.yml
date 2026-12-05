@@ -1,0 +1,50 @@
+# Example deployment for the self-hosted VPS relay.
+# The operator guide is docs/user/self-hosted-relay.md.
+#
+# Expected layout beside this file:
+#   config.json    relay configuration
+#   tls/relay.crt  certificate chain for relayName
+#   tls/relay.key  private key for relayName
+#
+# The container runs as uid 1000, so these files must be readable by that uid
+# (the install script copies them with the right ownership). hooks.sqlite lives
+# in the named volume so it survives image rebuilds; the volume inherits its
+# ownership from the image, which already belongs to uid 1000.
+
+name: t3-vps-relay
+
+services:
+  relay:
+    image: t3-vps-relay:local
+    # The build compiles the relay from source; its context is the whole
+    # repository checkout, so this section only resolves inside one. If you
+    # copy this file outside the checkout, delete the build section: the
+    # image reference is enough once `t3-vps-relay:local` is built.
+    build:
+      context: ../..
+      dockerfile: infra/vps-relay/Dockerfile
+    # Node as PID 1 never receives SIGTERM (Linux delivers no unhandled signal
+    # to PID 1), so without this every stop waits out the full kill timeout.
+    init: true
+    restart: unless-stopped
+    ports:
+      - "443:443"
+    volumes:
+      - ./config.json:/etc/vps-relay/config.json:ro
+      - ./tls:/etc/vps-relay/tls:ro
+      - hooks-data:/var/lib/vps-relay
+    healthcheck:
+      # A TLS handshake against the relay name proves the listener and the
+      # certificate both work, and logs nothing because no HTTP byte follows.
+      test:
+        - CMD
+        - node
+        - -e
+        - "const c=require('/etc/vps-relay/config.json');const s=require('node:tls').connect({host:'127.0.0.1',port:c.listen.port,servername:c.relayName,rejectUnauthorized:false},()=>process.exit(0));s.on('error',()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      start_period: 5s
+      retries: 3
+
+volumes:
+  hooks-data:

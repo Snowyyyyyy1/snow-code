@@ -151,6 +151,18 @@
       "types": "./src/sideThread.ts",
       "default": "./src/sideThread.ts"
     },
+    "./bot-activity": {
+      "types": "./src/botActivity.ts",
+      "default": "./src/botActivity.ts"
+    },
+    "./bot-seat": {
+      "types": "./src/botSeat.ts",
+      "default": "./src/botSeat.ts"
+    },
+    "./bots": {
+      "types": "./src/bots.ts",
+      "default": "./src/bots.ts"
+    },
     "./unconfirmed-side-chat-fork": {
       "types": "./src/unconfirmedSideChatFork.ts",
       "default": "./src/unconfirmedSideChatFork.ts"
@@ -158,6 +170,10 @@
     "./scheduled-task-webhook": {
       "types": "./src/scheduledTaskWebhook.ts",
       "default": "./src/scheduledTaskWebhook.ts"
+    },
+    "./scheduled-task-cron": {
+      "types": "./src/scheduledTaskCron.ts",
+      "default": "./src/scheduledTaskCron.ts"
     },
     "./scheduled-task-time-zone": {
       "types": "./src/scheduledTaskTimeZone.ts",

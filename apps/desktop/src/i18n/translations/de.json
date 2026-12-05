@@ -49,6 +49,35 @@
     ["app"],
     " gekoppelte Geräte müssen neu gekoppelt werden. Du kannst auch später in den Einstellungen importieren."
   ],
+  "0a5de4c4f5bd8160": [
+    "Beende ",
+    ["app"],
+    " vor dem Import. Ein Thread, den du in Snow Code fortsetzt, setzt dieselbe Claude- oder Codex-Sitzung fort, die er in ",
+    ["app"],
+    " verwendet hat. Setze denselben Thread daher nicht gleichzeitig in beiden Apps fort."
+  ],
+  "786074338e30c810": [
+    "Geplante Aufgaben aus ",
+    ["app"],
+    " sind pausiert und „Threads nach Neustarts fortsetzen“ ist aus, damit nichts von selbst läuft. Du kannst beides in den Einstellungen wieder einschalten."
+  ],
+  "f360b447e68bfa52": [
+    "Geplante Aufgaben aus ",
+    ["app"],
+    " sind pausiert, damit sie nicht von selbst laufen. Du kannst sie in den Einstellungen fortsetzen."
+  ],
+  "aecf828e48b88c55": [
+    "„Threads nach Neustarts fortsetzen“ ist aus, damit Threads aus ",
+    ["app"],
+    " nicht von selbst weiterlaufen. Du kannst es in den Einstellungen wieder einschalten."
+  ],
+  "32cf31f69b0c7a5a": [
+    "„Nach Nutzungslimits fortsetzen“ ist aus, daher werden Threads aus ",
+    ["app"],
+    " nicht von selbst fortgesetzt, wenn ein Limit zurückgesetzt wird. Du kannst es in den Einstellungen wieder einschalten."
+  ],
+  "e65bbe9fcd576a10": "OK",
+  "06cfbb4b1f6ca809": ["Deine Daten aus ", ["app"], " wurden importiert"],
   "4f12f349194f1c68": "Das WSL-Backend ist weiterhin nicht verfügbar",
   "1f0546c43b56fda7": "T3 Code verwendet für diesen Start das Windows-Backend und versucht es beim nächsten App-Start erneut mit WSL.",
   "1d2cdba7f33a334f": "Das WSL-Backend konnte nicht starten",
@@ -118,7 +147,6 @@
   "b99b41c2bbd45a69": "Blockieren",
   "50f30c68d9047924": [["origin"], " möchte deinen Standort erfahren"],
   "d2531b5fc19c58b3": [["origin"], " möchte in die Zwischenablage kopierte Texte und Bilder sehen"],
-  "e65bbe9fcd576a10": "OK",
   "3e5d36d1fd7f2bf4": "Erlaube T3 Code unter Systemeinstellungen › Datenschutz & Sicherheit und starte T3 Code dann neu.",
   "2605288cfd106cc8": ["Vorschau · ", ["title"]],
   "5fc83e63e028cfed": "Browservorschau",

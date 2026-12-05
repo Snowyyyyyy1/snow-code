@@ -12,6 +12,9 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { afterAll, beforeEach, vi } from "vite-plus/test";
 
+// Hosted-app sign-in returns exist only with T3's cloud on; these tests cover that path.
+vi.mock("@t3tools/shared/t3Cloud", () => ({ T3_CLOUD_ENABLED: true }));
+
 const clerkStateDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-desktop-clerk-"));
 afterAll(() => {
   NodeFS.rmSync(clerkStateDir, { recursive: true, force: true });

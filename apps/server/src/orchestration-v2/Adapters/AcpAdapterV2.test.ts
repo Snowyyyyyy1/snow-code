@@ -2948,6 +2948,96 @@ describe("AcpAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.live(
+    "sends the bot identity with ACP instructions, again only when it changes, and never on a slash command",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* bundledMockAgentPath;
+        const protocolEvents = yield* Queue.unbounded<EffectAcpProtocol.AcpProtocolLogEvent>();
+        const instanceId = ProviderInstanceId.make("acp-test-bot-identity");
+        const threadId = ThreadId.make("thread-acp-bot-identity");
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            makeRuntime: makeMockRuntime({ childProcessSpawner, mockAgentPath, protocolEvents }),
+          },
+          selfInvocation,
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-bot-identity"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const now = yield* DateTime.now;
+        const runTurn = Effect.fnUntraced(function* (
+          ordinal: number,
+          messageText: string,
+          botIdentity: string | undefined,
+        ) {
+          yield* runtime.startTurn({
+            ...makeTurnInput({
+              threadId,
+              providerThread,
+              instanceId,
+              runtimePolicy,
+              now,
+              ordinal,
+              messageText,
+              modelSelection,
+            }),
+            ...(botIdentity === undefined ? {} : { botIdentity }),
+          });
+          yield* runtime.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runDrain,
+          );
+          while (true) {
+            const event = yield* Queue.take(protocolEvents);
+            if (event.direction !== "outgoing" || rawProtocolMethod(event) !== "session/prompt") {
+              continue;
+            }
+            return rawProtocolPromptTextBlocks(event)
+              .map((block) => block.text)
+              .join("\n");
+          }
+        });
+        const pip = "<snow_bot_identity>\nYou are Pip.\n</snow_bot_identity>";
+        const pop = "<snow_bot_identity>\nYou are Pop.\n</snow_bot_identity>";
+
+        const first = yield* runTurn(0, "Who are you?", pip);
+        assert.include(first, `${pip}\n</t3_code_instructions>`);
+        assert.include(first, "<user_request>\nWho are you?\n</user_request>");
+        assert.equal(yield* runTurn(1, "And now?", pip), "And now?");
+
+        // A slash command must stay at the start of the prompt, so the new identity waits.
+        assert.equal(yield* runTurn(2, "/compact", pop), "/compact");
+        const afterCommand = yield* runTurn(3, "Still there?", pop);
+        assert.include(afterCommand, pop);
+        assert.notInclude(afterCommand, pip);
+
+        const unbound = yield* runTurn(4, "Plain again.", undefined);
+        assert.include(unbound, "<t3_code_instructions>");
+        assert.notInclude(unbound, "snow_bot_identity");
+        assert.equal(yield* runTurn(5, "Still plain.", undefined), "Still plain.");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.live.each(["cancelled", "refusal", "error"] as const)(
     "reinjects ACP instructions after protocol compaction, during reinjection, prompt preparation, or while idle (%s)",
     (stopReason) =>

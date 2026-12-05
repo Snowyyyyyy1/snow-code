@@ -1,3 +1,7 @@
+import * as Cron from "effect/Cron";
+import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import {
@@ -10,6 +14,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { BotId } from "./bots.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import {
   OrchestrationV2Actor,
@@ -63,6 +68,36 @@ function isIsoWithOffset(value: string): boolean {
   return days !== undefined && day >= 1 && day <= days;
 }
 
+// Five fields only: a seconds field could fire more often than the one-minute floor.
+const CronExpression = TrimmedNonEmptyString.check(
+  Schema.makeFilter(
+    (value) =>
+      (value.split(/\s+/).length === 5 && Result.isSuccess(Cron.parse(value))) ||
+      "Expected a five-field cron expression, such as '0 9 * * 1-5'.",
+  ),
+).annotate({ description: "Five fields, such as '0 9 * * 1-5'." });
+
+const IanaTimeZone = TrimmedNonEmptyString.check(
+  Schema.makeFilter(
+    (value) =>
+      Option.isSome(DateTime.zoneMakeNamed(value)) ||
+      "Expected an IANA time zone, such as Europe/Berlin.",
+  ),
+);
+
+/**
+ * A repeated local time runs once, at its later occurrence. A skipped local time runs when the
+ * clocks change.
+ */
+export const ScheduledTaskCronSchedule = Schema.Struct({
+  type: Schema.Literal("cron"),
+  expression: CronExpression,
+  timeZone: Schema.optional(IanaTimeZone).annotate({
+    description: "IANA zone. Default: the server's.",
+  }),
+});
+export type ScheduledTaskCronSchedule = typeof ScheduledTaskCronSchedule.Type;
+
 // Checked by filter, not pattern, to keep the MCP tool schema small.
 const ScheduledTaskOnceSchedule = Schema.Struct({
   type: Schema.Literal("once"),
@@ -77,7 +112,9 @@ const ScheduledTaskWebhookSignatureFields = {
   header: TrimmedNonEmptyString.annotate({
     description: "Header with the signature, such as x-hub-signature-256.",
   }),
-  encoding: Schema.Literals(["hex", "base64"]),
+  encoding: Schema.Literals(["hex", "base64", "token"]).annotate({
+    description: "'token': the header is the secret, as GitLab's x-gitlab-token.",
+  }),
   prefix: Schema.String.annotate({
     description: "Text before the digest, such as 'sha256='. Empty for none.",
   }),
@@ -207,6 +244,7 @@ const ScheduledTaskUpsertWebhookSchedule = Schema.Struct({
 export const ScheduledTaskSchedule = Schema.Union([
   ScheduledTaskIntervalSchedule,
   ScheduledTaskFixedTimeSchedule,
+  ScheduledTaskCronSchedule,
   ScheduledTaskOnceSchedule,
   ScheduledTaskWebhookSchedule,
 ]);
@@ -222,10 +260,26 @@ export const ScheduledTaskUpsertSchedule = Schema.Union([
     }),
   }),
   ScheduledTaskFixedTimeSchedule,
+  ScheduledTaskCronSchedule,
   ScheduledTaskOnceSchedule,
   ScheduledTaskUpsertWebhookSchedule,
 ]);
 export type ScheduledTaskUpsertSchedule = typeof ScheduledTaskUpsertSchedule.Type;
+
+/**
+ * GitLab merge request and issue events. GitLab sends the secret itself in X-Gitlab-Token and
+ * names the event in `object_kind`.
+ */
+export const GITLAB_WEBHOOK_PRESET = {
+  signature: { header: "x-gitlab-token", encoding: "token", prefix: "" },
+  filters: [{ path: "body.object_kind", op: "in", value: ["merge_request", "issue"] }],
+  prompt:
+    "GitLab {{body.object_kind}} {{body.object_attributes.action}} in {{body.project.path_with_namespace}}: {{body.object_attributes.title}}\n{{body.object_attributes.url}}",
+} as const satisfies {
+  readonly signature: ScheduledTaskWebhookSignature;
+  readonly filters: ReadonlyArray<ScheduledTaskWebhookFilter>;
+  readonly prompt: string;
+};
 
 export const ScheduledTaskRunStatus = Schema.Literals(["never", "running", "succeeded", "failed"]);
 export type ScheduledTaskRunStatus = typeof ScheduledTaskRunStatus.Type;
@@ -276,6 +330,8 @@ export const ScheduledTask = Schema.Struct({
   webhook: Schema.optional(ScheduledTaskWebhookEndpoint),
   /** Why the task cannot run regardless of `enabled`, such as a managed policy refusing webhooks. */
   blockedByPolicy: Schema.optionalKey(Schema.String),
+  /** The bot that owns the task: its new threads carry the bot's tag and model chain. */
+  botId: Schema.optionalKey(BotId),
 });
 export type ScheduledTask = typeof ScheduledTask.Type;
 
@@ -313,6 +369,8 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   interactionMode: ProviderInteractionMode,
   createdBy: Schema.optional(OrchestrationV2Actor),
   creationSource: Schema.optional(OrchestrationV2CreationSource),
+  /** Omitted: keep the stored owner. Null: the task belongs to no bot. */
+  botId: Schema.optional(Schema.NullOr(BotId)),
 });
 export type ScheduledTaskUpsertInput = typeof ScheduledTaskUpsertInput.Type;
 

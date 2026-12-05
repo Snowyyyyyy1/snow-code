@@ -1,0 +1,28 @@
+plugins { id 'org.jetbrains.kotlin.jvm' version '2.2.21' }
+
+repositories { mavenCentral() }
+
+// The module's sources minus its Expo bridge. They use only the JDK and OkHttp, so they run on
+// the JVM without an Android SDK.
+def moduleRoot = file('../..')
+sourceSets {
+  main {
+    kotlin {
+      srcDir "${moduleRoot}/android/src/main/java"
+      exclude '**/T3HostKeyModule.kt'
+    }
+  }
+}
+
+dependencies {
+  implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+  testImplementation 'junit:junit:4.13.2'
+}
+
+kotlin { jvmToolchain(17) }
+
+test {
+  // apps/mobile ignores *.pem, so the tests share the desktop pin fixtures.
+  systemProperty 'fixtures', file("${moduleRoot}/../../../desktop/src/hostKeys/fixtures").canonicalPath
+  testLogging { events 'passed', 'failed'; exceptionFormat 'full' }
+}

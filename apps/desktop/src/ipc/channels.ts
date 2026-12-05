@@ -161,3 +161,5 @@ export const COMPLETE_LEGACY_LOCAL_STORAGE_CHANNEL = "desktop:complete-legacy-lo
 export const RESTART_AUDIO_SERVICE_CHANNEL = "desktop:restart-audio-service";
 
 export const START_FILE_DRAG_CHANNEL = "desktop:start-file-drag";
+export const TRUST_HOST_KEY_PIN_CHANNEL = "desktop:trust-host-key-pin";
+export const HOST_KEY_PIN_MISMATCH_CHANNEL = "desktop:host-key-pin-mismatch";

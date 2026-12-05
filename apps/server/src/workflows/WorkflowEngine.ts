@@ -39,8 +39,8 @@ import {
 import { checkOutput, rejectionText } from "../orchestration-v2/runOutput.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
-  currentFixedTimeSlot,
-  isMissedFixedTimeRun,
+  currentWallClockSlot,
+  isMissedWallClockRun,
   nextScheduledRunAt,
 } from "../scheduledTasks/Schedule.ts";
 import { currentScheduleId } from "./triggers.ts";
@@ -459,9 +459,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         if (due !== undefined) {
           const dueAt = DateTime.makeUnsafe(due);
           if (DateTime.isLessThan(now, dueAt)) continue;
-          const missed = isMissedFixedTimeRun(trigger.schedule, dueAt, now);
-          // A missed daily time does not skip a later one the server is back in time for.
-          const slot = missed ? currentFixedTimeSlot(trigger.schedule, now) : dueAt;
+          const missed = isMissedWallClockRun(trigger.schedule, dueAt, now);
+          // A missed wall-clock time does not skip a later one the server is back in time for.
+          const slot = missed ? currentWallClockSlot(trigger.schedule, now) : dueAt;
           if (slot !== null) {
             const scheduledAt = missed ? DateTime.formatIso(slot) : due;
             // The key is the time it was due, so a crash before the next line starts no second run.

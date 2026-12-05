@@ -13,6 +13,7 @@ import {
   connectionRoutes,
   isLearned,
   pendingRouteOrder,
+  routeHostKeyPin,
 } from "@t3tools/client-runtime/connection";
 import { type EnvironmentId, sessionGrantsScope } from "@t3tools/contracts";
 import {
@@ -260,6 +261,11 @@ function RouteRow(props: {
     props.refused && address !== null
       ? gt`The host refused this device's sign-in. Pair this address again with Add route.`
       : null;
+  // Android's system TLS offers no post-quantum group, so a pinned route says what it negotiates.
+  const keyExchangeNote =
+    Platform.OS === "android" && routeHostKeyPin(route) !== undefined
+      ? gt`Classical key exchange, not post-quantum`
+      : null;
   const style = useAnimatedStyle(() => ({
     transform: [
       {
@@ -303,6 +309,7 @@ function RouteRow(props: {
           props.inUse ? gt`In use` : null,
           props.refused ? gt`Sign-in refused` : null,
           gt`Route ${{ position: props.position }} of ${{ count: props.count }}`,
+          keyExchangeNote,
           refusedHint,
         ]
           .filter((part) => part !== null)
@@ -336,6 +343,9 @@ function RouteRow(props: {
             <Text numberOfLines={1} className="text-sm text-foreground-muted">
               {isLearned(route) ? gt`${{ address }} · found automatically` : address}
             </Text>
+          ) : null}
+          {keyExchangeNote !== null ? (
+            <Text className="text-sm text-foreground-muted">{keyExchangeNote}</Text>
           ) : null}
           {refusedHint !== null ? (
             <Text className="text-sm text-foreground-muted">{refusedHint}</Text>

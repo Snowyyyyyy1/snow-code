@@ -1,0 +1,303 @@
+#!/usr/bin/env bash
+# install.sh — one-command deployment of the Snow Code VPS relay on a Linux host.
+#
+#   sudo infra/vps-relay/install.sh --relay-name relay.example.com --host mini.relay.example.com
+#
+# What the script does, in order:
+#   1. installs Docker when it is missing (the get.docker.com convenience script)
+#   2. copies the certificate for the relay name into /etc/vps-relay/tls
+#   3. builds the relay image from this repository checkout
+#   4. mints one secret per host and writes /etc/vps-relay/config.json
+#   5. writes /etc/vps-relay/docker-compose.yml and starts the service
+#
+# What it cannot do, because no script on this machine can: point DNS at this
+# server and satisfy a certificate authority's domain check. Both are listed
+# as numbered steps in the output and in docs/user/self-hosted-relay.md.
+set -euo pipefail
+
+CONFIG_DIR=/etc/vps-relay
+IMAGE=t3-vps-relay:local
+REPO_ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+
+RELAY_NAME=""
+CERT_FILE=""
+KEY_FILE=""
+CERT_GIVEN=0
+INSTALL_DOCKER=1
+FORCE_CONFIG=0
+SKIP_START=0
+PORT=""
+HOSTS=()
+
+usage() {
+  cat <<'EOF'
+Usage: install.sh --relay-name NAME --host NAME [HOST ...] [options]
+
+Required on first install:
+  --relay-name NAME     the relay's own DNS name (webhook ingress + agent endpoint)
+  --host NAME           a host served by this relay; repeat for several hosts
+
+Options:
+  --cert PATH           certificate chain PEM for the relay name
+                        (default: /etc/letsencrypt/live/<relay-name>/fullchain.pem)
+  --key PATH            private key PEM (default: privkey.pem beside the certificate)
+  --port N              public TCP port for the relay (default: existing port, or 443)
+  --no-install-docker   fail instead of installing Docker when missing
+  --force-config        overwrite an existing /etc/vps-relay/config.json
+  --skip-start          write configuration but do not start the service
+EOF
+}
+
+need_value() { [ $# -ge 2 ] || { echo "Missing value for $1" >&2; exit 2; }; }
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --relay-name) need_value "$@"; RELAY_NAME=$2; shift 2 ;;
+    --host) need_value "$@"; HOSTS+=("$2"); shift 2 ;;
+    --cert) need_value "$@"; CERT_FILE=$2; CERT_GIVEN=1; shift 2 ;;
+    --key) need_value "$@"; KEY_FILE=$2; CERT_GIVEN=1; shift 2 ;;
+    --port) need_value "$@"; PORT=$2; shift 2 ;;
+    --no-install-docker) INSTALL_DOCKER=0; shift ;;
+    --force-config) FORCE_CONFIG=1; shift ;;
+    --skip-start) SKIP_START=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "Unknown argument: $1" >&2; usage >&2; exit 2 ;;
+  esac
+done
+
+say() { printf '%s\n' "$*"; }
+fail() { printf 'error: %s\n' "$*" >&2; exit 1; }
+HOSTNAME_RE='^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'
+
+[ "$(id -u)" = 0 ] || fail "run as root, e.g. sudo $0 $*"
+[ "$(uname -s)" = Linux ] || fail "this installer targets Linux hosts with Docker"
+
+if [ -f "$CONFIG_DIR/config.json" ] && [ "$FORCE_CONFIG" = 0 ]; then
+  EXISTING=1
+  # An upgrade run only needs the relay name for certificate lookup; read it back.
+  if [ -z "$RELAY_NAME" ]; then
+    RELAY_NAME=$(grep -o '"relayName"[^,}]*' "$CONFIG_DIR/config.json" | sed 's/.*: *"//; s/"$//' || true)
+    [ -n "$RELAY_NAME" ] || fail "could not read relayName from $CONFIG_DIR/config.json; pass --relay-name"
+  fi
+  if [ -z "$PORT" ]; then
+    PORT=$(grep -o '"port"[^,}]*' "$CONFIG_DIR/config.json" | sed 's/.*: *//; s/[^0-9].*$//' || true)
+    grep -qE '^[0-9]+$' <<<"$PORT" || fail "could not read listen.port from $CONFIG_DIR/config.json; pass --port"
+  fi
+  if [ ${#HOSTS[@]} -gt 0 ]; then
+    say "note: $CONFIG_DIR/config.json exists and is kept; --host is ignored."
+    say "      add hosts by editing the file or rerun with --force-config (mints new secrets)."
+    HOSTS=()
+  fi
+else
+  EXISTING=0
+  [ -n "$RELAY_NAME" ] || fail "--relay-name is required (see --help)"
+  [ ${#HOSTS[@]} -gt 0 ] || fail "at least one --host is required (see --help)"
+fi
+[ -n "$PORT" ] || PORT=443
+grep -qE "$HOSTNAME_RE" <<<"$RELAY_NAME" || fail "--relay-name must be a DNS name like relay.example.com"
+grep -qE '^[0-9]+$' <<<"$PORT" && [ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ] || fail "--port must be a TCP port number"
+for name in ${HOSTS[@]+"${HOSTS[@]}"}; do
+  grep -qE "$HOSTNAME_RE" <<<"$name" || fail "host name must be a DNS name like mini.relay.example.com"
+  [ "$name" != "$RELAY_NAME" ] || fail "a host name must differ from the relay name (cookies do not separate by port)"
+done
+
+# --- 1. Docker ----------------------------------------------------------------
+
+if ! command -v docker >/dev/null 2>&1; then
+  [ "$INSTALL_DOCKER" = 1 ] || fail "docker is not installed and --no-install-docker was given"
+  say "installing Docker with the get.docker.com convenience script..."
+  curl -fsSL https://get.docker.com | sh
+fi
+docker compose version >/dev/null 2>&1 || fail "docker is present but the compose plugin is missing (install docker-compose-plugin or a current Docker)"
+docker info >/dev/null 2>&1 || {
+  if command -v systemctl >/dev/null 2>&1; then systemctl start docker || true; fi
+  docker info >/dev/null 2>&1 || fail "the Docker daemon is not running"
+}
+
+# --- 2. Certificate for the relay name -----------------------------------------
+# The certificate must be issued by a public CA: hosts dial the relay and verify
+# its certificate against the system trust store. The script never issues one
+# itself; it copies an existing certificate, defaulting to certbot's layout.
+
+if [ -z "$CERT_FILE" ]; then
+  CERT_FILE="/etc/letsencrypt/live/$RELAY_NAME/fullchain.pem"
+  KEY_FILE=${KEY_FILE:-"/etc/letsencrypt/live/$RELAY_NAME/privkey.pem"}
+fi
+if [ "$CERT_GIVEN" = 0 ] \
+  && { [ ! -r "$CERT_FILE" ] || [ ! -r "${KEY_FILE:-/dev/null}" ]; } \
+  && [ -r "$CONFIG_DIR/tls/relay.crt" ] && [ -r "$CONFIG_DIR/tls/relay.key" ]; then
+  # Upgrade rerun: the copies from the first install are still there.
+  CERT_FILE="$CONFIG_DIR/tls/relay.crt"
+  KEY_FILE="$CONFIG_DIR/tls/relay.key"
+fi
+if [ ! -r "$CERT_FILE" ] || [ ! -r "${KEY_FILE:-/dev/null}" ]; then
+  cat >&2 <<EOF
+error: no certificate for $RELAY_NAME found.
+  looked at: $CERT_FILE and ${KEY_FILE:-<unset>}
+
+A host validates this certificate against the public CA system store, so a
+self-signed certificate will not do. The usual way is Let's Encrypt with the
+HTTP-01 challenge, which needs only port 80 free (the relay uses 443):
+
+  1. point an A/AAAA record for $RELAY_NAME at this server and wait for DNS
+  2. apt-get install certbot   (or your distribution's package)
+  3. certbot certonly --standalone --http-01 -d $RELAY_NAME
+  4. rerun this script
+
+If you terminate port 80 with something else, use DNS-01 or copy a certificate
+you already have with --cert/--key. If your zone carries CAA records, they must
+permit the CA you choose or issuance is refused.
+EOF
+  exit 1
+fi
+command -v openssl >/dev/null 2>&1 || fail "openssl is required to validate certificates"
+openssl x509 -in "$CERT_FILE" -noout -checkhost "$RELAY_NAME" >/dev/null 2>&1 \
+  || fail "$CERT_FILE is not valid for $RELAY_NAME"
+openssl x509 -in "$CERT_FILE" -noout -checkend 86400 >/dev/null 2>&1 \
+  || fail "$CERT_FILE expires within a day; renew it first"
+
+# --- 3. Build the image ----------------------------------------------------------
+
+say "building $IMAGE from $REPO_ROOT (first build takes a few minutes)..."
+export DOCKER_BUILDKIT=1
+docker build --pull -f "$REPO_ROOT/infra/vps-relay/Dockerfile" -t "$IMAGE" "$REPO_ROOT" \
+  || fail "image build failed (output above)"
+
+# --- 4. Configuration ------------------------------------------------------------
+
+mkdir -p "$CONFIG_DIR/tls"
+# cp -L resolves the symlinks certbot keeps in live/, because only the target
+# directory reaches the container. Skip when reusing the copies already there.
+[ "$CERT_FILE" = "$CONFIG_DIR/tls/relay.crt" ] || cp -L "$CERT_FILE" "$CONFIG_DIR/tls/relay.crt"
+[ "$KEY_FILE" = "$CONFIG_DIR/tls/relay.key" ] || cp -L "$KEY_FILE" "$CONFIG_DIR/tls/relay.key"
+# The container reads these as uid 1000. The key is readable by that uid only.
+chown 1000:1000 "$CONFIG_DIR/tls/relay.crt" "$CONFIG_DIR/tls/relay.key"
+chmod 0644 "$CONFIG_DIR/tls/relay.crt"
+chmod 0600 "$CONFIG_DIR/tls/relay.key"
+
+SECRET_LINES=()
+if [ "$EXISTING" = 0 ]; then
+  HOST_ENTRIES=""
+  for name in "${HOSTS[@]}"; do
+    OUT=$(docker run --rm "$IMAGE" secret "$name")
+    SECRET=$(printf '%s\n' "$OUT" | sed -n '2s/^  //p')
+    ENTRY=$(printf '%s\n' "$OUT" | sed -n '4s/^  //p')
+    grep -qE '^[A-Za-z0-9_-]{43}$' <<<"$SECRET" || fail "unexpected secret output for $name"
+    grep -qE '"secretSha256":"[0-9a-f]{64}"' <<<"$ENTRY" || fail "unexpected entry output for $name"
+    SECRET_LINES+=("  host:     $name")
+    SECRET_LINES+=("  secret:   $SECRET")
+    [ -z "$HOST_ENTRIES" ] || HOST_ENTRIES="$HOST_ENTRIES,"
+    HOST_ENTRIES="$HOST_ENTRIES
+    $ENTRY"
+  done
+  cat > "$CONFIG_DIR/config.json" <<EOF
+{
+  "listen": { "host": "0.0.0.0", "port": $PORT },
+  "relayName": "$RELAY_NAME",
+  "tls": { "certFile": "tls/relay.crt", "keyFile": "tls/relay.key" },
+  "hooks": { "databaseFile": "/var/lib/vps-relay/hooks.sqlite" },
+  "hosts": [$HOST_ENTRIES
+  ]
+}
+EOF
+  # Hashes only, no secrets: readable by the container uid is enough.
+  chmod 0644 "$CONFIG_DIR/config.json"
+fi
+
+# --- 5. Compose file and start -----------------------------------------------------
+
+cat > "$CONFIG_DIR/docker-compose.yml" <<EOF
+# Generated by install.sh. The control surface is:
+#   docker compose -f /etc/vps-relay/docker-compose.yml up -d|stop|logs -f|ps
+name: t3-vps-relay
+
+services:
+  relay:
+    image: t3-vps-relay:local
+    # Node as PID 1 never receives SIGTERM (Linux delivers no unhandled signal
+    # to PID 1), so without this every stop waits out the full kill timeout.
+    init: true
+    restart: unless-stopped
+    ports:
+      - "$PORT:$PORT"
+    volumes:
+      - /etc/vps-relay/config.json:/etc/vps-relay/config.json:ro
+      - /etc/vps-relay/tls:/etc/vps-relay/tls:ro
+      - hooks-data:/var/lib/vps-relay
+    healthcheck:
+      # A TLS handshake against the relay name proves the listener and the
+      # certificate both work, and logs nothing because no HTTP byte follows.
+      test:
+        - CMD
+        - node
+        - -e
+        - "const c=require('/etc/vps-relay/config.json');const s=require('node:tls').connect({host:'127.0.0.1',port:c.listen.port,servername:c.relayName,rejectUnauthorized:false},()=>process.exit(0));s.on('error',()=>process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      start_period: 5s
+      retries: 3
+
+volumes:
+  hooks-data:
+EOF
+
+if [ "$SKIP_START" = 0 ]; then
+  docker compose -f "$CONFIG_DIR/docker-compose.yml" up -d >/dev/null
+  say "waiting for the relay to report healthy..."
+  deadline=$((SECONDS + 45))
+  status=""
+  while [ $SECONDS -lt $deadline ]; do
+    container=$(docker compose -f "$CONFIG_DIR/docker-compose.yml" ps -q relay 2>/dev/null || true)
+    [ -n "$container" ] && status=$(docker inspect --format '{{.State.Health.Status}}' "$container" 2>/dev/null || true)
+    [ "$status" = healthy ] && break
+    [ "$status" = unhealthy ] && break
+    sleep 1
+  done
+  if [ "$status" != healthy ]; then
+    say "the container did not report healthy; recent logs:"
+    docker compose -f "$CONFIG_DIR/docker-compose.yml" logs --tail 20 relay >&2 || true
+    fail "startup check failed (status: ${status:-no container})"
+  fi
+fi
+
+if [ "$SKIP_START" = 0 ]; then
+  say ""
+  say "The relay is installed and healthy on port $PORT."
+else
+  say ""
+  say "The relay is installed and not started (--skip-start)."
+  say "Start it with: docker compose -f $CONFIG_DIR/docker-compose.yml up -d"
+fi
+if [ "$PORT" = 443 ]; then
+  ENDPOINT_URL="https://$RELAY_NAME"
+else
+  ENDPOINT_URL="https://$RELAY_NAME:$PORT"
+fi
+
+if [ ${#SECRET_LINES[@]} -gt 0 ]; then
+  cat <<EOF
+Host secrets — shown once, stored nowhere on the relay (only their SHA-256 is):
+$(printf '%s\n' "${SECRET_LINES[@]}")
+
+Enter each secret on its host under the VPS relay settings together with
+endpoint $ENDPOINT_URL and the host name you chose.
+EOF
+fi
+cat <<EOF
+
+DNS checklist — no script can do this part for you:
+  1. an A (and/or AAAA) record for $RELAY_NAME pointing at this server.
+  2. one record per host name pointing at this same server — clients reach
+     hosts through the relay, never directly.
+  3. Keep port 80 reachable if you renew with certbot's HTTP-01, and copy the
+     renewed certificate into $CONFIG_DIR/tls/ (a renewal hook can do this —
+     see docs/user/self-hosted-relay.md).
+
+Webhooks for a host are accepted at:
+  $ENDPOINT_URL/v1/hooks/<host>/<hookId>/<token>
+
+Operate:
+  docker compose -f $CONFIG_DIR/docker-compose.yml logs -f   # JSON event log
+  docker compose -f $CONFIG_DIR/docker-compose.yml restart   # after cert renewal
+  sudo $REPO_ROOT/infra/vps-relay/install.sh   # upgrade after git pull
+EOF

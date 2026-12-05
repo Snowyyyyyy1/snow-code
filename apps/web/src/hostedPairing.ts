@@ -1,6 +1,9 @@
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 
 import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@t3tools/shared/remote";
+import { T3_CLOUD_ENABLED } from "@t3tools/shared/t3Cloud";
+
+import { readPrimaryEnvironmentTarget } from "./environments/primary/target";
 
 export interface HostedPairingRequest {
   readonly host: string;
@@ -10,8 +13,25 @@ export interface HostedPairingRequest {
 
 export type HostedAppChannel = "latest" | "nightly";
 
-export function configuredHostedAppUrl(): string {
-  return import.meta.env.VITE_HOSTED_APP_URL?.trim() || DEFAULT_HOSTED_APP_URL;
+/** The hosted web app, if this build has one. Snow Code has none unless VITE_HOSTED_APP_URL names it. */
+function configuredHostedAppUrl(): string | null {
+  return (
+    import.meta.env.VITE_HOSTED_APP_URL?.trim() ||
+    (T3_CLOUD_ENABLED ? DEFAULT_HOSTED_APP_URL : null)
+  );
+}
+
+/** Where copied thread and prompt links open: the hosted app, else this environment's own web UI. */
+export function shareableAppUrl(): string {
+  const hosted = configuredHostedAppUrl();
+  if (hosted !== null) return hosted;
+  // Windowless callers (unit tests) only read the link's path and query.
+  if (typeof window === "undefined") return "http://localhost";
+  const { origin, protocol } = window.location;
+  if (protocol === "http:" || protocol === "https:") return origin;
+  // The desktop renders from its own scheme; its local server serves the same web UI over HTTP.
+  const target = readPrimaryEnvironmentTarget();
+  return (target && originFromUrl(target.target.httpBaseUrl)) ?? origin;
 }
 
 function configuredBackendUrl(): string {
@@ -44,7 +64,8 @@ export function isHostedStaticApp(url?: URL): boolean {
     return false;
   }
 
-  const hostedOrigin = originFromUrl(configuredHostedAppUrl());
+  const hostedAppUrl = configuredHostedAppUrl();
+  const hostedOrigin = hostedAppUrl === null ? null : originFromUrl(hostedAppUrl);
   return hostedOrigin !== null && (url ?? new URL(window.location.href)).origin === hostedOrigin;
 }
 
@@ -72,8 +93,10 @@ export function buildHostedPairingUrl(input: {
   readonly host: string;
   readonly token: string;
   readonly label?: string | null;
-}): string {
-  const url = new URL("/pair", configuredHostedAppUrl());
+}): string | null {
+  const hostedAppUrl = configuredHostedAppUrl();
+  if (hostedAppUrl === null) return null;
+  const url = new URL("/pair", hostedAppUrl);
   url.searchParams.set("host", input.host);
 
   const label = input.label?.trim();
@@ -87,7 +110,7 @@ export function buildHostedPairingUrl(input: {
 export function buildHostedChannelSelectionUrl(input: {
   readonly channel: HostedAppChannel;
 }): string {
-  const url = new URL("/__t3code/channel", configuredHostedAppUrl());
+  const url = new URL("/__t3code/channel", configuredHostedAppUrl() ?? window.location.origin);
   url.searchParams.set("channel", input.channel);
   return url.toString();
 }

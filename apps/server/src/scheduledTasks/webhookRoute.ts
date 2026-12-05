@@ -2,20 +2,18 @@ import { EnvironmentHttpApi } from "@t3tools/contracts";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Result from "effect/Result";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as Metrics from "../observability/Metrics.ts";
-import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
-import * as Workflows from "../workflows/Workflows.ts";
+import { relayRouteFromRequestSource } from "../vpsRelay/relayRoute.ts";
 import * as RelayDeliveryProof from "./RelayDeliveryProof.ts";
-import * as ScheduledTaskService from "./ScheduledTaskService.ts";
+import * as WebhookDelivery from "./webhookDelivery.ts";
 
 /** The relay enforces the same cap. */
-export const WEBHOOK_MAX_BODY_BYTES = 1024 * 1024;
+export const WEBHOOK_MAX_BODY_BYTES = WebhookDelivery.WEBHOOK_MAX_BODY_BYTES;
 
 // The relay records this outcome header.
 const WEBHOOK_OUTCOME_HEADER = "x-t3-hook-outcome";
@@ -35,10 +33,8 @@ export const layer = HttpApiBuilder.group(
   EnvironmentHttpApi,
   "webhooks",
   Effect.fnUntraced(function* (handlers) {
-    const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
     const relayDeliveryProof = yield* RelayDeliveryProof.RelayDeliveryProof;
-    const workflows = yield* Workflows.Workflows;
-    const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
+    const webhookDelivery = yield* WebhookDelivery.WebhookDelivery;
     /**
      * The endpoint is raw so the signature is checked over the exact body
      * bytes; the service checks the token and signature.
@@ -95,68 +91,33 @@ export const layer = HttpApiBuilder.group(
       const relayDeliveryId = Option.isSome(relay) ? relay.value.deliveryId : undefined;
       const relayReceivedAt = Option.isSome(relay) ? relay.value.receivedAt : undefined;
 
-      if (params.hookId.startsWith(Workflows.HOOK_PREFIX)) {
-        if (ManagedPolicy.deniedBy(managedPolicy, "webhookTasks") !== undefined) {
-          return json(403, { error: "blocked_by_policy" }, "blocked_by_policy");
-        }
-        // Answered only once the run is stored, so a sender that hears nothing may send again.
-        const started = yield* workflows
-          .deliver({
-            hookId: params.hookId,
-            token: params.token,
-            request: {
-              method: request.method,
-              headers,
-              query: queryIndex === -1 ? "" : request.url.slice(queryIndex + 1),
-              body: new TextDecoder().decode(body.value),
-            },
-            ...(relayDeliveryId ? { deliveryId: `relay:${relayDeliveryId}` } : {}),
-          })
-          .pipe(Effect.result);
-        if (Result.isFailure(started)) {
-          if (started.failure._tag === "WorkflowInputError") {
-            return json(
-              400,
-              { error: "invalid_request", problem: started.failure.problem },
-              "invalid",
-            );
-          }
-          if (started.failure._tag === "WorkflowHookBusyError") {
-            return json(429, { error: "rate_limited" }, "rate_limited", { "retry-after": "60" });
-          }
-          yield* Effect.logWarning("Workflow hook delivery failed", { hookId: params.hookId });
-          return json(500, { error: "internal_error" }, "error");
-        }
-        return Option.isNone(started.success)
-          ? json(404, { error: "hook_not_found" }, "not_found")
-          : json(202, { runId: started.success.value.runId }, "accepted");
-      }
-      const result = yield* scheduledTasks
-        .triggerWebhook({
-          hookId: params.hookId,
-          token: params.token,
-          method: request.method,
-          path: `${ScheduledTaskService.WEBHOOK_ROUTE_PREFIX}/${encodeURIComponent(params.hookId)}`,
-          query: queryIndex === -1 ? "" : request.url.slice(queryIndex + 1),
-          headers,
-          body: body.value,
-          bodyText: new TextDecoder().decode(body.value),
-          ...(relayDeliveryId ? { relayDeliveryId } : {}),
-          ...(relayReceivedAt ? { receivedAt: relayReceivedAt } : {}),
-        })
-        .pipe(
-          Effect.catchCause((cause) =>
-            Effect.logWarning("Webhook delivery failed").pipe(
-              Effect.annotateLogs({ hookId: params.hookId }),
-              Effect.andThen(Effect.logDebug("Webhook delivery failure cause", { cause })),
-              Effect.as({ _tag: "error" as const }),
-            ),
-          ),
-        );
+      // Answered only once the run is stored, so a sender that hears nothing may send again.
+      const result = yield* webhookDelivery.deliver({
+        method: request.method,
+        hookId: params.hookId,
+        token: params.token,
+        query: queryIndex === -1 ? "" : request.url.slice(queryIndex + 1),
+        headers,
+        body: body.value,
+        bodyText: new TextDecoder().decode(body.value),
+        ...(relayDeliveryId ? { relayDeliveryId } : {}),
+        ...(relayReceivedAt ? { receivedAt: relayReceivedAt } : {}),
+        // A caller through the self-hosted relay may be the relay operator itself: it can open a
+        // TLS client connection through its own splice, so inbox bypasses get no direct-hook trust.
+        ...(relayRouteFromRequestSource(request.source) === undefined
+          ? {}
+          : { untrustedRelay: true as const }),
+      });
 
       switch (result._tag) {
         case "accepted":
           return json(202, { deliveryId: result.deliveryId }, result.outcome);
+        case "workflow_accepted":
+          return json(202, { runId: result.runId }, "accepted");
+        case "invalid_request":
+          return json(400, { error: "invalid_request", problem: result.problem }, "invalid");
+        case "busy":
+          return json(429, { error: "rate_limited" }, "rate_limited", { "retry-after": "60" });
         case "not_found":
           return json(404, { error: "hook_not_found" }, "not_found");
         case "rejected_signature":

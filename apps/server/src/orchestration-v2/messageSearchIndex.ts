@@ -18,6 +18,39 @@ export const nonPlaceholderMessageCondition = (sql: SqlClient.SqlClient, row = "
   END COLLATE BINARY <> '${ATTACHMENT_ONLY_BOOTSTRAP_PROMPT.replaceAll("'", "''")}'
 `);
 
+/** Leaves out messages a thread does not show, which neither find nor a jump can reach. */
+export const shownMessageCondition = (sql: SqlClient.SqlClient, row = "messages") =>
+  sql.literal(`
+  -- Answers to an agent's question show inside its question card.
+  ${row}.message_id NOT LIKE 'async-answer:%'
+  -- Nor a rolled-back turn, or a message of a stopped turn that no shown item
+  -- carries, such as a queued prompt that never ran.
+  AND NOT EXISTS (
+    SELECT 1 FROM orchestration_v2_projection_runs AS runs
+    WHERE runs.run_id = ${row}.run_id
+      AND (
+        runs.status = 'rolled_back'
+        OR (
+          runs.status = 'cancelled'
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_turn_items AS items
+            -- Seeks migration 94's message index rather than reading every item of
+            -- the run; + drops the column's affinity, which would stop the seek.
+            WHERE items.thread_id = ${row}.thread_id
+              AND items.type IN ('user_message', 'assistant_message')
+              AND json_valid(items.payload_json)
+              AND json_extract(items.payload_json, '$.messageId') = +${row}.message_id
+              AND items.run_id = runs.run_id
+              AND (
+                json_extract(items.payload_json, '$.inputIntent') IS NOT 'queued_turn'
+                OR json_extract(runs.payload_json, '$.startedAt') IS NOT NULL
+              )
+          )
+        )
+      )
+  )
+`);
+
 /**
  * Exclude attachment placeholders, generated notices and subagent threads. ACP subagents
  * rewrite their finished answer while it streams.

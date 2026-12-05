@@ -206,6 +206,16 @@ export const TerminalFontSize = Schema.Int.check(
 export type TerminalFontSize = typeof TerminalFontSize.Type;
 const DEFAULT_TERMINAL_FONT_SIZE: TerminalFontSize = 12;
 
+// Pixels for a thread's bot on the composer and in the working row. Below 28 a character stops
+// moving, so the floor keeps it animating.
+export const MIN_THREAD_BOT_SIZE = 32;
+export const MAX_THREAD_BOT_SIZE = 80;
+export const ThreadBotSize = Schema.Int.check(
+  Schema.isBetween({ minimum: MIN_THREAD_BOT_SIZE, maximum: MAX_THREAD_BOT_SIZE }),
+);
+export type ThreadBotSize = typeof ThreadBotSize.Type;
+const DEFAULT_THREAD_BOT_SIZE: ThreadBotSize = 56;
+
 // "artwork" follows the running channel and shows nothing on Latest. The fixed artwork
 // modes let any channel opt into a specific channel's art.
 export const EnvironmentIdentificationMode = Schema.Literals([
@@ -504,6 +514,7 @@ export const ClientSettingsSchema = Schema.Struct({
   glassOpacity: GlassOpacity.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_GLASS_OPACITY)),
   ),
+  seasonalEffectsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   fontSizeInterface: InterfaceFontSize.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_INTERFACE_FONT_SIZE)),
   ),
@@ -599,6 +610,9 @@ export const ClientSettingsSchema = Schema.Struct({
   ),
   timestampFormat: TimestampFormat.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_TIMESTAMP_FORMAT)),
+  ),
+  threadBotSize: ThreadBotSize.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_THREAD_BOT_SIZE)),
   ),
   // Superseded by voiceMicrophones; read only to seed an empty order.
   voiceMicrophone: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
@@ -1028,6 +1042,65 @@ export const TextGeneratorConfig = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
 });
 export type TextGeneratorConfig = typeof TextGeneratorConfig.Type;
+
+const relayEndpointUrl = (value: string): URL | undefined => {
+  if (!/^https:\/\/[^/?#\\\s]+\/?$/i.test(value)) return undefined;
+  try {
+    const url = new URL(value);
+    return url.username || url.password || value.includes("@") ? undefined : url;
+  } catch {
+    return undefined;
+  }
+};
+
+const DNS_NAME =
+  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/** Clients reach this host on a self-hosted relay by this name: the SNI and the certificate's SAN. */
+export const VpsRelayHostName = TrimmedString.check(
+  Schema.makeFilter((value) => value === "" || DNS_NAME.test(value), {
+    expected: "a lowercase DNS name such as mini.relay.example.com",
+  }),
+);
+
+export const SECRET_REDACTED = "\u2022\u2022\u2022\u2022\u2022\u2022";
+
+export const isVpsRelayCredential = (value: string): boolean => /^[!-~]{1,1024}$/.test(value);
+
+const VpsRelaySecret = TrimmedString.check(
+  Schema.makeFilter(
+    (value) => value === "" || value === SECRET_REDACTED || isVpsRelayCredential(value),
+    { expected: "a relay credential containing printable ASCII without spaces" },
+  ),
+);
+
+const VpsRelayOrigin = TrimmedString.check(
+  Schema.isMaxLength(2048),
+  Schema.makeFilter((value) => value === "" || relayEndpointUrl(value) !== undefined, {
+    expected: "an https origin such as https://relay.example.com",
+  }),
+);
+
+export const VpsRelaySettings = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** The relay's own https origin, where this host dials out. */
+  endpoint: VpsRelayOrigin.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  hostName: VpsRelayHostName.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  /** Sent as `Authorization: SnowRelay <secret>`. Kept in the secret store. */
+  secret: VpsRelaySecret.pipe(secretSetting, Schema.withDecodingDefault(Effect.succeed(""))),
+}).check(
+  Schema.makeFilter((relay) => !relay.enabled || (relay.endpoint !== "" && relay.hostName !== ""), {
+    expected: "an endpoint and a host name while the relay is enabled",
+  }),
+  // Cookies ignore ports, so the relay's own name must not be one a host serves under.
+  Schema.makeFilter(
+    (relay) =>
+      relay.endpoint === "" ||
+      relayEndpointUrl(relay.endpoint)?.hostname.replace(/\.$/, "") !== relay.hostName,
+    { expected: "a host name other than the relay endpoint's" },
+  ),
+);
+export type VpsRelaySettings = typeof VpsRelaySettings.Type;
 
 export const TextGeneratorModel = Schema.Struct({
   id: TrimmedNonEmptyString,
@@ -1669,6 +1742,9 @@ export const ServerSettings = Schema.Struct({
   secretProviders: Schema.Record(SecretProviderId, SecretProviderConfig).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
+  vpsRelay: VpsRelaySettings.pipe(
+    Schema.withDecodingDefault(Effect.succeed(Schema.decodeSync(VpsRelaySettings)({}))),
+  ),
 
   usageHistoryRetentionDays: UsageHistoryRetentionDays.pipe(
     Schema.withDecodingDefault(Effect.succeed(92)),
@@ -2072,6 +2148,15 @@ export const ServerSettingsPatch = Schema.Struct({
   secretProviders: Schema.optionalKey(
     Schema.Record(SecretProviderId, Schema.NullOr(SecretProviderConfigWrite)),
   ),
+  /** Merged into the saved relay; leave `secret` out to keep the stored one. */
+  vpsRelay: Schema.optionalKey(
+    Schema.Struct({
+      enabled: Schema.optionalKey(Schema.Boolean),
+      endpoint: Schema.optionalKey(VpsRelayOrigin),
+      hostName: Schema.optionalKey(VpsRelayHostName),
+      secret: Schema.optionalKey(VpsRelaySecret),
+    }),
+  ),
 
   usageHistoryRetentionDays: Schema.optionalKey(UsageHistoryRetentionDays),
 
@@ -2115,7 +2200,11 @@ export function requiredScopesForServerSettingsPatch(
   let changesAccess = false;
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
-    if (key === "requireConnectDeviceApproval" || key === "enablePreviewTunnel") {
+    if (
+      key === "requireConnectDeviceApproval" ||
+      key === "enablePreviewTunnel" ||
+      key === "vpsRelay"
+    ) {
       changesAccess = true;
     } else if (
       key === "providers" ||
@@ -2202,6 +2291,7 @@ export const ClientSettingsPatch = Schema.Struct({
   diffLayout: Schema.optionalKey(DiffLayout),
   environmentIdentificationMode: Schema.optionalKey(EnvironmentIdentificationMode),
   glassOpacity: Schema.optionalKey(GlassOpacity),
+  seasonalEffectsEnabled: Schema.optionalKey(Schema.Boolean),
   onboardingCompletedAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
   githubStarPromptDismissed: Schema.optionalKey(Schema.Boolean),
   fontSizeInterface: Schema.optionalKey(InterfaceFontSize),
@@ -2243,6 +2333,7 @@ export const ClientSettingsPatch = Schema.Struct({
   sidebarProjectSortOrder: Schema.optionalKey(SidebarProjectSortOrder),
   sidebarThreadSortOrder: Schema.optionalKey(SidebarThreadSortOrder),
   timestampFormat: Schema.optionalKey(TimestampFormat),
+  threadBotSize: Schema.optionalKey(ThreadBotSize),
   voiceMicrophone: Schema.optionalKey(Schema.String),
   voiceMicrophones: Schema.optionalKey(Schema.Array(VoiceMicrophoneEntry)),
   voiceShortcutMode: Schema.optionalKey(VoiceShortcutMode),

@@ -51,6 +51,35 @@
     ["app"],
     " måste parkopplas igen. Du kan också importera senare i Inställningar."
   ],
+  "0a5de4c4f5bd8160": [
+    "Avsluta ",
+    ["app"],
+    " innan du importerar. En tråd som du fortsätter i Snow Code fortsätter samma Claude- eller Codex-session som den använde i ",
+    ["app"],
+    ", så fortsätt inte samma tråd i båda apparna samtidigt."
+  ],
+  "786074338e30c810": [
+    "Schemalagda uppgifter från ",
+    ["app"],
+    " är pausade och ”Fortsätt trådar efter omstarter” är av, så inget körs av sig självt. Du kan slå på dem igen i Inställningar."
+  ],
+  "f360b447e68bfa52": [
+    "Schemalagda uppgifter från ",
+    ["app"],
+    " är pausade, så de körs inte av sig själva. Du kan återuppta dem i Inställningar."
+  ],
+  "aecf828e48b88c55": [
+    "”Fortsätt trådar efter omstarter” är av, så trådar från ",
+    ["app"],
+    " återupptas inte av sig själva. Du kan slå på det igen i Inställningar."
+  ],
+  "32cf31f69b0c7a5a": [
+    "”Återuppta efter användningsgränser” är av, så trådar från ",
+    ["app"],
+    " återupptas inte av sig själva när en gräns återställs. Du kan slå på det igen i Inställningar."
+  ],
+  "e65bbe9fcd576a10": "OK",
+  "06cfbb4b1f6ca809": ["Dina data från ", ["app"], " har importerats"],
   "4f12f349194f1c68": "WSL-backend är fortfarande inte tillgänglig",
   "1f0546c43b56fda7": "T3 Code använder Windows-backend för den här starten och försöker med WSL igen nästa gång appen startar.",
   "1d2cdba7f33a334f": "WSL-backend kunde inte starta",
@@ -120,7 +149,6 @@
   "b99b41c2bbd45a69": "Blockera",
   "50f30c68d9047924": [["origin"], " vill veta var du befinner dig"],
   "d2531b5fc19c58b3": [["origin"], " vill se text och bilder som kopierats till urklipp"],
-  "e65bbe9fcd576a10": "OK",
   "3e5d36d1fd7f2bf4": "Tillåt T3 Code i Systeminställningar › Integritet och säkerhet och starta sedan om T3 Code.",
   "2605288cfd106cc8": ["Förhandsvisning · ", ["title"]],
   "5fc83e63e028cfed": "Förhandsvisning i webbläsaren",

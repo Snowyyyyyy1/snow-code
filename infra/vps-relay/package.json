@@ -1,0 +1,22 @@
+{
+  "name": "@t3tools/vps-relay",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vp pack",
+    "bench": "node scripts/bench.ts",
+    "test": "vp test run --config ../../vite.config.ts --dir .",
+    "typecheck": "effect-tsgo tsrs --noEmit"
+  },
+  "dependencies": {
+    "@t3tools/contracts": "workspace:*",
+    "effect": "catalog:",
+    "ws": "catalog:"
+  },
+  "devDependencies": {
+    "@t3tools/shared": "workspace:*",
+    "@types/node": "catalog:",
+    "@types/ws": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

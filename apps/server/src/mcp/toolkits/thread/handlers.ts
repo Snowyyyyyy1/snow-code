@@ -15,6 +15,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
   dispatchFailure,
+  loadCaller,
   newCommandId,
   readCaller,
   readThread,
@@ -22,6 +23,8 @@ import {
 } from "../../threadAccess.ts";
 import { providerOptionDescriptors, refuseAgentModePick } from "../../delegatedTaskModes.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
+import * as BotStore from "../../../bots/BotStore.ts";
+import { hiddenBotsFor, isHiddenScheduledTask } from "../../../bots/privateBots.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
@@ -116,7 +119,18 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     Effect.gen(function* () {
       const scheduler = yield* ScheduledTasks.ScheduledTaskService;
       const { tasks } = yield* scheduler.list().pipe(Effect.mapError(unavailable));
-      if (!tasks.some((task) => task.id === input.taskId))
+      const target = tasks.find((task) => task.id === input.taskId);
+      const { caller, threads } = yield* loadCaller();
+      const hidden = yield* hiddenBotsFor(yield* BotStore.BotStore, caller?.tags);
+      if (
+        target === undefined ||
+        (yield* isHiddenScheduledTask(hidden, target, (threadId) =>
+          threads.getThreadShell(threadId).pipe(
+            Effect.map((shell) => shell?.tags),
+            Effect.mapError(unavailable),
+          ),
+        ))
+      )
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
           message: "The scheduled task was not found.",
@@ -150,8 +164,9 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       const { caller } = yield* readCaller();
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const threadSearch = yield* ThreadSearch.ThreadSearch;
+      const hiddenBots = yield* hiddenBotsFor(yield* BotStore.BotStore, caller?.tags);
       const { matches } = yield* threadSearch
-        .searchThreads({ ...input, projectId: input.projectId ?? caller?.projectId })
+        .searchThreads({ ...input, projectId: input.projectId ?? caller?.projectId, hiddenBots })
         .pipe(Effect.mapError(unavailable));
       return {
         currentThreadId: scope.thread?.threadId ?? null,
