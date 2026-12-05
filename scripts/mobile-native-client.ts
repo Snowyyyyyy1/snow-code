@@ -737,15 +737,25 @@ const build = Effect.fn("nativeClient.build")(function* (
     } else if (platform === "ios") {
       const output = yield* fs.makeTempDirectoryScoped({ prefix: "t3-native-client-" });
       yield* command("pod", ["install"], true, path.join(mobile, "ios"));
+      const iosDir = path.join(mobile, "ios");
+      const workspaceName = (yield* fs.readDirectory(iosDir)).find((name) =>
+        name.endsWith(".xcworkspace"),
+      );
+      if (workspaceName === undefined) {
+        return yield* new NativeClientError({
+          message: "The iOS prebuild produced no xcworkspace.",
+        });
+      }
+      const scheme = workspaceName.replace(/\.xcworkspace$/u, "");
       // One device-independent arm64 simulator build installs on every iPhone and iPad simulator.
       yield* command(
         "xcrun",
         [
           "xcodebuild",
           "-workspace",
-          path.join(mobile, "ios/T3CodeDev.xcworkspace"),
+          path.join(iosDir, workspaceName),
           "-scheme",
-          "T3CodeDev",
+          scheme,
           "-configuration",
           "Debug",
           "-destination",
