@@ -9,6 +9,7 @@ import {
 
 import "~/index.css";
 import { fakeTimers, render } from "../../../test/render";
+import { APP_BASE_NAME } from "~/branding";
 
 const DOCUMENT_PROOF = "document-proof";
 
@@ -122,7 +123,7 @@ describe("McpAppFrame", () => {
     await expect
       .element(
         screen.getByText(
-          "The Demo app needs a newer T3 Code server on this environment. Update the server to use it.",
+          `The Demo app needs a newer ${APP_BASE_NAME} server on this environment. Update the server to use it.`,
         ),
       )
       .toBeInTheDocument();
