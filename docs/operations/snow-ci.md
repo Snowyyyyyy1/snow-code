@@ -50,6 +50,17 @@ In zsh, quote a refspec built from a variable: `git push origin "${sha}:refs/hea
 
 If `main` moved during the run, merge again on the sync branch and repeat from step 2.
 
+## Landing commits on main
+
+`main` has a ruleset: the `Snow Check` status must have passed on the exact SHA, force-pushes and deletion are blocked, and admins can bypass only by merging a pull request. Every change, sync or not, lands the same way:
+
+1. Commit on a branch based on the current `origin/main`, and run `node scripts/snow-fast-check.ts`.
+2. Push the branch, for example `git push origin HEAD:ci/<topic>`.
+3. Wait for Snow CI to pass on that SHA.
+4. `git fetch origin`, check `git merge-base --is-ancestor origin/main <sha>`, then `git push origin "${sha}:refs/heads/main"`. GitHub accepts the push because `Snow Check` already passed on the SHA, even though it ran on another branch.
+
+A SHA with no passing `Snow Check` is rejected, and so is a non-fast-forward push. If `main` moved, merge `origin/main` into the branch and start again from step 1.
+
 ## Reading results
 
 `gh` may default to upstream's repository in this checkout, so pass `-R Snowyyyyyy1/snow-code`.
