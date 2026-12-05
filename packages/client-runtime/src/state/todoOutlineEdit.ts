@@ -67,6 +67,7 @@ function previousFields(todo: Todo, input: TodoUpsertInput): TodoUpsertInput {
     ...(input.projectId === undefined ? {} : { projectId: todo.projectId }),
     ...(input.remindAt === undefined ? {} : { remindAt: todo.remindAt }),
     ...(input.threadId === undefined ? {} : { threadId: todo.threadId }),
+    ...(input.mentionThreadIds === undefined ? {} : { mentionThreadIds: todo.mentionThreadIds }),
     ...(input.autoComplete === undefined ? {} : { autoComplete: todo.autoComplete }),
     ...(input.isTodo === undefined && input.completed === undefined
       ? {}

@@ -27,6 +27,7 @@ const scoped = (id: string, patch: Partial<Todo> = {}): ScopedTodo => ({
     completedAt: null,
     completedBy: null,
     threadId: null,
+    mentionThreadIds: [],
     autoComplete: true,
     createdAt: "2026-12-05T08:00:00.000Z",
     updatedAt: "2026-12-05T08:00:00.000Z",

@@ -42,6 +42,8 @@ export const Todo = Schema.Struct({
   completedAt: Schema.NullOr(IsoDateTime),
   completedBy: Schema.NullOr(TodoCompletedBy),
   threadId: Schema.NullOr(ThreadId),
+  /** Threads this line mentions. Only `threadId` completes the to-do; a mention never does. */
+  mentionThreadIds: Schema.Array(ThreadId),
   autoComplete: Schema.Boolean,
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
@@ -70,6 +72,7 @@ export const TodoUpsertInput = Schema.Struct({
   remindAt: Schema.optionalKey(Schema.NullOr(IsoDateTime)),
   completed: Schema.optionalKey(Schema.Boolean),
   threadId: Schema.optionalKey(Schema.NullOr(ThreadId)),
+  mentionThreadIds: Schema.optionalKey(Schema.Array(ThreadId)),
   autoComplete: Schema.optionalKey(Schema.Boolean),
 });
 export type TodoUpsertInput = typeof TodoUpsertInput.Type;

@@ -20,6 +20,7 @@ import { Checkbox } from "~/components/ui/checkbox";
 import { useQuietThreadShell } from "~/state/entities";
 import { todoEnvironment } from "~/state/todos";
 
+import { TodoMentionChip, TodoMentionPicker, useTodoMentionCandidates } from "./TodoMentionPicker";
 import { TodoSchedulePopover, type TodoSchedulePatch } from "./TodoSchedulePopover";
 import { TodoThreadChip } from "./TodoThreadChip";
 
@@ -30,6 +31,12 @@ import {
   type OutlineViewAction,
 } from "@t3tools/client-runtime/state/todoOutline";
 import { parsePastedLines, type PastedLine } from "@t3tools/client-runtime/state/todoOutlineEdit";
+import {
+  findTodoMentionQuery,
+  removeTodoMentionQuery,
+  type TodoMentionQuery,
+} from "@t3tools/client-runtime/state/todoMention";
+import type { ThreadId } from "@t3tools/contracts";
 
 export interface TodoFocusRequest {
   readonly key: string;
@@ -81,6 +88,13 @@ export function TodoOutlineRow(props: {
     key: string,
     input: TodoRowKeyInput,
   ) => void;
+  /** The picked thread joins the line's mentions; the text loses its `@query`, with the caret where the `@` was. */
+  readonly onMentionPick: (
+    row: OutlineRow,
+    next: { readonly text: string; readonly caret: number },
+    threadId: ThreadId,
+  ) => void;
+  readonly onMentionRemove: (row: OutlineRow, threadId: ThreadId) => void;
   readonly onPaste: (
     row: OutlineRow,
     input: TodoRowKeyInput,
@@ -102,6 +116,8 @@ export function TodoOutlineRow(props: {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const skipBlurSave = useRef(false);
   const [draft, setDraft] = useState<string | null>(null);
+  const [mention, setMention] = useState<TodoMentionQuery | null>(null);
+  const [mentionIndex, setMentionIndex] = useState(0);
   const canEdit = useAtomValue(todoEnvironment.upsert.permissionAtom(row.environmentId));
   const completed = row.todo.completedAt !== null;
   const threadShell = useQuietThreadShell(
@@ -110,6 +126,13 @@ export function TodoOutlineRow(props: {
   // A draft never sent, or a deleted thread, leaves no shell; converting again relinks.
   const linkedThread = threadShell !== null && threadShell.deletedAt === null ? threadShell : null;
   const value = draft ?? row.todo.text;
+  const mentionCandidates = useTodoMentionCandidates(
+    row.environmentId,
+    mention?.query ?? null,
+    row.todo.mentionThreadIds,
+    props.now,
+  );
+  const activeMention = Math.min(mentionIndex, Math.max(mentionCandidates.length - 1, 0));
   const {
     attributes,
     listeners,
@@ -142,11 +165,44 @@ export function TodoOutlineRow(props: {
     setDraft(null);
   };
 
+  const pickMention = (threadId: ThreadId) => {
+    if (mention === null) return;
+    const next = removeTodoMentionQuery(inputRef.current?.value ?? value, mention);
+    setDraft(null);
+    setMention(null);
+    props.onMentionPick(row, next, threadId);
+  };
+
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     const input = event.currentTarget;
     const mac = isMacPlatform(navigator.platform);
     const mod = mac ? event.metaKey : event.ctrlKey;
     const letter = event.key.toLowerCase();
+    if (mention !== null) {
+      // While the thread list is open, its keys win over the outline's keys.
+      const picked = mentionCandidates[activeMention];
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setMention(null);
+        return;
+      }
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        if (mentionCandidates.length > 0) {
+          event.preventDefault();
+          const step = event.key === "ArrowDown" ? 1 : -1;
+          const count = mentionCandidates.length;
+          setMentionIndex((activeMention + step + count) % count);
+        }
+        return;
+      }
+      if ((event.key === "Enter" || event.key === "Tab") && picked !== undefined) {
+        event.preventDefault();
+        event.stopPropagation();
+        pickMention(picked.thread.threadId);
+        return;
+      }
+    }
     if (mod && !event.altKey && (letter === "z" || (letter === "y" && !mac))) {
       event.preventDefault();
       // Unsaved typing is undone first, as one step; after that the outline's history runs.
@@ -271,8 +327,16 @@ export function TodoOutlineRow(props: {
           value={value}
           disabled={!canEdit}
           autoFocus={props.autoFocus}
-          onChange={(event) => setDraft(event.currentTarget.value)}
+          onChange={(event) => {
+            const next = event.currentTarget.value;
+            setDraft(next);
+            setMention(
+              findTodoMentionQuery(next, event.currentTarget.selectionStart ?? next.length),
+            );
+            setMentionIndex(0);
+          }}
           onBlur={() => {
+            setMention(null);
             if (skipBlurSave.current) {
               skipBlurSave.current = false;
               return;
@@ -289,6 +353,7 @@ export function TodoOutlineRow(props: {
             const end = input.selectionEnd ?? start;
             skipBlurSave.current = true;
             setDraft(null);
+            setMention(null);
             props.onPaste(
               row,
               { text: input.value.slice(0, start) + input.value.slice(end), caret: start },
@@ -296,6 +361,23 @@ export function TodoOutlineRow(props: {
             );
           }}
         />
+        {mention === null ? null : (
+          <TodoMentionPicker
+            candidates={mentionCandidates}
+            activeIndex={activeMention}
+            onPick={pickMention}
+          />
+        )}
+        {row.todo.mentionThreadIds.map((threadId) => (
+          <TodoMentionChip
+            key={threadId}
+            environmentId={row.environmentId}
+            threadId={threadId}
+            now={props.now}
+            disabled={!canEdit}
+            onRemove={() => props.onMentionRemove(row, threadId)}
+          />
+        ))}
       </div>
       <span className="flex shrink-0 items-center gap-1.5 pr-1 text-2xs text-muted-foreground">
         {row.todoChildCount > 0 ? (

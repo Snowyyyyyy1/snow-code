@@ -35,6 +35,7 @@ import {
   type OutlineHistory,
   type OutlineHistoryMode,
 } from "@t3tools/client-runtime/state/todoOutlineEdit";
+import { addTodoMention, removeTodoMention } from "@t3tools/client-runtime/state/todoMention";
 import { shiftDay } from "@t3tools/client-runtime/state/todoReminders";
 import { renderTodoPrompt } from "@t3tools/client-runtime/state/todoThread";
 import {
@@ -718,6 +719,39 @@ export function TodosScreen() {
                 onBlurred={(text) => endEditing(row, text)}
                 onCommand={(command, input) => runCommand(command, row, input)}
                 onPaste={(input, lines) => pasteInto(row, input, lines)}
+                onMentionPick={(input, threadId) => {
+                  commit([
+                    {
+                      environmentId: row.environmentId,
+                      upsert: {
+                        id: row.todo.id,
+                        text: input.text,
+                        mentionThreadIds: addTodoMention(row.todo.mentionThreadIds, threadId),
+                      },
+                    },
+                  ]);
+                  setFocusRequest({ key: row.key, caret: input.caret });
+                }}
+                onMentionRemove={(threadId) =>
+                  commit([
+                    {
+                      environmentId: row.environmentId,
+                      upsert: {
+                        id: row.todo.id,
+                        mentionThreadIds: removeTodoMention(row.todo.mentionThreadIds, threadId),
+                      },
+                    },
+                  ])
+                }
+                onOpenMention={(threadId) =>
+                  selectDetail({
+                    name: "Thread",
+                    params: {
+                      environmentId: String(row.environmentId),
+                      threadId: String(threadId),
+                    },
+                  })
+                }
                 selecting={selected !== null}
                 selected={selectedKeys.has(row.key)}
                 onToggleSelected={() =>

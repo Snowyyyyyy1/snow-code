@@ -47,6 +47,12 @@ The to-do then shows its thread's state—working, needs you, snoozed, unread, o
 
 Right-click the thread's state to settle, un-settle, snooze, wake, or mark it unread without leaving Today. On mobile, long-press it to settle, un-settle, wake, or mark it unread.
 
+## Mention threads in a line
+
+Type @ at the start of a line or after a space, then part of a thread's title, and pick the thread from the list. The thread's chip appears after the line's text; click the chip to open the thread. A line can mention several threads. The × on a chip removes that mention and leaves the text as it is.
+
+A mention does not check the to-do off. Only the thread from **Turn into a thread** does that. A deleted thread's mention disappears from its lines.
+
 ## Put a thread on Today
 
 Choose **Add to Today** from a thread's menu in the sidebar, the command palette, or the mobile thread list. Today gets a line with the thread's title and state. If the thread already has an open line on another day, that line moves to today instead of being copied. On desktop and web, the same menu then offers **Remove from Today**; the toast that follows can undo it.

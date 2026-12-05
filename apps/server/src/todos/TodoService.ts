@@ -8,7 +8,7 @@ import {
   type TodoRestoreResult,
   type TodosUpdate,
   type TodoUpsertInput,
-  type ThreadId,
+  ThreadId,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { pinOrderKeyBetween } from "@t3tools/shared/pinOrderKey";
@@ -44,31 +44,41 @@ interface TodoRow {
   readonly completed_at: string | null;
   readonly completed_by: string | null;
   readonly thread_id: string | null;
+  /** A JSON array of thread ids, decoded before it reaches a `Todo`. */
+  readonly mention_thread_ids: string;
   readonly auto_complete: number;
   readonly created_at: string;
   readonly updated_at: string;
 }
 
 const decodeTodo = Schema.decodeUnknownEffect(Todo);
+const mentionThreadIdsJson = Schema.fromJsonString(Schema.Array(ThreadId));
+const decodeMentionThreadIds = Schema.decodeUnknownEffect(mentionThreadIdsJson);
+const encodeMentionThreadIds = Schema.encodeSync(mentionThreadIdsJson);
 const rowToTodo = (row: TodoRow) =>
-  decodeTodo({
-    id: row.todo_id,
-    parentId: row.parent_id,
-    orderKey: row.order_key,
-    text: row.text,
-    notes: row.notes,
-    projectId: row.project_id,
-    day: row.day,
-    isTodo: row.is_todo === 1,
-    remindAt: row.remind_at,
-    reminderFiredAt: row.reminder_fired_at,
-    completedAt: row.completed_at,
-    completedBy: row.completed_by,
-    threadId: row.thread_id,
-    autoComplete: row.auto_complete === 1,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  });
+  decodeMentionThreadIds(row.mention_thread_ids).pipe(
+    Effect.flatMap((mentionThreadIds) =>
+      decodeTodo({
+        id: row.todo_id,
+        parentId: row.parent_id,
+        orderKey: row.order_key,
+        text: row.text,
+        notes: row.notes,
+        projectId: row.project_id,
+        day: row.day,
+        isTodo: row.is_todo === 1,
+        remindAt: row.remind_at,
+        reminderFiredAt: row.reminder_fired_at,
+        completedAt: row.completed_at,
+        completedBy: row.completed_by,
+        threadId: row.thread_id,
+        mentionThreadIds,
+        autoComplete: row.auto_complete === 1,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+      }),
+    ),
+  );
 
 export class TodoService extends Context.Service<
   TodoService,
@@ -115,6 +125,7 @@ const make = Effect.gen(function* () {
       completed_at TEXT,
       completed_by TEXT,
       thread_id TEXT,
+      mention_thread_ids TEXT NOT NULL DEFAULT '[]',
       auto_complete INTEGER NOT NULL,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
@@ -142,6 +153,10 @@ const make = Effect.gen(function* () {
         sql`UPDATE snow_todos SET day = substr(created_at, 1, 10) WHERE day IS NULL`,
       ]),
     );
+  }
+  // Lists made before mentions existed have no column; new lines start with none.
+  if (!columns.some((column) => column.name === "mention_thread_ids")) {
+    yield* sql`ALTER TABLE snow_todos ADD COLUMN mention_thread_ids TEXT NOT NULL DEFAULT '[]'`;
   }
   yield* sql`
     CREATE INDEX IF NOT EXISTS idx_snow_todos_parent
@@ -307,6 +322,10 @@ const make = Effect.gen(function* () {
           remindAt === (current?.remindAt ?? null) ? (current?.reminderFiredAt ?? null) : null,
         ...completion,
         threadId: input.threadId === undefined ? (current?.threadId ?? null) : input.threadId,
+        mentionThreadIds:
+          input.mentionThreadIds === undefined
+            ? (current?.mentionThreadIds ?? [])
+            : [...new Set(input.mentionThreadIds)],
         autoComplete: input.autoComplete ?? current?.autoComplete ?? true,
         createdAt: current?.createdAt ?? now,
         updatedAt: now,
@@ -314,13 +333,14 @@ const make = Effect.gen(function* () {
       yield* sql`
         INSERT INTO snow_todos (
           todo_id, parent_id, order_key, text, notes, project_id, day, is_todo, remind_at,
-          reminder_fired_at, completed_at, completed_by, thread_id, auto_complete,
-          created_at, updated_at
+          reminder_fired_at, completed_at, completed_by, thread_id, mention_thread_ids,
+          auto_complete, created_at, updated_at
         ) VALUES (
           ${next.id}, ${next.parentId}, ${next.orderKey}, ${next.text}, ${next.notes},
           ${next.projectId}, ${next.day}, ${next.isTodo ? 1 : 0}, ${next.remindAt},
           ${next.reminderFiredAt},
           ${next.completedAt}, ${next.completedBy}, ${next.threadId},
+          ${encodeMentionThreadIds(next.mentionThreadIds)},
           ${next.autoComplete ? 1 : 0}, ${next.createdAt}, ${next.updatedAt}
         )
         ON CONFLICT (todo_id) DO UPDATE SET
@@ -336,6 +356,7 @@ const make = Effect.gen(function* () {
           completed_at = excluded.completed_at,
           completed_by = excluded.completed_by,
           thread_id = excluded.thread_id,
+          mention_thread_ids = excluded.mention_thread_ids,
           auto_complete = excluded.auto_complete,
           updated_at = excluded.updated_at
       `;
@@ -441,6 +462,35 @@ const make = Effect.gen(function* () {
     Effect.withSpan("TodoService.fireDueReminders"),
   );
 
+  // A deleted thread leaves its links and its mentions; the to-dos stay as they are otherwise.
+  const unlinkDeletedThread = Effect.fn("TodoService.unlinkDeletedThread")(function* (
+    threadId: ThreadId,
+    now: string,
+  ) {
+    const linked = yield* sql<TodoRow & { readonly deleted_at: string | null }>`
+        UPDATE snow_todos SET thread_id = NULL, updated_at = ${now}
+        WHERE thread_id = ${threadId}
+        RETURNING *
+      `;
+    const mentioning = yield* sql<TodoRow & { readonly deleted_at: string | null }>`
+        UPDATE snow_todos
+        SET mention_thread_ids = (
+          SELECT json_group_array(value) FROM json_each(snow_todos.mention_thread_ids)
+          WHERE value <> ${threadId}
+        ), updated_at = ${now}
+        WHERE EXISTS (
+          SELECT 1 FROM json_each(snow_todos.mention_thread_ids) WHERE value = ${threadId}
+        )
+        RETURNING *
+      `;
+    const alive = new Map(
+      [...linked, ...mentioning]
+        .filter((row) => row.deleted_at === null)
+        .map((row) => [row.todo_id, row] as const),
+    );
+    return [...alive.values()];
+  });
+
   const followThread = Effect.fn("TodoService.followThread")(
     function* (change: TodoThreadChange, threadId: ThreadId) {
       const now = yield* nowIso;
@@ -460,11 +510,7 @@ const make = Effect.gen(function* () {
                 WHERE thread_id = ${threadId} AND deleted_at IS NULL AND completed_by = 'thread'
                 RETURNING *
               `
-            : yield* sql<TodoRow & { readonly deleted_at: string | null }>`
-                UPDATE snow_todos SET thread_id = NULL, updated_at = ${now}
-                WHERE thread_id = ${threadId}
-                RETURNING *
-              `.pipe(Effect.map((all) => all.filter((row) => row.deleted_at === null)));
+            : yield* unlinkDeletedThread(threadId, now);
       const todos = yield* Effect.forEach(rows, rowToTodo);
       if (todos.length > 0) {
         yield* PubSub.publish(changes, { _tag: "changed", todos, removed: [] });

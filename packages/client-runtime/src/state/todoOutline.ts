@@ -900,6 +900,7 @@ export function pendingFor(
     completedAt: null,
     completedBy: null,
     threadId: null,
+    mentionThreadIds: [],
     autoComplete: true,
     createdAt: now,
     updatedAt: now,
