@@ -6,10 +6,12 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.security.cert.X509Certificate
-import okhttp3.HttpUrl.Companion.toHttpUrl
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.SSLSocket
 import kotlin.concurrent.thread
+import okhttp3.HttpUrl.Companion.toHttpUrl
 
 private const val MAX_HEAD_BYTES = 64 * 1024
 private const val MAX_LINE_BYTES = 8 * 1024
@@ -19,16 +21,64 @@ private const val MAX_IDLE_UPSTREAMS = 6
 // The host keeps idle sockets for 95 s; a reused one the relay dropped is retried once.
 private const val UPSTREAM_IDLE_MS = 60_000L
 private const val UPSTREAM_CONNECT_TIMEOUT_MS = 15_000
+private const val REQUEST_HEAD_TIMEOUT_MS = 10_000L
+private const val TRANSFER_IDLE_TIMEOUT_MS = 30_000L
 private val CRLF = byteArrayOf(13, 10)
 
 internal class ForwarderException(message: String) : IOException(message)
+
+private val idleWatchdogScheduler = Executors.newSingleThreadScheduledExecutor { runnable ->
+  Thread(runnable, "t3-host-key-idle").apply { isDaemon = true }
+}
+
+/** Closes both ends after no byte moves in either direction; active one-way streams stay open. */
+private class IdleWatchdog(private val timeoutMs: Long, private val client: Wire) {
+  private val upstreamLock = Any()
+  private var upstream: Wire? = null
+  @Volatile private var lastActivity = System.nanoTime()
+  @Volatile private var stopped = false
+  private val checkMs = maxOf(25L, timeoutMs / 2)
+  private val task = idleWatchdogScheduler.scheduleWithFixedDelay(::closeWhenIdle, timeoutMs, checkMs, TimeUnit.MILLISECONDS)
+
+  fun activity() {
+    lastActivity = System.nanoTime()
+  }
+
+  fun watchUpstream(wire: Wire) {
+    wire.onActivity = ::activity
+    synchronized(upstreamLock) { upstream = wire }
+  }
+
+  fun unwatchUpstream(wire: Wire) {
+    wire.onActivity = null
+    synchronized(upstreamLock) { if (upstream === wire) upstream = null }
+  }
+
+  fun stop() {
+    stopped = true
+    task.cancel(false)
+  }
+
+  private fun closeWhenIdle() {
+    if (stopped || System.nanoTime() - lastActivity < timeoutMs * 1_000_000L) return
+    stop()
+    client.close()
+    synchronized(upstreamLock) { upstream?.close() }
+  }
+}
 
 /**
  * Plain HTTP on 127.0.0.1 in, TLS checked against one origin's host key out. Players and web
  * views that cannot check a host key load the host through it. A request whose path does not
  * start with this launch's token is refused, so other apps on the device cannot use it.
  */
-internal class PinnedForwarder(val host: String, val port: Int, private val token: String) {
+internal class PinnedForwarder(
+  val host: String,
+  val port: Int,
+  private val token: String,
+  private val requestHeadTimeoutMs: Long = REQUEST_HEAD_TIMEOUT_MS,
+  private val transferIdleTimeoutMs: Long = TRANSFER_IDLE_TIMEOUT_MS,
+) {
   private var server: ServerSocket? = null
   private var boundPort = 0
   private val clients = AtomicInteger()
@@ -82,25 +132,33 @@ internal class PinnedForwarder(val host: String, val port: Int, private val toke
   }
 
   private fun serve(client: Wire) {
+    val watchdog = IdleWatchdog(transferIdleTimeoutMs, client)
+    client.onActivity = watchdog::activity
     try {
       while (true) {
-        val bytes = client.readHead() ?: return
+        val bytes = client.readHead(requestHeadTimeoutMs) ?: return
         val request = HttpHead.parse(bytes)
         val upstreamHead = request?.let(::rewriteRequest)
         if (request == null || upstreamHead == null) {
           client.write(response("403 Forbidden"))
           return
         }
-        if (!exchange(request, upstreamHead, client)) return
+        if (!exchange(request, upstreamHead, client, watchdog)) return
       }
     } catch (_: IOException) {
     } finally {
+      watchdog.stop()
       client.close()
     }
   }
 
   /** Sends one request and relays its response. Returns whether the client may send another. */
-  private fun exchange(request: HttpHead, upstreamHead: HttpHead, client: Wire): Boolean {
+  private fun exchange(
+    request: HttpHead,
+    upstreamHead: HttpHead,
+    client: Wire,
+    watchdog: IdleWatchdog,
+  ): Boolean {
     if (HostKeyPins.hasMismatch(host, port)) {
       client.write(response("502 Bad Gateway", "host key mismatch"))
       return false
@@ -112,7 +170,7 @@ internal class PinnedForwarder(val host: String, val port: Int, private val toke
     if (request.expectsContinue) client.write("HTTP/1.1 100 Continue\r\n\r\n".toByteArray())
 
     val (upstream, response) = try {
-      send(upstreamHead, requestFraming, client)
+      send(upstreamHead, requestFraming, client, watchdog)
     } catch (error: IOException) {
       val mismatch = generateSequence<Throwable>(error) { it.cause }.any { it is HostKeyMismatchException }
       client.write(if (mismatch) response("502 Bad Gateway", "host key mismatch") else response("502 Bad Gateway"))
@@ -131,6 +189,7 @@ internal class PinnedForwarder(val host: String, val port: Int, private val toke
       upstream.close()
       throw error
     }
+    watchdog.unwatchUpstream(upstream)
     if (framing != Framing.UntilClose && !response.closesConnection) release(upstream) else upstream.close()
     return framing != Framing.UntilClose && !request.closesConnection
   }
@@ -139,16 +198,23 @@ internal class PinnedForwarder(val host: String, val port: Int, private val toke
    * A pooled connection the host has since closed fails before any response byte arrives. A
    * request without a body is safe to send again on a fresh connection.
    */
-  private fun send(head: HttpHead, framing: Framing, client: Wire): Pair<Wire, HttpHead> {
+  private fun send(
+    head: HttpHead,
+    framing: Framing,
+    client: Wire,
+    watchdog: IdleWatchdog,
+  ): Pair<Wire, HttpHead> {
     var allowReuse = true
     while (true) {
       val pooled = if (allowReuse) takeIdle() else null
       val upstream = pooled ?: openTls()
+      watchdog.watchUpstream(upstream)
       try {
         upstream.write(head.bytes())
         copyBody(framing, client, upstream)
         return upstream to finalResponseHead(upstream, client)
       } catch (error: IOException) {
+        watchdog.unwatchUpstream(upstream)
         upstream.close()
         if (pooled == null || framing != Framing.None || head.method !in setOf("GET", "HEAD")) throw error
         allowReuse = false
@@ -431,24 +497,31 @@ internal class Wire(private val socket: Socket, val pin: String? = null) {
   private val output = socket.getOutputStream()
   private var buffer = ByteArray(READ_CHUNK_BYTES)
   private var length = 0
+  @Volatile var onActivity: (() -> Unit)? = null
 
   fun close() = runCatching { socket.close() }.let { }
 
   /** Bytes read past the last parsed head, handed over when the connection changes protocol. */
   fun takeBuffered(): ByteArray = consume(length)
 
-  /** Null when the peer closed before sending anything. */
-  fun readHead(): ByteArray? {
-    var searchFrom = 0
-    while (true) {
-      val end = find(byteArrayOf(13, 10, 13, 10), searchFrom)
-      if (end >= 0) return consume(end + 4)
-      if (length > MAX_HEAD_BYTES) throw ForwarderException("head too large")
-      searchFrom = maxOf(0, length - 3)
-      if (!fill()) {
-        if (length == 0) return null
-        throw ForwarderException("truncated head")
+  /** Null when the peer closed before sending anything. `timeoutMs` is a total head deadline. */
+  fun readHead(timeoutMs: Long? = null): ByteArray? {
+    val previousTimeout = socket.soTimeout
+    val deadline = timeoutMs?.let { System.nanoTime() + it * 1_000_000L }
+    try {
+      var searchFrom = 0
+      while (true) {
+        val end = find(byteArrayOf(13, 10, 13, 10), searchFrom)
+        if (end >= 0) return consume(end + 4)
+        if (length > MAX_HEAD_BYTES) throw ForwarderException("head too large")
+        searchFrom = maxOf(0, length - 3)
+        if (!fill(deadline)) {
+          if (length == 0) return null
+          throw ForwarderException("truncated head")
+        }
       }
+    } finally {
+      if (timeoutMs != null) runCatching { socket.soTimeout = previousTimeout }
     }
   }
 
@@ -472,13 +545,20 @@ internal class Wire(private val socket: Socket, val pin: String? = null) {
   fun write(bytes: ByteArray) {
     output.write(bytes)
     output.flush()
+    onActivity?.invoke()
   }
 
-  private fun fill(): Boolean {
+  private fun fill(deadline: Long? = null): Boolean {
+    if (deadline != null) {
+      val remaining = (deadline - System.nanoTime()) / 1_000_000L
+      if (remaining <= 0) throw ForwarderException("request head timeout")
+      socket.soTimeout = remaining.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    }
     if (length == buffer.size) buffer = buffer.copyOf(buffer.size * 2)
     val read = input.read(buffer, length, buffer.size - length)
     if (read <= 0) return false
     length += read
+    onActivity?.invoke()
     return true
   }
 

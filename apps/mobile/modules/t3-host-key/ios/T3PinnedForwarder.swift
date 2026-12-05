@@ -9,6 +9,8 @@ private let maxIdleUpstreams = 6
 // The host keeps idle sockets for 95 s; a reused one the relay dropped is retried once.
 private let upstreamIdleSeconds: TimeInterval = 60
 private let upstreamConnectTimeoutSeconds = 15
+private let requestHeadTimeoutSeconds: TimeInterval = 10
+private let transferIdleTimeoutSeconds: TimeInterval = 30
 private let crlf: [UInt8] = [13, 10]
 
 enum ForwarderError: Error {
@@ -16,6 +18,72 @@ enum ForwarderError: Error {
   case malformed
   case truncated
   case connectFailed
+}
+
+private let idleWatchdogQueue = DispatchQueue(label: "com.t3tools.host-key.idle")
+
+/// Closes both ends after no byte moves in either direction; active one-way streams stay open.
+private final class IdleWatchdog {
+  private let idleTimeout: TimeInterval
+  private let client: Wire
+  private let timer: DispatchSourceTimer
+  private let lock = NSLock()
+  private var upstream: Wire?
+  private var lastActivity = Date()
+  private var headDeadline: Date?
+  private var stopped = false
+
+  init(idleTimeout: TimeInterval, client: Wire) {
+    self.idleTimeout = idleTimeout
+    self.client = client
+    timer = DispatchSource.makeTimerSource(queue: idleWatchdogQueue)
+    let interval = max(0.025, idleTimeout / 2)
+    timer.schedule(deadline: .now() + idleTimeout, repeating: interval)
+    timer.setEventHandler { [weak self] in self?.closeWhenIdle() }
+    timer.resume()
+  }
+
+  func activity() {
+    lock.withLock { lastActivity = Date() }
+  }
+
+  func armHeadDeadline(_ timeout: TimeInterval) {
+    lock.withLock { headDeadline = Date().addingTimeInterval(timeout) }
+  }
+
+  func disarmHeadDeadline() {
+    lock.withLock { headDeadline = nil }
+  }
+
+  func watchUpstream(_ wire: Wire) {
+    wire.onActivity = { [weak self] in self?.activity() }
+    lock.withLock { upstream = wire }
+  }
+
+  func unwatchUpstream(_ wire: Wire) {
+    wire.onActivity = nil
+    lock.withLock { if upstream === wire { upstream = nil } }
+  }
+
+  func stop() {
+    lock.withLock { stopped = true }
+    timer.cancel()
+  }
+
+  private func closeWhenIdle() {
+    let wires: (client: Wire, upstream: Wire?)? = lock.withLock {
+      guard !stopped else { return nil }
+      let now = Date()
+      let headExpired = headDeadline.map { now >= $0 } ?? false
+      guard headExpired || now.timeIntervalSince(lastActivity) >= idleTimeout else { return nil }
+      stopped = true
+      return (client, upstream)
+    }
+    guard let wires else { return }
+    timer.cancel()
+    wires.client.close()
+    wires.upstream?.close()
+  }
 }
 
 final class T3PinnedForwarder {
@@ -30,10 +98,21 @@ final class T3PinnedForwarder {
   private var clients = 0
   private var idle: [(wire: Wire, since: Date)] = []
 
-  init(host: String, port: Int, token: String) {
+  private let requestHeadTimeout: TimeInterval
+  private let transferIdleTimeout: TimeInterval
+
+  init(
+    host: String,
+    port: Int,
+    token: String,
+    requestHeadTimeout: TimeInterval = requestHeadTimeoutSeconds,
+    transferIdleTimeout: TimeInterval = transferIdleTimeoutSeconds
+  ) {
     self.host = host
     self.port = port
     self.token = token
+    self.requestHeadTimeout = requestHeadTimeout
+    self.transferIdleTimeout = transferIdleTimeout
   }
 
   private var upstreamOrigin: String { "https://\(authority)" }
@@ -135,14 +214,22 @@ final class T3PinnedForwarder {
   // MARK: Requests
 
   private func serve(_ client: Wire) async {
-    defer { client.close() }
+    let watchdog = IdleWatchdog(idleTimeout: transferIdleTimeout, client: client)
+    client.onActivity = { [weak watchdog] in watchdog?.activity() }
+    defer {
+      watchdog.stop()
+      client.close()
+    }
     do {
-      while let bytes = try await client.readHead() {
+      while true {
+        watchdog.armHeadDeadline(requestHeadTimeout)
+        guard let bytes = try await client.readHead() else { return }
+        watchdog.disarmHeadDeadline()
         guard let request = HttpHead(bytes), let upstreamHead = rewriteRequest(request) else {
           try await client.write(Self.response("403 Forbidden"))
           return
         }
-        guard try await exchange(request, upstreamHead, client) else { return }
+        guard try await exchange(request, upstreamHead, client, watchdog) else { return }
       }
     } catch {
       return
@@ -150,7 +237,12 @@ final class T3PinnedForwarder {
   }
 
   /// Sends one request and relays its response. Returns whether the client may send another.
-  private func exchange(_ request: HttpHead, _ upstreamHead: HttpHead, _ client: Wire) async throws -> Bool {
+  private func exchange(
+    _ request: HttpHead,
+    _ upstreamHead: HttpHead,
+    _ client: Wire,
+    _ watchdog: IdleWatchdog
+  ) async throws -> Bool {
     if HostKeyPins.shared.hasMismatch(host: host, port: port) {
       try await client.write(Self.response("502 Bad Gateway", body: "host key mismatch"))
       return false
@@ -161,7 +253,7 @@ final class T3PinnedForwarder {
     let upstream: Wire
     let response: HttpHead
     do {
-      (upstream, response) = try await send(upstreamHead, framing: requestFraming, client: client)
+      (upstream, response) = try await send(upstreamHead, framing: requestFraming, client: client, watchdog: watchdog)
     } catch ForwarderError.hostKeyMismatch {
       try await client.write(Self.response("502 Bad Gateway", body: "host key mismatch"))
       return false
@@ -182,6 +274,7 @@ final class T3PinnedForwarder {
       upstream.close()
       throw error
     }
+    watchdog.unwatchUpstream(upstream)
     if framing != .untilClose && !response.closesConnection {
       release(upstream)
     } else {
@@ -192,7 +285,12 @@ final class T3PinnedForwarder {
 
   /// A pooled connection the host has since closed fails before any response byte arrives. A
   /// request without a body is safe to send again on a fresh connection.
-  private func send(_ head: HttpHead, framing: Framing, client: Wire) async throws -> (Wire, HttpHead) {
+  private func send(
+    _ head: HttpHead,
+    framing: Framing,
+    client: Wire,
+    watchdog: IdleWatchdog
+  ) async throws -> (Wire, HttpHead) {
     var allowReuse = true
     while true {
       let pooled = allowReuse ? takeIdle() : nil
@@ -202,11 +300,13 @@ final class T3PinnedForwarder {
       } else {
         upstream = try await Wire.openTls(host: host, port: port, timeout: upstreamConnectTimeoutSeconds, queue: queue)
       }
+      watchdog.watchUpstream(upstream)
       do {
         try await upstream.write(head.bytes)
         try await Self.copyBody(framing, from: client, to: upstream)
         return (upstream, try await Self.finalResponseHead(upstream, client))
       } catch {
+        watchdog.unwatchUpstream(upstream)
         upstream.close()
         guard pooled != nil, framing == .none, ["GET", "HEAD"].contains(head.method) else { throw error }
         allowReuse = false
@@ -495,6 +595,7 @@ struct HttpHead {
 final class Wire {
   private let connection: NWConnection
   let pin: String?
+  var onActivity: (() -> Void)?
   private var buffer: [UInt8] = []
   private var ended = false
 
@@ -602,7 +703,10 @@ final class Wire {
   func write(_ bytes: [UInt8]) async throws {
     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
       connection.send(content: Data(bytes), completion: .contentProcessed { error in
-        if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+        if let error { continuation.resume(throwing: error) } else {
+          self.onActivity?()
+          continuation.resume()
+        }
       })
     }
   }
@@ -619,6 +723,7 @@ final class Wire {
     if complete { ended = true }
     guard let data, !data.isEmpty else { return !complete }
     buffer.append(contentsOf: data)
+    onActivity?()
     return true
   }
 
