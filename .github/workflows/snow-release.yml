@@ -287,13 +287,23 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      # Only the build cache, so unchanged modules and R8 replay. The downloaded dependencies and
-      # transforms take 2.4 GB of the repository's 10 GB cache and save little.
-      - name: Setup Gradle cache
+      # setup-gradle's own cache keeps 2.4 GB of downloaded dependencies and transforms, a quarter
+      # of the repository's cache, and evicts everything else. Only the build cache is kept, so
+      # unchanged modules and R8 replay.
+      - name: Setup Gradle
         uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
         with:
-          cache-read-only: ${{ env.SAVE_CACHES != 'true' }}
-          gradle-home-cache-includes: caches/build-cache-1
+          cache-disabled: true
+
+      - name: Restore Gradle build cache
+        id: gradle_build_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: gradle-build-cache-android-v1-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: |
+            gradle-build-cache-android-v1-${{ hashFiles('pnpm-lock.yaml') }}-
+            gradle-build-cache-android-v1-
 
       # CMake reads these variables as its compiler launchers; Gradle cannot cache native builds.
       - name: Setup ccache
@@ -362,6 +372,13 @@ jobs:
         with:
           path: ${{ runner.temp }}/ccache
           key: ${{ steps.ccache.outputs.cache-primary-key }}
+
+      - name: Save Gradle build cache
+        if: env.SAVE_CACHES == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: ${{ steps.gradle_build_cache.outputs.cache-primary-key }}
 
       - name: Verify APK signature
         run: |
