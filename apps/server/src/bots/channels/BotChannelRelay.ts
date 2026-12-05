@@ -83,7 +83,7 @@ export interface ChannelPrompt {
   /** Names the request in a button's payload; the same request always gets the same key. */
   readonly key: string;
   readonly text: string;
-  /** Empty when the request can only be answered in T3 Code. */
+  /** Empty when the request can only be answered in Snow Code. */
   readonly choices: ReadonlyArray<string>;
 }
 

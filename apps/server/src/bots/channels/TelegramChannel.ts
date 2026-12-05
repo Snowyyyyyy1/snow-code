@@ -37,7 +37,7 @@ const CALLBACK_DATA = new RegExp(`^${CALLBACK_PREFIX}([0-9a-f]+):(\\d+)$`);
 export const fileTooLargeNote = (limitBytes: number) =>
   `That file is too large. This bot accepts up to ${Math.floor(limitBytes / (1024 * 1024))} MiB.`;
 
-/** The most T3 Code takes in one attachment, within what Telegram lets a bot download. */
+/** The most Snow Code takes in one attachment, within what Telegram lets a bot download. */
 export const inboundFileLimit = (kind: BotChannelRelay.ChannelFile["kind"]) =>
   kind === "image"
     ? PROVIDER_SEND_TURN_MAX_IMAGE_BYTES

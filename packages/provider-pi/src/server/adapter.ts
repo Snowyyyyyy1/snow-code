@@ -3418,7 +3418,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         });
         const disposition = recordString(result, "disposition");
         if (disposition !== undefined && disposition !== "handled") {
-          return yield* protocolError("T3 Code's Pi extension did not apply the bot identity");
+          return yield* protocolError("Snow Code's Pi extension did not apply the bot identity");
         }
         botIdentityMayBeSet = botIdentity !== undefined;
       });

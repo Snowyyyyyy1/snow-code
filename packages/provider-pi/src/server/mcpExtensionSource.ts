@@ -420,7 +420,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // Base64 keeps newlines and a leading slash out of Pi's command arguments.
   let botIdentity: string | undefined;
   pi.registerCommand(BOT_IDENTITY_COMMAND, {
-    description: "Set the bot identity T3 Code adds to the system prompt",
+    description: "Set the bot identity Snow Code adds to the system prompt",
     handler: async (args) => {
       const encoded = args.trim();
       botIdentity = encoded ? Buffer.from(encoded, "base64").toString("utf8") : undefined;
