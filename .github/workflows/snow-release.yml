@@ -301,6 +301,8 @@ jobs:
             echo "CCACHE_DIR=$RUNNER_TEMP/ccache"
             echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
             echo "CCACHE_MAXSIZE=1G"
+            # AGP installs the NDK during the build, so its clang's mtime differs every run.
+            echo "CCACHE_COMPILERCHECK=%compiler% --version"
             echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
             echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
           } >> "$GITHUB_ENV"
@@ -478,14 +480,14 @@ jobs:
           (cd "$stage" && zip -qry "$GITHUB_WORKSPACE/out/snow-code-$VERSION-ios-unsigned.ipa" Payload)
 
       - name: Save Xcode compilation cache
-        if: env.SAVE_CACHES == 'true'
+        if: env.SAVE_CACHES == 'true' && steps.xcas.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/xcode-cas
           key: ${{ steps.xcas.outputs.cache-primary-key }}
 
       - name: Upload xcodebuild log
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: xcodebuild-log
