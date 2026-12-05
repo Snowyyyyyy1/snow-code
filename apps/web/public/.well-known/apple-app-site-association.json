@@ -1,14 +1,5 @@
 {
   "applinks": {
-    "details": [
-      {
-        "appIDs": [
-          "ARK85ZXQ4Z.moe.snw.snowcode",
-          "ARK85ZXQ4Z.moe.snw.snowcode.preview",
-          "ARK85ZXQ4Z.moe.snw.snowcode.dev"
-        ],
-        "components": [{ "/": "/threads/*" }]
-      }
-    ]
+    "details": []
   }
 }
