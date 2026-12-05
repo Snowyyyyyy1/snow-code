@@ -422,35 +422,22 @@ jobs:
       - name: Align package versions
         run: node scripts/update-release-package-versions.ts "$VERSION"
 
-      # React Native's Podfile hook points the Pods' CC and CXX at ccache when USE_CCACHE=1.
-      - name: Setup ccache
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-          HOMEBREW_NO_INSTALL_CLEANUP: "1"
-        run: |
-          command -v ccache || brew install ccache
-          {
-            echo "CCACHE_DIR=$RUNNER_TEMP/ccache"
-            echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
-            echo "CCACHE_MAXSIZE=1500M"
-            echo "USE_CCACHE=1"
-          } >> "$GITHUB_ENV"
-
       - name: Generate the iOS project
         working-directory: apps/mobile
         run: |
           command -v pod || sudo gem install cocoapods --no-document
           node_modules/.bin/expo prebuild --clean --platform ios
 
-      - name: Restore ccache
-        id: ccache
+      # Xcode's compilation cache keys Swift and clang jobs by content, in a CAS directory.
+      - name: Restore Xcode compilation cache
+        id: xcas
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/ccache
-          key: ccache-ios-v1-${{ hashFiles('apps/mobile/ios/Podfile.lock') }}-${{ github.sha }}
+          path: ${{ runner.temp }}/xcode-cas
+          key: xcode-cas-ios-v1-${{ hashFiles('apps/mobile/ios/Podfile.lock') }}-${{ github.sha }}
           restore-keys: |
-            ccache-ios-v1-${{ hashFiles('apps/mobile/ios/Podfile.lock') }}-
-            ccache-ios-v1-
+            xcode-cas-ios-v1-${{ hashFiles('apps/mobile/ios/Podfile.lock') }}-
+            xcode-cas-ios-v1-
 
       - name: Resolve workspace and scheme
         id: xcode
@@ -474,28 +461,28 @@ jobs:
           set -o pipefail
           archive="$RUNNER_TEMP/SnowCode.xcarchive"
           command -v xcbeautify || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcbeautify
-          ccache -z
           # The IPA ships no dSYM, so the archive skips dsymutil.
           xcodebuild archive \
             -workspace "$WORKSPACE" -scheme "$SCHEME" -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' \
             -archivePath "$archive" -showBuildTimingSummary \
             CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO DEBUG_INFORMATION_FORMAT=dwarf \
+            COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$RUNNER_TEMP/xcode-cas" \
             2>&1 | tee >(perl -MPOSIX -pe '$|=1; print strftime("%H:%M:%S ", localtime)' > "$RUNNER_TEMP/xcodebuild.log") \
             | xcbeautify --renderer github-actions
-          ccache -s
+          du -sh "$RUNNER_TEMP/xcode-cas" || true
           app="$(ls -d "$archive"/Products/Applications/*.app | head -1)"
           stage="$RUNNER_TEMP/ipa"
           mkdir -p "$stage/Payload" "$GITHUB_WORKSPACE/out"
           cp -R "$app" "$stage/Payload/"
           (cd "$stage" && zip -qry "$GITHUB_WORKSPACE/out/snow-code-$VERSION-ios-unsigned.ipa" Payload)
 
-      - name: Save ccache
+      - name: Save Xcode compilation cache
         if: env.SAVE_CACHES == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/ccache
-          key: ${{ steps.ccache.outputs.cache-primary-key }}
+          path: ${{ runner.temp }}/xcode-cas
+          key: ${{ steps.xcas.outputs.cache-primary-key }}
 
       - name: Upload xcodebuild log
         if: always()
