@@ -11,7 +11,13 @@ import { restrictToParentElement, restrictToVerticalAxis } from "@dnd-kit/modifi
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { shiftDay } from "@t3tools/client-runtime/state/todoReminders";
-import { EnvironmentId, type IsoDate, ProjectId, TodoId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type DesktopTodayCompanionState,
+  type IsoDate,
+  ProjectId,
+  TodoId,
+} from "@t3tools/contracts";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -22,6 +28,8 @@ import {
   ChevronRightIcon,
   EllipsisIcon,
   ListTodoIcon,
+  PinIcon,
+  PinOffIcon,
   PlusIcon,
 } from "lucide-react";
 import { useContext, useEffect, useRef, useState, type KeyboardEvent } from "react";
@@ -47,6 +55,7 @@ import {
   WorkspaceBreadcrumbSeparator,
 } from "~/components/WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
+import { useNavigateToMainApp } from "~/components/sidebar/mainAppLocation";
 import { Button } from "~/components/ui/button";
 import { Calendar } from "~/components/ui/calendar";
 import {
@@ -78,6 +87,7 @@ import { toastManager } from "~/components/ui/toast";
 import { stackedThreadToast } from "~/components/ui/toastHelpers";
 
 import { ConvertTodoDialog, type ConvertTodoTarget } from "./ConvertTodoDialog";
+import { TODAY_COLUMN_PINNED_STORAGE_KEY } from "./todayColumn";
 import {
   formatDay,
   TodoOutlineRow,
@@ -181,6 +191,20 @@ export function TodosPage() {
   const [selection, setSelection] = useState<BlockSelection | null>(null);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [fullWidth, setFullWidth] = useLocalStorage(FULL_WIDTH_KEY, false, Schema.Boolean);
+  const [todayPinned, setTodayPinned] = useLocalStorage(
+    TODAY_COLUMN_PINNED_STORAGE_KEY,
+    false,
+    Schema.Boolean,
+  );
+  const openMainApp = useNavigateToMainApp();
+  // Companion mode is this page in its own window, opened with `?companion=true`.
+  const companion = search.companion === true;
+  const [companionState, setCompanionState] = useState<DesktopTodayCompanionState | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the always-on-top flag lives in the main process, so the companion reads it once on mount
+  useEffect(() => {
+    if (!companion || window.desktopBridge === undefined) return;
+    void window.desktopBridge.getTodayCompanionState().then(setCompanionState);
+  }, [companion]);
   const [converting, setConverting] = useState<ConvertTodoTarget | null>(null);
   const [, setMidnightTick] = useState(0);
   const openNewThread = useNewThreadHandler();
@@ -265,6 +289,7 @@ export function TodosPage() {
     void navigate({
       to: "/todos",
       search: {
+        ...(companion ? { companion: true } : {}),
         ...(nextDay === today ? {} : { day: nextDay }),
         ...(project === null
           ? {}
@@ -279,6 +304,7 @@ export function TodosPage() {
     void navigate({
       to: "/todos",
       search: {
+        ...(companion ? { companion: true } : {}),
         ...(search.day === undefined ? {} : { day: search.day }),
         ...(projectFilter === null
           ? {}
@@ -364,6 +390,25 @@ export function TodosPage() {
         );
       });
     }
+  };
+
+  // The layout hides the pinned column on this page, so unpinning here also returns to the main app.
+  const togglePinned = () => {
+    setTodayPinned(!todayPinned);
+    void openMainApp();
+  };
+
+  const openCompanion = () => {
+    if (window.desktopBridge === undefined) {
+      window.open("/todos", "_blank", "noopener");
+      return;
+    }
+    void window.desktopBridge.openTodayCompanion();
+  };
+
+  const setCompanionAlwaysOnTop = (enabled: boolean) => {
+    if (window.desktopBridge === undefined) return;
+    void window.desktopBridge.setTodayCompanionAlwaysOnTop(enabled).then(setCompanionState);
   };
 
   const runHistory = (mode: "undo" | "redo") => {
@@ -697,7 +742,11 @@ export function TodosPage() {
                 if (typeof value === "string") selectSearch(day, readProjectChoice(value));
               }}
             >
-              <SelectTrigger size="sm" aria-label={gt`Filter by project`} className="w-44">
+              <SelectTrigger
+                size="sm"
+                aria-label={gt`Filter by project`}
+                className={cn("w-44", companion && "hidden")}
+              >
                 <SelectValue>
                   {projectFilter === null
                     ? m("All projects")
@@ -724,6 +773,16 @@ export function TodosPage() {
                 ))}
               </SelectPopup>
             </Select>
+            {companion ? null : (
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label={todayPinned ? gt`Unpin Today from sidebar` : gt`Pin Today to sidebar`}
+                onClick={togglePinned}
+              >
+                {todayPinned ? <PinOffIcon /> : <PinIcon />}
+              </Button>
+            )}
             <Button size="sm" disabled={!canCreate || zoomGone} onClick={appendLine}>
               <PlusIcon />
               <T>New line</T>
@@ -752,6 +811,19 @@ export function TodosPage() {
                   <T>Redo</T>
                 </MenuItem>
                 <MenuSeparator />
+                {companion ? null : (
+                  <MenuItem onClick={openCompanion}>
+                    {isElectron ? <T>Open in companion window</T> : <T>Open in new window</T>}
+                  </MenuItem>
+                )}
+                {companion && isElectron ? (
+                  <MenuCheckboxItem
+                    checked={companionState?.alwaysOnTop ?? false}
+                    onCheckedChange={setCompanionAlwaysOnTop}
+                  >
+                    <T>Always on top</T>
+                  </MenuCheckboxItem>
+                ) : null}
                 <MenuCheckboxItem checked={fullWidth} onCheckedChange={setFullWidth}>
                   <T>Full width</T>
                 </MenuCheckboxItem>

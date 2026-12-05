@@ -4,6 +4,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { TodosPage } from "../components/todos/TodosPage";
+import { isTodayCompanionSearch } from "../components/todos/todayColumn";
 
 const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
 const decodeProjectId = Schema.decodeUnknownOption(ProjectId);
@@ -18,6 +19,8 @@ export interface TodosSearch {
   readonly todo?: string | undefined;
   /** A line shown as its own page, by `todoKey`. */
   readonly focus?: string | undefined;
+  /** Compact companion window: the page without the app shell around it. */
+  readonly companion?: true | undefined;
 }
 
 export const Route = createFileRoute("/_chat/todos")({
@@ -27,6 +30,7 @@ export const Route = createFileRoute("/_chat/todos")({
     projectId: Option.getOrUndefined(decodeProjectId(raw.projectId)),
     todo: typeof raw.todo === "string" && raw.todo !== "" ? raw.todo : undefined,
     focus: typeof raw.focus === "string" && raw.focus !== "" ? raw.focus : undefined,
+    companion: isTodayCompanionSearch(raw) ? true : undefined,
   }),
   component: TodosPage,
 });

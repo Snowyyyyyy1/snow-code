@@ -32,6 +32,8 @@ export interface DesktopSettings {
   readonly linuxPasswordStore: LinuxPasswordStorePreference;
   readonly mainWindowBounds: DesktopWindowBounds | null;
   readonly mainWindowMaximized: boolean;
+  readonly todayCompanionBounds: DesktopWindowBounds | null;
+  readonly todayCompanionAlwaysOnTop: boolean;
   readonly serverExposureMode: DesktopServerExposureMode;
   readonly tailscaleServeEnabled: boolean;
   readonly tailscaleServePort: number;
@@ -67,12 +69,24 @@ export const DEFAULT_MAIN_WINDOW_SIZE = {
   width: 1100,
   height: 780,
 } as const;
+// Lody-style compact companion. Its minimum is smaller than the main window's, so its
+// bounds have their own schema.
+export const TODAY_COMPANION_MIN_SIZE = { width: 320, height: 360 } as const;
+export const DEFAULT_TODAY_COMPANION_SIZE = { width: 440, height: 760 } as const;
+const TodayCompanionBoundsSchema = Schema.Struct({
+  x: Schema.Int,
+  y: Schema.Int,
+  width: Schema.Int.check(Schema.isGreaterThanOrEqualTo(TODAY_COMPANION_MIN_SIZE.width)),
+  height: Schema.Int.check(Schema.isGreaterThanOrEqualTo(TODAY_COMPANION_MIN_SIZE.height)),
+});
 
 export const DEFAULT_DESKTOP_SETTINGS: DesktopSettings = {
   localEnvironmentEnabled: true,
   linuxPasswordStore: DEFAULT_LINUX_PASSWORD_STORE,
   mainWindowBounds: null,
   mainWindowMaximized: false,
+  todayCompanionBounds: null,
+  todayCompanionAlwaysOnTop: false,
   serverExposureMode: "local-only",
   tailscaleServeEnabled: false,
   tailscaleServePort: DEFAULT_TAILSCALE_SERVE_PORT,
@@ -100,6 +114,8 @@ const DesktopSettingsDocument = Schema.Struct({
   linuxPasswordStore: optionalReadableKey(Schema.Unknown),
   mainWindowBounds: optionalReadableKey(Schema.NullOr(DesktopWindowBoundsDocument)),
   mainWindowMaximized: optionalReadableKey(Schema.Boolean),
+  todayCompanionBounds: optionalReadableKey(Schema.NullOr(DesktopWindowBoundsDocument)),
+  todayCompanionAlwaysOnTop: optionalReadableKey(Schema.Boolean),
   serverExposureMode: optionalReadableKey(DesktopServerExposureModeSchema),
   tailscaleServeEnabled: optionalReadableKey(Schema.Boolean),
   tailscaleServePort: optionalReadableKey(Schema.Number),
@@ -118,6 +134,7 @@ const DesktopSettingsJson = fromLenientJson(DesktopSettingsDocument);
 const decodeDesktopSettingsJson = Schema.decodeEffect(DesktopSettingsJson);
 const encodeDesktopSettingsJson = Schema.encodeEffect(DesktopSettingsJson);
 const decodeDesktopWindowBounds = Schema.decodeUnknownOption(DesktopWindowBoundsSchema);
+const decodeTodayCompanionBounds = Schema.decodeUnknownOption(TodayCompanionBoundsSchema);
 const desktopWindowBoundsEquivalence = Schema.toEquivalence(DesktopWindowBoundsSchema);
 
 const settingsChange = (settings: DesktopSettings, changed: boolean): DesktopSettingsChange => ({
@@ -159,6 +176,12 @@ export class DesktopAppSettings extends Context.Service<
     readonly setMainWindowBounds: (
       bounds: DesktopWindowBounds,
       isMaximized: boolean,
+    ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
+    readonly setTodayCompanionBounds: (
+      bounds: DesktopWindowBounds,
+    ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
+    readonly setTodayCompanionAlwaysOnTop: (
+      enabled: boolean,
     ) => Effect.Effect<DesktopSettingsChange, DesktopSettingsWriteError>;
     readonly setServerExposureMode: (
       mode: DesktopServerExposureMode,
@@ -208,12 +231,17 @@ export function normalizeMainWindowBounds(value: unknown): DesktopWindowBounds |
   return Option.getOrNull(decodeDesktopWindowBounds(value));
 }
 
+function normalizeTodayCompanionBounds(value: unknown): DesktopWindowBounds | null {
+  return Option.getOrNull(decodeTodayCompanionBounds(value));
+}
+
 function normalizeDesktopSettingsDocument(
   parsed: DesktopSettingsDocument,
   appVersion: string,
 ): DesktopSettings {
   const defaultSettings = resolveDefaultDesktopSettings(appVersion);
   const mainWindowBounds = normalizeMainWindowBounds(parsed.mainWindowBounds);
+  const todayCompanionBounds = normalizeTodayCompanionBounds(parsed.todayCompanionBounds);
   const parsedUpdateChannel = Option.fromNullishOr(parsed.updateChannel);
   const isLegacySettings = parsed.updateChannelConfiguredByUser === undefined;
   const updateChannelConfiguredByUser =
@@ -229,6 +257,8 @@ function normalizeDesktopSettingsDocument(
     linuxPasswordStore: normalizeLinuxPasswordStorePreference(parsed.linuxPasswordStore),
     mainWindowBounds,
     mainWindowMaximized: mainWindowBounds !== null && parsed.mainWindowMaximized === true,
+    todayCompanionBounds,
+    todayCompanionAlwaysOnTop: parsed.todayCompanionAlwaysOnTop === true,
     serverExposureMode:
       parsed.serverExposureMode === "network-accessible" ? "network-accessible" : "local-only",
     tailscaleServeEnabled: parsed.tailscaleServeEnabled === true,
@@ -261,6 +291,12 @@ function toDesktopSettingsDocument(
   }
   if (settings.mainWindowMaximized) {
     document.mainWindowMaximized = true;
+  }
+  if (settings.todayCompanionBounds !== null) {
+    document.todayCompanionBounds = settings.todayCompanionBounds;
+  }
+  if (settings.todayCompanionAlwaysOnTop) {
+    document.todayCompanionAlwaysOnTop = true;
   }
   if (settings.serverExposureMode !== defaults.serverExposureMode) {
     document.serverExposureMode = settings.serverExposureMode;
@@ -316,6 +352,25 @@ function setMainWindowBounds(
         mainWindowBounds: bounds,
         mainWindowMaximized: isMaximized,
       };
+}
+
+function setTodayCompanionBounds(
+  settings: DesktopSettings,
+  bounds: DesktopWindowBounds,
+): DesktopSettings {
+  return settings.todayCompanionBounds !== null &&
+    desktopWindowBoundsEquivalence(settings.todayCompanionBounds, bounds)
+    ? settings
+    : { ...settings, todayCompanionBounds: bounds };
+}
+
+function setTodayCompanionAlwaysOnTop(
+  settings: DesktopSettings,
+  enabled: boolean,
+): DesktopSettings {
+  return settings.todayCompanionAlwaysOnTop === enabled
+    ? settings
+    : { ...settings, todayCompanionAlwaysOnTop: enabled };
 }
 
 function setTailscaleServe(
@@ -562,6 +617,20 @@ export const make = Effect.gen(function* () {
         return yield* persist((settings) => setMainWindowBounds(settings, bounds, isMaximized));
       },
     ),
+    setTodayCompanionBounds: Effect.fn("desktop.settings.setTodayCompanionBounds")(
+      function* (bounds) {
+        yield* Effect.annotateCurrentSpan(bounds);
+
+        return yield* persist((settings) => setTodayCompanionBounds(settings, bounds));
+      },
+    ),
+    setTodayCompanionAlwaysOnTop: Effect.fn("desktop.settings.setTodayCompanionAlwaysOnTop")(
+      function* (enabled) {
+        yield* Effect.annotateCurrentSpan({ enabled });
+
+        return yield* persist((settings) => setTodayCompanionAlwaysOnTop(settings, enabled));
+      },
+    ),
     setServerExposureMode: Effect.fn("desktop.settings.setServerExposureMode")(function* (mode) {
       yield* Effect.annotateCurrentSpan({ mode });
 
@@ -633,6 +702,16 @@ export const layerTest = (initialSettings: DesktopSettings = DEFAULT_DESKTOP_SET
         setMainWindowBounds: Effect.fn("DesktopAppSettings.setMainWindowBounds")(
           function (bounds, isMaximized) {
             return update((settings) => setMainWindowBounds(settings, bounds, isMaximized));
+          },
+        ),
+        setTodayCompanionBounds: Effect.fn("DesktopAppSettings.setTodayCompanionBounds")(
+          function (bounds) {
+            return update((settings) => setTodayCompanionBounds(settings, bounds));
+          },
+        ),
+        setTodayCompanionAlwaysOnTop: Effect.fn("DesktopAppSettings.setTodayCompanionAlwaysOnTop")(
+          function (enabled) {
+            return update((settings) => setTodayCompanionAlwaysOnTop(settings, enabled));
           },
         ),
         setServerExposureMode: Effect.fn("DesktopAppSettings.setServerExposureMode")(

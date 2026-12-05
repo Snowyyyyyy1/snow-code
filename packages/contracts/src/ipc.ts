@@ -1120,6 +1120,12 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
   pcm: Schema.Uint8Array,
 });
 
+export const DesktopTodayCompanionStateSchema = Schema.Struct({
+  open: Schema.Boolean,
+  alwaysOnTop: Schema.Boolean,
+});
+export type DesktopTodayCompanionState = typeof DesktopTodayCompanionStateSchema.Type;
+
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
@@ -1138,6 +1144,11 @@ export interface DesktopBridge {
    * only the main process can spend a notification click's activation token.
    */
   revealWindow: () => Promise<void>;
+  /** Opens the one Today companion window, or focuses it when it is already open. */
+  openTodayCompanion: () => Promise<void>;
+  closeTodayCompanion: () => Promise<void>;
+  getTodayCompanionState: () => Promise<DesktopTodayCompanionState>;
+  setTodayCompanionAlwaysOnTop: (enabled: boolean) => Promise<DesktopTodayCompanionState>;
   /**
    * The OS locale as a BCP-47 tag, which the renderer cannot read for itself:
    * the packaged app ships only the `en-US` Chromium locale pak, so

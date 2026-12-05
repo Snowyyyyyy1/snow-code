@@ -12,6 +12,11 @@ export const PROBE_REMOTE_EDITORS_CHANNEL = "desktop:probe-remote-editors";
 export const MENU_ACTION_CHANNEL = "desktop:menu-action";
 export const PASTE_AS_TEXT_CHANNEL = "desktop:paste-as-text";
 export const REVEAL_WINDOW_CHANNEL = "desktop:reveal-window";
+export const OPEN_TODAY_COMPANION_CHANNEL = "desktop:open-today-companion";
+export const CLOSE_TODAY_COMPANION_CHANNEL = "desktop:close-today-companion";
+export const GET_TODAY_COMPANION_STATE_CHANNEL = "desktop:get-today-companion-state";
+export const SET_TODAY_COMPANION_ALWAYS_ON_TOP_CHANNEL =
+  "desktop:set-today-companion-always-on-top";
 export const SNAP_SHOT_EVENT_CHANNEL = "desktop:snap-shot-event";
 export const WEB_LINK_OPEN_CHANNEL = "desktop:web-link-open";
 export const WEB_LINK_READY_CHANNEL = "desktop:web-link-ready";

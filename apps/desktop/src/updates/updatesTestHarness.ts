@@ -133,6 +133,9 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     currentMainOrFirst: Effect.succeedNone,
     focusedMainOrFirst: Effect.succeedNone,
     setMain: () => Effect.void,
+    companion: Effect.succeedNone,
+    setCompanion: () => Effect.void,
+    clearCompanion: () => Effect.void,
     clearMain: () => Effect.void,
     prepareReveal: () => Effect.succeed(false),
     reveal: () => Effect.void,
@@ -222,6 +225,8 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   const layerSettings =
     setUpdateChannelError || options.beforeSetUpdateChannel || options.savedChannel
       ? Layer.succeed(DesktopAppSettings.DesktopAppSettings, {
+          setTodayCompanionBounds: () => Effect.die("unexpected companion settings write"),
+          setTodayCompanionAlwaysOnTop: () => Effect.die("unexpected companion settings write"),
           get: Effect.sync(() => testSettings),
           load: Effect.sync(() => testSettings),
           setMainWindowBounds: () => Effect.die("unexpected main window bounds update"),

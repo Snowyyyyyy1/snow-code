@@ -15,6 +15,7 @@ import { msg } from "gt-i18n";
 import {
   type DatabaseMigrationProgress,
   type DesktopSnapShotEvent,
+  type DesktopTodayCompanionState,
   DEFAULT_CLIENT_SETTINGS,
 } from "@t3tools/contracts";
 
@@ -133,6 +134,12 @@ export class DesktopWindow extends Context.Service<
   DesktopWindow,
   {
     readonly createMain: Effect.Effect<Electron.BrowserWindow, DesktopWindowError>;
+    readonly openTodayCompanion: Effect.Effect<void, DesktopWindowError>;
+    readonly closeTodayCompanion: Effect.Effect<void>;
+    readonly getTodayCompanionState: Effect.Effect<DesktopTodayCompanionState>;
+    readonly setTodayCompanionAlwaysOnTop: (
+      enabled: boolean,
+    ) => Effect.Effect<DesktopTodayCompanionState, DesktopAppSettings.DesktopSettingsWriteError>;
     readonly ensureMain: Effect.Effect<Electron.BrowserWindow, DesktopWindowError>;
     readonly revealOrCreateMain: Effect.Effect<Electron.BrowserWindow, DesktopWindowError>;
     readonly activate: Effect.Effect<void, DesktopWindowError>;
@@ -1106,6 +1113,114 @@ export const make = Effect.gen(function* () {
     return Option.some(window);
   });
 
+  // One companion at a time; a second open focuses the one that exists.
+  const companionMutex = yield* Semaphore.make(1);
+  // Normal always-on-top on macOS and Windows. Linux compositors pick their own stacking.
+  const companionAlwaysOnTopLevel = environment.platform === "linux" ? undefined : "floating";
+  const companionUrl = new URL("todos?companion=1", getDesktopUrl(environment.isDevelopment)).href;
+
+  const createTodayCompanion = Effect.fn("desktop.window.createTodayCompanion")(
+    function* (): Effect.fn.Return<Electron.BrowserWindow, DesktopWindowError> {
+      const settings = yield* desktopSettings.get;
+      const persistedBounds = settings.todayCompanionBounds;
+      const initialBounds =
+        persistedBounds !== null &&
+        readDisplayBoundsOrEmpty().some((display) =>
+          windowFitsWithinDisplay(persistedBounds, display),
+        )
+          ? persistedBounds
+          : DesktopAppSettings.DEFAULT_TODAY_COMPANION_SIZE;
+      const shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
+      const iconOption = getIconOption(yield* assets.iconPaths, environment.platform);
+      const window = yield* electronWindow.create(
+        {
+          ...initialBounds,
+          minWidth: DesktopAppSettings.TODAY_COMPANION_MIN_SIZE.width,
+          minHeight: DesktopAppSettings.TODAY_COMPANION_MIN_SIZE.height,
+          show: false,
+          autoHideMenuBar: true,
+          backgroundColor: getInitialWindowBackgroundColor(shouldUseDarkColors),
+          ...iconOption,
+          title: m(msg("Today")),
+          ...getWindowTitleBarOptions(shouldUseDarkColors, environment.platform),
+          webPreferences: {
+            preload: environment.preloadPath,
+            backgroundThrottling: false,
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+            webviewTag: false,
+          },
+        },
+        { auxiliary: true },
+      );
+      yield* electronWindow.setCompanion(window);
+      window.setAlwaysOnTop(settings.todayCompanionAlwaysOnTop, companionAlwaysOnTopLevel);
+      // The page title would otherwise rename the window.
+      window.on("page-title-updated", (event) => event.preventDefault());
+      window.webContents.setWindowOpenHandler(({ url }) => {
+        if (Option.isSome(ElectronShell.parseWebExternalUrl(url))) {
+          void runPromise(electronShell.openExternal(url));
+        }
+        return { action: "deny" };
+      });
+      window.webContents.on("will-navigate", (event, url) => {
+        if (isSameOriginRendererNavigation({ applicationUrl: companionUrl, navigationUrl: url })) {
+          return;
+        }
+        event.preventDefault();
+        if (Option.isSome(ElectronShell.parseSafeExternalUrl(url))) {
+          void runPromise(electronShell.openExternal(url));
+        }
+      });
+      window.once("ready-to-show", () => {
+        void runPromise(electronWindow.reveal(window));
+      });
+      window.on("close", () => {
+        if (window.isMaximized() || window.isMinimized() || window.isFullScreen()) return;
+        const bounds = window.getBounds();
+        void runPromise(
+          desktopSettings
+            .setTodayCompanionBounds({
+              x: Math.round(bounds.x),
+              y: Math.round(bounds.y),
+              width: Math.round(bounds.width),
+              height: Math.round(bounds.height),
+            })
+            .pipe(
+              Effect.catch((cause) =>
+                logWindowWarning("failed to persist Today companion bounds", { cause }),
+              ),
+            ),
+        );
+      });
+      window.on("closed", () => {
+        void runPromise(electronWindow.clearCompanion(Option.some(window)));
+      });
+      void window.loadURL(companionUrl).catch(() => undefined);
+      return window;
+    },
+  );
+
+  const openTodayCompanion = Effect.gen(function* () {
+    if (yield* Ref.get(desktopState.quitting)) return;
+    const existingWindow = yield* electronWindow.companion;
+    if (Option.isSome(existingWindow)) {
+      yield* electronWindow.reveal(existingWindow.value);
+      return;
+    }
+    yield* createTodayCompanion();
+  }).pipe(companionMutex.withPermits(1), Effect.withSpan("desktop.window.openTodayCompanion"));
+
+  const getTodayCompanionState = Effect.gen(function* () {
+    const companion = yield* electronWindow.companion;
+    const settings = yield* desktopSettings.get;
+    return {
+      open: Option.isSome(companion),
+      alwaysOnTop: settings.todayCompanionAlwaysOnTop,
+    };
+  });
+
   const createMain = Effect.gen(function* () {
     const window = yield* createWindow();
     if (Option.isSome(window)) {
@@ -1275,6 +1390,22 @@ export const make = Effect.gen(function* () {
       yield* createMainIfBackendReady;
     }).pipe(Effect.withSpan("desktop.window.activate")),
     createMainIfBackendReady,
+    openTodayCompanion,
+    closeTodayCompanion: Effect.gen(function* () {
+      const companion = yield* electronWindow.companion;
+      if (Option.isSome(companion)) companion.value.close();
+    }).pipe(Effect.withSpan("desktop.window.closeTodayCompanion")),
+    getTodayCompanionState,
+    setTodayCompanionAlwaysOnTop: Effect.fn("desktop.window.setTodayCompanionAlwaysOnTop")(
+      function* (enabled) {
+        yield* desktopSettings.setTodayCompanionAlwaysOnTop(enabled);
+        const companion = yield* electronWindow.companion;
+        if (Option.isSome(companion)) {
+          companion.value.setAlwaysOnTop(enabled, companionAlwaysOnTopLevel);
+        }
+        return yield* getTodayCompanionState;
+      },
+    ),
     showConnectingSplash,
     handleBackendReady: Effect.fn("desktop.window.handleBackendReady")(function* (httpBaseUrl) {
       backendHasStarted = true;

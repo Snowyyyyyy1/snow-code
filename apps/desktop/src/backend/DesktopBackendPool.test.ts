@@ -209,6 +209,10 @@ function layerPool(
         ElectronApp.layer,
         Layer.succeed(DesktopWindow.DesktopWindow, {
           createMain: Effect.die("unexpected window create"),
+          openTodayCompanion: Effect.die("unexpected companion open"),
+          closeTodayCompanion: Effect.void,
+          getTodayCompanionState: Effect.succeed({ open: false, alwaysOnTop: false }),
+          setTodayCompanionAlwaysOnTop: () => Effect.die("unexpected companion setting"),
           ensureMain: Effect.die("unexpected window ensure"),
           revealOrCreateMain: Effect.die("unexpected window reveal"),
           activate: Effect.die("unexpected window activate"),
