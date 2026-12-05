@@ -8,7 +8,10 @@ import {
   pendingFor,
   includeUnsavedText,
   leftoverTodos,
+  dropMaxDepth,
+  dropSlotAtOffset,
   planDrop,
+  planDropAt,
   planMoveToDay,
   planOutlineCommand,
   resolveOutlineKey,
@@ -370,5 +373,90 @@ describe("drag planning and optimistic state", () => {
     expect(merged.changes).toEqual([
       { environmentId, upsert: { id: TodoId.make("a"), orderKey: "o", text: "edited" } },
     ]);
+  });
+});
+
+describe("drag to a slot on mobile", () => {
+  const slotDrop = (
+    todos: ReadonlyArray<ScopedTodo>,
+    activeKey: string,
+    slot: number,
+    depth: number,
+  ) => planDropAt(outline(todos), todos, activeKey, slot, depth);
+  const keyOfId = (id: string, env = environmentId) => `${env}|${id}`;
+
+  it("reorders within the same level between the rows on either side of the slot", () => {
+    const todos = [
+      scoped("a", { orderKey: "c" }),
+      scoped("b", { orderKey: "m" }),
+      scoped("c", { orderKey: "x" }),
+    ];
+
+    const between = slotDrop(todos, keyOfId("c"), 1, 0);
+    expect(between?.upsert?.parentId).toBeNull();
+    const betweenKey = between?.upsert?.orderKey ?? "";
+    expect(betweenKey > "c" && betweenKey < "m").toBe(true);
+
+    const last = slotDrop(todos, keyOfId("a"), 3, 0);
+    expect((last?.upsert?.orderKey ?? "") > "x").toBe(true);
+  });
+
+  it("indents a dragged row under the row above", () => {
+    const todos = [scoped("a"), scoped("b")];
+
+    expect(slotDrop(todos, keyOfId("b"), 1, 1)?.upsert?.parentId).toBe(TodoId.make("a"));
+    expect(slotDrop(todos, keyOfId("a"), 2, 1)?.upsert?.parentId).toBe(TodoId.make("b"));
+  });
+
+  it("refuses a slot inside the dragged row's own subtree", () => {
+    const todos = [scoped("p"), scoped("c", { parentId: TodoId.make("p") }), scoped("q")];
+
+    expect(slotDrop(todos, keyOfId("p"), 1, 0)).toBeNull();
+    // Right after its own subtree is the row's current place, so the drop changes nothing.
+    expect(slotDrop(todos, keyOfId("p"), 2, 0)).toBeNull();
+    expect(slotDrop(todos, keyOfId("p"), 3, 0)).not.toBeNull();
+  });
+
+  it("refuses drops that touch another environment", () => {
+    const todos = [scoped("a"), scoped("x", {}, otherEnvironmentId)];
+
+    expect(slotDrop(todos, keyOfId("a"), 1, 0)).toBeNull();
+    expect(slotDrop(todos, keyOfId("a"), 2, 0)).toBeNull();
+  });
+
+  it("refuses drops that touch another day", () => {
+    const todos = [scoped("a"), scoped("b", { day: "2026-12-05" })];
+    const rows = [
+      ...buildOutline(todos, { day, project: null, collapsed: new Set() }),
+      ...buildOutline(todos, { day: "2026-12-05", project: null, collapsed: new Set() }),
+    ];
+
+    expect(planDropAt(rows, todos, keyOfId("a"), 1, 0)).toBeNull();
+  });
+
+  it("clamps the depth between top level and one below the row above", () => {
+    const todos = [scoped("a"), scoped("b"), scoped("c")];
+
+    expect(slotDrop(todos, keyOfId("c"), 1, 9)?.upsert?.parentId).toBe(TodoId.make("a"));
+    expect(slotDrop(todos, keyOfId("c"), 1, -4)?.upsert?.parentId).toBeNull();
+    expect(slotDrop(todos, keyOfId("c"), 0, 3)?.upsert?.parentId).toBeNull();
+  });
+
+  it("reports the deepest allowed level and no-op drops as null", () => {
+    const todos = [scoped("a"), scoped("b")];
+    const rows = outline(todos);
+
+    expect(dropMaxDepth(rows, todos, keyOfId("b"), 1)).toBe(1);
+    expect(dropMaxDepth(rows, todos, keyOfId("b"), 0)).toBe(0);
+    expect(slotDrop(todos, keyOfId("b"), 2, 0)).toBeNull();
+  });
+
+  it("turns a vertical offset into the slot whose neighbours the dragged middle has passed", () => {
+    const rows = outline([scoped("a"), scoped("b"), scoped("c")]);
+    const heights = new Map(rows.map((row) => [row.key, 10]));
+
+    expect(dropSlotAtOffset(rows, heights, keyOfId("a"), 12)).toBe(2);
+    expect(dropSlotAtOffset(rows, heights, keyOfId("a"), -1)).toBe(0);
+    expect(dropSlotAtOffset(rows, heights, keyOfId("a"), 25)).toBe(3);
   });
 });

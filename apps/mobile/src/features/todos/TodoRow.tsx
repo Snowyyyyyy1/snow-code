@@ -18,15 +18,17 @@ import { useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, type TextInputInstance, View } from "react-native";
 import ReanimatedSwipeable from "react-native-gesture-handler/ReanimatedSwipeable";
+import Reanimated, { useAnimatedStyle, useSharedValue } from "react-native-reanimated";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
 import { cn } from "../../lib/cn";
 import { useQuietThreadShell } from "../../state/entities";
+import { TodoDragHandle } from "./TodoDragHandle";
 import { TodoThreadChip } from "./TodoThreadChip";
 
-const INDENT_PER_LEVEL = 18;
+export const INDENT_PER_LEVEL = 18;
 /** Centres a guide line under the fold chevron of the level it belongs to. */
 const GUIDE_OFFSET = 10;
 const SWIPE_FAIL_OFFSET_Y: [number, number] = [-12, 12];
@@ -228,6 +230,14 @@ export function TodoRow(
     readonly onToggleComplete: () => void;
     readonly onToggleCollapsed: () => void;
     readonly onOpenThread: () => void;
+    /** The line is being dragged. */
+    readonly dragging: boolean;
+    /** Where a dragged line would land: a rule above or below this line, at this depth. */
+    readonly drop: { readonly edge: "top" | "bottom"; readonly depth: number } | null;
+    readonly onHeight: (height: number) => void;
+    readonly onDragStart: () => void;
+    readonly onDragMove: (translationX: number, translationY: number) => void;
+    readonly onDragEnd: (translationX: number, translationY: number, cancelled: boolean) => void;
   } & TodoMenuHandlers,
 ) {
   const gt = useGT();
@@ -247,6 +257,8 @@ export function TodoRow(
   // A command already sent the typed text; the blur it causes must not send it again.
   const skipBlurSave = useRef(false);
   const actions = useTodoMenuActions(row, props.projects, linkedThread !== null);
+  const dragY = useSharedValue(0);
+  const dragStyle = useAnimatedStyle(() => ({ transform: [{ translateY: dragY.value }] }));
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves native focus and the caret into the field the page asked for; typing must not move it again
   useEffect(() => {
@@ -277,6 +289,17 @@ export function TodoRow(
           style={{ start: 8 + level * INDENT_PER_LEVEL + GUIDE_OFFSET }}
         />
       ))}
+      {props.drop === null ? null : (
+        <View
+          pointerEvents="none"
+          className="absolute inset-x-0 h-0.5 rounded-full bg-primary"
+          style={{
+            top: props.drop.edge === "top" ? -1 : undefined,
+            bottom: props.drop.edge === "bottom" ? -1 : undefined,
+            start: 8 + props.drop.depth * INDENT_PER_LEVEL,
+          }}
+        />
+      )}
       {props.selecting ? (
         <View className="h-9 w-7 items-center justify-center">
           <SymbolView
@@ -451,31 +474,53 @@ export function TodoRow(
     );
   }
   if (!props.canEdit) return line;
+  // The handle sits beside the swipe and menu, not inside them, so a drag never opens either.
   return (
-    <ReanimatedSwipeable
-      friction={1}
-      rightThreshold={72}
-      failOffsetY={SWIPE_FAIL_OFFSET_Y}
-      overshootRight={false}
-      onSwipeableOpen={(direction) => {
-        if (direction === "left") props.onDelete();
-      }}
-      renderRightActions={() => (
-        <View className="w-24 items-center justify-center bg-danger">
-          <SymbolView name="trash" size={20} tintColorClassName="accent-primary-foreground" />
-        </View>
-      )}
+    <Reanimated.View
+      onLayout={(event) => props.onHeight(event.nativeEvent.layout.height)}
+      style={[dragStyle, props.dragging && { opacity: 0.6 }]}
+      className="flex-row items-stretch"
     >
-      <Menu
-        shouldOpenOnLongPress
-        title={todo.text}
-        actions={actions}
-        onPressAction={({ nativeEvent }) =>
-          runTodoMenuAction(nativeEvent.event, props.projects, props)
-        }
-      >
-        {line}
-      </Menu>
-    </ReanimatedSwipeable>
+      <View className="flex-1">
+        <ReanimatedSwipeable
+          friction={1}
+          rightThreshold={72}
+          failOffsetY={SWIPE_FAIL_OFFSET_Y}
+          overshootRight={false}
+          onSwipeableOpen={(direction) => {
+            if (direction === "left") props.onDelete();
+          }}
+          renderRightActions={() => (
+            <View className="w-24 items-center justify-center bg-danger">
+              <SymbolView name="trash" size={20} tintColorClassName="accent-primary-foreground" />
+            </View>
+          )}
+        >
+          <Menu
+            shouldOpenOnLongPress
+            title={todo.text}
+            actions={actions}
+            onPressAction={({ nativeEvent }) =>
+              runTodoMenuAction(nativeEvent.event, props.projects, props)
+            }
+          >
+            {line}
+          </Menu>
+        </ReanimatedSwipeable>
+      </View>
+      <TodoDragHandle
+        title={todo.text === "" ? gt`Untitled` : todo.text}
+        onStart={props.onDragStart}
+        onMove={(translationX, translationY) => {
+          dragY.set(translationY);
+          props.onDragMove(translationX, translationY);
+        }}
+        onEnd={(translationX, translationY, cancelled) => {
+          dragY.set(0);
+          props.onDragEnd(translationX, translationY, cancelled);
+        }}
+        onStep={(command) => run(command)}
+      />
+    </Reanimated.View>
   );
 }
