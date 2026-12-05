@@ -191,15 +191,11 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  ios:
-    name: iOS ${{ matrix.kind }} (unsigned)
+  ios_ipa:
+    name: iOS IPA (unsigned)
     if: github.repository == 'Snowyyyyyy1/snow-code'
     runs-on: macos-26
     timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        kind: [simulator, device]
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -244,26 +240,7 @@ jobs:
             echo "version=$(node -p "require('../../desktop/package.json').version")"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Build simulator app
-        if: matrix.kind == 'simulator'
-        working-directory: apps/mobile/ios
-        env:
-          WORKSPACE: ${{ steps.xcode.outputs.workspace }}
-          SCHEME: ${{ steps.xcode.outputs.scheme }}
-          VERSION: ${{ steps.xcode.outputs.version }}
-        run: |
-          set -o pipefail
-          xcodebuild build \
-            -workspace "$WORKSPACE" -scheme "$SCHEME" -configuration Release \
-            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath "$RUNNER_TEMP/dd" \
-            CODE_SIGNING_ALLOWED=NO | tail -n 200
-          app="$(ls -d "$RUNNER_TEMP"/dd/Build/Products/Release-iphonesimulator/*.app | head -1)"
-          mkdir -p "$GITHUB_WORKSPACE/out"
-          ditto -c -k --keepParent "$app" "$GITHUB_WORKSPACE/out/snow-code-$VERSION-ios-simulator.zip"
-
       - name: Build unsigned IPA
-        if: matrix.kind == 'device'
         working-directory: apps/mobile/ios
         env:
           WORKSPACE: ${{ steps.xcode.outputs.workspace }}
@@ -286,14 +263,14 @@ jobs:
       - name: Upload iOS package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pkg-ios-${{ matrix.kind }}
-          path: out/*
+          name: pkg-ios
+          path: out/*.ipa
           if-no-files-found: error
           retention-days: 7
 
   draft_release:
     name: Draft GitHub release
-    needs: [desktop_dmg, cli_launcher, android_apk, ios]
+    needs: [desktop_dmg, cli_launcher, android_apk, ios_ipa]
     if: github.repository == 'Snowyyyyyy1/snow-code' && (github.event_name == 'push' || inputs.tag != '')
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -331,7 +308,7 @@ jobs:
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
           dmg="$(ls -- *.dmg)"; apk="$(ls -- *.apk)"; tgz="$(ls -- *.tgz)"
-          sim="$(ls -- *-ios-simulator.zip)"; ipa="$(ls -- *.ipa)"
+          ipa="$(ls -- *.ipa)"
           cat > "$RUNNER_TEMP/notes.md" <<EOF
           Snow Code $TAG, built by GitHub Actions from ${GITHUB_SHA::10}.
 
@@ -342,7 +319,6 @@ jobs:
           | \`$dmg\` | macOS on Apple silicon. Open the DMG and drag Snow Code to Applications. The app is unsigned, so the first launch needs right-click → Open, or \`xattr -dr com.apple.quarantine "/Applications/Snow Code.app"\`. |
           | \`$apk\` | Android (arm64). Allow installs from unknown sources, then open the APK. |
           | \`$ipa\` | iPhone. Unsigned: re-sign it with your own Apple ID or certificate (for example with Sideloadly or AltStore) before installing. |
-          | \`$sim\` | iOS Simulator. Unzip, then \`xcrun simctl install booted <App>.app\`. |
           | \`$tgz\` | The \`snw\` npm launcher, not published to npm. \`npm install -g ./$tgz\`. |
 
           Check downloads against \`SHA256SUMS\`.
