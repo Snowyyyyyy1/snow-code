@@ -49,7 +49,7 @@ vi.mock(import("@effect/atom-react"), async (original) => {
 
 vi.mock(import("@tanstack/react-router"), async (original) => ({
   ...(await original()),
-  useSearch: (() => ({ view: "today" })) as never,
+  useSearch: (() => ({})) as never,
 }));
 
 vi.mock(import("~/state/todos"), async () => ({
@@ -159,7 +159,8 @@ function execute(command: unknown, value: unknown) {
       text: "",
       notes: null,
       projectId: null,
-      dueOn: null,
+      day: input.day ?? "",
+      isTodo: true,
       remindAt: null,
       reminderFiredAt: null,
       completedAt: null,
@@ -173,9 +174,9 @@ function execute(command: unknown, value: unknown) {
   const todo: Todo = {
     ...base,
     ...fields,
-    ...(completed === undefined
+    ...(completed === undefined && fields.isTodo !== false
       ? {}
-      : completed
+      : completed === true
         ? {
             completedAt: base.completedAt ?? now,
             completedBy: base.completedBy ?? ("user" as const),
@@ -201,7 +202,7 @@ const inputs = (container: HTMLElement) => [
 async function writeOutline(screen: { getByRole: (...args: never[]) => unknown }, keys: string) {
   await userEvent.type(
     (screen.getByRole as (role: string, options: { name: string }) => HTMLElement)("textbox", {
-      name: "Add a to-do",
+      name: "Add a line",
     }),
     "Plan",
   );
@@ -222,7 +223,7 @@ describe("TodosPage outline editing", () => {
     refreshView();
     await using screen = await render(<TodosPage />, { router: "/todos" });
 
-    await userEvent.type(screen.getByRole("textbox", { name: "Add a to-do" }), "Plan");
+    await userEvent.type(screen.getByRole("textbox", { name: "Add a line" }), "Plan");
     await userEvent.keyboard("{Enter}");
     await vi.waitFor(() => expect(inputs(screen.container)).toHaveLength(1));
     expect(inputs(screen.container)[0]).toHaveValue("Plan");
@@ -289,6 +290,65 @@ describe("TodosPage outline editing", () => {
     await vi.waitFor(() =>
       expect(inputs(screen.container).map((input) => input.value)).toEqual(["Plan", "A", "B"]),
     );
+  });
+
+  it("lists open to-dos from earlier days on today's page and moves one to today", async () => {
+    const environmentId = EnvironmentId.make("home");
+    const earlier = (id: string, text: string, completedAt: string | null): ScopedTodo => ({
+      environmentId,
+      todo: {
+        id: TodoId.make(id),
+        parentId: null,
+        orderKey: "n",
+        text,
+        notes: null,
+        projectId: null,
+        day: "2020-01-01",
+        isTodo: true,
+        remindAt: null,
+        reminderFiredAt: null,
+        completedAt,
+        completedBy: completedAt === null ? null : "user",
+        threadId: null,
+        autoComplete: true,
+        createdAt: "2020-01-01T09:00:00.000Z",
+        updatedAt: "2020-01-01T09:00:00.000Z",
+      },
+    });
+    testState.todos = [
+      earlier("open", "Call the bank", null),
+      earlier("done", "Pay rent", "2020-01-01T10:00:00.000Z"),
+    ];
+    refreshView();
+    await using screen = await render(<TodosPage />, { router: "/todos" });
+
+    const leftovers = screen.getByRole("region", { name: "Left over from earlier days" });
+    await expect.element(leftovers.getByText("Call the bank")).toBeVisible();
+    await expect.element(leftovers.getByText("Pay rent")).not.toBeInTheDocument();
+    expect(inputs(screen.container)).toHaveLength(0);
+
+    await userEvent.click(leftovers.getByRole("button", { name: "Move to today" }));
+    await vi.waitFor(() =>
+      expect(inputs(screen.container).map((input) => input.value)).toEqual(["Call the bank"]),
+    );
+    await expect.element(leftovers).not.toBeInTheDocument();
+  });
+
+  it("shows a reminder set in a year before 1000 instead of crashing the page", async () => {
+    testState.todos = [];
+    refreshView();
+    await using screen = await render(<TodosPage />, { router: "/todos" });
+    await userEvent.type(screen.getByRole("textbox", { name: "Add a line" }), "Old reminder");
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(inputs(screen.container)).toHaveLength(1));
+    testState.todos = testState.todos.map((scoped) => ({
+      ...scoped,
+      todo: { ...scoped.todo, remindAt: "0005-12-07T12:02:00.000Z" },
+    }));
+    refreshView();
+    await screen.rerender(<TodosPage />);
+
+    await expect.element(screen.getByText(/Dec 7, 5/)).toBeVisible();
   });
 
   it("turns a to-do with subtasks into a thread draft and links it", async () => {

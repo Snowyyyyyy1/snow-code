@@ -311,7 +311,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
           ) : null}
           <SidebarUtilityItem
             icon={<ListTodoIcon />}
-            label={gt`To-dos`}
+            label={gt({ context: "sidebar link to the daily page of notes and to-dos" })`Today`}
             onClick={handleTodosClick}
           />
           <SidebarUtilityItem

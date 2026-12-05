@@ -45,13 +45,18 @@ export function upcomingReminders(
   });
 }
 
-export type DueOnPreset = "today" | "tomorrow" | "next-week";
+export type DayPreset = "today" | "tomorrow" | "next-week";
 
-/** The local day a preset names; next week is the coming Monday. */
-export function dueOnFromPreset(preset: DueOnPreset, now: DateTime.Zoned): IsoDate {
+/** The local day a "move to" preset names; next week is the coming Monday. */
+export function dayFromPreset(preset: DayPreset, now: DateTime.Zoned): IsoDate {
   const weekday = DateTime.getPart(now, "weekDay");
   const days = preset === "today" ? 0 : preset === "tomorrow" ? 1 : (8 - weekday) % 7 || 7;
   return DateTime.formatIsoDate(DateTime.add(now, { days }));
+}
+
+/** The day `days` after (or before, when negative) a YYYY-MM-DD day. */
+export function shiftDay(day: IsoDate, days: number): IsoDate {
+  return DateTime.formatIsoDate(DateTime.add(DateTime.makeUnsafe(`${day}T12:00:00Z`), { days }));
 }
 
 export type RemindAtPreset = "in-1-hour" | "this-evening" | "tomorrow-morning";

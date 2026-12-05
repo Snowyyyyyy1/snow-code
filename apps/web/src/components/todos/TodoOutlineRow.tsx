@@ -30,7 +30,8 @@ import {
 
 export interface TodoFocusRequest {
   readonly key: string;
-  readonly caret: "start" | "end";
+  /** A number puts the caret after that many characters. */
+  readonly caret: "start" | "end" | number;
 }
 
 export interface TodoRowKeyInput {
@@ -43,16 +44,24 @@ function formatRemindAt(remindAt: string, today: string): string {
   const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(
     date,
   );
-  const localDay = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-  return localDay === today ? time : `${formatDueOn(localDay, today)} ${time}`;
-}
-
-function formatDueOn(dueOn: string, today: string): string {
-  return new Intl.DateTimeFormat(undefined, {
+  const year = String(date.getFullYear()).padStart(4, "0");
+  const localDay = `${year}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  if (localDay === today) return time;
+  const dayLabel = new Intl.DateTimeFormat(undefined, {
     month: "short",
     day: "numeric",
-    ...(dueOn.slice(0, 4) === today.slice(0, 4) ? {} : { year: "numeric" }),
-  }).format(new Date(`${dueOn}T12:00:00`));
+    ...(year === today.slice(0, 4) ? {} : { year: "numeric" }),
+  }).format(date);
+  return `${dayLabel} ${time}`;
+}
+
+export function formatDay(day: string, today: string): string {
+  return new Intl.DateTimeFormat(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    ...(day.slice(0, 4) === today.slice(0, 4) ? {} : { year: "numeric" }),
+  }).format(new Date(`${day}T12:00:00`));
 }
 
 export function TodoOutlineRow(props: {
@@ -101,7 +110,12 @@ export function TodoOutlineRow(props: {
     const input = inputRef.current;
     if (input === null) return;
     input.focus();
-    const caret = focus.caret === "start" ? 0 : input.value.length;
+    const caret =
+      focus.caret === "start"
+        ? 0
+        : focus.caret === "end"
+          ? input.value.length
+          : Math.min(focus.caret, input.value.length);
     input.setSelectionRange(caret, caret);
     props.onFocusHandled(row.key);
   }, [focus, props, row.key]);
@@ -164,13 +178,19 @@ export function TodoOutlineRow(props: {
         ) : (
           <span className="size-6 shrink-0" />
         )}
-        <Checkbox
-          checked={completed}
-          onCheckedChange={() => props.onToggleComplete(row)}
-          disabled={!canEdit}
-          aria-label={completed ? gt`Reopen to-do` : gt`Complete to-do`}
-          className="mx-1"
-        />
+        {row.todo.isTodo ? (
+          <Checkbox
+            checked={completed}
+            onCheckedChange={() => props.onToggleComplete(row)}
+            disabled={!canEdit}
+            aria-label={completed ? gt`Reopen to-do` : gt`Complete to-do`}
+            className="mx-1"
+          />
+        ) : (
+          <span aria-hidden className="mx-1 flex size-4 shrink-0 items-center justify-center">
+            <span className="size-1.5 rounded-full bg-muted-foreground/60" />
+          </span>
+        )}
         <input
           ref={inputRef}
           data-todo-input-key={row.key}
@@ -179,7 +199,7 @@ export function TodoOutlineRow(props: {
             "min-w-0 flex-1 rounded-sm bg-transparent px-1 py-1 text-sm leading-5 outline-none placeholder:text-placeholder focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50",
             completed && "text-muted-foreground line-through decoration-muted-foreground/70",
           )}
-          placeholder={gt`New to-do`}
+          placeholder={gt`Write something`}
           value={value}
           disabled={!canEdit}
           autoFocus={props.autoFocus}
@@ -195,26 +215,12 @@ export function TodoOutlineRow(props: {
         />
       </div>
       <span className="flex shrink-0 items-center gap-1.5 pr-1 text-2xs text-muted-foreground">
-        {row.childCount > 0 ? (
+        {row.todoChildCount > 0 ? (
           <span
             className="tabular-nums"
-            aria-label={gt`${{ completed: row.completedChildCount }} of ${{ count: row.childCount }} subtasks done`}
+            aria-label={gt`${{ completed: row.completedChildCount }} of ${{ count: row.todoChildCount }} subtasks done`}
           >
-            {row.completedChildCount}/{row.childCount}
-          </span>
-        ) : null}
-        {row.todo.dueOn !== null ? (
-          <span
-            className={cn(
-              "rounded-sm px-1 py-0.5 tabular-nums",
-              row.todo.dueOn < props.today && !completed
-                ? "bg-destructive/10 text-destructive"
-                : "bg-muted/70",
-            )}
-          >
-            {row.todo.dueOn < props.today && !completed
-              ? gt`${{ date: formatDueOn(row.todo.dueOn, props.today) }} · overdue`
-              : formatDueOn(row.todo.dueOn, props.today)}
+            {row.completedChildCount}/{row.todoChildCount}
           </span>
         ) : null}
         {row.todo.remindAt !== null && !completed ? (

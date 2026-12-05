@@ -34,7 +34,10 @@ export const McpTodo = Schema.Struct({
   text: Schema.String,
   notes: Schema.NullOr(Schema.String),
   projectId: Schema.NullOr(ProjectId),
-  dueOn: Schema.NullOr(IsoDate),
+  /** The day page the line is on. */
+  day: IsoDate,
+  /** false for a plain note line, which has no checkbox. */
+  isTodo: Schema.Boolean,
   completedAt: Schema.NullOr(IsoDateTime),
   threadId: Schema.NullOr(ThreadId),
 });
@@ -44,7 +47,7 @@ const ListTodosInput = Schema.Struct({
   view: Schema.optional(
     Schema.Literals(["open", "today", "all"]).annotate({
       description:
-        "open (default): not done. today: open and due today or earlier, or done today. all: everything.",
+        "open (default): to-dos not done. today: everything on today's page, plus to-dos not done from earlier days. all: everything.",
     }),
   ),
   projectId: Schema.optional(ProjectId.annotate({ description: "Only this project's to-dos." })),
@@ -94,8 +97,16 @@ const SaveTodoInput = Schema.Struct({
       description: "A new to-do defaults to this thread's project.",
     }),
   ),
-  dueOn: Schema.optional(
-    Schema.NullOr(IsoDate).annotate({ description: "Due day as YYYY-MM-DD." }),
+  day: Schema.optional(
+    IsoDate.annotate({
+      description:
+        "The day page to put a top-level line on, as YYYY-MM-DD. A new line defaults to today.",
+    }),
+  ),
+  isTodo: Schema.optional(
+    Schema.Boolean.annotate({
+      description: "false writes a plain note line with no checkbox. Defaults to true.",
+    }),
   ),
   linkThisThread: Schema.optional(
     Schema.Boolean.annotate({

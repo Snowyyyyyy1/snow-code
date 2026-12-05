@@ -44,7 +44,7 @@ export const NAVIGATION_TAB_LABELS: Readonly<Record<NavigationTab, string | Msg>
   pullRequests: msg({ context: "navigation tab, pull requests" })`Pulls`,
   issues: msg({ context: "navigation tab, issues from an issue tracker" })`Issues`,
   workflows: msg({ context: "navigation tab, durable workflow runs" })`Workflows`,
-  todos: msg({ context: "navigation tab, the user's to-do list" })`To-dos`,
+  todos: msg({ context: "navigation tab, the user's daily page of notes and to-dos" })`Today`,
   usage: msg({ context: "navigation tab, provider usage limits" })`Usage`,
 };
 

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   createTodoReminderTracker,
-  dueOnFromPreset,
+  dayFromPreset,
   remindAtFromPreset,
   upcomingReminders,
 } from "./todoReminders.ts";
@@ -20,7 +20,8 @@ const scoped = (id: string, patch: Partial<Todo> = {}): ScopedTodo => ({
     text: id,
     notes: null,
     projectId: null,
-    dueOn: null,
+    day: "2026-12-04",
+    isTodo: true,
     remindAt: "2026-12-05T10:00:00.000Z",
     reminderFiredAt: null,
     completedAt: null,
@@ -83,9 +84,9 @@ describe("presets", () => {
   const now = DateTime.makeZonedUnsafe("2026-12-04T15:30:00.000Z", { timeZone: "Asia/Shanghai" });
 
   it("names local days, with next week on the coming Monday", () => {
-    expect(dueOnFromPreset("today", now)).toBe("2026-12-04");
-    expect(dueOnFromPreset("tomorrow", now)).toBe("2026-12-05");
-    expect(dueOnFromPreset("next-week", now)).toBe("2026-12-07");
+    expect(dayFromPreset("today", now)).toBe("2026-12-04");
+    expect(dayFromPreset("tomorrow", now)).toBe("2026-12-05");
+    expect(dayFromPreset("next-week", now)).toBe("2026-12-07");
   });
 
   it("names local times as UTC instants", () => {

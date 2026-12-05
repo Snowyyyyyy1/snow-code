@@ -2,8 +2,10 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   applyPending,
   buildOutline,
+  leftoverTodos,
   mergeOutlineChanges,
   pendingFor,
+  planMoveToDay,
   planOutlineCommand,
   settlePending,
   startPending,
@@ -11,10 +13,16 @@ import {
   type OutlineChange,
   type OutlineRow,
   type PendingTodo,
-  type TodoView,
 } from "@t3tools/client-runtime/state/todoOutline";
+import { shiftDay } from "@t3tools/client-runtime/state/todoReminders";
 import { renderTodoPrompt } from "@t3tools/client-runtime/state/todoThread";
-import { type EnvironmentId, type ProjectId, ThreadId, TodoId } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type IsoDate,
+  type ProjectId,
+  ThreadId,
+  TodoId,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { useGT } from "gt-react-native";
@@ -23,9 +31,10 @@ import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { IconButton } from "../../components/ui/IconButton";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
-import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { Toast } from "../../components/ui/Toast";
 import { uuidv4 } from "../../lib/uuid";
 import { requestAgentNotificationPermission } from "../agent-awareness/notificationPermissions";
@@ -35,7 +44,7 @@ import { useProjects } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { todoEnvironment } from "../../state/todos";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { TodoRow, type TodoMenuCommand } from "./TodoRow";
+import { formatDay, TodoRow, type TodoMenuCommand } from "./TodoRow";
 
 const UNDO_VISIBLE_MS = 6_000;
 
@@ -45,7 +54,7 @@ interface UndoNotice {
   readonly keys: ReadonlyArray<string>;
 }
 
-/** The To-dos tab: every connected environment's list as one outline, Today or All. */
+/** The Today tab: one day's page of notes and to-dos across every connected environment. */
 export function TodosScreen() {
   const gt = useGT();
   const insets = useSafeAreaInsets();
@@ -60,7 +69,7 @@ export function TodosScreen() {
   const restore = useAtomCommand(todoEnvironment.restore, { reportFailure: false });
   const primaryEnvironmentId = environmentIds[0] ?? null;
   const canCreate = useAtomValue(todoEnvironment.upsert.permissionAtom(primaryEnvironmentId));
-  const [view, setView] = useState<TodoView>("today");
+  const [pickedDay, setPickedDay] = useState<IsoDate | null>(null);
   const [pending, setPending] = useState<ReadonlyMap<string, PendingTodo>>(new Map());
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [editingKey, setEditingKey] = useState<string | null>(null);
@@ -72,8 +81,10 @@ export function TodosScreen() {
   const now = DateTime.setZone(DateTime.nowUnsafe(), DateTime.zoneMakeLocal());
   const today = DateTime.formatIsoDate(now);
   const nowIso = DateTime.formatIso(now);
+  const day = pickedDay ?? today;
   const shownTodos = applyPending(todosView.todos, pending);
-  const rows = buildOutline(shownTodos, { view, project: null, now, collapsed });
+  const rows = buildOutline(shownTodos, { day, project: null, collapsed });
+  const leftovers = day === today ? leftoverTodos(shownTodos, { today, project: null }) : [];
   const projectLabels = new Map(
     projects.map((project) => [`${project.environmentId}|${project.id}`, project.title] as const),
   );
@@ -124,7 +135,7 @@ export function TodosScreen() {
       newId: () => TodoId.make(uuidv4()),
       text,
       caret: text.length,
-      newDueOn: view === "today" ? today : null,
+      day,
     });
     const withText =
       command === "delete" || text === row.todo.text
@@ -192,7 +203,7 @@ export function TodosScreen() {
           id: TodoId.make(uuidv4()),
           text,
           parentId: null,
-          ...(view === "today" ? { dueOn: today } : {}),
+          day,
         },
       },
     ]);
@@ -218,20 +229,34 @@ export function TodosScreen() {
         contentContainerStyle={{ paddingBottom: insets.bottom + 120 }}
       >
         <View className="gap-3 px-4 pb-2 pt-3">
-          <SegmentedControl
-            options={[
-              { value: "today", label: gt({ context: "to-do list view" })`Today` },
-              { value: "all", label: gt({ context: "to-do list view" })`All` },
-            ]}
-            selected={view}
-            onSelect={setView}
-            role="tab"
-          />
+          <View className="flex-row items-center gap-1">
+            <IconButton
+              icon="chevron.left"
+              accessibilityLabel={gt`Previous day`}
+              onPress={() => setPickedDay(shiftDay(day, -1))}
+            />
+            <Text className="flex-1 text-center text-base font-semibold text-foreground">
+              {formatDay(day, today)}
+            </Text>
+            <IconButton
+              icon="chevron.right"
+              accessibilityLabel={gt`Next day`}
+              onPress={() => setPickedDay(shiftDay(day, 1))}
+            />
+          </View>
+          {day === today ? null : (
+            <Button
+              label={gt`Back to today`}
+              tone="secondary"
+              size="compact"
+              onPress={() => setPickedDay(null)}
+            />
+          )}
           <AppTextInput
             value={newText}
             onChangeText={setNewText}
             editable={canCreate}
-            placeholder={gt`Add a to-do`}
+            placeholder={gt`Write a to-do`}
             returnKeyType="done"
             submitBehavior="blurAndSubmit"
             onSubmitEditing={createTodo}
@@ -245,11 +270,40 @@ export function TodosScreen() {
             </Text>
           </View>
         ) : null}
+        {leftovers.length === 0 ? null : (
+          <View
+            accessibilityLabel={gt`Left over from earlier days`}
+            className="mx-4 mb-3 gap-1 rounded-xl bg-subtle px-3 py-2"
+          >
+            <Text className="text-xs font-medium text-foreground-muted">
+              {gt`Left over from earlier days`}
+            </Text>
+            {leftovers.map((leftover) => (
+              <View key={leftover.key} className="min-h-10 flex-row items-center gap-2">
+                <Text className="flex-1 text-base text-foreground" numberOfLines={1}>
+                  {leftover.todo.text === "" ? gt`Untitled` : leftover.todo.text}
+                </Text>
+                <Text className="text-xs tabular-nums text-foreground-muted">
+                  {formatDay(leftover.day, today)}
+                </Text>
+                <Button
+                  label={gt`Move to today`}
+                  tone="secondary"
+                  size="compact"
+                  disabled={!canCreate}
+                  onPress={() =>
+                    commit([planMoveToDay(leftover.environmentId, leftover.todo, today)])
+                  }
+                />
+              </View>
+            ))}
+          </View>
+        )}
         {rows.length === 0 && !todosView.waiting ? (
           <EmptyState
             variant="plain"
-            title={view === "today" ? gt`Nothing due today` : gt`No to-dos yet`}
-            detail={gt`Long-press a to-do to indent or move it. Swipe left to delete.`}
+            title={gt`Nothing written for this day`}
+            detail={gt`Long-press a line to make it a to-do, move it to another day, or indent it. Swipe left to delete.`}
           />
         ) : (
           rows.map((row) => (
@@ -276,6 +330,14 @@ export function TodosScreen() {
                   },
                 ])
               }
+              onToggleTodo={() =>
+                commit([
+                  {
+                    environmentId: row.environmentId,
+                    upsert: { id: row.todo.id, isTodo: !row.todo.isTodo },
+                  },
+                ])
+              }
               onToggleCollapsed={() => toggleCollapsed(row.key, !row.collapsed)}
               onCommand={(command) => run(command, row, row.todo.text)}
               projects={projects.filter((project) => project.environmentId === row.environmentId)}
@@ -286,7 +348,12 @@ export function TodosScreen() {
                   void Effect.runPromiseExit(requestAgentNotificationPermission);
                 }
                 commit([
-                  { environmentId: row.environmentId, upsert: { id: row.todo.id, ...patch } },
+                  patch.day === undefined
+                    ? {
+                        environmentId: row.environmentId,
+                        upsert: { id: row.todo.id, remindAt: patch.remindAt ?? null },
+                      }
+                    : planMoveToDay(row.environmentId, row.todo, patch.day),
                 ]);
               }}
               onOpenThread={() => {
@@ -310,7 +377,7 @@ export function TodosScreen() {
           pointerEvents="box-none"
         >
           <Toast
-            message={gt`To-do deleted`}
+            message={gt`Line deleted`}
             action={{
               label: gt`Undo`,
               onPress: () => {

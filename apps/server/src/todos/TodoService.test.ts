@@ -25,6 +25,7 @@ const a = TodoId.make("a");
 const b = TodoId.make("b");
 const c = TodoId.make("c");
 const d = TodoId.make("d");
+const day = "2026-12-04";
 
 const failureReason = <A, E extends { readonly reason: string }>(exit: Exit.Exit<A, E>) =>
   Exit.isFailure(exit)
@@ -34,17 +35,17 @@ const failureReason = <A, E extends { readonly reason: string }>(exit: Exit.Exit
 /** a > b > c, and d at the top level after a. */
 const seedTree = Effect.gen(function* () {
   const todos = yield* TodoService.TodoService;
-  yield* todos.upsert({ id: a, text: "plan the trip" });
+  yield* todos.upsert({ id: a, day, text: "plan the trip" });
   yield* todos.upsert({ id: b, parentId: a, text: "book flights" });
   yield* todos.upsert({ id: c, parentId: b, text: "compare prices" });
-  yield* todos.upsert({ id: d, text: "pack" });
+  yield* todos.upsert({ id: d, day, text: "pack" });
   return todos;
 });
 
 it.effect("creates nested to-dos, places new siblings last, and patches only given fields", () =>
   Effect.gen(function* () {
     const todos = yield* seedTree;
-    const patched = yield* todos.upsert({ id: a, text: "plan the holiday", dueOn: "2026-12-24" });
+    const patched = yield* todos.upsert({ id: a, text: "plan the holiday" });
     const list = yield* todos.list;
     const byId = new Map(list.map((todo) => [todo.id, todo]));
 
@@ -59,7 +60,7 @@ it.effect("creates nested to-dos, places new siblings last, and patches only giv
     );
     assert.isTrue(byId.get(a)!.orderKey < byId.get(d)!.orderKey);
     assert.strictEqual(patched.text, "plan the holiday");
-    assert.strictEqual(patched.dueOn, "2026-12-24");
+    assert.strictEqual(patched.day, day);
     assert.strictEqual(patched.parentId, null);
     assert.strictEqual(patched.orderKey, byId.get(a)!.orderKey);
     assert.isTrue(patched.autoComplete);
@@ -91,6 +92,97 @@ it.effect("refuses to move a to-do under itself or its descendants", () =>
       list.find((todo) => todo.id === d)!.orderKey < list.find((todo) => todo.id === b)!.orderKey,
     );
   }).pipe(Effect.provide(layerMemory)),
+);
+
+it.effect("puts a new top-level line on a day and a child on its parent's day", () =>
+  Effect.gen(function* () {
+    const todos = yield* seedTree;
+    assert.strictEqual(
+      failureReason(yield* Effect.exit(todos.upsert({ id: TodoId.make("e"), text: "no day" }))),
+      "day-required",
+    );
+    const child = yield* todos.upsert({
+      id: TodoId.make("e"),
+      parentId: a,
+      day: "2030-01-01",
+      text: "child",
+    });
+    assert.strictEqual(child.day, day);
+  }).pipe(Effect.provide(layerMemory)),
+);
+
+it.effect("moves a line with everything under it to another day, last on that day", () =>
+  Effect.gen(function* () {
+    const todos = yield* seedTree;
+    const tomorrow = "2026-12-05";
+    yield* todos.upsert({ id: TodoId.make("x"), day: tomorrow, text: "already there" });
+    const moved = yield* todos.upsert({ id: a, day: tomorrow });
+    const byId = new Map((yield* todos.list).map((todo) => [todo.id, todo]));
+    assert.deepStrictEqual(
+      [a, b, c, d].map((id) => byId.get(id)!.day),
+      [tomorrow, tomorrow, tomorrow, day],
+    );
+    assert.isTrue(byId.get(TodoId.make("x"))!.orderKey < moved.orderKey);
+
+    const outdented = yield* todos.upsert({ id: c, parentId: null });
+    assert.strictEqual(outdented.day, tomorrow);
+    const indented = yield* todos.upsert({ id: c, parentId: d });
+    assert.strictEqual(indented.day, day);
+  }).pipe(Effect.provide(layerMemory)),
+);
+
+it.effect("never completes a plain line, and turning a done to-do into text reopens it", () =>
+  Effect.gen(function* () {
+    const todos = yield* seedTree;
+    const note = yield* todos.upsert({ id: d, isTodo: false, completed: true });
+    assert.isFalse(note.isTodo);
+    assert.strictEqual(note.completedAt, null);
+    yield* todos.upsert({ id: b, completed: true });
+    const text = yield* todos.upsert({ id: b, isTodo: false });
+    assert.strictEqual(text.completedAt, null);
+    const back = yield* todos.upsert({ id: b, isTodo: true });
+    assert.strictEqual(back.completedAt, null);
+  }).pipe(Effect.provide(layerMemory)),
+);
+
+it.effect("puts each line of a list from before day pages on its top-level due date", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-todos-" });
+    const filename = `${dir}/state.sqlite`;
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        CREATE TABLE snow_todos (
+          todo_id TEXT PRIMARY KEY, parent_id TEXT, order_key TEXT NOT NULL, text TEXT NOT NULL,
+          notes TEXT, project_id TEXT, due_on TEXT, remind_at TEXT, reminder_fired_at TEXT,
+          completed_at TEXT, completed_by TEXT, thread_id TEXT, auto_complete INTEGER NOT NULL,
+          created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT
+        )
+      `;
+      const created = "2026-11-30T09:00:00.000Z";
+      yield* sql`
+        INSERT INTO snow_todos
+          (todo_id, parent_id, order_key, text, due_on, auto_complete, created_at, updated_at)
+        VALUES
+          ('dated', NULL, 'n', 'dated', '2026-12-24', 1, ${created}, ${created}),
+          ('under', 'dated', 'n', 'under', NULL, 1, ${created}, ${created}),
+          ('undated', NULL, 'u', 'undated', NULL, 1, ${created}, ${created})
+      `;
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename })));
+    const list = yield* TodoService.TodoService.pipe(
+      Effect.flatMap((todos) => todos.list),
+      Effect.provide(layerAt(filename)),
+    );
+    assert.deepStrictEqual(
+      list.map((todo) => [todo.id, todo.day, todo.isTodo]),
+      [
+        ["dated", "2026-12-24", true],
+        ["under", "2026-12-24", true],
+        ["undated", "2026-11-30", true],
+      ],
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect("records completion once and clears it when reopened", () =>
@@ -199,10 +291,16 @@ it.effect(
       const todos = yield* TodoService.TodoService;
       const thread = ThreadId.make("thread-1");
       const other = ThreadId.make("thread-2");
-      yield* todos.upsert({ id: a, text: "auto", threadId: thread });
-      yield* todos.upsert({ id: b, text: "manual", threadId: thread, autoComplete: false });
-      yield* todos.upsert({ id: c, text: "checked by hand", threadId: thread, completed: true });
-      yield* todos.upsert({ id: d, text: "another thread", threadId: other });
+      yield* todos.upsert({ id: a, day, text: "auto", threadId: thread });
+      yield* todos.upsert({ id: b, day, text: "manual", threadId: thread, autoComplete: false });
+      yield* todos.upsert({
+        id: c,
+        day,
+        text: "checked by hand",
+        threadId: thread,
+        completed: true,
+      });
+      yield* todos.upsert({ id: d, day, text: "another thread", threadId: other });
       const state = () =>
         todos.list.pipe(
           Effect.map((list) =>
@@ -272,7 +370,7 @@ it.effect("leaves a deleted to-do alone when its thread settles", () =>
   Effect.gen(function* () {
     const todos = yield* TodoService.TodoService;
     const thread = ThreadId.make("thread-1");
-    yield* todos.upsert({ id: a, text: "gone", threadId: thread });
+    yield* todos.upsert({ id: a, day, text: "gone", threadId: thread });
     yield* todos.delete({ id: a });
     assert.deepStrictEqual(yield* todos.followThread("settled", thread), []);
     assert.deepStrictEqual(yield* todos.followThread("deleted", thread), []);
@@ -292,9 +390,10 @@ it.effect("fires a due reminder once, again after a new time, and never for done
     const todos = yield* TodoService.TodoService;
     const inMinutes = (minutes: number) =>
       DateTime.now.pipe(Effect.map((now) => DateTime.formatIso(DateTime.add(now, { minutes }))));
-    yield* todos.upsert({ id: a, text: "call back", remindAt: yield* inMinutes(1) });
+    yield* todos.upsert({ id: a, day, text: "call back", remindAt: yield* inMinutes(1) });
     yield* todos.upsert({
       id: b,
+      day,
       text: "done already",
       remindAt: yield* inMinutes(1),
       completed: true,
@@ -343,7 +442,7 @@ it.effect("keeps a fired reminder fired when the server restarts", () =>
     const firstRun = yield* Effect.gen(function* () {
       const todos = yield* TodoService.TodoService;
       // The test clock starts at the epoch, so this time is already due.
-      yield* todos.upsert({ id: a, text: "standup", remindAt: "1969-12-31T23:00:00Z" });
+      yield* todos.upsert({ id: a, day, text: "standup", remindAt: "1969-12-31T23:00:00Z" });
       return yield* todos.fireDueReminders;
     }).pipe(Effect.provide(layerAt(filename)));
     assert.deepStrictEqual(
@@ -364,7 +463,7 @@ it.effect("refuses a reminder time that is not a date and time", () =>
   Effect.gen(function* () {
     const todos = yield* TodoService.TodoService;
     assert.strictEqual(
-      failureReason(yield* Effect.exit(todos.upsert({ id: a, text: "x", remindAt: "soon" }))),
+      failureReason(yield* Effect.exit(todos.upsert({ id: a, day, text: "x", remindAt: "soon" }))),
       "invalid-remind-at",
     );
   }).pipe(Effect.provide(layerMemory)),

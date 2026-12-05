@@ -10,11 +10,12 @@ import {
 import { restrictToParentElement, restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ProjectId, TodoId } from "@t3tools/contracts";
+import { shiftDay } from "@t3tools/client-runtime/state/todoReminders";
+import { EnvironmentId, type IsoDate, ProjectId, TodoId } from "@t3tools/contracts";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
 import { T, useGT } from "gt-react";
-import { ListTodoIcon, PlusIcon } from "lucide-react";
+import { ChevronLeftIcon, ChevronRightIcon, ListTodoIcon, PlusIcon } from "lucide-react";
 import { useContext, useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { isElectron } from "~/env";
@@ -51,22 +52,28 @@ import {
 import { SidebarInset } from "~/components/ui/sidebar";
 import { toastManager } from "~/components/ui/toast";
 import { stackedThreadToast } from "~/components/ui/toastHelpers";
-import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
+import { Input } from "~/components/ui/input";
 
 import { ConvertTodoDialog, type ConvertTodoTarget } from "./ConvertTodoDialog";
-import { TodoOutlineRow, type TodoFocusRequest, type TodoRowKeyInput } from "./TodoOutlineRow";
+import {
+  formatDay,
+  TodoOutlineRow,
+  type TodoFocusRequest,
+  type TodoRowKeyInput,
+} from "./TodoOutlineRow";
 import {
   applyPending,
   buildOutline,
   includeUnsavedText,
+  leftoverTodos,
   pendingFor,
   planDrop,
+  planMoveToDay,
   planOutlineCommand,
   type OutlineChange,
   type OutlineRow,
   type PendingTodo,
   type TodoProjectFilter,
-  type TodoView,
   mergeOutlineChanges,
   settlePending,
   startPending,
@@ -94,7 +101,6 @@ export function TodosPage() {
   const gt = useGT();
   const navigate = useNavigate();
   const search = useSearch({ from: "/_chat/todos" });
-  const view: TodoView = search.view === "all" ? "all" : "today";
   const connectedIds = useConnectedEnvironmentIds();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { environments } = useEnvironments();
@@ -120,11 +126,14 @@ export function TodosPage() {
   const now = DateTime.setZone(DateTime.nowUnsafe(), DateTime.zoneMakeLocal());
   const today = DateTime.formatIsoDate(now);
   const nowIso = DateTime.formatIso(now);
+  const day = search.day ?? today;
   const projectFilter: TodoProjectFilter | null =
     search.environmentId === undefined || search.projectId === undefined
       ? null
       : { environmentId: search.environmentId, projectId: search.projectId };
-  const rows = buildOutline(shownTodos, { view, project: projectFilter, now, collapsed });
+  const rows = buildOutline(shownTodos, { day, project: projectFilter, collapsed });
+  const leftovers =
+    day === today ? leftoverTodos(shownTodos, { today, project: projectFilter }) : [];
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the composer's DOM input once the first subscription result says the list is empty
   useEffect(() => {
     if (!initialComposerFocusPending.current || todosView.waiting) return;
@@ -152,11 +161,11 @@ export function TodosPage() {
   const linkedFocus: TodoFocusRequest | null =
     search.todo === undefined ? null : { key: search.todo, caret: "end" };
 
-  const selectSearch = (nextView: TodoView, project: TodoProjectFilter | null) => {
+  const selectSearch = (nextDay: IsoDate, project: TodoProjectFilter | null) => {
     void navigate({
       to: "/todos",
       search: {
-        view: nextView,
+        ...(nextDay === today ? {} : { day: nextDay }),
         ...(project === null
           ? {}
           : { environmentId: project.environmentId, projectId: project.projectId }),
@@ -259,7 +268,7 @@ export function TodosPage() {
             text,
             parentId: null,
             projectId: projectFilter?.projectId ?? null,
-            ...(view === "today" ? { dueOn: today } : {}),
+            day,
           },
         },
       ],
@@ -281,7 +290,7 @@ export function TodosPage() {
       newId: () => TodoId.make(randomUUID()),
       text: input.text,
       caret: input.caret,
-      newDueOn: view === "today" ? today : null,
+      day,
     });
     const withText =
       command === "delete" || command === "removeEmpty"
@@ -335,37 +344,57 @@ export function TodosPage() {
     >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         <WorkspacePageHeader electron={isElectron} className="border-b">
-          <WorkspaceBreadcrumb ariaLabel={gt`To-dos breadcrumb`} className="flex-1">
+          <WorkspaceBreadcrumb ariaLabel={gt`Today breadcrumb`} className="flex-1">
             <WorkspaceBreadcrumbItem current>
-              <h1 className="truncate">
-                <T>To-dos</T>
-              </h1>
+              <h1 className="truncate">{day === today ? <T>Today</T> : formatDay(day, today)}</h1>
             </WorkspaceBreadcrumbItem>
           </WorkspaceBreadcrumb>
           <div className="ms-auto flex shrink-0 items-center gap-2">
-            <ToggleGroup
-              aria-label={gt`To-do view`}
-              variant="segmented"
-              value={[view]}
-              onValueChange={(next) => {
-                const value = next[0];
-                if (value === "today" || value === "all") selectSearch(value, projectFilter);
-              }}
-            >
-              <Toggle value="today">
-                <T>Today</T>
-              </Toggle>
-              <Toggle value="all">
-                <T>All</T>
-              </Toggle>
-            </ToggleGroup>
+            <div role="group" aria-label={gt`Day`} className="flex items-center gap-1">
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label={gt`Previous day`}
+                onClick={() => selectSearch(shiftDay(day, -1), projectFilter)}
+              >
+                <ChevronLeftIcon />
+              </Button>
+              <Input
+                type="date"
+                size="sm"
+                aria-label={gt`Pick a day`}
+                className="w-36"
+                value={day}
+                onChange={(event) => {
+                  const value = event.currentTarget.value;
+                  if (value.slice(0, 4) >= "1970") selectSearch(value, projectFilter);
+                }}
+              />
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label={gt`Next day`}
+                onClick={() => selectSearch(shiftDay(day, 1), projectFilter)}
+              >
+                <ChevronRightIcon />
+              </Button>
+              {day === today ? null : (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => selectSearch(today, projectFilter)}
+                >
+                  <T>Back to today</T>
+                </Button>
+              )}
+            </div>
             <Select
               value={currentProjectChoice}
               onValueChange={(value) => {
-                if (typeof value === "string") selectSearch(view, readProjectChoice(value));
+                if (typeof value === "string") selectSearch(day, readProjectChoice(value));
               }}
             >
-              <SelectTrigger size="sm" aria-label={gt`Filter to-dos by project`} className="w-44">
+              <SelectTrigger size="sm" aria-label={gt`Filter by project`} className="w-44">
                 <SelectValue>
                   {projectFilter === null
                     ? m("All projects")
@@ -394,7 +423,7 @@ export function TodosPage() {
             </Select>
             <Button size="sm" disabled={!canCreate} onClick={() => createTodo("")}>
               <PlusIcon />
-              <T>New to-do</T>
+              <T>New line</T>
             </Button>
           </div>
         </WorkspacePageHeader>
@@ -405,6 +434,40 @@ export function TodosPage() {
                 <T>Some servers could not send their to-dos.</T>
               </div>
             ) : null}
+            {leftovers.length === 0 ? null : (
+              <section
+                aria-label={gt`Left over from earlier days`}
+                className="mb-3 rounded-lg border border-border/70 bg-muted/30 px-2 py-1.5"
+              >
+                <h2 className="px-1 pb-1 text-xs font-medium text-muted-foreground">
+                  <T>Left over from earlier days</T>
+                </h2>
+                <ul className="m-0 list-none p-0">
+                  {leftovers.map((leftover) => (
+                    <li key={leftover.key} className="flex items-center gap-2 rounded px-1 py-0.5">
+                      <span className="min-w-0 flex-1 truncate text-sm">
+                        {leftover.todo.text === "" ? gt`Untitled` : leftover.todo.text}
+                      </span>
+                      <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
+                        {formatDay(leftover.day, today)}
+                      </span>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={!canCreate}
+                        onClick={() =>
+                          commitChanges([
+                            planMoveToDay(leftover.environmentId, leftover.todo, today),
+                          ])
+                        }
+                      >
+                        <T>Move to today</T>
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
             {rows.length === 0 ? (
               <Empty className="my-auto">
                 <EmptyHeader>
@@ -412,12 +475,12 @@ export function TodosPage() {
                     <ListTodoIcon />
                   </EmptyMedia>
                   <EmptyTitle>
-                    {view === "today" ? <T>Nothing due today</T> : <T>No to-dos yet</T>}
+                    <T>Nothing written for this day</T>
                   </EmptyTitle>
                   <EmptyDescription>
                     <T>
-                      Write one below. Enter makes the next line, Tab indents it, and Command-Enter
-                      on Mac or Ctrl-Enter elsewhere checks it off.
+                      Write below. Enter makes the next line, Tab indents it, and Command-Enter on
+                      Mac or Ctrl-Enter elsewhere turns a line into a to-do, then checks it off.
                     </T>
                   </EmptyDescription>
                 </EmptyHeader>
@@ -434,7 +497,7 @@ export function TodosPage() {
                   items={rows.map((row) => row.key)}
                   strategy={verticalListSortingStrategy}
                 >
-                  <ol aria-label={gt`To-do outline`} className="m-0 list-none p-0">
+                  <ol aria-label={gt`Day outline`} className="m-0 list-none p-0">
                     {rows.map((row) => (
                       <TodoOutlineRow
                         key={row.key}
@@ -487,10 +550,12 @@ export function TodosPage() {
                         }}
                         onSchedule={(target, patch) =>
                           commitChanges([
-                            {
-                              environmentId: target.environmentId,
-                              upsert: { id: target.todo.id, ...patch },
-                            },
+                            patch.day === undefined
+                              ? {
+                                  environmentId: target.environmentId,
+                                  upsert: { id: target.todo.id, remindAt: patch.remindAt ?? null },
+                                }
+                              : planMoveToDay(target.environmentId, target.todo, patch.day),
                           ])
                         }
                         onConvert={(target) =>
@@ -504,9 +569,9 @@ export function TodosPage() {
             )}
             <div className="mt-auto pt-3">
               <input
-                aria-label={gt`Add a to-do`}
+                aria-label={gt`Add a line`}
                 className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none placeholder:text-placeholder focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/30"
-                placeholder={gt`Add a to-do and press Enter`}
+                placeholder={gt`Write a to-do and press Enter`}
                 value={newText}
                 disabled={!canCreate}
                 ref={composerRef}

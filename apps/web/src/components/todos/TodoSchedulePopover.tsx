@@ -1,7 +1,7 @@
 import {
-  dueOnFromPreset,
+  dayFromPreset,
   remindAtFromPreset,
-  type DueOnPreset,
+  type DayPreset,
   type RemindAtPreset,
 } from "@t3tools/client-runtime/state/todoReminders";
 import type { IsoDate, Todo } from "@t3tools/contracts";
@@ -14,9 +14,11 @@ import { Input } from "~/components/ui/input";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "~/components/ui/popover";
 
 export interface TodoSchedulePatch {
-  readonly dueOn?: IsoDate | null;
+  readonly day?: IsoDate;
   readonly remindAt?: string | null;
 }
+
+const isPlausibleYear = (value: string) => value.slice(0, 4) >= "1970";
 
 const pad = (value: number) => String(value).padStart(2, "0");
 
@@ -28,7 +30,7 @@ function toLocalInput(iso: string | null): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-/** The due day and reminder of a to-do: presets first, then any day or time. */
+/** Which day a line is on, and its reminder: presets first, then any day or time. */
 export function TodoSchedulePopover(props: {
   readonly todo: Todo;
   readonly onChange: (patch: TodoSchedulePatch) => void;
@@ -46,10 +48,10 @@ export function TodoSchedulePopover(props: {
     }
     props.onChange({ remindAt });
   };
-  const duePresets: ReadonlyArray<readonly [DueOnPreset, string]> = [
-    ["today", gt({ context: "due date preset" })`Today`],
-    ["tomorrow", gt({ context: "due date preset" })`Tomorrow`],
-    ["next-week", gt({ context: "due date preset" })`Next week`],
+  const dayPresets: ReadonlyArray<readonly [DayPreset, string]> = [
+    ["today", gt({ context: "move a line to this day" })`Today`],
+    ["tomorrow", gt({ context: "move a line to this day" })`Tomorrow`],
+    ["next-week", gt({ context: "move a line to this day" })`Next week`],
   ];
   const reminderPresets: ReadonlyArray<readonly [RemindAtPreset, string]> = [
     ["in-1-hour", gt`In 1 hour`],
@@ -65,8 +67,8 @@ export function TodoSchedulePopover(props: {
             type="button"
             size="icon-xs"
             variant="ghost-muted"
-            aria-label={gt`Set due date or reminder`}
-            title={gt`Set due date or reminder`}
+            aria-label={gt`Move to another day or set a reminder`}
+            title={gt`Move to another day or set a reminder`}
           />
         }
       >
@@ -76,39 +78,30 @@ export function TodoSchedulePopover(props: {
         <div className="flex w-64 flex-col gap-3">
           <section className="flex flex-col gap-1.5">
             <PopoverTitle>
-              <T>Due</T>
+              <T>Move to</T>
             </PopoverTitle>
             <div className="flex flex-wrap gap-1">
-              {duePresets.map(([preset, label]) => (
+              {dayPresets.map(([preset, label]) => (
                 <Button
                   key={preset}
                   type="button"
                   size="xs"
                   variant="outline"
-                  onClick={() => props.onChange({ dueOn: dueOnFromPreset(preset, now()) })}
+                  onClick={() => props.onChange({ day: dayFromPreset(preset, now()) })}
                 >
                   {label}
                 </Button>
               ))}
-              {props.todo.dueOn === null ? null : (
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  onClick={() => props.onChange({ dueOn: null })}
-                >
-                  <T>Clear</T>
-                </Button>
-              )}
             </div>
             <Input
               type="date"
               size="sm"
-              aria-label={gt`Due date`}
-              value={props.todo.dueOn ?? ""}
+              aria-label={gt`Day`}
+              value={props.todo.day}
               onChange={(event) => {
                 const value = event.currentTarget.value;
-                props.onChange({ dueOn: value === "" ? null : value });
+                // Typing a year sends each partial year first; only a full one is a day to move to.
+                if (isPlausibleYear(value)) props.onChange({ day: value });
               }}
             />
           </section>
@@ -143,7 +136,9 @@ export function TodoSchedulePopover(props: {
                 const value = event.currentTarget.value;
                 const date = new Date(value);
                 if (value === "") setReminder(null);
-                else if (!Number.isNaN(date.getTime())) setReminder(date.toISOString());
+                else if (isPlausibleYear(value) && !Number.isNaN(date.getTime())) {
+                  setReminder(date.toISOString());
+                }
               }}
             />
           </section>

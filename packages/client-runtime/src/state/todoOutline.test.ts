@@ -1,6 +1,5 @@
 import type { ScopedTodo } from "./todos.ts";
 import { EnvironmentId, type Todo, TodoId } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -8,14 +7,16 @@ import {
   buildOutline,
   pendingFor,
   includeUnsavedText,
+  leftoverTodos,
   planDrop,
+  planMoveToDay,
   planOutlineCommand,
   resolveOutlineKey,
 } from "./todoOutline.ts";
 
 const environmentId = EnvironmentId.make("home");
 const otherEnvironmentId = EnvironmentId.make("vps");
-const now = DateTime.makeZonedUnsafe("2026-12-04T12:00:00Z");
+const day = "2026-12-04";
 
 const todo = (id: string, overrides: Partial<Todo> = {}): Todo => ({
   id: TodoId.make(id),
@@ -24,7 +25,8 @@ const todo = (id: string, overrides: Partial<Todo> = {}): Todo => ({
   text: id,
   notes: null,
   projectId: null,
-  dueOn: null,
+  day: "2026-12-04",
+  isTodo: true,
   remindAt: null,
   reminderFiredAt: null,
   completedAt: null,
@@ -42,7 +44,7 @@ const scoped = (id: string, overrides: Partial<Todo> = {}, env = environmentId):
 });
 
 const outline = (todos: ReadonlyArray<ScopedTodo>) =>
-  buildOutline(todos, { view: "all", project: null, now, collapsed: new Set() });
+  buildOutline(todos, { day, project: null, collapsed: new Set() });
 
 const commandOptions = (
   rows: ReturnType<typeof outline>,
@@ -55,14 +57,18 @@ const commandOptions = (
   newId: () => TodoId.make("new"),
   text,
   caret,
-  newDueOn: null,
+  day,
 });
 
 describe("resolveOutlineKey", () => {
   it("maps outline editing keys without stealing plain browser shortcuts", () => {
     const base = { mod: false, shift: false, alt: false, caretAtStart: false, empty: false };
     expect(resolveOutlineKey({ ...base, key: "Enter" })).toBe("split");
-    expect(resolveOutlineKey({ ...base, key: "Enter", mod: true })).toBe("toggleComplete");
+    expect(resolveOutlineKey({ ...base, key: "Enter", mod: true })).toBe("cycleTodo");
+    expect(resolveOutlineKey({ ...base, key: "Backspace", caretAtStart: true })).toBe("mergeUp");
+    expect(resolveOutlineKey({ ...base, key: "Backspace", caretAtStart: true, empty: true })).toBe(
+      "removeEmpty",
+    );
     expect(resolveOutlineKey({ ...base, key: "Tab" })).toBe("indent");
     expect(resolveOutlineKey({ ...base, key: "Tab", shift: true })).toBe("outdent");
     expect(resolveOutlineKey({ ...base, key: "ArrowUp", mod: true, shift: true })).toBe("moveUp");
@@ -94,6 +100,8 @@ describe("planOutlineCommand", () => {
           parentId: null,
           orderKey: "l",
           projectId: null,
+          day,
+          isTodo: true,
         },
       },
     ]);
@@ -108,9 +116,8 @@ describe("planOutlineCommand", () => {
       scoped("move", { orderKey: "u" }),
     ];
     const rows = buildOutline(todos, {
-      view: "all",
+      day,
       project: null,
-      now,
       collapsed: new Set([`${environmentId}|parent`]),
     });
     const plan = planOutlineCommand("indent", rows[1]!.key, commandOptions(rows, todos, "move"));
@@ -142,15 +149,93 @@ describe("planOutlineCommand", () => {
   it("marks an uncompleted todo complete without touching completedBy", () => {
     const todos = [scoped("a")];
     const rows = outline(todos);
-    const plan = planOutlineCommand(
-      "toggleComplete",
-      rows[0]!.key,
-      commandOptions(rows, todos, "a"),
-    );
+    const plan = planOutlineCommand("cycleTodo", rows[0]!.key, commandOptions(rows, todos, "a"));
 
     expect(plan.changes).toEqual([
       { environmentId, upsert: { id: TodoId.make("a"), completed: true } },
     ]);
+  });
+});
+
+describe("day pages", () => {
+  it("shows a day's lines with their children, even a child not yet moved with its parent", () => {
+    const moved = TodoId.make("moved");
+    const todos = [
+      scoped("today", { orderKey: "b" }),
+      scoped("moved", { orderKey: "n", day: "2026-12-05" }),
+      scoped("child", { parentId: moved, day }),
+    ];
+    expect(outline(todos).map((row) => row.todo.id)).toEqual(["today"]);
+    expect(
+      buildOutline(todos, { day: "2026-12-05", project: null, collapsed: new Set() }).map(
+        (row) => row.todo.id,
+      ),
+    ).toEqual(["moved", "child"]);
+  });
+
+  it("orders a new line among the page's own lines, not other days'", () => {
+    const todos = [
+      scoped("a", { orderKey: "b" }),
+      scoped("elsewhere", { orderKey: "n", day: "2026-12-05" }),
+    ];
+    const rows = outline(todos);
+    const plan = planOutlineCommand("split", rows[0]!.key, commandOptions(rows, todos, "a"));
+    expect(plan.changes[0]!.upsert).toMatchObject({ parentId: null, day });
+    expect(plan.changes[0]!.upsert!.orderKey! > "b").toBe(true);
+  });
+
+  it("lists open to-dos from earlier days, latest day first, but not notes or done ones", () => {
+    const old = TodoId.make("old");
+    const todos = [
+      scoped("old", { day: "2026-12-01" }),
+      scoped("old-child", { parentId: old, day: "2026-12-01" }),
+      scoped("yesterday", { day: "2026-12-03" }),
+      scoped("note", { day: "2026-12-03", isTodo: false }),
+      scoped("done", { day: "2026-12-03", completedAt: "2026-12-03T10:00:00.000Z" }),
+      scoped("today", { day }),
+    ];
+    expect(
+      leftoverTodos(todos, { today: day, project: null }).map((entry) => entry.todo.id),
+    ).toEqual(["yesterday", "old", "old-child"]);
+  });
+
+  it("moves a line to the end of another day at the top level", () => {
+    expect(
+      planMoveToDay(environmentId, todo("a", { parentId: TodoId.make("p") }), "2026-12-07"),
+    ).toEqual({
+      environmentId,
+      upsert: { id: TodoId.make("a"), parentId: null, day: "2026-12-07" },
+    });
+  });
+
+  it("cycles a line from text to to-do to done and back to text", () => {
+    const next = (overrides: Partial<Todo>) => {
+      const todos = [scoped("a", overrides)];
+      const rows = outline(todos);
+      return planOutlineCommand("cycleTodo", rows[0]!.key, commandOptions(rows, todos, "a"))
+        .changes[0]!.upsert;
+    };
+    expect(next({ isTodo: false })).toEqual({ id: TodoId.make("a"), isTodo: true });
+    expect(next({})).toEqual({ id: TodoId.make("a"), completed: true });
+    expect(next({ completedAt: "2026-12-04T10:00:00.000Z" })).toEqual({
+      id: TodoId.make("a"),
+      isTodo: false,
+    });
+  });
+
+  it("merges a line into the one above when Backspace is pressed at its start", () => {
+    const todos = [scoped("a", { text: "buy ", orderKey: "b" }), scoped("b", { orderKey: "n" })];
+    const rows = outline(todos);
+    const plan = planOutlineCommand(
+      "mergeUp",
+      rows[1]!.key,
+      commandOptions(rows, todos, "milk", 0),
+    );
+    expect(plan.changes).toEqual([
+      { environmentId, upsert: { id: TodoId.make("a"), text: "buy milk" } },
+      { environmentId, deleteId: TodoId.make("b") },
+    ]);
+    expect(plan.focus).toEqual({ key: rows[0]!.key, caret: 4 });
   });
 });
 

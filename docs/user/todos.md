@@ -1,30 +1,33 @@
-# To-dos
+# Today
 
-To-dos are one list per environment, kept on its server, so every device connected to it sees the same list. Open **To-dos** from the sidebar or the command palette on desktop and web, or the **To-dos** tab on mobile.
+**Today** is a page per day for notes and to-dos. Each environment keeps its pages on its server, so every device connected to it sees the same pages. Open **Today** from the sidebar or the command palette on desktop and web, or the **Today** tab on mobile.
 
-**Today** shows what is due today or overdue, plus what you finished today. **All** shows the whole list. Filter either view by project.
+Use the arrows to go to the day before or after, or pick a date. **Back to today** returns to today's page.
 
-## Write an outline from the keyboard
+A line is a note until you make it a to-do. On today's page, **Left over from earlier days** lists the to-dos you did not finish on earlier days. They stay on their own day until you click **Move to today**.
 
-| Key                          | Action                            |
-| ---------------------------- | --------------------------------- |
-| Enter                        | New to-do below                   |
-| Tab / Shift+Tab              | Indent / outdent                  |
-| Cmd+Enter (Ctrl+Enter)       | Check off or reopen               |
-| Cmd+Shift+↑↓ (Ctrl+Shift+↑↓) | Move up or down                   |
-| Cmd+↑↓ (Ctrl+↑↓)             | Collapse or expand subtasks       |
-| Cmd+Shift+Backspace          | Delete the to-do and its subtasks |
+## Write from the keyboard
 
-Checking off a parent does not check off its subtasks; the parent shows how many are done. Deleting shows an **Undo** button for a few seconds.
+| Key                          | Action                                  |
+| ---------------------------- | --------------------------------------- |
+| Enter                        | New line below                          |
+| Tab / Shift+Tab              | Indent / outdent                        |
+| Cmd+Enter (Ctrl+Enter)       | Note → to-do → done → note              |
+| Backspace at the line start  | Join the line to the one above          |
+| Cmd+Shift+↑↓ (Ctrl+Shift+↑↓) | Move up or down                         |
+| Cmd+↑↓ (Ctrl+↑↓)             | Collapse or expand the lines under it   |
+| Cmd+Shift+Backspace          | Delete the line and everything under it |
 
-On mobile, tap the circle to check a to-do off, swipe left to delete, and long-press for indent, move, due date, reminder, and **Turn into a thread**.
+Checking off a parent does not check off the to-dos under it; the parent shows how many are done. Deleting shows an **Undo** button for a few seconds.
 
-## Due dates and reminders
+On mobile, tap the circle to check a to-do off, swipe left to delete, and long-press to make a line a to-do or a note, move it to another day, set a reminder, indent it, or **Turn into a thread**.
 
-Hover a to-do and click the calendar button to set a due day (today, tomorrow, next week, or any date) and a reminder (in an hour, this evening, tomorrow morning, or any time).
+## Move a line to another day and set reminders
 
-- **Desktop and web** show the reminder as a notification when the window is in the background, or as a toast when it is in front. Clicking it opens the list on that to-do. The browser asks for notification permission the first time you set a reminder; without it, background reminders stay silent.
-- **Mobile** rings at the reminder time even when the app is closed, and a tap opens the To-dos tab. A reminder set on another device reaches the phone once the app has opened and synced the list.
+Hover a line and click the calendar button to move it to today, tomorrow, next week, or any date. The lines under it move with it. The same button sets a reminder (in an hour, this evening, tomorrow morning, or any time).
+
+- **Desktop and web** show the reminder as a notification when the window is in the background, or as a toast when it is in front. Clicking it opens that line's day. The browser asks for notification permission the first time you set a reminder; without it, background reminders stay silent.
+- **Mobile** rings at the reminder time even when the app is closed, and a tap opens the Today tab. A reminder set on another device reaches the phone once the app has opened and synced.
 
 A reminder rings once. Changing its time sets it again; a finished to-do does not ring.
 

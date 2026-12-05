@@ -37,7 +37,8 @@ interface TodoRow {
   readonly text: string;
   readonly notes: string | null;
   readonly project_id: string | null;
-  readonly due_on: string | null;
+  readonly day: string;
+  readonly is_todo: number;
   readonly remind_at: string | null;
   readonly reminder_fired_at: string | null;
   readonly completed_at: string | null;
@@ -57,7 +58,8 @@ const rowToTodo = (row: TodoRow) =>
     text: row.text,
     notes: row.notes,
     projectId: row.project_id,
-    dueOn: row.due_on,
+    day: row.day,
+    isTodo: row.is_todo === 1,
     remindAt: row.remind_at,
     reminderFiredAt: row.reminder_fired_at,
     completedAt: row.completed_at,
@@ -106,7 +108,8 @@ const make = Effect.gen(function* () {
       text TEXT NOT NULL,
       notes TEXT,
       project_id TEXT,
-      due_on TEXT,
+      day TEXT NOT NULL,
+      is_todo INTEGER NOT NULL DEFAULT 1,
       remind_at TEXT,
       reminder_fired_at TEXT,
       completed_at TEXT,
@@ -118,6 +121,28 @@ const make = Effect.gen(function* () {
       deleted_at TEXT
     )
   `;
+  // Lists made before day pages had a due date instead: each line moves to its top-level
+  // ancestor's due date, or the day that ancestor was written.
+  const columns = yield* sql<{ readonly name: string }>`PRAGMA table_info(snow_todos)`;
+  if (!columns.some((column) => column.name === "day")) {
+    yield* sql.withTransaction(
+      Effect.all([
+        sql`ALTER TABLE snow_todos ADD COLUMN day TEXT`,
+        sql`ALTER TABLE snow_todos ADD COLUMN is_todo INTEGER NOT NULL DEFAULT 1`,
+        sql`
+          WITH RECURSIVE tree(id, day) AS (
+            SELECT todo_id, COALESCE(due_on, substr(created_at, 1, 10))
+            FROM snow_todos WHERE parent_id IS NULL
+            UNION
+            SELECT snow_todos.todo_id, tree.day
+            FROM snow_todos JOIN tree ON snow_todos.parent_id = tree.id
+          )
+          UPDATE snow_todos SET day = (SELECT day FROM tree WHERE tree.id = snow_todos.todo_id)
+        `,
+        sql`UPDATE snow_todos SET day = substr(created_at, 1, 10) WHERE day IS NULL`,
+      ]),
+    );
+  }
   yield* sql`
     CREATE INDEX IF NOT EXISTS idx_snow_todos_parent
     ON snow_todos(parent_id, order_key)
@@ -151,16 +176,18 @@ const make = Effect.gen(function* () {
       SELECT * FROM snow_todos WHERE todo_id = ${id}
     `.pipe(Effect.map((rows) => rows[0]));
 
-  const isAlive = (id: TodoId) =>
-    sql<{ readonly found: number }>`
-      SELECT 1 AS found FROM snow_todos WHERE todo_id = ${id} AND deleted_at IS NULL
-    `.pipe(Effect.map((rows) => rows.length > 0));
-
-  const lastSiblingKey = (parentId: TodoId | null) =>
-    sql<{ readonly order_key: string | null }>`
-      SELECT MAX(order_key) AS order_key FROM snow_todos
-      WHERE parent_id IS ${parentId} AND deleted_at IS NULL
-    `.pipe(Effect.map((rows) => rows[0]?.order_key ?? null));
+  // Top-level lines are siblings only of the other top-level lines on their day.
+  const lastSiblingKey = (parentId: TodoId | null, day: string) =>
+    (parentId === null
+      ? sql<{ readonly order_key: string | null }>`
+          SELECT MAX(order_key) AS order_key FROM snow_todos
+          WHERE parent_id IS NULL AND day = ${day} AND deleted_at IS NULL
+        `
+      : sql<{ readonly order_key: string | null }>`
+          SELECT MAX(order_key) AS order_key FROM snow_todos
+          WHERE parent_id = ${parentId} AND deleted_at IS NULL
+        `
+    ).pipe(Effect.map((rows) => rows[0]?.order_key ?? null));
 
   // UNION, not UNION ALL, so a cycle already in the table cannot loop forever.
   const isAncestorOrSelf = (candidate: TodoId, of: TodoId) =>
@@ -220,25 +247,37 @@ const make = Effect.gen(function* () {
       const current = existing === undefined ? undefined : yield* rowToTodo(existing);
 
       const parentId = input.parentId === undefined ? (current?.parentId ?? null) : input.parentId;
-      const moved = current === undefined || parentId !== current.parentId;
-      if (parentId !== null && moved) {
-        if (!(yield* isAlive(parentId))) {
-          return yield* new TodoError({ reason: "parent-not-found", todoId: input.id });
-        }
-        if (current !== undefined && (yield* isAncestorOrSelf(input.id, parentId))) {
-          return yield* new TodoError({ reason: "cycle", todoId: input.id });
-        }
+      const parent = parentId === null ? undefined : yield* findRow(parentId);
+      if (parentId !== null && (parent === undefined || parent.deleted_at !== null)) {
+        return yield* new TodoError({ reason: "parent-not-found", todoId: input.id });
       }
+      if (
+        parentId !== null &&
+        current !== undefined &&
+        parentId !== current.parentId &&
+        (yield* isAncestorOrSelf(input.id, parentId))
+      ) {
+        return yield* new TodoError({ reason: "cycle", todoId: input.id });
+      }
+      const day = parent?.day ?? input.day ?? current?.day;
+      if (day === undefined) {
+        return yield* new TodoError({ reason: "day-required", todoId: input.id });
+      }
+      const moved =
+        current === undefined ||
+        parentId !== current.parentId ||
+        (parentId === null && day !== current.day);
       let orderKey = input.orderKey ?? current?.orderKey;
       if (input.orderKey === undefined && moved) {
-        orderKey = pinOrderKeyBetween(yield* lastSiblingKey(parentId), null) ?? undefined;
+        orderKey = pinOrderKeyBetween(yield* lastSiblingKey(parentId, day), null) ?? undefined;
       }
       if (orderKey === undefined) {
         return yield* new TodoError({ reason: "order-key-exhausted", todoId: input.id });
       }
 
+      const isTodo = input.isTodo ?? current?.isTodo ?? true;
       const wasCompleted = current !== undefined && current.completedAt !== null;
-      const completion = !(input.completed ?? wasCompleted)
+      const completion = !(isTodo && (input.completed ?? wasCompleted))
         ? { completedAt: null, completedBy: null }
         : wasCompleted
           ? { completedAt: current.completedAt, completedBy: current.completedBy }
@@ -261,7 +300,8 @@ const make = Effect.gen(function* () {
         text: input.text ?? current?.text ?? "",
         notes: input.notes === undefined ? (current?.notes ?? null) : input.notes,
         projectId: input.projectId === undefined ? (current?.projectId ?? null) : input.projectId,
-        dueOn: input.dueOn === undefined ? (current?.dueOn ?? null) : input.dueOn,
+        day,
+        isTodo,
         remindAt,
         reminderFiredAt:
           remindAt === (current?.remindAt ?? null) ? (current?.reminderFiredAt ?? null) : null,
@@ -273,12 +313,13 @@ const make = Effect.gen(function* () {
       };
       yield* sql`
         INSERT INTO snow_todos (
-          todo_id, parent_id, order_key, text, notes, project_id, due_on, remind_at,
+          todo_id, parent_id, order_key, text, notes, project_id, day, is_todo, remind_at,
           reminder_fired_at, completed_at, completed_by, thread_id, auto_complete,
           created_at, updated_at
         ) VALUES (
           ${next.id}, ${next.parentId}, ${next.orderKey}, ${next.text}, ${next.notes},
-          ${next.projectId}, ${next.dueOn}, ${next.remindAt}, ${next.reminderFiredAt},
+          ${next.projectId}, ${next.day}, ${next.isTodo ? 1 : 0}, ${next.remindAt},
+          ${next.reminderFiredAt},
           ${next.completedAt}, ${next.completedBy}, ${next.threadId},
           ${next.autoComplete ? 1 : 0}, ${next.createdAt}, ${next.updatedAt}
         )
@@ -288,7 +329,8 @@ const make = Effect.gen(function* () {
           text = excluded.text,
           notes = excluded.notes,
           project_id = excluded.project_id,
-          due_on = excluded.due_on,
+          day = excluded.day,
+          is_todo = excluded.is_todo,
           remind_at = excluded.remind_at,
           reminder_fired_at = excluded.reminder_fired_at,
           completed_at = excluded.completed_at,
@@ -297,7 +339,25 @@ const make = Effect.gen(function* () {
           auto_complete = excluded.auto_complete,
           updated_at = excluded.updated_at
       `;
-      yield* PubSub.publish(changes, { _tag: "changed", todos: [next], removed: [] });
+      // Everything under a line is on that line's day.
+      const descendants =
+        current === undefined || current.day === day
+          ? []
+          : yield* sql<TodoRow>`
+              WITH RECURSIVE subtree(id) AS (
+                SELECT todo_id FROM snow_todos WHERE parent_id = ${next.id}
+                UNION
+                SELECT todo_id FROM snow_todos JOIN subtree ON snow_todos.parent_id = subtree.id
+              )
+              UPDATE snow_todos SET day = ${day}, updated_at = ${now}
+              WHERE todo_id IN (SELECT id FROM subtree) AND deleted_at IS NULL
+              RETURNING *
+            `.pipe(Effect.flatMap((rows) => Effect.forEach(rows, rowToTodo)));
+      yield* PubSub.publish(changes, {
+        _tag: "changed",
+        todos: [next, ...descendants],
+        removed: [],
+      });
       return next;
     },
     toPersistenceError,
@@ -390,7 +450,7 @@ const make = Effect.gen(function* () {
               UPDATE snow_todos
               SET completed_at = ${now}, completed_by = 'thread', updated_at = ${now}
               WHERE thread_id = ${threadId} AND deleted_at IS NULL
-                AND auto_complete = 1 AND completed_at IS NULL
+                AND auto_complete = 1 AND is_todo = 1 AND completed_at IS NULL
               RETURNING *
             `
           : change === "unsettled"

@@ -1,7 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import * as DateTime from "effect/DateTime";
-
-import { applyTodosUpdate, flattenTodoTree, isInToday, type Todo, TodoId } from "./todo.ts";
+import { applyTodosUpdate, flattenTodoTree, type Todo, TodoId } from "./todo.ts";
 
 const todo = (overrides: Omit<Partial<Todo>, "id"> & { readonly id: string }): Todo => ({
   parentId: null,
@@ -9,7 +7,8 @@ const todo = (overrides: Omit<Partial<Todo>, "id"> & { readonly id: string }): T
   text: overrides.id,
   notes: null,
   projectId: null,
-  dueOn: null,
+  day: "2026-12-01",
+  isTodo: true,
   remindAt: null,
   reminderFiredAt: null,
   completedAt: null,
@@ -20,88 +19,6 @@ const todo = (overrides: Omit<Partial<Todo>, "id"> & { readonly id: string }): T
   updatedAt: "2026-12-01T00:00:00.000Z",
   ...overrides,
   id: TodoId.make(overrides.id),
-});
-
-describe("isInToday", () => {
-  const shanghai = "Asia/Shanghai";
-  const losAngeles = "America/Los_Angeles";
-  // 2026-12-04 18:00 in Shanghai, 02:00 the same day in Los Angeles.
-  const midday = "2026-12-04T10:00:00.000Z";
-  // 2026-12-05 00:10 in Shanghai, still 2026-12-04 08:10 in Los Angeles.
-  const pastShanghaiMidnight = "2026-12-04T16:10:00.000Z";
-
-  it.each([
-    { name: "overdue and open", now: midday, zone: shanghai, dueOn: "2026-12-03", expected: true },
-    {
-      name: "due today and open",
-      now: midday,
-      zone: shanghai,
-      dueOn: "2026-12-04",
-      expected: true,
-    },
-    { name: "due tomorrow", now: midday, zone: shanghai, dueOn: "2026-12-05", expected: false },
-    { name: "no due date", now: midday, zone: shanghai, expected: false },
-    {
-      name: "completed today",
-      now: midday,
-      zone: shanghai,
-      completedAt: "2026-12-04T01:00:00.000Z",
-      expected: true,
-    },
-    {
-      name: "completed yesterday though due today",
-      now: midday,
-      zone: shanghai,
-      dueOn: "2026-12-04",
-      completedAt: "2026-12-03T10:00:00.000Z",
-      expected: false,
-    },
-    {
-      name: "completed before Shanghai's midnight, read after it",
-      now: pastShanghaiMidnight,
-      zone: shanghai,
-      completedAt: "2026-12-04T15:50:00.000Z",
-      expected: false,
-    },
-    {
-      name: "the same completion read in Los Angeles, where the day has not turned",
-      now: pastShanghaiMidnight,
-      zone: losAngeles,
-      completedAt: "2026-12-04T15:50:00.000Z",
-      expected: true,
-    },
-    {
-      name: "due on Shanghai's new day",
-      now: pastShanghaiMidnight,
-      zone: shanghai,
-      dueOn: "2026-12-05",
-      expected: true,
-    },
-    {
-      name: "due on that day, read in Los Angeles a day behind",
-      now: pastShanghaiMidnight,
-      zone: losAngeles,
-      dueOn: "2026-12-05",
-      expected: false,
-    },
-    {
-      name: "thread working on a to-do due later",
-      now: midday,
-      zone: shanghai,
-      dueOn: "2026-12-20",
-      threadActive: true,
-      expected: true,
-    },
-  ])("$name", ({ now, zone, dueOn, completedAt, threadActive, expected }) => {
-    const item = todo({
-      id: "a",
-      dueOn: dueOn ?? null,
-      completedAt: completedAt ?? null,
-      completedBy: completedAt === undefined ? null : "user",
-    });
-    const zoned = DateTime.makeZonedUnsafe(now, { timeZone: zone });
-    expect(isInToday(item, { now: zoned, threadActive: threadActive ?? false })).toBe(expected);
-  });
 });
 
 describe("applyTodosUpdate", () => {
@@ -148,6 +65,16 @@ describe("flattenTodoTree", () => {
       ["root-2", 0, 0, 0],
       ["orphan", 0, 0, 0],
     ]);
+  });
+
+  it("counts only to-do children toward a parent's progress", () => {
+    const rows = flattenTodoTree([
+      todo({ id: "parent" }),
+      todo({ id: "done", parentId: TodoId.make("parent"), orderKey: "n", completedAt: "x" }),
+      todo({ id: "open", parentId: TodoId.make("parent"), orderKey: "u" }),
+      todo({ id: "note", parentId: TodoId.make("parent"), orderKey: "x", isTodo: false }),
+    ]);
+    expect(rows[0]).toMatchObject({ childCount: 3, todoChildCount: 2, completedChildCount: 1 });
   });
 
   it("hides the children of a collapsed to-do", () => {

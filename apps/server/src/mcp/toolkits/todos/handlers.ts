@@ -1,6 +1,5 @@
 import {
   flattenTodoTree,
-  isInToday,
   OrchestratorMcpFailure,
   type Todo,
   type TodoError,
@@ -23,7 +22,8 @@ const toMcpTodo = (todo: Todo, depth: number): McpTodo => ({
   text: todo.text,
   notes: todo.notes,
   projectId: todo.projectId,
-  dueOn: todo.dueOn,
+  day: todo.day,
+  isTodo: todo.isTodo,
   completedAt: todo.completedAt,
   threadId: todo.threadId,
 });
@@ -59,23 +59,28 @@ const make = Effect.gen(function* () {
     return shell?.projectId ?? null;
   });
 
+  // The server runs on the user's machine, so its zone is the user's day.
+  const localToday = DateTime.nowInCurrentZone.pipe(
+    Effect.provide(DateTime.layerCurrentZoneLocal),
+    Effect.map(DateTime.formatIsoDate),
+  );
+
   return {
     list_todos: McpToolAccess.reads((input) =>
       Effect.gen(function* () {
         const view = input.view ?? "open";
         const threadId = input.thisThread === true ? yield* callerThreadId() : undefined;
-        const now = yield* DateTime.nowInCurrentZone.pipe(
-          Effect.provide(DateTime.layerCurrentZoneLocal),
-        );
+        const today = yield* localToday;
         const all = yield* todos.list.pipe(Effect.mapError(toFailure));
+        const open = (todo: Todo) => todo.isTodo && todo.completedAt === null;
         const kept = all.filter(
           (todo) =>
             (input.projectId === undefined || todo.projectId === input.projectId) &&
             (threadId === undefined || todo.threadId === threadId) &&
             (view === "all" ||
               (view === "open"
-                ? todo.completedAt === null
-                : isInToday(todo, { now, threadActive: false }))),
+                ? open(todo)
+                : todo.day === today || (todo.day < today && open(todo)))),
         );
         const rows = flattenTodoTree(kept);
         return {
@@ -108,6 +113,9 @@ const make = Effect.gen(function* () {
                 id,
                 ...given,
                 ...(projectId === undefined ? {} : { projectId }),
+                ...(todoId === undefined && given.day === undefined
+                  ? { day: yield* localToday }
+                  : {}),
                 ...(threadId === undefined ? {} : { threadId }),
               },
               { existingOnly: todoId !== undefined },

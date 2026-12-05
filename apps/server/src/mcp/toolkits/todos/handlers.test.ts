@@ -95,19 +95,22 @@ describe("to-do toolkit handlers", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("lists only open to-dos due by today in the today view", () =>
+  it.effect("lists today's page and earlier open to-dos in the today view", () =>
     Effect.gen(function* () {
       const { call } = yield* setup;
       yield* TestClock.setTime(Date.parse("2026-12-04T12:00:00.000Z"));
       const today = DateTime.formatIsoDate(
         yield* DateTime.nowInCurrentZone.pipe(Effect.provide(DateTime.layerCurrentZoneLocal)),
       );
-      yield* call("save_todo", { text: "Overdue", dueOn: "2000-01-01" });
-      yield* call("save_todo", { text: "Due today", dueOn: today });
-      yield* call("save_todo", { text: "Someday", dueOn: "2999-01-01" });
-      yield* call("save_todo", { text: "Undated" });
+      yield* call("save_todo", { text: "Left over", day: "2000-01-01" });
+      const finished = yield* call("save_todo", { text: "Finished earlier", day: "2000-01-02" });
+      yield* call("complete_todo", { todoId: finished.todo.todoId });
+      yield* call("save_todo", { text: "Old note", day: "2000-01-03", isTodo: false });
+      yield* call("save_todo", { text: "Someday", day: "2999-01-01" });
+      const added = yield* call("save_todo", { text: "Written today" });
+      expect(added.todo.day).toBe(today);
       const listed = yield* call("list_todos", { view: "today" });
-      expect(listed.todos.map((todo) => todo.text)).toEqual(["Overdue", "Due today"]);
+      expect(listed.todos.map((todo) => todo.text).sort()).toEqual(["Left over", "Written today"]);
     }).pipe(Effect.scoped),
   );
 

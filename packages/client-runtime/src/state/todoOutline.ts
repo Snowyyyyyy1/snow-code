@@ -2,7 +2,6 @@ import type { ScopedTodo } from "./todos.ts";
 import {
   type EnvironmentId,
   flattenTodoTree,
-  isInToday,
   type IsoDate,
   type ProjectId,
   type Todo,
@@ -10,10 +9,6 @@ import {
   type TodoUpsertInput,
 } from "@t3tools/contracts";
 import { pinOrderKeyBetween } from "@t3tools/shared/pinOrderKey";
-import type * as DateTime from "effect/DateTime";
-
-export type TodoView = "today" | "all";
-
 export const todoKey = (environmentId: EnvironmentId, id: TodoId) => `${environmentId}|${id}`;
 const keyOf = (scoped: ScopedTodo) => todoKey(scoped.environmentId, scoped.todo.id);
 
@@ -29,6 +24,7 @@ export interface OutlineRow {
   readonly depth: number;
   /** Children in the whole list, so a parent's progress does not change with the view. */
   readonly childCount: number;
+  readonly todoChildCount: number;
   readonly completedChildCount: number;
   /** Children this view shows when the row is expanded; the row folds only when it has some. */
   readonly visibleChildCount: number;
@@ -36,33 +32,56 @@ export interface OutlineRow {
 }
 
 /**
- * The rows the page shows, environment by environment in the order given. The Today view keeps
- * a matched child under its matched parent; a matched child of an unmatched parent shows at the top.
+ * The day of a line's top-level ancestor. The server keeps a subtree on one day, but a move
+ * still waiting for the server has changed only the line that moved.
  */
-export function buildOutline(
+function rootDays(todos: ReadonlyArray<Todo>): ReadonlyMap<TodoId, IsoDate> {
+  const byId = new Map(todos.map((todo) => [todo.id, todo]));
+  const days = new Map<TodoId, IsoDate>();
+  const dayOf = (todo: Todo, seen: Set<TodoId>): IsoDate => {
+    const known = days.get(todo.id);
+    if (known !== undefined) return known;
+    const parent = todo.parentId === null ? undefined : byId.get(todo.parentId);
+    seen.add(todo.id);
+    const day = parent === undefined || seen.has(parent.id) ? todo.day : dayOf(parent, seen);
+    days.set(todo.id, day);
+    return day;
+  };
+  for (const todo of todos) dayOf(todo, new Set());
+  return days;
+}
+
+function groupByEnvironment(
   todos: ReadonlyArray<ScopedTodo>,
-  options: {
-    readonly view: TodoView;
-    readonly project: TodoProjectFilter | null;
-    readonly now: DateTime.Zoned;
-    readonly collapsed: ReadonlySet<string>;
-  },
-): ReadonlyArray<OutlineRow> {
+): ReadonlyMap<EnvironmentId, ReadonlyArray<Todo>> {
   const byEnvironment = new Map<EnvironmentId, Todo[]>();
   for (const { environmentId, todo } of todos) {
     const list = byEnvironment.get(environmentId);
     if (list === undefined) byEnvironment.set(environmentId, [todo]);
     else list.push(todo);
   }
+  return byEnvironment;
+}
+
+/** The rows of one day page, environment by environment in the order given. */
+export function buildOutline(
+  todos: ReadonlyArray<ScopedTodo>,
+  options: {
+    readonly day: IsoDate;
+    readonly project: TodoProjectFilter | null;
+    readonly collapsed: ReadonlySet<string>;
+  },
+): ReadonlyArray<OutlineRow> {
   const rows: OutlineRow[] = [];
-  for (const [environmentId, all] of byEnvironment) {
+  for (const [environmentId, all] of groupByEnvironment(todos)) {
     const { project } = options;
     if (project !== null && project.environmentId !== environmentId) continue;
     const counts = new Map(flattenTodoTree(all).map((row) => [row.todo.id, row]));
+    const days = rootDays(all);
     const shown = all.filter(
       (todo) =>
-        (project === null || todo.projectId === project.projectId) &&
-        (options.view === "all" || isInToday(todo, { now: options.now, threadActive: false })),
+        days.get(todo.id) === options.day &&
+        (project === null || todo.projectId === project.projectId),
     );
     const visibleChildren = new Map(flattenTodoTree(shown).map((row) => [row.todo.id, row]));
     const collapsedIds = new Set(
@@ -78,6 +97,7 @@ export function buildOutline(
         todo: row.todo,
         depth: row.depth,
         childCount: full?.childCount ?? 0,
+        todoChildCount: full?.todoChildCount ?? 0,
         completedChildCount: full?.completedChildCount ?? 0,
         visibleChildCount: visibleChildren.get(row.todo.id)?.childCount ?? 0,
         collapsed: collapsedIds.has(row.todo.id),
@@ -87,14 +107,60 @@ export function buildOutline(
   return rows;
 }
 
+/** An open to-do on a day before `today`, shown at the top of today's page until it is moved. */
+export interface LeftoverTodo {
+  readonly key: string;
+  readonly environmentId: EnvironmentId;
+  readonly todo: Todo;
+  readonly day: IsoDate;
+}
+
+/** Open to-dos from earlier days, latest day first, in outline order within a day. */
+export function leftoverTodos(
+  todos: ReadonlyArray<ScopedTodo>,
+  options: { readonly today: IsoDate; readonly project: TodoProjectFilter | null },
+): ReadonlyArray<LeftoverTodo> {
+  const leftovers: LeftoverTodo[] = [];
+  for (const [environmentId, all] of groupByEnvironment(todos)) {
+    const { project } = options;
+    if (project !== null && project.environmentId !== environmentId) continue;
+    const days = rootDays(all);
+    for (const { todo } of flattenTodoTree(all)) {
+      const day = days.get(todo.id)!;
+      if (
+        day < options.today &&
+        todo.isTodo &&
+        todo.completedAt === null &&
+        (project === null || todo.projectId === project.projectId)
+      ) {
+        leftovers.push({ key: todoKey(environmentId, todo.id), environmentId, todo, day });
+      }
+    }
+  }
+  // A stable sort keeps outline order within each day.
+  return leftovers.sort((left, right) =>
+    left.day < right.day ? 1 : left.day > right.day ? -1 : 0,
+  );
+}
+
+/** Moves a line, and everything under it, to the end of another day's page. */
+export function planMoveToDay(
+  environmentId: EnvironmentId,
+  todo: Todo,
+  day: IsoDate,
+): OutlineChange {
+  return { environmentId, upsert: { id: todo.id, parentId: null, day } };
+}
+
 export type OutlineCommand =
   | "split"
   | "removeEmpty"
+  | "mergeUp"
+  | "cycleTodo"
   | "indent"
   | "outdent"
   | "moveUp"
   | "moveDown"
-  | "toggleComplete"
   | "collapse"
   | "expand"
   | "focusPrevious"
@@ -115,7 +181,7 @@ export interface OutlineKey {
 export function resolveOutlineKey(input: OutlineKey): OutlineCommand | null {
   const { key, mod, shift, alt } = input;
   if (alt) return null;
-  if (key === "Enter") return mod ? (shift ? null : "toggleComplete") : shift ? null : "split";
+  if (key === "Enter") return mod ? (shift ? null : "cycleTodo") : shift ? null : "split";
   if (key === "Tab" && !mod) return shift ? "outdent" : "indent";
   if (key === "ArrowUp")
     return mod ? (shift ? "moveUp" : "collapse") : shift ? null : "focusPrevious";
@@ -123,7 +189,7 @@ export function resolveOutlineKey(input: OutlineKey): OutlineCommand | null {
     return mod ? (shift ? "moveDown" : "expand") : shift ? null : "focusNext";
   if (key === "Backspace") {
     if (mod && shift) return "delete";
-    if (!mod && !shift && input.empty && input.caretAtStart) return "removeEmpty";
+    if (!mod && !shift && input.caretAtStart) return input.empty ? "removeEmpty" : "mergeUp";
   }
   return null;
 }
@@ -136,7 +202,8 @@ export interface OutlineChange {
 
 export interface OutlinePlan {
   readonly changes: ReadonlyArray<OutlineChange>;
-  readonly focus: { readonly key: string; readonly caret: "start" | "end" } | null;
+  /** A number puts the caret after that many characters. */
+  readonly focus: { readonly key: string; readonly caret: "start" | "end" | number } | null;
   /** Fold state to set, by row key. */
   readonly collapsed?: { readonly key: string; readonly value: boolean };
 }
@@ -148,8 +215,8 @@ export interface OutlineContext {
   /** The row's text as typed, which may be ahead of the server. */
   readonly text: string;
   readonly caret: number;
-  /** A new to-do in the Today view is due today, so it stays in view. */
-  readonly newDueOn: IsoDate | null;
+  /** The page's day, which a new top-level line goes on. */
+  readonly day: IsoDate;
 }
 
 const compareSiblings = (left: Todo, right: Todo) =>
@@ -161,13 +228,20 @@ const compareSiblings = (left: Todo, right: Todo) =>
         ? -1
         : 1;
 
+/** A line's siblings; top-level lines are siblings only of the others on the same day. */
 function realSiblings(
   todos: ReadonlyArray<ScopedTodo>,
   environmentId: EnvironmentId,
   parentId: TodoId | null,
+  day: IsoDate,
 ): ReadonlyArray<Todo> {
   return todos
-    .filter((scoped) => scoped.environmentId === environmentId && scoped.todo.parentId === parentId)
+    .filter(
+      (scoped) =>
+        scoped.environmentId === environmentId &&
+        scoped.todo.parentId === parentId &&
+        (parentId !== null || scoped.todo.day === day),
+    )
     .map((scoped) => scoped.todo)
     .sort(compareSiblings);
 }
@@ -232,13 +306,10 @@ export function planOutlineCommand(
       const id = context.newId();
       const before = context.text.slice(0, context.caret).trimEnd();
       const after = context.text.slice(context.caret).trimStart();
-      const fields = {
-        projectId: todo.projectId,
-        ...(context.newDueOn === null ? {} : { dueOn: context.newDueOn }),
-      };
+      const fields = { projectId: todo.projectId, day: context.day, isTodo: todo.isTodo };
       // At the start of a non-empty line the new to-do goes above, and the caret stays put.
       if (context.caret === 0 && context.text !== "") {
-        const siblings = realSiblings(todos, environmentId, todo.parentId);
+        const siblings = realSiblings(todos, environmentId, todo.parentId, context.day);
         const at = siblings.findIndex((sibling) => sibling.id === todo.id);
         return {
           changes: [
@@ -260,7 +331,7 @@ export function planOutlineCommand(
         before === todo.text ? [] : [{ environmentId, upsert: { id: todo.id, text: before } }];
       // An open parent takes the new line as its first child, as in other outliners.
       if (row.visibleChildCount > 0 && !row.collapsed) {
-        const first = realSiblings(todos, environmentId, todo.id)[0];
+        const first = realSiblings(todos, environmentId, todo.id, context.day)[0];
         return {
           changes: [
             ...textChange,
@@ -278,7 +349,7 @@ export function planOutlineCommand(
           focus: { key: todoKey(environmentId, id), caret: "start" },
         };
       }
-      const siblings = realSiblings(todos, environmentId, todo.parentId);
+      const siblings = realSiblings(todos, environmentId, todo.parentId, context.day);
       const at = siblings.findIndex((sibling) => sibling.id === todo.id);
       return {
         changes: [
@@ -305,6 +376,41 @@ export function planOutlineCommand(
         focus: previous === undefined ? null : { key: previous.key, caret: "end" },
       };
     }
+    case "mergeUp": {
+      const previous = rows[index - 1];
+      if (
+        previous === undefined ||
+        previous.environmentId !== environmentId ||
+        row.childCount > 0 ||
+        context.caret !== 0
+      ) {
+        return NOTHING;
+      }
+      return {
+        changes: [
+          {
+            environmentId,
+            upsert: { id: previous.todo.id, text: previous.todo.text + context.text },
+          },
+          { environmentId, deleteId: todo.id },
+        ],
+        focus: { key: previous.key, caret: previous.todo.text.length },
+      };
+    }
+    case "cycleTodo":
+      return {
+        changes: [
+          {
+            environmentId,
+            upsert: !todo.isTodo
+              ? { id: todo.id, isTodo: true }
+              : todo.completedAt === null
+                ? { id: todo.id, completed: true }
+                : { id: todo.id, isTodo: false },
+          },
+        ],
+        focus: stay,
+      };
     case "delete": {
       const next = rows.slice(index + 1).find((candidate) => candidate.depth <= row.depth);
       const target = next ?? rows[index - 1];
@@ -316,7 +422,7 @@ export function planOutlineCommand(
     case "indent": {
       const parent = previousSibling(rows, index);
       if (parent === undefined) return NOTHING;
-      const children = realSiblings(todos, environmentId, parent.todo.id);
+      const children = realSiblings(todos, environmentId, parent.todo.id, context.day);
       return {
         changes: [
           {
@@ -335,7 +441,7 @@ export function planOutlineCommand(
     case "outdent": {
       const parent = visibleParent(rows, index);
       if (parent === undefined || parent.todo.id !== todo.parentId) return NOTHING;
-      const siblings = realSiblings(todos, environmentId, parent.todo.parentId);
+      const siblings = realSiblings(todos, environmentId, parent.todo.parentId, context.day);
       const at = siblings.findIndex((sibling) => sibling.id === parent.todo.id);
       return {
         changes: [
@@ -356,7 +462,7 @@ export function planOutlineCommand(
       const neighbor =
         command === "moveUp" ? previousSibling(rows, index) : nextSibling(rows, index);
       if (neighbor === undefined || neighbor.todo.parentId !== todo.parentId) return NOTHING;
-      const siblings = realSiblings(todos, environmentId, todo.parentId).filter(
+      const siblings = realSiblings(todos, environmentId, todo.parentId, context.day).filter(
         (sibling) => sibling.id !== todo.id,
       );
       const at = siblings.findIndex((sibling) => sibling.id === neighbor.todo.id);
@@ -367,11 +473,6 @@ export function planOutlineCommand(
       if (orderKey === null) return NOTHING;
       return { changes: [{ environmentId, upsert: { id: todo.id, orderKey } }], focus: stay };
     }
-    case "toggleComplete":
-      return {
-        changes: [{ environmentId, upsert: { id: todo.id, completed: todo.completedAt === null } }],
-        focus: stay,
-      };
     case "collapse":
     case "expand":
       if (row.visibleChildCount === 0) return NOTHING;
@@ -441,15 +542,23 @@ export function planDrop(
   if (to > from && rows.slice(from + 1, to + 1).every((row) => row.depth > active.depth)) {
     return null;
   }
-  const siblings = realSiblings(todos, over.environmentId, over.todo.parentId).filter(
-    (sibling) => sibling.id !== active.todo.id,
-  );
+  const siblings = realSiblings(
+    todos,
+    over.environmentId,
+    over.todo.parentId,
+    over.todo.day,
+  ).filter((sibling) => sibling.id !== active.todo.id);
   const at = siblings.findIndex((sibling) => sibling.id === over.todo.id);
   const orderKey =
     from < to ? keyBetween(over.todo, siblings[at + 1]) : keyBetween(siblings[at - 1], over.todo);
   return {
     environmentId: over.environmentId,
-    upsert: { id: active.todo.id, parentId: over.todo.parentId, ...withOrderKey(orderKey) },
+    upsert: {
+      id: active.todo.id,
+      parentId: over.todo.parentId,
+      ...(over.todo.parentId === null ? { day: over.todo.day } : {}),
+      ...withOrderKey(orderKey),
+    },
   };
 }
 
@@ -561,7 +670,8 @@ export function pendingFor(
     text: "",
     notes: null,
     projectId: null,
-    dueOn: null,
+    day: input.day ?? "",
+    isTodo: true,
     remindAt: null,
     reminderFiredAt: null,
     completedAt: null,
@@ -579,14 +689,16 @@ export function pendingFor(
       : // Without a key the server puts it last among its new siblings; show it there too.
         "z".repeat(64));
   const completedFields =
-    completed === undefined
-      ? {}
-      : completed
-        ? {
-            completedAt: base.completedAt ?? now,
-            completedBy: base.completedBy ?? ("user" as const),
-          }
-        : { completedAt: null, completedBy: null };
+    fields.isTodo === false
+      ? { completedAt: null, completedBy: null }
+      : completed === undefined
+        ? {}
+        : completed
+          ? {
+              completedAt: base.completedAt ?? now,
+              completedBy: base.completedBy ?? ("user" as const),
+            }
+          : { completedAt: null, completedBy: null };
   // Mirrors TodoService.upsert: a moved or cleared reminder has not fired.
   const reminderFields =
     fields.remindAt === undefined || fields.remindAt === base.remindAt

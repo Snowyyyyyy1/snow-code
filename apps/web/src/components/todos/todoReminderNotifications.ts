@@ -24,7 +24,7 @@ export function startTodoReminderNotifications(
   const open = (scoped: ScopedTodo) =>
     void router.navigate({
       to: "/todos",
-      search: { view: "all", todo: todoKey(scoped.environmentId, scoped.todo.id) },
+      search: { day: scoped.todo.day, todo: todoKey(scoped.environmentId, scoped.todo.id) },
     });
   const notify = (scoped: ScopedTodo) => {
     const title = m(msg("To-do reminder"));

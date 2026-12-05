@@ -2,9 +2,9 @@ import type { MenuAction } from "@react-native-menu/menu";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { OutlineCommand, OutlineRow } from "@t3tools/client-runtime/state/todoOutline";
 import {
-  dueOnFromPreset,
+  dayFromPreset,
   remindAtFromPreset,
-  type DueOnPreset,
+  type DayPreset,
   type RemindAtPreset,
 } from "@t3tools/client-runtime/state/todoReminders";
 import type { IsoDate, ProjectId } from "@t3tools/contracts";
@@ -24,9 +24,9 @@ import { TodoThreadChip } from "./TodoThreadChip";
 const INDENT_PER_LEVEL = 22;
 const SWIPE_FAIL_OFFSET_Y: [number, number] = [-12, 12];
 const CONVERT_PREFIX = "convert:";
-const DUE_PREFIX = "due:";
+const DAY_PREFIX = "day:";
 const REMIND_PREFIX = "remind:";
-const DUE_PRESETS: ReadonlyArray<DueOnPreset> = ["today", "tomorrow", "next-week"];
+const DAY_PRESETS: ReadonlyArray<DayPreset> = ["today", "tomorrow", "next-week"];
 const REMIND_PRESETS: ReadonlyArray<RemindAtPreset> = [
   "in-1-hour",
   "this-evening",
@@ -34,7 +34,7 @@ const REMIND_PRESETS: ReadonlyArray<RemindAtPreset> = [
 ];
 
 export interface TodoSchedulePatch {
-  readonly dueOn?: IsoDate | null;
+  readonly day?: IsoDate;
   readonly remindAt?: string | null;
 }
 
@@ -43,8 +43,15 @@ function formatRemindAt(remindAt: string, today: string): string {
   const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(
     date,
   );
-  const localDay = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-  return localDay === today ? time : `${formatDueOn(localDay, today)} ${time}`;
+  const year = String(date.getFullYear()).padStart(4, "0");
+  const localDay = `${year}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  if (localDay === today) return time;
+  const dayLabel = new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    ...(year === today.slice(0, 4) ? {} : { year: "numeric" }),
+  }).format(date);
+  return `${dayLabel} ${time}`;
 }
 
 /** Commands the long-press menu offers; the keyboard has the rest. */
@@ -53,15 +60,16 @@ export type TodoMenuCommand = Extract<
   "indent" | "outdent" | "moveUp" | "moveDown" | "delete"
 >;
 
-function formatDueOn(dueOn: string, today: string): string {
+export function formatDay(day: string, today: string): string {
   return new Intl.DateTimeFormat(undefined, {
+    weekday: "short",
     month: "short",
     day: "numeric",
-    ...(dueOn.slice(0, 4) === today.slice(0, 4) ? {} : { year: "numeric" }),
-  }).format(new Date(`${dueOn}T12:00:00`));
+    ...(day.slice(0, 4) === today.slice(0, 4) ? {} : { year: "numeric" }),
+  }).format(new Date(`${day}T12:00:00`));
 }
 
-/** One line of the outline: a circle to check it off, its text, and its progress and due day. */
+/** One line of a day page: a circle to check off a to-do or a dot for a note, its text, and its progress. */
 export function TodoRow(props: {
   readonly row: OutlineRow;
   readonly today: string;
@@ -76,6 +84,8 @@ export function TodoRow(props: {
   readonly onSubmit: (text: string) => void;
   readonly onEndEditing: (text: string) => void;
   readonly onToggleComplete: () => void;
+  /** Turns a note line into a to-do, or a to-do back into a note. */
+  readonly onToggleTodo: () => void;
   readonly onToggleCollapsed: () => void;
   readonly onCommand: (command: TodoMenuCommand) => void;
   readonly onConvert: (projectId: ProjectId) => void;
@@ -86,7 +96,6 @@ export function TodoRow(props: {
   const { row } = props;
   const { todo } = row;
   const completed = todo.completedAt !== null;
-  const overdue = !completed && todo.dueOn !== null && todo.dueOn < props.today;
   const [draft, setDraft] = useState(todo.text);
   const threadShell = useQuietThreadShell(
     todo.threadId === null ? null : scopeThreadRef(row.environmentId, todo.threadId),
@@ -109,10 +118,10 @@ export function TodoRow(props: {
               title: project.title,
             })),
           };
-  const dueLabels: Record<DueOnPreset, string> = {
-    today: gt({ context: "due date preset" })`Today`,
-    tomorrow: gt({ context: "due date preset" })`Tomorrow`,
-    "next-week": gt({ context: "due date preset" })`Next week`,
+  const dayLabels: Record<DayPreset, string> = {
+    today: gt({ context: "move a line to this day" })`Today`,
+    tomorrow: gt({ context: "move a line to this day" })`Tomorrow`,
+    "next-week": gt({ context: "move a line to this day" })`Next week`,
   };
   const remindLabels: Record<RemindAtPreset, string> = {
     "in-1-hour": gt`In 1 hour`,
@@ -121,16 +130,13 @@ export function TodoRow(props: {
   };
   const scheduleActions: MenuAction[] = [
     {
-      id: "due",
-      title: gt`Due`,
+      id: "day",
+      title: gt`Move to`,
       image: "calendar",
-      subactions: [
-        ...DUE_PRESETS.map((preset) => ({
-          id: `${DUE_PREFIX}${preset}`,
-          title: dueLabels[preset],
-        })),
-        ...(todo.dueOn === null ? [] : [{ id: `${DUE_PREFIX}clear`, title: gt`No due date` }]),
-      ],
+      subactions: DAY_PRESETS.map((preset) => ({
+        id: `${DAY_PREFIX}${preset}`,
+        title: dayLabels[preset],
+      })),
     },
     {
       id: "remind",
@@ -149,6 +155,9 @@ export function TodoRow(props: {
   ];
   const actions: MenuAction[] = [
     ...(convertAction === null ? [] : [convertAction]),
+    todo.isTodo
+      ? { id: "toggleTodo", title: gt`Make it a note`, image: "text.alignleft" }
+      : { id: "toggleTodo", title: gt`Make it a to-do`, image: "checklist" },
     ...scheduleActions,
     { id: "indent", title: gt`Indent`, image: "increase.indent" },
     { id: "outdent", title: gt`Outdent`, image: "decrease.indent" },
@@ -179,26 +188,32 @@ export function TodoRow(props: {
       ) : (
         <View className="size-5" />
       )}
-      <Pressable
-        accessibilityRole="checkbox"
-        accessibilityState={{ checked: completed, disabled: !props.canEdit }}
-        accessibilityLabel={completed ? gt`Reopen to-do` : gt`Complete to-do`}
-        disabled={!props.canEdit}
-        hitSlop={10}
-        onPress={props.onToggleComplete}
-      >
-        <SymbolView
-          name={completed ? "checkmark.circle.fill" : "circle"}
-          size={22}
-          tintColorClassName={completed ? "accent-primary" : "accent-icon-muted"}
-        />
-      </Pressable>
+      {todo.isTodo ? (
+        <Pressable
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: completed, disabled: !props.canEdit }}
+          accessibilityLabel={completed ? gt`Reopen to-do` : gt`Complete to-do`}
+          disabled={!props.canEdit}
+          hitSlop={10}
+          onPress={props.onToggleComplete}
+        >
+          <SymbolView
+            name={completed ? "checkmark.circle.fill" : "circle"}
+            size={22}
+            tintColorClassName={completed ? "accent-primary" : "accent-icon-muted"}
+          />
+        </Pressable>
+      ) : (
+        <View className="size-[22px] items-center justify-center">
+          <View className="size-1.5 rounded-full bg-foreground-muted" />
+        </View>
+      )}
       {props.editing ? (
         <AppTextInput
           autoFocus
           value={draft}
           onChangeText={setDraft}
-          placeholder={gt`New to-do`}
+          placeholder={gt`Write something`}
           returnKeyType="next"
           submitBehavior="submit"
           onSubmitEditing={() => props.onSubmit(draft)}
@@ -209,7 +224,7 @@ export function TodoRow(props: {
         <Pressable
           className="flex-1 py-2.5"
           disabled={!props.canEdit}
-          accessibilityHint={gt`Edits the to-do`}
+          accessibilityHint={gt`Edits the line`}
           onPress={() => {
             setDraft(todo.text);
             props.onStartEditing();
@@ -222,26 +237,14 @@ export function TodoRow(props: {
               todo.text === "" && "text-foreground-muted",
             )}
           >
-            {todo.text === "" ? gt`New to-do` : todo.text}
+            {todo.text === "" ? gt`Write something` : todo.text}
           </Text>
         </Pressable>
       )}
       <View className="flex-row items-center gap-1.5">
-        {row.childCount > 0 ? (
+        {row.todoChildCount > 0 ? (
           <Text className="text-xs tabular-nums text-foreground-muted">
-            {row.completedChildCount}/{row.childCount}
-          </Text>
-        ) : null}
-        {todo.dueOn !== null ? (
-          <Text
-            className={cn(
-              "rounded px-1 text-xs tabular-nums",
-              overdue ? "bg-danger/10 text-danger-foreground" : "bg-subtle text-foreground-muted",
-            )}
-          >
-            {overdue
-              ? gt`${{ date: formatDueOn(todo.dueOn, props.today) }} · overdue`
-              : formatDueOn(todo.dueOn, props.today)}
+            {row.completedChildCount}/{row.todoChildCount}
           </Text>
         ) : null}
         {todo.remindAt !== null && !completed ? (
@@ -292,9 +295,13 @@ export function TodoRow(props: {
         onPressAction={({ nativeEvent }) => {
           const event = nativeEvent.event;
           const now = DateTime.setZone(DateTime.nowUnsafe(), DateTime.zoneMakeLocal());
-          if (event.startsWith(DUE_PREFIX)) {
-            const preset = DUE_PRESETS.find((candidate) => `${DUE_PREFIX}${candidate}` === event);
-            props.onSchedule({ dueOn: preset === undefined ? null : dueOnFromPreset(preset, now) });
+          if (event.startsWith(DAY_PREFIX)) {
+            const preset = DAY_PRESETS.find((candidate) => `${DAY_PREFIX}${candidate}` === event);
+            if (preset !== undefined) props.onSchedule({ day: dayFromPreset(preset, now) });
+            return;
+          }
+          if (event === "toggleTodo") {
+            props.onToggleTodo();
             return;
           }
           if (event.startsWith(REMIND_PREFIX)) {

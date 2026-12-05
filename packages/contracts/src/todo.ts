@@ -1,5 +1,3 @@
-import * as DateTime from "effect/DateTime";
-import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { IsoDateTime, ProjectId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
@@ -34,7 +32,10 @@ export const Todo = Schema.Struct({
   notes: Schema.NullOr(TodoNotes),
   /** Belongs to the same environment as the to-do. */
   projectId: Schema.NullOr(ProjectId),
-  dueOn: Schema.NullOr(IsoDate),
+  /** The day page the line is on. A child is always on its top-level ancestor's day. */
+  day: IsoDate,
+  /** A to-do has a checkbox; any other line is plain text and is never completed. */
+  isTodo: Schema.Boolean,
   remindAt: Schema.NullOr(IsoDateTime),
   reminderFiredAt: Schema.NullOr(IsoDateTime),
   /** The only completion state. Whether a to-do is in progress comes from its thread. */
@@ -58,7 +59,13 @@ export const TodoUpsertInput = Schema.Struct({
   text: Schema.optionalKey(TodoText),
   notes: Schema.optionalKey(Schema.NullOr(TodoNotes)),
   projectId: Schema.optionalKey(Schema.NullOr(ProjectId)),
-  dueOn: Schema.optionalKey(Schema.NullOr(IsoDate)),
+  /**
+   * Moves a top-level line and everything under it to another day. A new top-level line needs
+   * one; a line placed under a parent takes the parent's day instead.
+   */
+  day: Schema.optionalKey(IsoDate),
+  /** Turning a to-do into plain text also clears its completion. */
+  isTodo: Schema.optionalKey(Schema.Boolean),
   /** A changed time fires again even if the earlier one already fired. */
   remindAt: Schema.optionalKey(Schema.NullOr(IsoDateTime)),
   completed: Schema.optionalKey(Schema.Boolean),
@@ -99,6 +106,7 @@ export class TodoError extends Schema.TaggedError<TodoError>()("TodoError", {
     "cycle",
     "order-key-exhausted",
     "invalid-remind-at",
+    "day-required",
     "persistence",
   ]),
   todoId: Schema.optional(TodoId),
@@ -118,6 +126,8 @@ export class TodoError extends Schema.TaggedError<TodoError>()("TodoError", {
         return "Could not place the to-do after its siblings.";
       case "invalid-remind-at":
         return "The reminder time is not a valid date and time.";
+      case "day-required":
+        return "A new top-level line needs a day.";
       case "persistence":
         return "Could not read or write to-dos.";
     }
@@ -151,6 +161,8 @@ export interface TodoTreeRow {
   readonly todo: Todo;
   readonly depth: number;
   readonly childCount: number;
+  /** Progress counts only children that are to-dos, not plain lines. */
+  readonly todoChildCount: number;
   readonly completedChildCount: number;
 }
 
@@ -181,32 +193,13 @@ export function flattenTodoTree(
         todo,
         depth,
         childCount: own.length,
-        completedChildCount: own.filter((child) => child.completedAt !== null).length,
+        todoChildCount: own.filter((child) => child.isTodo).length,
+        completedChildCount: own.filter((child) => child.isTodo && child.completedAt !== null)
+          .length,
       });
       if (!collapsed.has(todo.id)) visit(todo.id, depth + 1);
     }
   };
   visit(null, 0);
   return rows;
-}
-
-/**
- * The Today view: open to-dos due today or earlier, to-dos completed today,
- * and to-dos whose thread is working or waiting on the user.
- * Days are calendar days in `now`'s time zone.
- */
-export function isInToday(
-  todo: Todo,
-  options: { readonly now: DateTime.Zoned; readonly threadActive: boolean },
-): boolean {
-  if (options.threadActive) return true;
-  const today = DateTime.formatIsoDate(options.now);
-  if (todo.completedAt !== null) {
-    return Option.match(DateTime.make(todo.completedAt), {
-      onNone: () => false,
-      onSome: (completedAt) =>
-        DateTime.formatIsoDate(DateTime.setZone(completedAt, options.now.zone)) === today,
-    });
-  }
-  return todo.dueOn !== null && todo.dueOn <= today;
 }
