@@ -1,17 +1,32 @@
 import { getI18nCache, getI18nConfig, type I18nCache, type I18nConfig } from "gt-i18n/internal";
 
-const PRODUCT_NAME_PATTERN = /T3 Code/g;
 const INSTALLED = Symbol.for("snow-code.product-name-substitution");
 
+// Upstream copy names the CLI as `t3`, `t3 <command>`, and `npx t3@<tag>`; only code spans change.
+export const substituteProductCopy = (value: string) =>
+  value
+    .replace(/T3([ -])Code/g, "Snow$1Code")
+    .replace(/npx t3@/g, "npx @snowyy/snw@")
+    .replace(/`t3(?=[\s`])/g, "`snw");
+
+// The same catalog entry must map to the same object: hooks read translations as store
+// snapshots, and a fresh object on every read re-renders forever.
+const substitutedObjects = new WeakMap<object, unknown>();
+
 function substituteProductName(value: unknown): unknown {
-  if (typeof value === "string") return value.replace(PRODUCT_NAME_PATTERN, "Snow Code");
-  if (Array.isArray(value)) return value.map(substituteProductName);
+  if (typeof value === "string") return substituteProductCopy(value);
   if (typeof value !== "object" || value === null) return value;
   const prototype = Object.getPrototypeOf(value);
-  if (prototype !== Object.prototype && prototype !== null) return value;
-  return Object.fromEntries(
-    Object.entries(value).map(([key, entry]) => [key, substituteProductName(entry)]),
-  );
+  if (!Array.isArray(value) && prototype !== Object.prototype && prototype !== null) return value;
+  const cached = substitutedObjects.get(value);
+  if (cached !== undefined) return cached;
+  const substituted = Array.isArray(value)
+    ? value.map(substituteProductName)
+    : Object.fromEntries(
+        Object.entries(value).map(([key, entry]) => [key, substituteProductName(entry)]),
+      );
+  substitutedObjects.set(value, substituted);
+  return substituted;
 }
 
 /**
