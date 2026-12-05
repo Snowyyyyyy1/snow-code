@@ -148,6 +148,10 @@ export function TodosPage() {
       ? EVERY_PROJECT
       : projectChoice(projectFilter.environmentId, projectFilter.projectId);
 
+  // A reminder opens the page on its to-do; the request ends once the row has focus.
+  const linkedFocus: TodoFocusRequest | null =
+    search.todo === undefined ? null : { key: search.todo, caret: "end" };
+
   const selectSearch = (nextView: TodoView, project: TodoProjectFilter | null) => {
     void navigate({
       to: "/todos",
@@ -448,7 +452,7 @@ export function TodosPage() {
                             ? (environmentLabels.get(row.environmentId) ?? row.environmentId)
                             : null
                         }
-                        focus={focusRequest}
+                        focus={focusRequest ?? linkedFocus}
                         autoFocus={false}
                         onCommand={handleCommand}
                         onTextCommit={(target: OutlineRow, text) =>
@@ -473,7 +477,22 @@ export function TodosPage() {
                         onToggleCollapsed={toggleCollapsed}
                         onFocusHandled={(key) => {
                           if (focusRequest?.key === key) setFocusRequest(null);
+                          if (search.todo === key) {
+                            void navigate({
+                              to: "/todos",
+                              search: { ...search, todo: undefined },
+                              replace: true,
+                            });
+                          }
                         }}
+                        onSchedule={(target, patch) =>
+                          commitChanges([
+                            {
+                              environmentId: target.environmentId,
+                              upsert: { id: target.todo.id, ...patch },
+                            },
+                          ])
+                        }
                         onConvert={(target) =>
                           setConverting({ environmentId: target.environmentId, todo: target.todo })
                         }

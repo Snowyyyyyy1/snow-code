@@ -1,7 +1,14 @@
 import type { MenuAction } from "@react-native-menu/menu";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { OutlineCommand, OutlineRow } from "@t3tools/client-runtime/state/todoOutline";
-import type { ProjectId } from "@t3tools/contracts";
+import {
+  dueOnFromPreset,
+  remindAtFromPreset,
+  type DueOnPreset,
+  type RemindAtPreset,
+} from "@t3tools/client-runtime/state/todoReminders";
+import type { IsoDate, ProjectId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
@@ -17,6 +24,28 @@ import { TodoThreadChip } from "./TodoThreadChip";
 const INDENT_PER_LEVEL = 22;
 const SWIPE_FAIL_OFFSET_Y: [number, number] = [-12, 12];
 const CONVERT_PREFIX = "convert:";
+const DUE_PREFIX = "due:";
+const REMIND_PREFIX = "remind:";
+const DUE_PRESETS: ReadonlyArray<DueOnPreset> = ["today", "tomorrow", "next-week"];
+const REMIND_PRESETS: ReadonlyArray<RemindAtPreset> = [
+  "in-1-hour",
+  "this-evening",
+  "tomorrow-morning",
+];
+
+export interface TodoSchedulePatch {
+  readonly dueOn?: IsoDate | null;
+  readonly remindAt?: string | null;
+}
+
+function formatRemindAt(remindAt: string, today: string): string {
+  const date = new Date(remindAt);
+  const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(
+    date,
+  );
+  const localDay = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  return localDay === today ? time : `${formatDueOn(localDay, today)} ${time}`;
+}
 
 /** Commands the long-press menu offers; the keyboard has the rest. */
 export type TodoMenuCommand = Extract<
@@ -50,6 +79,7 @@ export function TodoRow(props: {
   readonly onToggleCollapsed: () => void;
   readonly onCommand: (command: TodoMenuCommand) => void;
   readonly onConvert: (projectId: ProjectId) => void;
+  readonly onSchedule: (patch: TodoSchedulePatch) => void;
   readonly onOpenThread: () => void;
 }) {
   const gt = useGT();
@@ -79,8 +109,47 @@ export function TodoRow(props: {
               title: project.title,
             })),
           };
+  const dueLabels: Record<DueOnPreset, string> = {
+    today: gt({ context: "due date preset" })`Today`,
+    tomorrow: gt({ context: "due date preset" })`Tomorrow`,
+    "next-week": gt({ context: "due date preset" })`Next week`,
+  };
+  const remindLabels: Record<RemindAtPreset, string> = {
+    "in-1-hour": gt`In 1 hour`,
+    "this-evening": gt`This evening`,
+    "tomorrow-morning": gt`Tomorrow morning`,
+  };
+  const scheduleActions: MenuAction[] = [
+    {
+      id: "due",
+      title: gt`Due`,
+      image: "calendar",
+      subactions: [
+        ...DUE_PRESETS.map((preset) => ({
+          id: `${DUE_PREFIX}${preset}`,
+          title: dueLabels[preset],
+        })),
+        ...(todo.dueOn === null ? [] : [{ id: `${DUE_PREFIX}clear`, title: gt`No due date` }]),
+      ],
+    },
+    {
+      id: "remind",
+      title: gt`Remind me`,
+      image: "bell",
+      subactions: [
+        ...REMIND_PRESETS.map((preset) => ({
+          id: `${REMIND_PREFIX}${preset}`,
+          title: remindLabels[preset],
+        })),
+        ...(todo.remindAt === null
+          ? []
+          : [{ id: `${REMIND_PREFIX}clear`, title: gt`No reminder` }]),
+      ],
+    },
+  ];
   const actions: MenuAction[] = [
     ...(convertAction === null ? [] : [convertAction]),
+    ...scheduleActions,
     { id: "indent", title: gt`Indent`, image: "increase.indent" },
     { id: "outdent", title: gt`Outdent`, image: "decrease.indent" },
     { id: "moveUp", title: gt`Move up`, image: "arrow.up" },
@@ -175,6 +244,19 @@ export function TodoRow(props: {
               : formatDueOn(todo.dueOn, props.today)}
           </Text>
         ) : null}
+        {todo.remindAt !== null && !completed ? (
+          <Text
+            className={cn(
+              "rounded px-1 text-xs tabular-nums",
+              todo.reminderFiredAt !== null
+                ? "bg-warning/20 text-warning-foreground"
+                : "bg-subtle text-foreground-muted",
+            )}
+            accessibilityLabel={gt`Reminder ${{ time: formatRemindAt(todo.remindAt, props.today) }}`}
+          >
+            {formatRemindAt(todo.remindAt, props.today)}
+          </Text>
+        ) : null}
         {linkedThread === null ? null : (
           <TodoThreadChip shell={linkedThread} now={props.now} onPress={props.onOpenThread} />
         )}
@@ -208,6 +290,22 @@ export function TodoRow(props: {
         title={todo.text}
         actions={actions}
         onPressAction={({ nativeEvent }) => {
+          const event = nativeEvent.event;
+          const now = DateTime.setZone(DateTime.nowUnsafe(), DateTime.zoneMakeLocal());
+          if (event.startsWith(DUE_PREFIX)) {
+            const preset = DUE_PRESETS.find((candidate) => `${DUE_PREFIX}${candidate}` === event);
+            props.onSchedule({ dueOn: preset === undefined ? null : dueOnFromPreset(preset, now) });
+            return;
+          }
+          if (event.startsWith(REMIND_PREFIX)) {
+            const preset = REMIND_PRESETS.find(
+              (candidate) => `${REMIND_PREFIX}${candidate}` === event,
+            );
+            props.onSchedule({
+              remindAt: preset === undefined ? null : remindAtFromPreset(preset, now),
+            });
+            return;
+          }
           if (nativeEvent.event.startsWith(CONVERT_PREFIX)) {
             const projectId = nativeEvent.event.slice(CONVERT_PREFIX.length);
             const project = props.projects.find((candidate) => candidate.id === projectId);

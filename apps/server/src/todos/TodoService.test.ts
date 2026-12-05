@@ -2,14 +2,19 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { ThreadId, TodoId, type TodosUpdate } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
+import * as Scheduler from "../scheduling/Scheduler.ts";
+import * as TodoReminders from "./TodoReminders.ts";
 import * as TodoService from "./TodoService.ts";
 
 const layerAt = (filename: string) =>
@@ -276,4 +281,109 @@ it.effect("leaves a deleted to-do alone when its thread settles", () =>
     assert.strictEqual(restored?.completedAt, null);
     assert.strictEqual(restored?.threadId, null);
   }).pipe(Effect.provide(layerMemory)),
+);
+
+const layerWithSql = TodoService.layer.pipe(
+  Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+);
+
+it.effect("fires a due reminder once, again after a new time, and never for done to-dos", () =>
+  Effect.gen(function* () {
+    const todos = yield* TodoService.TodoService;
+    const inMinutes = (minutes: number) =>
+      DateTime.now.pipe(Effect.map((now) => DateTime.formatIso(DateTime.add(now, { minutes }))));
+    yield* todos.upsert({ id: a, text: "call back", remindAt: yield* inMinutes(1) });
+    yield* todos.upsert({
+      id: b,
+      text: "done already",
+      remindAt: yield* inMinutes(1),
+      completed: true,
+    });
+    const fired = () =>
+      todos.list.pipe(
+        Effect.map((list) => list.map((todo) => [todo.id, todo.reminderFiredAt !== null])),
+      );
+
+    yield* TodoReminders.layer.pipe(Layer.build);
+    yield* TestClock.adjust("30 seconds");
+    assert.deepStrictEqual(yield* fired(), [
+      [a, false],
+      [b, false],
+    ]);
+
+    yield* TestClock.adjust("35 seconds");
+    assert.deepStrictEqual(yield* fired(), [
+      [a, true],
+      [b, false],
+    ]);
+    const firstMark = (yield* todos.list)[0]?.reminderFiredAt;
+
+    yield* TestClock.adjust("1 minute");
+    assert.strictEqual((yield* todos.list)[0]?.reminderFiredAt, firstMark);
+    assert.deepStrictEqual(yield* todos.fireDueReminders, []);
+
+    yield* todos.upsert({ id: a, remindAt: yield* inMinutes(2) });
+    assert.deepStrictEqual(yield* fired(), [
+      [a, false],
+      [b, false],
+    ]);
+    yield* TestClock.adjust("2 minutes");
+    assert.deepStrictEqual(yield* fired(), [
+      [a, true],
+      [b, false],
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerMemory, Scheduler.layer))),
+);
+
+it.effect("keeps a fired reminder fired when the server restarts", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const dir = yield* fs.makeTempDirectoryScoped();
+    const filename = `${dir}/todos.sqlite`;
+    const firstRun = yield* Effect.gen(function* () {
+      const todos = yield* TodoService.TodoService;
+      // The test clock starts at the epoch, so this time is already due.
+      yield* todos.upsert({ id: a, text: "standup", remindAt: "1969-12-31T23:00:00Z" });
+      return yield* todos.fireDueReminders;
+    }).pipe(Effect.provide(layerAt(filename)));
+    assert.deepStrictEqual(
+      firstRun.map((todo) => todo.id),
+      [a],
+    );
+    assert.strictEqual(firstRun[0]?.remindAt, "1969-12-31T23:00:00.000Z");
+
+    const secondRun = yield* TodoService.TodoService.pipe(
+      Effect.flatMap((todos) => todos.fireDueReminders),
+      Effect.provide(layerAt(filename)),
+    );
+    assert.deepStrictEqual(secondRun, []);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("refuses a reminder time that is not a date and time", () =>
+  Effect.gen(function* () {
+    const todos = yield* TodoService.TodoService;
+    assert.strictEqual(
+      failureReason(yield* Effect.exit(todos.upsert({ id: a, text: "x", remindAt: "soon" }))),
+      "invalid-remind-at",
+    );
+  }).pipe(Effect.provide(layerMemory)),
+);
+
+it.effect("finds due reminders through the partial index, not a table scan", () =>
+  Effect.gen(function* () {
+    yield* TodoService.TodoService;
+    const sql = yield* SqlClient.SqlClient;
+    // Mirrors the sweep in TodoService.fireDueReminders.
+    const plan = yield* sql<{ readonly detail: string }>`
+      EXPLAIN QUERY PLAN
+      UPDATE snow_todos SET reminder_fired_at = ${"now"}
+      WHERE remind_at <= ${"now"}
+        AND reminder_fired_at IS NULL AND completed_at IS NULL AND deleted_at IS NULL
+      RETURNING *
+    `;
+    const details = plan.map((row) => row.detail).join("\n");
+    assert.include(details, "idx_snow_todos_due_reminders");
+    assert.notMatch(details, /SCAN snow_todos(?! USING)/);
+  }).pipe(Effect.provide(layerWithSql)),
 );

@@ -4,6 +4,7 @@ import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { useGT } from "gt-react";
 import {
+  BellIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   GripVerticalIcon,
@@ -18,6 +19,7 @@ import { Checkbox } from "~/components/ui/checkbox";
 import { useQuietThreadShell } from "~/state/entities";
 import { todoEnvironment } from "~/state/todos";
 
+import { TodoSchedulePopover, type TodoSchedulePatch } from "./TodoSchedulePopover";
 import { TodoThreadChip } from "./TodoThreadChip";
 
 import {
@@ -34,6 +36,15 @@ export interface TodoFocusRequest {
 export interface TodoRowKeyInput {
   readonly text: string;
   readonly caret: number;
+}
+
+function formatRemindAt(remindAt: string, today: string): string {
+  const date = new Date(remindAt);
+  const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(
+    date,
+  );
+  const localDay = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  return localDay === today ? time : `${formatDueOn(localDay, today)} ${time}`;
 }
 
 function formatDueOn(dueOn: string, today: string): string {
@@ -58,6 +69,7 @@ export function TodoOutlineRow(props: {
   readonly onToggleCollapsed: (key: string, collapsed: boolean) => void;
   readonly onFocusHandled: (key: string) => void;
   readonly onConvert: (row: OutlineRow) => void;
+  readonly onSchedule: (row: OutlineRow, patch: TodoSchedulePatch) => void;
 }) {
   const { row } = props;
   const gt = useGT();
@@ -205,6 +217,20 @@ export function TodoOutlineRow(props: {
               : formatDueOn(row.todo.dueOn, props.today)}
           </span>
         ) : null}
+        {row.todo.remindAt !== null && !completed ? (
+          <span
+            className={cn(
+              "inline-flex items-center gap-0.5 rounded-sm px-1 py-0.5 tabular-nums",
+              row.todo.reminderFiredAt !== null
+                ? "bg-warning/12 text-warning-foreground"
+                : "bg-muted/70",
+            )}
+            aria-label={gt`Reminder ${{ time: formatRemindAt(row.todo.remindAt, props.today) }}`}
+          >
+            <BellIcon className="size-3" aria-hidden />
+            {formatRemindAt(row.todo.remindAt, props.today)}
+          </span>
+        ) : null}
         {props.projectLabel !== null ? (
           <span className="max-w-28 truncate rounded-sm bg-muted/60 px-1 py-0.5">
             {props.projectLabel}
@@ -218,6 +244,10 @@ export function TodoOutlineRow(props: {
         {linkedThread !== null ? <TodoThreadChip shell={linkedThread} now={props.now} /> : null}
         {canEdit ? (
           <span className="flex items-center opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+            <TodoSchedulePopover
+              todo={row.todo}
+              onChange={(patch) => props.onSchedule(row, patch)}
+            />
             {linkedThread === null ? (
               <Button
                 type="button"

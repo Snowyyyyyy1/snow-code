@@ -17,6 +17,7 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -80,6 +81,8 @@ export class TodoService extends Context.Service<
      * Follows a linked thread: settling completes to-dos that auto-complete, unsettling reopens
      * only what settling completed, and deleting the thread unlinks it. Returns the changed to-dos.
      */
+    /** Marks reminders that are due as fired, once each, and returns their to-dos. */
+    readonly fireDueReminders: Effect.Effect<ReadonlyArray<Todo>, TodoError>;
     readonly followThread: (
       change: TodoThreadChange,
       threadId: ThreadId,
@@ -115,6 +118,13 @@ const make = Effect.gen(function* () {
     CREATE INDEX IF NOT EXISTS idx_snow_todos_parent
     ON snow_todos(parent_id, order_key)
     WHERE deleted_at IS NULL
+  `;
+
+  // Each reminder sweep reads only what is still due.
+  yield* sql`
+    CREATE INDEX IF NOT EXISTS idx_snow_todos_due_reminders
+    ON snow_todos(remind_at)
+    WHERE reminder_fired_at IS NULL AND completed_at IS NULL AND deleted_at IS NULL
   `;
 
   // Upserts read, check, then write; one writer at a time keeps the checks true.
@@ -226,7 +236,17 @@ const make = Effect.gen(function* () {
         : wasCompleted
           ? { completedAt: current.completedAt, completedBy: current.completedBy }
           : { completedAt: now, completedBy: "user" as const };
-      const remindAt = input.remindAt === undefined ? (current?.remindAt ?? null) : input.remindAt;
+      // One ISO form for every stored time, so the reminder sweep can compare them as text.
+      let remindAt = current?.remindAt ?? null;
+      if (input.remindAt !== undefined && input.remindAt !== null) {
+        const parsed = DateTime.make(input.remindAt);
+        if (Option.isNone(parsed)) {
+          return yield* new TodoError({ reason: "invalid-remind-at", todoId: input.id });
+        }
+        remindAt = DateTime.formatIso(parsed.value);
+      } else if (input.remindAt === null) {
+        remindAt = null;
+      }
       const next: Todo = {
         id: input.id,
         parentId,
@@ -335,6 +355,25 @@ const make = Effect.gen(function* () {
     writeLock.withPermits(1),
   );
 
+  const fireDueReminders: TodoService["Service"]["fireDueReminders"] = Effect.gen(function* () {
+    const now = yield* nowIso;
+    const rows = yield* sql<TodoRow>`
+      UPDATE snow_todos SET reminder_fired_at = ${now}, updated_at = ${now}
+      WHERE remind_at <= ${now}
+        AND reminder_fired_at IS NULL AND completed_at IS NULL AND deleted_at IS NULL
+      RETURNING *
+    `;
+    const todos = yield* Effect.forEach(rows, rowToTodo);
+    if (todos.length > 0) {
+      yield* PubSub.publish(changes, { _tag: "changed", todos, removed: [] });
+    }
+    return todos;
+  }).pipe(
+    toPersistenceError,
+    writeLock.withPermits(1),
+    Effect.withSpan("TodoService.fireDueReminders"),
+  );
+
   const followThread = Effect.fn("TodoService.followThread")(
     function* (change: TodoThreadChange, threadId: ThreadId) {
       const now = yield* nowIso;
@@ -369,7 +408,15 @@ const make = Effect.gen(function* () {
     writeLock.withPermits(1),
   );
 
-  return TodoService.of({ list, subscribe, upsert, delete: remove, restore, followThread });
+  return TodoService.of({
+    list,
+    subscribe,
+    upsert,
+    delete: remove,
+    restore,
+    fireDueReminders,
+    followThread,
+  });
 });
 
 export const layer = Layer.effect(TodoService, make);

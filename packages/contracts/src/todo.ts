@@ -98,6 +98,7 @@ export class TodoError extends Schema.TaggedError<TodoError>()("TodoError", {
     "parent-not-found",
     "cycle",
     "order-key-exhausted",
+    "invalid-remind-at",
     "persistence",
   ]),
   todoId: Schema.optional(TodoId),
@@ -115,6 +116,8 @@ export class TodoError extends Schema.TaggedError<TodoError>()("TodoError", {
         return "A to-do cannot move under itself.";
       case "order-key-exhausted":
         return "Could not place the to-do after its siblings.";
+      case "invalid-remind-at":
+        return "The reminder time is not a valid date and time.";
       case "persistence":
         return "Could not read or write to-dos.";
     }

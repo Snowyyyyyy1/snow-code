@@ -12,6 +12,8 @@ export interface TodosSearch {
   readonly view?: "today" | "all" | undefined;
   readonly environmentId?: EnvironmentId | undefined;
   readonly projectId?: ProjectId | undefined;
+  /** A to-do to focus, by `todoKey`; a reminder notification opens the page on it. */
+  readonly todo?: string | undefined;
 }
 
 export const Route = createFileRoute("/_chat/todos")({
@@ -19,6 +21,7 @@ export const Route = createFileRoute("/_chat/todos")({
     view: raw.view === "all" ? "all" : raw.view === "today" ? "today" : undefined,
     environmentId: Option.getOrUndefined(decodeEnvironmentId(raw.environmentId)),
     projectId: Option.getOrUndefined(decodeProjectId(raw.projectId)),
+    todo: typeof raw.todo === "string" && raw.todo !== "" ? raw.todo : undefined,
   }),
   component: TodosPage,
 });

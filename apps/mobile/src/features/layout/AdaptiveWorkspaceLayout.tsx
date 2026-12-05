@@ -1,3 +1,4 @@
+import * as Notifications from "expo-notifications";
 import { useGT } from "gt-react-native";
 import {
   WorkspaceColumnsRendererContext,
@@ -91,6 +92,7 @@ import {
   type WorkspaceDetailSheet,
 } from "./workspace/workspace-detail-selection";
 import { startOpeningDetail } from "./workspace/useSelectWorkspaceDetail";
+import { TODO_REMINDER_DATA_KEY } from "../todos/todoReminderNotifications";
 import {
   useWorkspaceTabControls,
   useWorkspaceTabsSelector,
@@ -581,6 +583,16 @@ function AdaptiveWorkspaceLayoutContent(
     dispatchRootStackReset(navigation, state, next);
   };
   const handleOpenSettings = () => openWorkspaceTab("settings");
+  const openTodosForReminder = useEffectEvent(() => openWorkspaceTab("todos"));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the OS for taps on to-do reminder notifications while the workspace is mounted
+  useEffect(() => {
+    const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
+      if (response.notification.request.content.data?.[TODO_REMINDER_DATA_KEY] !== undefined) {
+        openTodosForReminder();
+      }
+    });
+    return () => subscription.remove();
+  }, []);
 
   /** The one way to show a page in the detail column; see `selectWorkspaceDetail`. */
   function handleSelectDetail(detail: WorkspaceDetail, sheet?: WorkspaceDetailSheet) {

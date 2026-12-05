@@ -16,6 +16,7 @@ import {
 import { renderTodoPrompt } from "@t3tools/client-runtime/state/todoThread";
 import { type EnvironmentId, type ProjectId, ThreadId, TodoId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
 import { useGT } from "gt-react-native";
 import { useContext, useRef, useState } from "react";
 import { View } from "react-native";
@@ -27,6 +28,7 @@ import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { Toast } from "../../components/ui/Toast";
 import { uuidv4 } from "../../lib/uuid";
+import { requestAgentNotificationPermission } from "../agent-awareness/notificationPermissions";
 import { createNewTaskDraft, setComposerDraftText } from "../../state/use-composer-drafts";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useProjects } from "../../state/entities";
@@ -278,6 +280,15 @@ export function TodosScreen() {
               onCommand={(command) => run(command, row, row.todo.text)}
               projects={projects.filter((project) => project.environmentId === row.environmentId)}
               onConvert={(projectId) => convertToThread(row, projectId)}
+              onSchedule={(patch) => {
+                // A reminder rings as a local notification; ask while the choice is fresh.
+                if (patch.remindAt != null) {
+                  void Effect.runPromiseExit(requestAgentNotificationPermission);
+                }
+                commit([
+                  { environmentId: row.environmentId, upsert: { id: row.todo.id, ...patch } },
+                ]);
+              }}
               onOpenThread={() => {
                 if (row.todo.threadId === null) return;
                 selectDetail({
