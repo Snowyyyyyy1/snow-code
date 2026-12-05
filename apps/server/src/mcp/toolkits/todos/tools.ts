@@ -12,10 +12,16 @@ import * as Schema from "effect/Schema";
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 
-import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as TodoService from "../../../todos/TodoService.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
-const dependencies = [McpInvocationContext.McpInvocationContext, TodoService.TodoService];
+// `McpToolAccess.writes` checks the caller's thread is live through ThreadManagementService.
+const dependencies = [
+  McpInvocationContext.McpInvocationContext,
+  ThreadManagementService.ThreadManagementService,
+  TodoService.TodoService,
+];
 
 /** Most to-dos `list_todos` returns at once, so one call cannot fill an agent's context. */
 export const MAX_LISTED_TODOS = 200;
@@ -102,7 +108,7 @@ const TodoResult = Schema.Struct({ todo: McpTodo });
 
 const SaveTodoTool = Tool.make("save_todo", {
   description:
-    "Add a to-do to the user's to-do list, or change one. Use it when asked to note, track or plan steps as to-dos; a to-do is not scheduled work, so do not use `schedule_task` for it.",
+    "Add a to-do to the user's persistent to-do list in T3 Code, or change one. When the user asks you to write down, track, or check off to-dos, you must call this tool for each to-do before doing the work; a checklist in your answer or your own plan tool (`update_plan`, TodoWrite) does not put anything on the user's list. Do not use `schedule_task`, which starts agent runs.",
   parameters: SaveTodoInput,
   success: TodoResult,
   failure: OrchestratorMcpFailure,

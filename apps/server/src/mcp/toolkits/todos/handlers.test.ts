@@ -50,12 +50,11 @@ const setup = Effect.gen(function* () {
     toolkit.handle(name, params).pipe(
       Stream.unwrap,
       Stream.runCollect,
-      Effect.map((chunk) => {
+      Effect.flatMap((chunk) => {
         const last = chunk.at(-1)!;
         if (last.isFailure) return Effect.fail(last.result);
         return Effect.succeed(last.result as Tool.Success<(typeof TodosToolkit.tools)[Name]>);
       }),
-      Effect.flatten,
       Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
       Effect.provide(context),
     );

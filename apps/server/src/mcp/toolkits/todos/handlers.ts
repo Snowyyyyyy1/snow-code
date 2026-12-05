@@ -99,11 +99,14 @@ const make = Effect.gen(function* () {
             fields.projectId !== undefined || todoId !== undefined
               ? fields.projectId
               : yield* callerProjectId();
+          const given = Object.fromEntries(
+            Object.entries(fields).filter(([, value]) => value !== undefined),
+          ) as { [K in keyof typeof fields]?: Exclude<(typeof fields)[K], undefined> };
           const saved = yield* todos
             .upsert(
               {
                 id,
-                ...fields,
+                ...given,
                 ...(projectId === undefined ? {} : { projectId }),
                 ...(threadId === undefined ? {} : { threadId }),
               },
