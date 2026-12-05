@@ -1,10 +1,15 @@
 package expo.modules.t3hostkey
 
+import java.net.InetAddress
+import java.net.Socket
 import java.security.MessageDigest
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLParameters
 import javax.net.ssl.SSLSession
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.X509TrustManager
 
 object HostKeyPins {
@@ -68,6 +73,53 @@ object HostKeyPins {
 class HostKeyMismatchException(host: String, port: Int) :
   CertificateException("The host key of $host:$port does not match its pin")
 
+private class PostQuantumSocketFactory(private val delegate: SSLSocketFactory) : SSLSocketFactory() {
+  override fun getDefaultCipherSuites(): Array<String> = delegate.defaultCipherSuites
+
+  override fun getSupportedCipherSuites(): Array<String> = delegate.supportedCipherSuites
+
+  override fun createSocket(): Socket = delegate.createSocket().withNamedGroups()
+
+  override fun createSocket(socket: Socket, host: String, port: Int, autoClose: Boolean): Socket =
+    delegate.createSocket(socket, host, port, autoClose).withNamedGroups()
+
+  override fun createSocket(host: String, port: Int): Socket =
+    delegate.createSocket(host, port).withNamedGroups()
+
+  override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket =
+    delegate.createSocket(host, port, localHost, localPort).withNamedGroups()
+
+  override fun createSocket(address: InetAddress, port: Int): Socket =
+    delegate.createSocket(address, port).withNamedGroups()
+
+  override fun createSocket(
+    address: InetAddress,
+    port: Int,
+    localAddress: InetAddress,
+    localPort: Int,
+  ): Socket = delegate.createSocket(address, port, localAddress, localPort).withNamedGroups()
+
+  private fun Socket.withNamedGroups(): Socket {
+    if (this !is SSLSocket) return this
+    runCatching {
+      val parameters = sslParameters
+      setNamedGroupsMethod?.invoke(parameters, namedGroups)
+      sslParameters = parameters
+    }
+    return this
+  }
+
+  companion object {
+    private val namedGroups = arrayOf("X25519MLKEM768", "x25519", "secp256r1", "secp384r1")
+    private val setNamedGroupsMethod = runCatching {
+      SSLParameters::class.java.getMethod("setNamedGroups", Array<String>::class.java)
+    }.getOrNull()
+
+    fun wrap(delegate: SSLSocketFactory): SSLSocketFactory =
+      if (setNamedGroupsMethod == null) delegate else PostQuantumSocketFactory(delegate)
+  }
+}
+
 /** This TLS context can only authenticate the origin it was built for. */
 internal class PinnedTrustManager(private val host: String, private val port: Int) : X509TrustManager {
   override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
@@ -80,9 +132,12 @@ internal class PinnedTrustManager(private val host: String, private val port: In
 
   override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
 
-  fun socketFactory() = SSLContext.getInstance("TLS").apply {
-    init(null, arrayOf(this@PinnedTrustManager), null)
-  }.socketFactory
+  fun socketFactory(): SSLSocketFactory {
+    val delegate = SSLContext.getInstance("TLS").apply {
+      init(null, arrayOf(this@PinnedTrustManager), null)
+    }.socketFactory
+    return PostQuantumSocketFactory.wrap(delegate)
+  }
 
   fun accepts(session: SSLSession): Boolean =
     HostKeyPins.verdict(host, port, session.peerCertificates.firstOrNull() as? X509Certificate) ==
