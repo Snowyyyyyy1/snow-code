@@ -13,8 +13,10 @@ declare module "@t3tools/bot-character" {
     step(seconds: number): string | null;
     /** The current frame as SVG markup. */
     still(): string;
-    /** False once the character rests; stop stepping until the next update. */
+    /** False once the character rests; stop stepping until the next update or fidget. */
     readonly playing: boolean;
+    /** Starts a blink or a glance while the character rests; true when it now needs stepping. */
+    fidget(): boolean;
   }
 
   export interface BotCharacterRenderer {

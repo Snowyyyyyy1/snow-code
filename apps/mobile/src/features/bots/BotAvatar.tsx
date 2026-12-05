@@ -26,6 +26,9 @@ import {
 } from "./botAvatarState";
 
 const CHARACTER_FRAME_MS = 1000 / 24;
+// A resting character draws nothing until a blink or glance wakes it after a quiet moment this long.
+const QUIET_MIN_MS = 3000;
+const QUIET_SPAN_MS = 5000;
 const POP_SCALE = 1.15;
 const POP_MS = 140;
 
@@ -190,10 +193,12 @@ function CharacterFace(props: {
     renderer.createPlayer({ look: { shape, color }, state, size, still }),
   );
   const [markup, setMarkup] = useState(() => player.still());
+  const reducedMotion = useReducedMotion();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- feeds the character player its frame, then draws it on animation frames while it plays and the app is active
   useEffect(() => {
     player.update({ look: { shape, color }, state, size, still });
     let request: number | null = null;
+    let quiet: ReturnType<typeof setTimeout> | null = null;
     let previous: number | null = null;
     let due = 0;
     const tick = (now: number) => {
@@ -209,6 +214,18 @@ function CharacterFace(props: {
         if (next !== null) setMarkup(next);
       }
       if (player.playing) request = requestAnimationFrame(tick);
+      else rest();
+    };
+    const rest = () => {
+      if (reducedMotion || quiet !== null) return;
+      quiet = setTimeout(
+        () => {
+          quiet = null;
+          if (player.fidget()) start();
+          else rest();
+        },
+        QUIET_MIN_MS + Math.random() * QUIET_SPAN_MS,
+      );
     };
     const start = () => {
       if (request !== null) return;
@@ -217,7 +234,9 @@ function CharacterFace(props: {
     };
     const stop = () => {
       if (request !== null) cancelAnimationFrame(request);
+      if (quiet !== null) clearTimeout(quiet);
       request = null;
+      quiet = null;
     };
     if (AppState.currentState === "active") start();
     const subscription = AppState.addEventListener("change", (appState) => {
@@ -228,7 +247,7 @@ function CharacterFace(props: {
       stop();
       subscription.remove();
     };
-  }, [player, shape, color, state, size, still]);
+  }, [player, shape, color, state, size, still, reducedMotion]);
   return <SvgXml xml={markup} width={size} height={size} />;
 }
 
