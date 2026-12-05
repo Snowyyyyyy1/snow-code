@@ -27,9 +27,16 @@ interface RecordedRegistration {
   readonly commands: Array<{ readonly command: string; readonly args: ReadonlyArray<string> }>;
   readonly copies: Array<{ readonly source: string; readonly destination: string }>;
   readonly icons: Array<{ readonly path: string; readonly bytes: ReadonlyArray<number> }>;
+  readonly renames: Array<{ readonly from: string; readonly to: string }>;
 }
 
 const ICON_BYTES = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+const HANDLER_PATH = "/home/alice/.local/share/moe.snw.SnowCode/open-url";
+const CURRENT_HANDLER = DesktopLinuxUrlHandler.renderAppImageUrlHandler({
+  appImagePath: "/home/alice/Applications/T3-Code.AppImage",
+  executablePath: process.execPath,
+  pid: process.pid,
+});
 
 const makeEnvironment = (path: Path.Path, overrides: Record<string, unknown> = {}) =>
   DesktopEnvironment.DesktopEnvironment.of({
@@ -74,6 +81,7 @@ const layerHandler = (
     readonly xdgMimeExitCode?: number;
     readonly writeError?: PlatformError.PlatformError;
     readonly existingEntry?: string;
+    readonly existingHandler?: string;
     readonly iconSource?: string;
     readonly iconWriteError?: PlatformError.PlatformError;
   } = {},
@@ -118,7 +126,16 @@ const layerHandler = (
               : Effect.sync(() => {
                   recorded.icons.push({ path, bytes: [...bytes] });
                 }),
-          readFileString: () => Effect.succeed(input.existingEntry ?? ""),
+          readFileString: (path) =>
+            Effect.succeed(
+              path === HANDLER_PATH
+                ? (input.existingHandler ?? CURRENT_HANDLER)
+                : (input.existingEntry ?? ""),
+            ),
+          rename: (from, to) =>
+            Effect.sync(() => {
+              recorded.renames.push({ from, to });
+            }),
           makeDirectory: (path) =>
             Effect.sync(() => {
               recorded.directories.push(path);
@@ -184,6 +201,7 @@ const emptyRecording = (): RecordedRegistration => ({
   commands: [],
   copies: [],
   icons: [],
+  renames: [],
 });
 
 describe("DesktopLinuxUrlHandler", () => {
@@ -222,7 +240,7 @@ describe("DesktopLinuxUrlHandler", () => {
     for (const dir of ["/home/alice/Applications", '/home/al ice/My "100%" $Apps\\x']) {
       const previous = dir + "/" + from;
       const previousEntry = DesktopLinuxUrlHandler.renderUrlHandlerDesktopEntry({
-        displayName: "T3 Code (Beta)",
+        displayName: "Snow Code (Beta)",
         execTarget: previous,
         scheme: "snowcode",
       });
@@ -250,10 +268,7 @@ describe("DesktopLinuxUrlHandler", () => {
           recorded.files[0]?.path,
           "/home/alice/.local/share/applications/moe.snw.SnowCode.desktop",
         );
-        assert.include(
-          recorded.files[0]?.content,
-          "Exec=/home/alice/Applications/T3-Code.AppImage %U",
-        );
+        assert.include(recorded.files[0]?.content, `Exec=${HANDLER_PATH} %U`);
         assert.include(recorded.files[0]?.content, "MimeType=x-scheme-handler/snowcode;");
         assert.deepEqual(recorded.commands, [
           {
@@ -268,6 +283,18 @@ describe("DesktopLinuxUrlHandler", () => {
       });
     },
   );
+
+  it.effect("routes AppImage links through a handler that reuses the running mount", () => {
+    const recorded = emptyRecording();
+
+    return Effect.gen(function* () {
+      yield* runRegister(recorded, { existingHandler: "" });
+
+      assert.equal(recorded.files[0]?.content, CURRENT_HANDLER);
+      assert.deepEqual(recorded.renames, [{ from: recorded.files[0]?.path, to: HANDLER_PATH }]);
+      assert.include(recorded.files[1]?.content, `Exec=${HANDLER_PATH} %U`);
+    });
+  });
 
   it.effect("falls back to the process executable outside an AppImage", () => {
     const recorded = emptyRecording();
@@ -306,7 +333,7 @@ describe("DesktopLinuxUrlHandler", () => {
       yield* runRegister(recorded, {
         existingEntry: DesktopLinuxUrlHandler.renderUrlHandlerDesktopEntry({
           displayName: "T3 Code (Alpha)",
-          execTarget: "/home/alice/Applications/T3-Code.AppImage",
+          execTarget: HANDLER_PATH,
           scheme: "snowcode",
           iconPath: "/home/alice/.local/share/icons/moe.snw.SnowCode.desktop.png",
         }),
@@ -335,7 +362,7 @@ describe("DesktopLinuxUrlHandler", () => {
         iconSource: "/tmp/.mount_T3/resources/icon.png",
         existingEntry: DesktopLinuxUrlHandler.renderUrlHandlerDesktopEntry({
           displayName: "T3 Code (Alpha)",
-          execTarget: "/home/alice/Applications/T3-Code.AppImage",
+          execTarget: HANDLER_PATH,
           scheme: "snowcode",
           iconPath,
         }),
@@ -377,6 +404,7 @@ describe("DesktopLinuxUrlHandler", () => {
         environment: {
           isPackaged: false,
           linuxDesktopEntryName: "moe.snw.SnowCode.Development.desktop",
+          appImagePath: Option.none(),
         },
       });
 
@@ -619,16 +647,16 @@ it.layer(NodeServices.layer)("DesktopLinuxUrlHandler theme icons", (it) => {
       yield* registerWithRealFileSystem(run);
       assert.deepEqual([...(yield* fileSystem.readDirectory(fixture.appsDir))].sort(), [
         "moe.snw.SnowCode.png",
-        "moe.snw.snowcode.png",
+        "com.t3tools.t3code.png",
       ]);
-      for (const name of ["moe.snw.snowcode", "moe.snw.SnowCode"]) {
+      for (const name of ["com.t3tools.t3code", "moe.snw.SnowCode"]) {
         const target = path.join(fixture.appsDir, `${name}.png`);
         assert.deepEqual([...(yield* fileSystem.readFile(target))], [...icon]);
         yield* fileSystem.utimes(target, fixture.pastSeconds, fixture.pastSeconds);
       }
 
       yield* registerWithRealFileSystem(run);
-      for (const name of ["moe.snw.snowcode", "moe.snw.SnowCode"]) {
+      for (const name of ["com.t3tools.t3code", "moe.snw.SnowCode"]) {
         const info = yield* fileSystem.stat(path.join(fixture.appsDir, `${name}.png`));
         assert.equal(Option.getOrThrow(info.mtime).getTime(), fixture.pastSeconds * 1000);
       }
@@ -643,7 +671,7 @@ it.layer(NodeServices.layer)("DesktopLinuxUrlHandler theme icons", (it) => {
       const path = yield* Path.Path;
       const fixture = yield* themeIconFixture(new Uint8Array([1, 2, 3]));
       yield* fixture.seedCache;
-      const lower = path.join(fixture.appsDir, "moe.snw.snowcode.png");
+      const lower = path.join(fixture.appsDir, "com.t3tools.t3code.png");
       const upper = path.join(fixture.appsDir, "moe.snw.SnowCode.png");
       yield* fileSystem.writeFile(lower, new Uint8Array([3, 2, 1]));
       yield* fileSystem.writeFile(upper, new Uint8Array([1, 2, 3]));
