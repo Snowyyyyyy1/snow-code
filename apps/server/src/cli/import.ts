@@ -45,6 +45,9 @@ const runImportT3 = Effect.fn("cli.import.t3")(function* (input: {
       ? `Snow Code's current data that the import replaces is moved to ${path.join(plan.stateDir, "backups")} first. T3 Code's data is not changed.`
       : "T3 Code's data is not changed.",
   );
+  yield* Console.log(
+    "Quit T3 Code before importing. A thread you continue in Snow Code continues the same Claude or Codex session it used in T3 Code, so don't continue the same thread in both apps at the same time.",
+  );
 
   if (!input.assumeYes) {
     if (!(process.stdin.isTTY && process.stdout.isTTY)) {

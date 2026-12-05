@@ -177,22 +177,31 @@ function T3ImportRow({
                     Import from <Var>{app}</Var> on <Var>{label}</Var>?
                   </T>
                 </AlertDialogTitle>
-                <AlertDialogDescription>
-                  {status.canRestart ? (
+                <AlertDialogDescription render={<div />} className="flex flex-col gap-2">
+                  <p>
+                    {status.canRestart ? (
+                      <T>
+                        Snow Code restarts, then copies threads, projects, settings, and attachments
+                        from <Var>{app}</Var>. Snow Code's current data is moved to a backup folder
+                        first, and <Var>{app}</Var> is not changed. Paired devices need to pair
+                        again. Running agents stop when Snow Code restarts.
+                      </T>
+                    ) : (
+                      <T>
+                        The next time Snow Code starts, it copies threads, projects, settings, and
+                        attachments from <Var>{app}</Var>. Snow Code's current data is moved to a
+                        backup folder first, and <Var>{app}</Var> is not changed. Paired devices
+                        need to pair again.
+                      </T>
+                    )}
+                  </p>
+                  <p>
                     <T>
-                      Snow Code restarts, then copies threads, projects, settings, and attachments
-                      from <Var>{app}</Var>. Snow Code's current data is moved to a backup folder
-                      first, and <Var>{app}</Var> is not changed. Paired devices need to pair again.
-                      Running agents stop when Snow Code restarts.
+                      Quit <Var>{app}</Var> before importing. A thread you continue in Snow Code
+                      continues the same Claude or Codex session it used in <Var>{app}</Var>, so
+                      don't continue the same thread in both apps at the same time.
                     </T>
-                  ) : (
-                    <T>
-                      The next time Snow Code starts, it copies threads, projects, settings, and
-                      attachments from <Var>{app}</Var>. Snow Code's current data is moved to a
-                      backup folder first, and <Var>{app}</Var> is not changed. Paired devices need
-                      to pair again.
-                    </T>
-                  )}
+                  </p>
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>

@@ -20353,6 +20353,19 @@
     },
     " n’est pas modifié. Les appareils associés devront être associés à nouveau."
   ],
+  "f178347473dbf3bb": [
+    "Quittez ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " avant d'importer. Une conversation que vous poursuivez dans Snow Code reprend la même session Claude ou Codex qu'elle utilisait dans ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ". Ne poursuivez donc pas la même conversation dans les deux apps en même temps."
+  ],
   "c48517c098df749b": "Redémarrer et importer",
   "ac5e69fdafce3089": "Importer au prochain démarrage",
   "d359c0e820b71a1f": "Point de terminaison des traces",

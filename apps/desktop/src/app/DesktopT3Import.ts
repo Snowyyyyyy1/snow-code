@@ -54,9 +54,14 @@ export const offerOnFirstLaunch = Effect.gen(function* () {
     defaultId: 0,
     cancelId: 1,
     message: m(msg`Import your data from ${{ app }}?`),
-    detail: m(
-      msg`Snow Code can copy your threads, projects, settings, and attachments from ${{ app }}. ${{ app }} and its data are not changed. Devices paired with ${{ app }} need to pair again. You can also import later from Settings.`,
-    ),
+    detail: [
+      m(
+        msg`Snow Code can copy your threads, projects, settings, and attachments from ${{ app }}. ${{ app }} and its data are not changed. Devices paired with ${{ app }} need to pair again. You can also import later from Settings.`,
+      ),
+      m(
+        msg`Quit ${{ app }} before importing. A thread you continue in Snow Code continues the same Claude or Codex session it used in ${{ app }}, so don't continue the same thread in both apps at the same time.`,
+      ),
+    ].join("\n\n"),
   });
   // The dialog can stay open while a server started another way creates data or a request.
   if (response !== 0 || (yield* settled)) return Option.none<number>();

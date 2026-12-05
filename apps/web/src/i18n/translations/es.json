@@ -20250,6 +20250,19 @@
     },
     " no cambia. Los dispositivos vinculados deben vincularse de nuevo."
   ],
+  "f178347473dbf3bb": [
+    "Cierra ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " antes de importar. Un hilo que continúes en Snow Code continúa la misma sesión de Claude o Codex que usaba en ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ", así que no continúes el mismo hilo en ambas apps a la vez."
+  ],
   "c48517c098df749b": "Reiniciar e importar",
   "ac5e69fdafce3089": "Importar en el próximo inicio",
   "d359c0e820b71a1f": "Endpoint de trazas",

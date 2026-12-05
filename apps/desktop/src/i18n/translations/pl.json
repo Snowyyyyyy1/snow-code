@@ -47,6 +47,13 @@
     ["app"],
     " trzeba sparować ponownie. Możesz też zaimportować później w Ustawieniach."
   ],
+  "0a5de4c4f5bd8160": [
+    "Zamknij ",
+    ["app"],
+    " przed importem. Wątek, który kontynuujesz w Snow Code, kontynuuje tę samą sesję Claude lub Codex, której używał w ",
+    ["app"],
+    ", więc nie kontynuuj tego samego wątku w obu aplikacjach jednocześnie."
+  ],
   "786074338e30c810": [
     "Zaplanowane zadania z ",
     ["app"],

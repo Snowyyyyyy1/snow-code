@@ -21709,6 +21709,19 @@
     },
     " pozostanie bez zmian. Sparowane urządzenia trzeba sparować ponownie."
   ],
+  "f178347473dbf3bb": [
+    "Zamknij ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " przed importem. Wątek, który kontynuujesz w Snow Code, kontynuuje tę samą sesję Claude lub Codex, której używał w ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ", więc nie kontynuuj tego samego wątku w obu aplikacjach jednocześnie."
+  ],
   "c48517c098df749b": "Uruchom ponownie i zaimportuj",
   "ac5e69fdafce3089": "Zaimportuj przy następnym uruchomieniu",
   "d359c0e820b71a1f": "Punkt końcowy trace'ów",

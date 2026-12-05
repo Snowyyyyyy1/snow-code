@@ -47,6 +47,13 @@
     ["app"],
     " need to pair again. You can also import later from Settings."
   ],
+  "0a5de4c4f5bd8160": [
+    "Quit ",
+    ["app"],
+    " before importing. A thread you continue in Snow Code continues the same Claude or Codex session it used in ",
+    ["app"],
+    ", so don't continue the same thread in both apps at the same time."
+  ],
   "786074338e30c810": [
     "Scheduled tasks from ",
     ["app"],

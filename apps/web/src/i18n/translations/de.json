@@ -20320,6 +20320,19 @@
     },
     " bleibt unverändert. Gekoppelte Geräte müssen neu gekoppelt werden."
   ],
+  "f178347473dbf3bb": [
+    "Beende ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " vor dem Import. Ein Thread, den du in Snow Code fortsetzt, setzt dieselbe Claude- oder Codex-Sitzung fort, die er in ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " verwendet hat. Setze denselben Thread daher nicht gleichzeitig in beiden Apps fort."
+  ],
   "c48517c098df749b": "Neu starten und importieren",
   "ac5e69fdafce3089": "Beim nächsten Start importieren",
   "d359c0e820b71a1f": "Traces-Endpunkt",

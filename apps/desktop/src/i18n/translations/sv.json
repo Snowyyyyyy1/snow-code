@@ -51,6 +51,13 @@
     ["app"],
     " måste parkopplas igen. Du kan också importera senare i Inställningar."
   ],
+  "0a5de4c4f5bd8160": [
+    "Avsluta ",
+    ["app"],
+    " innan du importerar. En tråd som du fortsätter i Snow Code fortsätter samma Claude- eller Codex-session som den använde i ",
+    ["app"],
+    ", så fortsätt inte samma tråd i båda apparna samtidigt."
+  ],
   "786074338e30c810": [
     "Schemalagda uppgifter från ",
     ["app"],

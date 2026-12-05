@@ -81,8 +81,12 @@ describe("offerOnFirstLaunch", () => {
     withHome(({ home, stateDir }) =>
       Effect.gen(function* () {
         const asked: Array<string> = [];
-        yield* offer({ home, stateDir, response: 0, asked });
+        const details: Array<string> = [];
+        yield* offer({ home, stateDir, response: 0, asked, details });
         expect(asked).toEqual(["Import your data from T3 Code?"]);
+        expect(details[0]).toContain(
+          "\n\nQuit T3 Code before importing. A thread you continue in Snow Code continues the same Claude or Codex session it used in T3 Code, so don't continue the same thread in both apps at the same time.",
+        );
         expect(JSON.parse(NodeFS.readFileSync(request(stateDir), "utf8"))).toEqual({
           sourceDir: NodePath.join(home, ".t3", "userdata"),
         });

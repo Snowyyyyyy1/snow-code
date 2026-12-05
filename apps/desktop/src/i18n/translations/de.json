@@ -49,6 +49,13 @@
     ["app"],
     " gekoppelte Geräte müssen neu gekoppelt werden. Du kannst auch später in den Einstellungen importieren."
   ],
+  "0a5de4c4f5bd8160": [
+    "Beende ",
+    ["app"],
+    " vor dem Import. Ein Thread, den du in Snow Code fortsetzt, setzt dieselbe Claude- oder Codex-Sitzung fort, die er in ",
+    ["app"],
+    " verwendet hat. Setze denselben Thread daher nicht gleichzeitig in beiden Apps fort."
+  ],
   "786074338e30c810": [
     "Geplante Aufgaben aus ",
     ["app"],

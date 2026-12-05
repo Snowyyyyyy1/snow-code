@@ -51,6 +51,13 @@
     ["app"],
     " devront être associés à nouveau. Vous pouvez aussi importer plus tard depuis les Paramètres."
   ],
+  "0a5de4c4f5bd8160": [
+    "Quittez ",
+    ["app"],
+    " avant d'importer. Une conversation que vous poursuivez dans Snow Code reprend la même session Claude ou Codex qu'elle utilisait dans ",
+    ["app"],
+    ". Ne poursuivez donc pas la même conversation dans les deux apps en même temps."
+  ],
   "786074338e30c810": [
     "Les tâches planifiées de ",
     ["app"],

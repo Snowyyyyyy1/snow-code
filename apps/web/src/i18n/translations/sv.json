@@ -20142,6 +20142,19 @@
     },
     " ändras inte. Parkopplade enheter måste parkopplas igen."
   ],
+  "f178347473dbf3bb": [
+    "Avsluta ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " innan du importerar. En tråd som du fortsätter i Snow Code fortsätter samma Claude- eller Codex-session som den använde i ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ", så fortsätt inte samma tråd i båda apparna samtidigt."
+  ],
   "c48517c098df749b": "Starta om och importera",
   "ac5e69fdafce3089": "Importera vid nästa start",
   "d359c0e820b71a1f": "Slutpunkt för spårningar",

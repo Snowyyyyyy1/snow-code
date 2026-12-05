@@ -20016,6 +20016,19 @@
     },
     " is not changed. Paired devices need to pair again."
   ],
+  "f178347473dbf3bb": [
+    "Quit ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " before importing. A thread you continue in Snow Code continues the same Claude or Codex session it used in ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ", so don't continue the same thread in both apps at the same time."
+  ],
   "c48517c098df749b": "Restart and import",
   "ac5e69fdafce3089": "Import at next start",
   "d359c0e820b71a1f": "Traces endpoint",

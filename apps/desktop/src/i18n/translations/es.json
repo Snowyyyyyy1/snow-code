@@ -51,6 +51,13 @@
     ["app"],
     " deben vincularse de nuevo. También puedes importar más tarde desde Ajustes."
   ],
+  "0a5de4c4f5bd8160": [
+    "Cierra ",
+    ["app"],
+    " antes de importar. Un hilo que continúes en Snow Code continúa la misma sesión de Claude o Codex que usaba en ",
+    ["app"],
+    ", así que no continúes el mismo hilo en ambas apps a la vez."
+  ],
   "786074338e30c810": [
     "Las tareas programadas de ",
     ["app"],

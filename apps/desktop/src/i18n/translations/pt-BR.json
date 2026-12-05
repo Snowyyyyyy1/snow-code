@@ -47,6 +47,13 @@
     ["app"],
     " precisam ser pareados novamente. Você também pode importar depois em Configurações."
   ],
+  "0a5de4c4f5bd8160": [
+    "Feche o ",
+    ["app"],
+    " antes de importar. Uma thread que você continuar no Snow Code continua a mesma sessão do Claude ou do Codex que usava no ",
+    ["app"],
+    ", então não continue a mesma thread nos dois apps ao mesmo tempo."
+  ],
   "786074338e30c810": [
     "As tarefas agendadas do ",
     ["app"],

@@ -20283,6 +20283,19 @@
     },
     " não é alterado. Dispositivos pareados precisam ser pareados novamente."
   ],
+  "f178347473dbf3bb": [
+    "Feche o ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " antes de importar. Uma thread que você continuar no Snow Code continua a mesma sessão do Claude ou do Codex que usava no ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    ", então não continue a mesma thread nos dois apps ao mesmo tempo."
+  ],
   "c48517c098df749b": "Reiniciar e importar",
   "ac5e69fdafce3089": "Importar na próxima inicialização",
   "d359c0e820b71a1f": "Endpoint de traces",
