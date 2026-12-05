@@ -7,6 +7,7 @@ import {
   type BotMemoryKey,
   type BotMemoryType,
   type BotUpdateInput,
+  type BotWorkStyle,
   type ModelSelection,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -48,6 +49,7 @@ export interface BotDraft {
   readonly rules: string;
   readonly primary: boolean;
   readonly private: boolean;
+  readonly workStyle: BotWorkStyle;
   readonly modelChain: ReadonlyArray<ModelChainDraftEntry>;
 }
 
@@ -59,6 +61,7 @@ export function botToDraft(bot: Bot): BotDraft {
     rules: bot.rules,
     primary: bot.primary,
     private: bot.private,
+    workStyle: bot.workStyle,
     modelChain: bot.modelChain.map(modelChainDraftEntry),
   };
 }
@@ -75,6 +78,7 @@ export function botUpdateFromDraft(bot: Bot, draft: BotDraft): BotUpdateInput | 
   if (draft.rules !== bot.rules) update.rules = draft.rules;
   if (draft.primary !== bot.primary) update.primary = draft.primary;
   if (draft.private !== bot.private) update.private = draft.private;
+  if (draft.workStyle !== bot.workStyle) update.workStyle = draft.workStyle;
   const modelChain = draft.modelChain.map((entry) => entry.selection);
   if (!sameJson(modelChain, bot.modelChain)) update.modelChain = modelChain;
   return Object.keys(update).length > 1 ? update : null;

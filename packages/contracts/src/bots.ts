@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import {
@@ -116,6 +117,15 @@ export const BotChannels = Schema.Struct({
 });
 export type BotChannels = typeof BotChannels.Type;
 
+/**
+ * Where the bot's main thread does work. `threads`: anything that needs tools runs in a thread it
+ * opens. `mixed`: quick lookups stay in the main thread, longer work goes to a thread. `here`: all
+ * work stays in the main thread.
+ */
+const BOT_WORK_STYLES = ["threads", "mixed", "here"] as const;
+export const BotWorkStyle = Schema.Literals(BOT_WORK_STYLES);
+export type BotWorkStyle = typeof BotWorkStyle.Type;
+
 export const Bot = Schema.Struct({
   id: BotId,
   displayName: BotDisplayName,
@@ -127,6 +137,8 @@ export const Bot = Schema.Struct({
   /** At most one bot is primary. */
   primary: Schema.Boolean,
   private: Schema.Boolean,
+  // Bots saved before work styles existed decode to the default.
+  workStyle: BotWorkStyle.pipe(Schema.withDecodingDefault(Effect.succeed("threads" as const))),
   mainThreadId: Schema.NullOr(ThreadId),
   capabilities: BotCapabilities,
   toolPermissions: BotToolPermissions,
@@ -154,6 +166,7 @@ const BotEditableFields = {
   modelChain: Schema.optionalKey(Schema.Array(ModelSelection)),
   primary: Schema.optionalKey(Schema.Boolean),
   private: Schema.optionalKey(Schema.Boolean),
+  workStyle: Schema.optionalKey(BotWorkStyle),
   capabilities: Schema.optionalKey(BotCapabilities),
   toolPermissions: Schema.optionalKey(BotToolPermissions),
   channels: Schema.optionalKey(BotChannels),

@@ -1,4 +1,4 @@
-import { type Bot, BotId, ProviderInstanceId } from "@t3tools/contracts";
+import { type Bot, BotId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -12,6 +12,7 @@ import * as BotStore from "./BotStore.ts";
 import {
   BOT_RECALL_RULES,
   BOT_WORKING_RULES,
+  botWorkStyleRules,
   buildBotIdentity,
   resolveBotIdentity,
 } from "./identity.ts";
@@ -25,6 +26,7 @@ const bot: Bot = {
   modelChain: [],
   primary: false,
   private: false,
+  workStyle: "threads",
   mainThreadId: null,
   capabilities: {
     skills: "inherit",
@@ -102,7 +104,44 @@ describe("buildBotIdentity", () => {
   });
 });
 
+describe("bot work style", () => {
+  const mainThreadId = ThreadId.make("main-thread");
+  const main: Bot = { ...bot, mainThreadId };
+
+  it("goes only into the bot's main thread, so threads it opens do the work themselves", () => {
+    const rules = botWorkStyleRules("threads", mainThreadId);
+    assert.include(
+      buildBotIdentity(main, { threadId: mainThreadId }),
+      `<work_style>\n${rules}\n</work_style>`,
+    );
+    assert.notInclude(buildBotIdentity(main, { threadId: ThreadId.make("child") }), "<work_style>");
+    assert.notInclude(buildBotIdentity(main), "<work_style>");
+    assert.notInclude(buildBotIdentity(bot, { threadId: mainThreadId }), "<work_style>");
+  });
+
+  it("hands work off in threads and mixed, asking for a report back to the main thread", () => {
+    for (const style of ["threads", "mixed"] as const) {
+      const rules = botWorkStyleRules(style, mainThreadId);
+      assert.include(rules, "t3_thread_launch");
+      assert.include(rules, "report back to this thread (main-thread)");
+      assert.include(rules, 't3_thread_send using mode: "queue"');
+    }
+    assert.include(botWorkStyleRules("threads", mainThreadId), "do not do the work here");
+    assert.include(botWorkStyleRules("mixed", mainThreadId), "Do quick work here");
+    assert.notInclude(botWorkStyleRules("here", mainThreadId), "t3_thread_launch");
+    assert.notInclude(botWorkStyleRules("here", mainThreadId), 'mode: "queue"');
+  });
+
+  it("changes the main thread's identity when the style changes", () => {
+    assert.notEqual(
+      buildBotIdentity({ ...main, workStyle: "here" }, { threadId: mainThreadId }),
+      buildBotIdentity(main, { threadId: mainThreadId }),
+    );
+  });
+});
+
 describe("resolveBotIdentity", () => {
+  const threadId = ThreadId.make("thread-1");
   const withStore = <A, E>(body: (store: BotStore.BotStore["Service"]) => Effect.Effect<A, E>) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -120,10 +159,10 @@ describe("resolveBotIdentity", () => {
     withStore((store) =>
       Effect.gen(function* () {
         const created = yield* store.create({ displayName: "Pip", persona: "Owl." });
-        const identity = yield* resolveBotIdentity(store, undefined, [
-          "pinned",
-          `bot:${created.id}`,
-        ]);
+        const identity = yield* resolveBotIdentity(store, undefined, {
+          id: threadId,
+          tags: ["pinned", `bot:${created.id}`],
+        });
         assert.deepEqual(identity, {
           text: buildBotIdentity(created),
           key: buildBotIdentity(created),
@@ -135,9 +174,27 @@ describe("resolveBotIdentity", () => {
   it.effect("runs a thread without a bot, or whose bot is gone, as a plain thread", () =>
     withStore((store) =>
       Effect.gen(function* () {
-        assert.isUndefined(yield* resolveBotIdentity(store, undefined, undefined));
-        assert.isUndefined(yield* resolveBotIdentity(store, undefined, ["bot:not-a-uuid"]));
-        assert.isUndefined(yield* resolveBotIdentity(store, undefined, [`bot:${bot.id}`]));
+        assert.isUndefined(yield* resolveBotIdentity(store, undefined, { id: threadId }));
+        for (const tag of ["bot:not-a-uuid", `bot:${bot.id}`]) {
+          assert.isUndefined(
+            yield* resolveBotIdentity(store, undefined, { id: threadId, tags: [tag] }),
+          );
+        }
+      }),
+    ),
+  );
+
+  it.effect("gives the bot's main thread its work style", () =>
+    withStore((store) =>
+      Effect.gen(function* () {
+        const created = yield* store.create({ displayName: "Pip", workStyle: "mixed" });
+        const main = yield* store.update({ id: created.id, mainThreadId: threadId });
+        const identity = yield* resolveBotIdentity(store, undefined, {
+          id: threadId,
+          tags: [`bot:${created.id}`],
+        });
+        assert.include(identity?.text ?? "", botWorkStyleRules("mixed", threadId));
+        assert.equal(main.workStyle, "mixed");
       }),
     ),
   );
@@ -150,8 +207,8 @@ describe("resolveBotIdentity", () => {
         const store = yield* BotStore.BotStore;
         const memories = yield* BotMemoryStore.BotMemoryStore;
         const created = yield* store.create({ displayName: "Pip", persona: "Owl." });
-        const tags = [`bot:${created.id}`];
-        const before = yield* resolveBotIdentity(store, memories, tags);
+        const thread = { id: threadId, tags: [`bot:${created.id}`] };
+        const before = yield* resolveBotIdentity(store, memories, thread);
         yield* memories.write(created.id, {
           type: "user",
           slug: "tea",
@@ -159,7 +216,7 @@ describe("resolveBotIdentity", () => {
           description: "Likes green tea",
           body: "Green, no sugar.",
         });
-        const after = yield* resolveBotIdentity(store, memories, tags);
+        const after = yield* resolveBotIdentity(store, memories, thread);
         assert.notInclude(before?.text ?? "", "<memory_index>");
         assert.include(after?.text ?? "", "Likes green tea");
         assert.equal(after?.key, before?.key);

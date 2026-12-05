@@ -287,6 +287,7 @@ const make = Effect.gen(function* () {
       modelChain: input.modelChain ?? [],
       primary: input.primary ?? false,
       private: input.private ?? false,
+      workStyle: input.workStyle ?? "threads",
       mainThreadId: null,
       capabilities: input.capabilities ?? DEFAULT_CAPABILITIES,
       toolPermissions: input.toolPermissions ?? {},

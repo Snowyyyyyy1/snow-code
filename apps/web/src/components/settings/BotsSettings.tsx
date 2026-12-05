@@ -7,6 +7,7 @@ import {
   type Bot,
   type BotMemoryEntry,
   type BotMemoryType,
+  type BotWorkStyle,
   type EnvironmentId,
 } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
@@ -32,6 +33,7 @@ import { useRelativeTimeState } from "../../hooks/useRelativeTimeState";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { getCustomModelOptionsByInstance } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
+import { cn } from "../../lib/utils";
 import { useEnvironmentBots } from "../../state/bots";
 import { useEnvironmentQuery } from "../../state/query";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
@@ -55,6 +57,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "..
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import { Radio, RadioGroup } from "../ui/radio-group";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
@@ -533,6 +536,11 @@ function BotEditorDialog({
                 }
               />
             </Field>
+            <BotWorkStyleField
+              value={draft.workStyle}
+              disabled={saving || !canWrite}
+              onChange={(workStyle) => setDraft((current) => ({ ...current, workStyle }))}
+            />
             <BotModelChainField
               environmentId={environmentId}
               chain={draft.modelChain}
@@ -586,6 +594,82 @@ function BotEditorDialog({
         </DialogFooter>
       </DialogPopup>
     </Dialog>
+  );
+}
+
+function BotWorkStyleField({
+  value,
+  disabled,
+  onChange,
+}: {
+  readonly value: BotWorkStyle;
+  readonly disabled: boolean;
+  readonly onChange: (workStyle: BotWorkStyle) => void;
+}) {
+  const gt = useGT();
+  const choices: ReadonlyArray<{
+    readonly value: BotWorkStyle;
+    readonly label: string;
+    readonly description: string;
+  }> = [
+    {
+      value: "threads",
+      label: gt`Open a thread for any work`,
+      description: gt`It talks and plans here. Anything that needs tools runs in a thread it opens, which reports back here.`,
+    },
+    {
+      value: "mixed",
+      label: gt`Quick work here, longer work in a thread`,
+      description: gt`Short answers and a few lookups happen here. Code changes, builds, tests and research run in a thread.`,
+    },
+    {
+      value: "here",
+      label: gt`All work here`,
+      description: gt`Everything happens in its main thread.`,
+    },
+  ];
+  return (
+    <div className="space-y-1.5">
+      <Label id="bot-work-style-label">{gt`Work style`}</Label>
+      <RadioGroup
+        aria-labelledby="bot-work-style-label"
+        value={value}
+        disabled={disabled}
+        onValueChange={(next) => onChange(next as BotWorkStyle)}
+      >
+        {choices.map((choice) => (
+          <label
+            key={choice.value}
+            className={cn(
+              "flex cursor-pointer items-start gap-3 rounded-lg border p-2.5 text-sm",
+              choice.value === value ? "border-ring/60 bg-accent/40" : "border-border",
+            )}
+          >
+            <span className="flex h-5 items-center">
+              <Radio
+                value={choice.value}
+                aria-labelledby={`bot-work-style-${choice.value}`}
+                aria-describedby={`bot-work-style-${choice.value}-description`}
+              />
+            </span>
+            <span className="min-w-0 space-y-0.5">
+              <span id={`bot-work-style-${choice.value}`} className="block font-medium">
+                {choice.label}
+              </span>
+              <span
+                id={`bot-work-style-${choice.value}-description`}
+                className="block text-xs text-muted-foreground"
+              >
+                {choice.description}
+              </span>
+            </span>
+          </label>
+        ))}
+      </RadioGroup>
+      <p className="text-xs text-muted-foreground">
+        <T>Applies in its main thread. Threads it opens do their work themselves.</T>
+      </p>
+    </div>
   );
 }
 

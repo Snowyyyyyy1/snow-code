@@ -149,7 +149,12 @@ import {
   runtimeModeRank,
   taskPrompt,
 } from "./delegatedTaskModes.ts";
-import { assertTargetWithinLimits, isLiveCallerShell, threadNotFound } from "./threadAccess.ts";
+import {
+  assertBotLaunchCapacity,
+  assertTargetWithinLimits,
+  isLiveCallerShell,
+  threadNotFound,
+} from "./threadAccess.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
@@ -3499,6 +3504,9 @@ const make = Effect.gen(function* () {
                     .getThreadShell(threadId)
                     .pipe(Effect.mapError(threadManagementFailure))
                 : null;
+              if (!isRetryOfAcceptedCreation) {
+                yield* assertBotLaunchCapacity(botStore, threadManagement, parent.thread);
+              }
               const target = yield* resolveTargetRechecking({
                 parent,
                 target:

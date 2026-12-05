@@ -39,6 +39,7 @@ const scout: Bot = {
   modelChain: [],
   primary: false,
   private: false,
+  workStyle: "threads",
   mainThreadId: null,
   capabilities: {
     skills: "inherit",

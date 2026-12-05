@@ -3,6 +3,7 @@ import type {
   ProjectionRecordFilter,
 } from "../orchestration-v2/ProjectionStore.ts";
 import {
+  botIdFromThreadTags,
   CommandId,
   type EnvironmentId,
   isRuntimeModeAbove,
@@ -25,6 +26,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 
 import * as BotStore from "../bots/BotStore.ts";
+import { BOT_MAIN_THREAD_LAUNCH_CAP } from "../bots/botWork.ts";
 import { hiddenBotsFor, isHiddenThread } from "../bots/privateBots.ts";
 import type { OrchestratorV2Error } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -266,6 +268,26 @@ const resolveThreadId = (context: Caller, threadId: ThreadId | undefined) =>
             message: "Pass threadId: this MCP client is not running inside a T3 thread.",
           }),
         );
+
+/** A bot's main thread opens a new thread only while fewer than the cap it opened are running. */
+export const assertBotLaunchCapacity = Effect.fn("mcp.assertBotLaunchCapacity")(function* (
+  botStore: BotStore.BotStore["Service"],
+  threads: ThreadManagement.ThreadManagementService["Service"],
+  caller: Pick<OrchestrationV2ThreadShell, "id" | "tags"> | undefined,
+) {
+  const botId = botIdFromThreadTags(caller?.tags);
+  if (caller === undefined || botId === undefined) return;
+  const bot = (yield* botStore.list).find((candidate) => candidate.id === botId);
+  if (bot?.mainThreadId !== caller.id) return;
+  const running = yield* threads
+    .countActiveThreadsStartedBy(caller.id)
+    .pipe(Effect.mapError(unavailable));
+  if (running < BOT_MAIN_THREAD_LAUNCH_CAP) return;
+  return yield* new OrchestratorMcpFailure({
+    code: "invalid_request",
+    message: `This bot already has ${BOT_MAIN_THREAD_LAUNCH_CAP} opened threads running work. Wait for one to report back, or reuse an existing thread with t3_thread_send instead of opening another.`,
+  });
+});
 
 export const readThread = Effect.fn("mcp.readThread")(function* <
   K extends ProjectionRecordField = never,

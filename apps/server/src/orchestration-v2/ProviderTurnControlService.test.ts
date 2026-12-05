@@ -140,6 +140,8 @@ function layerProjectionStore(
       getShellSnapshot: () => Effect.die("unused getShellSnapshot"),
       listActiveSubagentThreadIds: () => Effect.die("unused listActiveSubagentThreadIds"),
       countThreads: () => Effect.die("unused countThreads"),
+      countActiveThreadsStartedBy: () => Effect.die("unused countActiveThreadsStartedBy"),
+      hasMessageFromSenderSince: () => Effect.die("unused hasMessageFromSenderSince"),
       listActiveShellIndex: () => Effect.die("unused listActiveShellIndex"),
       listActiveThreads: () => Effect.die("unused listActiveThreads"),
       listOlderSettledThreads: () => Effect.die("unused listOlderSettledThreads"),

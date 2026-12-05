@@ -128,6 +128,7 @@ import * as BotGroupStore from "./bots/BotGroupStore.ts";
 import * as BotGroups from "./bots/BotGroups.ts";
 import * as BotChannelRelay from "./bots/channels/BotChannelRelay.ts";
 import * as TelegramChannel from "./bots/channels/TelegramChannel.ts";
+import * as BotReportReactor from "./bots/BotReportReactor.ts";
 import * as BotStore from "./bots/BotStore.ts";
 import * as BotThreads from "./bots/BotThreads.ts";
 import * as BotTidy from "./bots/BotTidy.ts";
@@ -793,6 +794,12 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       yield* service.start();
     }),
   ).pipe(Layer.provide(DelegatedTaskQuestionReactor.layer), Layer.provide(ProjectionStoreV2.layer)),
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const service = yield* BotReportReactor.BotReportReactor;
+      yield* service.start();
+    }),
+  ).pipe(Layer.provide(BotReportReactor.layer), Layer.provide(ProjectionStoreV2.layer)),
   Layer.effectDiscard(
     Effect.gen(function* () {
       yield* (yield* OrchestrationMilestones.OrchestrationMilestones).start();

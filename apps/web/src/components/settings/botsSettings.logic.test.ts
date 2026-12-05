@@ -21,6 +21,7 @@ const bot: Bot = {
   modelChain: [codex("gpt-5.4")],
   primary: false,
   private: false,
+  workStyle: "threads",
   mainThreadId: null,
   capabilities: {
     skills: "inherit",
@@ -48,6 +49,7 @@ describe("botUpdateFromDraft", () => {
         displayName: "  Owl ",
         primary: true,
         private: true,
+        workStyle: "here",
         modelChain: [...draft.modelChain, modelChainDraftEntry(codex("gpt-5.4-mini"))],
       }),
     ).toEqual({
@@ -55,6 +57,7 @@ describe("botUpdateFromDraft", () => {
       displayName: "Owl",
       primary: true,
       private: true,
+      workStyle: "here",
       modelChain: [codex("gpt-5.4"), codex("gpt-5.4-mini")],
     });
   });

@@ -134,8 +134,9 @@ export const layerRunGate = Layer.effect(
 );
 
 /**
- * Archives the bot's threads that its own new-thread tasks started and nobody touched for a
- * week. A thread whose task was deleted or changed mode is left alone.
+ * Archives the bot's threads that its own new-thread tasks started, or whose first message its
+ * main thread sent, after a week idle. Bot-opened threads a person wrote in, or with unfinished
+ * work, are left alone. A thread whose task was deleted or changed mode is left alone.
  */
 export const makeArchiveIdleScheduledThreads = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -149,11 +150,17 @@ export const makeArchiveIdleScheduledThreads = Effect.gen(function* () {
         .filter((task) => task.botId === bot.id && scheduledTaskThreadMode(task) === "new_thread")
         .map((task) => task.id),
     );
-    if (oneOffTaskIds.size === 0) return [];
+    if (oneOffTaskIds.size === 0 && bot.mainThreadId === null) return [];
     const cutoff = DateTime.formatIso(
       DateTime.subtractDuration(yield* DateTime.now, SCHEDULED_THREAD_ARCHIVE_AFTER),
     );
-    const rows = yield* sql<{ readonly threadId: string; readonly scheduledTaskId: string | null }>`
+    const rows = yield* sql<{
+      readonly threadId: string;
+      readonly scheduledTaskId: string | null;
+      readonly senderThreadId: string | null;
+      readonly hasPersonMessage: number;
+      readonly hasUnfinishedRun: number;
+    }>`
       SELECT
         threads.thread_id AS "threadId",
         (
@@ -162,7 +169,25 @@ export const makeArchiveIdleScheduledThreads = Effect.gen(function* () {
           WHERE messages.thread_id = threads.thread_id
           ORDER BY messages.created_at, messages.message_id
           LIMIT 1
-        ) AS "scheduledTaskId"
+        ) AS "scheduledTaskId",
+        (
+          SELECT json_extract(messages.payload_json, '$.senderThreadId')
+          FROM orchestration_v2_projection_messages AS messages
+          WHERE messages.thread_id = threads.thread_id
+          ORDER BY messages.created_at, messages.message_id
+          LIMIT 1
+        ) AS "senderThreadId",
+        EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_messages AS messages
+          WHERE messages.thread_id = threads.thread_id
+            AND json_extract(messages.payload_json, '$.createdBy') = 'user'
+            AND json_extract(messages.payload_json, '$.scheduledTaskId') IS NULL
+        ) AS "hasPersonMessage",
+        EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runs AS runs
+          WHERE runs.thread_id = threads.thread_id
+            AND runs.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+        ) AS "hasUnfinishedRun"
       FROM orchestration_v2_projection_threads AS threads
       WHERE threads.deleted_at IS NULL
         AND threads.archived_at IS NULL
@@ -171,14 +196,17 @@ export const makeArchiveIdleScheduledThreads = Effect.gen(function* () {
           SELECT 1 FROM json_each(threads.payload_json, '$.tags') AS tag
           WHERE tag.value = ${botThreadTag(bot.id)}
         )
+      ORDER BY threads.thread_id
     `.pipe(NodeSqliteClient.readOnly);
     const idle = rows
-      .filter(
-        (row) =>
-          row.threadId !== bot.mainThreadId &&
-          row.scheduledTaskId !== null &&
-          oneOffTaskIds.has(row.scheduledTaskId),
-      )
+      .filter((row) => {
+        if (row.threadId === bot.mainThreadId) return false;
+        const scheduledThread =
+          row.scheduledTaskId !== null && oneOffTaskIds.has(row.scheduledTaskId);
+        const openedByMain = bot.mainThreadId !== null && row.senderThreadId === bot.mainThreadId;
+        if (!scheduledThread && !openedByMain) return false;
+        return !openedByMain || (row.hasPersonMessage === 0 && row.hasUnfinishedRun === 0);
+      })
       .map((row) => ThreadId.make(row.threadId));
     // The command id is per thread, so a thread the user unarchives stays unarchived.
     const archived = yield* Effect.filter(idle, (threadId) =>

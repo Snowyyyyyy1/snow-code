@@ -15,6 +15,7 @@ import * as PlatformNodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   BotId,
+  BotWorkStyle,
   ComposerContextRecord,
   DeviceOperationError,
   DeviceSummary,
@@ -353,7 +354,13 @@ export const McpToolUseCase = Schema.Struct({
     forge: Schema.optional(Schema.Boolean),
     /** The thread is bound to this bot: T3 adds its identity and lists memory and recall. */
     bot: Schema.optional(
-      Schema.Struct({ displayName: Schema.String, persona: Schema.optional(Schema.String) }),
+      Schema.Struct({
+        displayName: Schema.String,
+        persona: Schema.optional(Schema.String),
+        /** true: the fake thread is the bot's main thread, so T3 adds its work style. */
+        mainThread: Schema.optional(Schema.Boolean),
+        workStyle: Schema.optional(BotWorkStyle),
+      }),
     ),
     /** delegate_task `role` for a delegated child. T3 builds the child's first message from it. */
     delegateRole: Schema.optional(OrchestratorMcpTaskRole),
@@ -626,29 +633,35 @@ const claudeQueryOptions = (model: Model, device = true, browser = true, botIden
 };
 
 /** The identity T3 gives a thread bound to the case's bot. */
-export const evalBotIdentity = (spec: NonNullable<McpToolUseCase["setup"]["bot"]>) =>
-  buildBotIdentity({
-    id: BotId.make("00000000-0000-4000-8000-00000000b071"),
-    displayName: spec.displayName,
-    avatar: { kind: "emoji", emoji: "🤖", color: "#6366f1" },
-    persona: spec.persona ?? "",
-    rules: "",
-    modelChain: [],
-    primary: false,
-    private: false,
-    mainThreadId: null,
-    capabilities: {
-      skills: "inherit",
-      mcp: "inherit",
-      tools: "inherit",
-      skillAllow: [],
-      mcpAllow: [],
-      toolAllow: [],
+export const evalBotIdentity = (spec: NonNullable<McpToolUseCase["setup"]["bot"]>) => {
+  const mainThreadId = spec.mainThread === true ? ThreadId.make("thread:eval-bot-main") : null;
+  return buildBotIdentity(
+    {
+      id: BotId.make("00000000-0000-4000-8000-00000000b071"),
+      displayName: spec.displayName,
+      avatar: { kind: "emoji", emoji: "🤖", color: "#6366f1" },
+      persona: spec.persona ?? "",
+      rules: "",
+      modelChain: [],
+      primary: false,
+      private: false,
+      workStyle: spec.workStyle ?? "threads",
+      mainThreadId,
+      capabilities: {
+        skills: "inherit",
+        mcp: "inherit",
+        tools: "inherit",
+        skillAllow: [],
+        mcpAllow: [],
+        toolAllow: [],
+      },
+      toolPermissions: {},
+      createdAt: "2026-12-01T00:00:00.000Z",
+      updatedAt: "2026-12-01T00:00:00.000Z",
     },
-    toolPermissions: {},
-    createdAt: "2026-12-01T00:00:00.000Z",
-    updatedAt: "2026-12-01T00:00:00.000Z",
-  });
+    mainThreadId === null ? {} : { threadId: mainThreadId },
+  );
+};
 
 /** Text T3 appends to Claude Code's system prompt. Delegated children get the same text. */
 export const t3SystemAppend = (

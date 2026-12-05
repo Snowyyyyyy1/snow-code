@@ -174,6 +174,33 @@ describe("BotStore", () => {
     ),
   );
 
+  it.effect("reads a bot saved before work styles as handing work to threads", () =>
+    withTempDir((baseDir) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const saved = yield* withStore(
+          baseDir,
+          Effect.gen(function* () {
+            const bots = yield* BotStore.BotStore;
+            return yield* bots.create({ displayName: "Old", workStyle: "here" });
+          }),
+        );
+        const file = path.join(baseDir, "userdata", "bots", saved.id, "bot.json");
+        const { workStyle: _dropped, ...older } = JSON.parse(yield* fs.readFileString(file));
+        yield* fs.writeFileString(file, JSON.stringify(older));
+
+        yield* withStore(
+          baseDir,
+          Effect.gen(function* () {
+            const bots = yield* BotStore.BotStore;
+            assert.equal((yield* bots.get(saved.id)).workStyle, "threads");
+          }),
+        );
+      }),
+    ),
+  );
+
   it.effect("applies concurrent updates to different fields without losing either", () =>
     withTempDir((baseDir) =>
       Effect.gen(function* () {

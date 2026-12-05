@@ -2239,7 +2239,7 @@ export const layer: Layer.Layer<
         const botIdentity =
           botStore === undefined
             ? undefined
-            : yield* resolveBotIdentity(botStore, botMemoryStore, input.appThread.tags);
+            : yield* resolveBotIdentity(botStore, botMemoryStore, input.appThread);
         const turnInput = {
           appThread: input.appThread,
           threadId: input.run.threadId,

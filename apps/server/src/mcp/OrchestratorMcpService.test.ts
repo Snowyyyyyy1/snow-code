@@ -3313,6 +3313,90 @@ describe("OrchestratorMcpService provider resolution", () => {
     }),
   );
 
+  it.effect.each([
+    { active: 3, refused: false },
+    { active: 4, refused: true },
+  ])(
+    "create_threads from a bot main thread stops at $active running opened threads",
+    ({ active, refused }) =>
+      Effect.gen(function* () {
+        const botId = BotId.make("6f1c2a52-4c4e-4d8e-9a43-1b2f9d1c0a01");
+        const parent = parentProjection([]);
+        const taggedParent = {
+          ...parent,
+          thread: { ...parent.thread, tags: [botThreadTag(botId)] },
+        } as OrchestrationV2ThreadProjection;
+        const childShell = {
+          thread: {
+            id: childThreadId,
+            title: "Child",
+            modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" },
+          },
+          runs: [],
+        } as unknown as OrchestrationV2ThreadProjection;
+        const dispatched = yield* Ref.make<ReadonlyArray<{ readonly type: string }>>([]);
+        const layerDependencies = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(BotStore.BotStore)({
+            list: Effect.succeed([{ id: botId, mainThreadId: parentThreadId } as Bot]),
+          }),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            hasReceipt: () => Effect.succeed(false),
+            assertProviderInstanceEnabled: () => Effect.void,
+            countActiveThreadsStartedBy: () => Effect.succeed(active),
+            getThreadRecords: (threadId) =>
+              Effect.succeed(threadId === parentThreadId ? taggedParent : childShell),
+            dispatch: (command) =>
+              Ref.update(dispatched, (commands) => [...commands, command]).pipe(
+                Effect.as({ storedEvents: [] } as never),
+              ),
+          }),
+          ServerSettings.layerTest(),
+          providerRegistryLayer([
+            providerSnapshot({
+              instanceId: codexInstanceId,
+              driver: ProviderDriverKind.make("codex"),
+              model: "gpt-5.4",
+            }),
+          ]),
+          adapterRegistryLayer([codexInstanceId]),
+          Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+          Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+        );
+
+        const result = yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          return yield* service.createThreads(scope, {
+            threads: [{ title: "Child" }],
+            clientRequestId: `create-threads-bot-cap-${active}`,
+          });
+        }).pipe(
+          Effect.result,
+          Effect.provide(OrchestratorMcpService.layer.pipe(Layer.provide(layerDependencies))),
+        );
+        if (refused) {
+          assert.isTrue(Result.isFailure(result));
+          if (Result.isFailure(result)) {
+            assert.equal(result.failure.code, "invalid_request");
+            assert.include(result.failure.message, "4 opened threads running work");
+            assert.include(result.failure.message, "t3_thread_send");
+          }
+          assert.deepEqual(yield* Ref.get(dispatched), []);
+        } else {
+          assert.isTrue(Result.isSuccess(result));
+          assert.equal(
+            (yield* Ref.get(dispatched)).some((command) => command.type === "thread.create"),
+            true,
+          );
+        }
+      }),
+  );
+
   it.effect("schedule_task from a bot's thread gives the task to that bot", () =>
     Effect.gen(function* () {
       const botId = BotId.make("6f1c2a52-4c4e-4d8e-9a43-1b2f9d1c0a01");

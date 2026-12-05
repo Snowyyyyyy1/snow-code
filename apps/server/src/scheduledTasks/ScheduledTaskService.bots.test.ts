@@ -37,6 +37,7 @@ const bot = (id: BotId, modelChain: Bot["modelChain"] = []): Bot => ({
   modelChain,
   primary: false,
   private: false,
+  workStyle: "threads",
   mainThreadId: MAIN_THREAD_ID,
   capabilities: {
     skills: "inherit",

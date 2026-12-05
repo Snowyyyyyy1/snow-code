@@ -29,6 +29,7 @@ const scout: Bot = {
   modelChain: [],
   primary: false,
   private: false,
+  workStyle: "threads",
   mainThreadId: null,
   capabilities: {
     skills: "inherit",
@@ -280,6 +281,23 @@ describe("BotsSettings", () => {
       expect(state.update).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
         environmentId,
         input: { id: scout.id, private: true },
+      }),
+    );
+  });
+
+  it("changes where the bot works, starting from opening a thread for any work", async () => {
+    setup();
+    await using screen = await render(<BotsSettings />);
+    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+    await expect
+      .element(page.getByRole("radio", { name: "Open a thread for any work" }))
+      .toBeChecked();
+    await userEvent.click(page.getByText("Quick work here, longer work in a thread"));
+    await userEvent.click(page.getByRole("button", { name: "Save bot" }));
+    await vi.waitFor(() =>
+      expect(state.update).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+        environmentId,
+        input: { id: scout.id, workStyle: "mixed" },
       }),
     );
   });

@@ -657,6 +657,16 @@ export interface ProjectionStoreV2Shape {
   >;
   /** Threads that are not deleted, archived ones included. */
   readonly countThreads: () => Effect.Effect<number, ProjectionStoreV2Error>;
+  /** Threads whose first message this thread sent, with an active run. */
+  readonly countActiveThreadsStartedBy: (
+    senderThreadId: ThreadId,
+  ) => Effect.Effect<number, ProjectionStoreV2Error>;
+  /** Whether `threadId` has a message `senderThreadId` sent at or after `since`. */
+  readonly hasMessageFromSenderSince: (input: {
+    readonly threadId: ThreadId;
+    readonly senderThreadId: ThreadId;
+    readonly since: DateTime.Utc;
+  }) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   /** Every active thread, in shell order. */
   readonly listActiveShellIndex: () => Effect.Effect<
     ReadonlyArray<ActiveShellIndexEntry>,
@@ -6946,6 +6956,38 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.map((rows) => rows[0]?.count ?? 0),
         Effect.mapError(controlReadError(threadId)),
       );
+    const countActiveThreadsStartedBy: ProjectionStoreV2Shape["countActiveThreadsStartedBy"] = (
+      senderThreadId,
+    ) =>
+      sql<{ readonly count: number }>`
+        SELECT COUNT(DISTINCT runs.thread_id) AS count
+        FROM orchestration_v2_projection_runs AS runs
+        WHERE runs.status IN ('preparing', 'queued', 'starting', 'running', 'waiting')
+          AND (
+            SELECT json_extract(first.payload_json, '$.senderThreadId')
+            FROM orchestration_v2_projection_messages AS first
+            WHERE first.thread_id = runs.thread_id
+            ORDER BY first.created_at, first.message_id
+            LIMIT 1
+          ) = ${senderThreadId}
+      `.pipe(
+        Effect.map((rows) => rows[0]?.count ?? 0),
+        Effect.mapError(controlReadError(senderThreadId)),
+      );
+    const hasMessageFromSenderSince: ProjectionStoreV2Shape["hasMessageFromSenderSince"] = (
+      input,
+    ) =>
+      sql<{ readonly found: number }>`
+        SELECT 1 AS found
+        FROM orchestration_v2_projection_messages
+        WHERE thread_id = ${input.threadId}
+          AND json_extract(payload_json, '$.senderThreadId') = ${input.senderThreadId}
+          AND created_at >= ${DateTime.formatIso(input.since)}
+        LIMIT 1
+      `.pipe(
+        Effect.map((rows) => rows.length > 0),
+        Effect.mapError(controlReadError(input.threadId)),
+      );
     const listAppOwnedChildThreadIds: ProjectionStoreV2Shape["listAppOwnedChildThreadIds"] = (
       threadId,
     ) =>
@@ -10429,6 +10471,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getPullRequestSnapshot: readOnReader(getPullRequestSnapshot),
       listActiveSubagentThreadIds: readOnReader(listActiveSubagentThreadIds),
       countThreads: readOnReader(countThreads),
+      countActiveThreadsStartedBy: readOnReader(countActiveThreadsStartedBy),
+      hasMessageFromSenderSince: readOnReader(hasMessageFromSenderSince),
       listActiveShellIndex: readOnReader(listActiveShellIndex),
       listActiveThreads: readOnReader(listActiveThreads),
       readShellSnapshot: readOnReader(readShellSnapshot),

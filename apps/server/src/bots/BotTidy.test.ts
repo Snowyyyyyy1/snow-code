@@ -97,6 +97,10 @@ const insertThread = (input: {
   readonly botId: BotId;
   readonly updatedAt: string;
   readonly firstMessageTask?: string;
+  readonly firstMessageFromMain?: boolean;
+  readonly laterMessageFromMain?: boolean;
+  readonly personMessage?: boolean;
+  readonly unfinishedRun?: boolean;
   readonly archived?: boolean;
 }) =>
   Effect.gen(function* () {
@@ -112,17 +116,53 @@ const insertThread = (input: {
         ${JSON.stringify({ tags: [botThreadTag(input.botId)] })}
       )
     `;
-    const message = (id: string, createdAt: string, scheduledTaskId?: string) => sql`
+    const message = (
+      id: string,
+      createdAt: string,
+      fields: {
+        readonly scheduledTaskId?: string | undefined;
+        readonly fromMain?: boolean | undefined;
+        readonly person?: boolean | undefined;
+      },
+    ) => sql`
       INSERT INTO orchestration_v2_projection_messages (
         message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json
       ) VALUES (
         ${id}, ${input.id}, NULL, NULL, 'user', 0, ${createdAt}, ${createdAt},
-        ${JSON.stringify({ text: "Run the check.", createdBy: "user", scheduledTaskId })}
+        ${JSON.stringify({
+          text: "Run the check.",
+          createdBy: fields.person ? "user" : fields.fromMain ? "agent" : "user",
+          ...(fields.fromMain ? { senderThreadId: MAIN_THREAD } : {}),
+          ...(fields.scheduledTaskId === undefined
+            ? {}
+            : { scheduledTaskId: fields.scheduledTaskId }),
+        })}
       )
     `;
-    yield* message(`${input.id}:first`, "2026-11-01T00:00:00.000Z", input.firstMessageTask);
-    // A later message from the task never makes a thread one of its own.
-    yield* message(`${input.id}:later`, "2026-11-02T00:00:00.000Z", "scheduled-task:one-off");
+    yield* message(`${input.id}:first`, "2026-11-01T00:00:00.000Z", {
+      scheduledTaskId: input.firstMessageTask,
+      fromMain: input.firstMessageFromMain,
+    });
+    // A later message from the task or main thread never makes a thread one of its own.
+    yield* message(`${input.id}:later`, "2026-11-02T00:00:00.000Z", {
+      scheduledTaskId: "scheduled-task:one-off",
+      fromMain: input.laterMessageFromMain,
+    });
+    if (input.personMessage) {
+      yield* message(`${input.id}:person`, "2026-11-03T00:00:00.000Z", { person: true });
+    }
+    if (input.unfinishedRun) {
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_runs (
+          run_id, thread_id, ordinal, provider, provider_thread_id, status,
+          requested_at, completed_at, payload_json
+        ) VALUES (
+          ${`${input.id}:run`}, ${input.id}, 1, 'codex', NULL, 'running',
+          '2026-11-01T00:00:00.000Z', NULL,
+          ${JSON.stringify({ userMessageId: `${input.id}:first` })}
+        )
+      `;
+    }
   });
 
 describe("BotTidy archive sweep", () => {
@@ -176,6 +216,32 @@ describe("BotTidy archive sweep", () => {
         updatedAt: old,
         firstMessageTask: "scheduled-task:other-one-off",
       });
+      yield* insertThread({
+        id: "thread:opened",
+        botId: BOT_ID,
+        updatedAt: old,
+        firstMessageFromMain: true,
+      });
+      yield* insertThread({
+        id: "thread:opened-person",
+        botId: BOT_ID,
+        updatedAt: old,
+        firstMessageFromMain: true,
+        personMessage: true,
+      });
+      yield* insertThread({
+        id: "thread:opened-running",
+        botId: BOT_ID,
+        updatedAt: old,
+        firstMessageFromMain: true,
+        unfinishedRun: true,
+      });
+      yield* insertThread({
+        id: "thread:opened-later",
+        botId: BOT_ID,
+        updatedAt: old,
+        laterMessageFromMain: true,
+      });
 
       const archive = yield* BotTidy.makeArchiveIdleScheduledThreads.pipe(
         Effect.provide(
@@ -193,13 +259,41 @@ describe("BotTidy archive sweep", () => {
         task("scheduled-task:other-one-off", OTHER_BOT_ID, "new_thread"),
       ]);
 
-      assert.deepEqual(archived, [ThreadId.make("thread:idle")]);
+      assert.deepEqual(archived, [ThreadId.make("thread:idle"), ThreadId.make("thread:opened")]);
       assert.deepEqual(yield* Ref.get(commands), [
         {
           type: "thread.archive",
           commandId: "bot-archive-idle:thread:idle",
           threadId: "thread:idle",
         } as OrchestrationV2ServerCommand,
+        {
+          type: "thread.archive",
+          commandId: "bot-archive-idle:thread:opened",
+          threadId: "thread:opened",
+        } as OrchestrationV2ServerCommand,
+      ]);
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
+
+  it.effect("archives a main-opened idle thread even with no new-thread task", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-12-10T00:00:00.000Z"));
+      yield* insertThread({
+        id: "thread:opened-no-task",
+        botId: BOT_ID,
+        updatedAt: "2026-12-01T00:00:00.000Z",
+        firstMessageFromMain: true,
+      });
+      const archive = yield* BotTidy.makeArchiveIdleScheduledThreads.pipe(
+        Effect.provide(
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            dispatch: () => Effect.succeed({ storedEvents: [] } as never),
+          }),
+        ),
+      );
+
+      assert.deepEqual(yield* archive({ id: BOT_ID, mainThreadId: MAIN_THREAD } as Bot, []), [
+        ThreadId.make("thread:opened-no-task"),
       ]);
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );

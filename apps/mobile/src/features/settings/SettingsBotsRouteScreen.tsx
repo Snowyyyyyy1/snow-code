@@ -20,6 +20,7 @@ import {
   DEFAULT_RUNTIME_MODE,
   type Bot,
   type BotId,
+  type BotWorkStyle,
   type EnvironmentId,
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
@@ -34,6 +35,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { ListActionRow } from "../../components/ui/ListActionRow";
+import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { Menu } from "../../components/ui/Menu";
@@ -402,6 +404,12 @@ function BotForm({
             onChange={(rules) => setDraft({ rules })}
           />
         </SettingsSection>
+
+        <WorkStyleSection
+          value={draft.workStyle}
+          disabled={disabled}
+          onChange={(workStyle) => setDraft({ workStyle })}
+        />
 
         <ModelChainSection
           environmentId={environmentId}
@@ -942,5 +950,52 @@ export function SettingsBotModelRouteScreen({
       runtimeMode={DEFAULT_RUNTIME_MODE}
       onClose={() => navigation.goBack()}
     />
+  );
+}
+
+function WorkStyleSection(props: {
+  readonly value: BotWorkStyle;
+  readonly disabled: boolean;
+  readonly onChange: (workStyle: BotWorkStyle) => void;
+}) {
+  const gt = useGT();
+  const choices: ReadonlyArray<{
+    readonly value: BotWorkStyle;
+    readonly label: string;
+    readonly description: string;
+  }> = [
+    {
+      value: "threads",
+      label: gt`Open a thread for any work`,
+      description: gt`It talks and plans here. Anything that needs tools runs in a thread it opens, which reports back here.`,
+    },
+    {
+      value: "mixed",
+      label: gt`Quick work here, longer work in a thread`,
+      description: gt`Short answers and a few lookups happen here. Code changes, builds, tests and research run in a thread.`,
+    },
+    {
+      value: "here",
+      label: gt`All work here`,
+      description: gt`Everything happens in its main thread.`,
+    },
+  ];
+  return (
+    <SettingsSection
+      title={gt`Work style`}
+      footer={gt`Applies in its main thread. Threads it opens do their work themselves.`}
+    >
+      {choices.map((choice, index) => (
+        <ListChoiceRow
+          key={choice.value}
+          label={choice.label}
+          description={choice.description}
+          selected={choice.value === props.value}
+          separated={index > 0}
+          disabled={props.disabled}
+          onPress={() => props.onChange(choice.value)}
+        />
+      ))}
+    </SettingsSection>
   );
 }
