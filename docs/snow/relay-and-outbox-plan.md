@@ -11,10 +11,11 @@
 - [x] R1、R2、R2a、R3、R4 已合入 `feat/vps-relay`。R2b（浏览器 CA/CAA 路径）未实现；第一期文档明确只支持桌面和移动 App 的指纹配对。
 - [x] megabox 实测：生产 Docker 中转运行在 `relay.104.224.159.126.sslip.io:28443`（443 被现有 nginx 占用，未按要求改 nginx）；测试主机名 `mbp.104.224.159.126.sslip.io`，主机控制连接在线，空闲流池为 6。
 - [x] 真实链路：正确 host key pin 下经中转 HTTP `/api/auth/session` 返回 `authenticated:true`，WebSocket upgrade 成功；错误 pin 在 TLS 握手阶段拒绝（curl exit 90）。
-- [x] R3 验收：停掉测试主机后经真实中转暂存 5 个 workflow webhook；重启后 relay 按 deliveryId 顺序 ack，主机产生 5 个 completed workflow run，恰好各一次。
+- [x] R3 验收：停掉测试主机后经真实中转暂存 5 个 workflow webhook；重启后 relay 按 deliveryId 顺序 ack，主机产生 5 个 completed workflow run，恰好各一次。此后的安全修复（`f26eb81cda`）让经中转的 workflow webhook 一律被拒，经中转的定时任务 webhook 必须带有效的第三方签名；这次实测是修复之前做的，修复后没有在真实中转上重做。
 - [x] R4：Docker 镜像在 megabox x86_64 构建并运行；安装脚本、compose、用户文档已提交。R4 代理另在干净 Debian docker-in-docker harness 验证安装、webhook roundtrip、升级幂等。
-- [ ] 未实测：真实桌面/手机 UI 聊天、图片/视频/WebView；Android 设备运行；1000 条 webhook 性能；浏览器 R2b；iPhone 4G。iOS 模拟器只有 Expo dev client 外壳，当前没有 Metro bundle，按项目规则未启动 Metro。
-- [ ] 独立评审仍在进行；确认的问题会继续修。
+- [x] 独立评审：webhook 信任缺口、手机端指纹绕过、失败时放行的传输选择都已修复。留下两项低风险：同机恶意 App 能占满转发器的 64 个客户端名额；iOS WebSocket 的错误按主机归因，不按任务。
+- [x] 原生单元测试：`apps/mobile/modules/t3-host-key/tests/`。`run-ios.sh` 在 macOS 上编译真实的 `HostKeyPins.swift` 和 `T3PinnedForwarder.swift`，`run-android.sh` 在 JVM 上编译真实的 Kotlin 源码（不含 Expo 桥接）。两端覆盖：指纹计算与主机算法一致；核对结果按主机和端口区分，不符后锁定，重新配对解锁；令牌剥离和请求改写拒绝 CONNECT、`//`、反斜杠；重定向只留在同源；分帧拒绝 CL 与 TE 并存、重复 CL。端到端：经转发器访问持有正确私钥的 TLS 源站返回 200 并复用上游连接，无令牌 403，WebSocket 升级后双向转发；换成冒充者返回 502 `host key mismatch`，冒充者收不到任何请求。把核对改成恒通过后，两端测试都失败。
+- [ ] 未实测：真实桌面/手机 UI 聊天、图片/视频/WebView；Android 设备运行；1000 条 webhook 性能；浏览器 R2b；iPhone 4G。原生测试不覆盖 Expo 桥接（`T3HostKeyModule`、`T3WebSocketModule`）和设备上的媒体栈。
 
 ## 改什么
 

@@ -1,6 +1,6 @@
 # Self-hosted VPS relay
 
-Reach your T3 Code hosts from anywhere — phones, browsers, other desktops — without opening ports on your home or office network, using a small VPS you control instead of the hosted [T3 Connect](./remote-access.md#t3-connect-recommended) service.
+Reach your T3 Code hosts from anywhere with the T3 Code mobile and desktop apps, without opening ports on your home or office network, using a small VPS you control instead of the hosted [T3 Connect](./remote-access.md#t3-connect-recommended) service.
 
 Each host dials out to the relay and keeps a pool of connections open. When a client connects, the relay reads only the server name (SNI) of the TLS handshake and splices the client's byte stream onto one of the host's open connections. Everything after that is end-to-end TLS between the client and your host.
 
