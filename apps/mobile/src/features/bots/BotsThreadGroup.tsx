@@ -134,7 +134,7 @@ function BotThreadRow(props: {
         })
       }
       className={cn(
-        "min-h-[58px] flex-row items-center gap-3 rounded-xl px-2 py-2 active:opacity-70 disabled:opacity-50",
+        "min-h-[68px] flex-row items-center gap-3 rounded-xl px-2 py-2 active:opacity-70 disabled:opacity-50",
         selected && "bg-thread-selected",
       )}
     >
@@ -144,13 +144,13 @@ function BotThreadRow(props: {
         environmentId={environmentId}
         botId={bot.id}
         activity={activity}
-        size={32}
+        size={44}
       />
       <View className="min-w-0 flex-1 gap-0.5">
         <View className="flex-row items-baseline gap-3">
           <Text
             numberOfLines={1}
-            className={cn("min-w-0 flex-1 text-sm font-t3-medium", foreground)}
+            className={cn("min-w-0 flex-1 text-base font-t3-medium", foreground)}
           >
             {bot.displayName}
           </Text>
@@ -158,7 +158,7 @@ function BotThreadRow(props: {
             <Text className={cn("text-xs tabular-nums", mutedForeground)}>{timeLabel}</Text>
           )}
         </View>
-        <Text numberOfLines={1} className={cn("text-xs", statusForeground)}>
+        <Text numberOfLines={1} className={cn("text-[13px]", statusForeground)}>
           {detail}
         </Text>
       </View>
