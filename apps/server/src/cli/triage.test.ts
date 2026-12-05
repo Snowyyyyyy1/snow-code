@@ -27,7 +27,10 @@ import { matchAgentAnswer, pickAgent } from "./triage.ts";
 const cliPath = NodeURL.fileURLToPath(new URL("../bin.ts", import.meta.url));
 
 async function fixture(commands: ReadonlyArray<string>) {
-  const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-triage-"));
+  // macOS tmpdir is /var/..., which the child process reports as /private/var/...
+  const root = NodeFS.realpathSync(
+    await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-triage-")),
+  );
   const bin = NodePath.join(root, "bin");
   const record = NodePath.join(root, "launch.json");
   await NodeFSP.mkdir(bin);

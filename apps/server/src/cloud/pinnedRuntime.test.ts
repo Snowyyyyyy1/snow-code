@@ -752,7 +752,10 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
   const setup = Effect.fn(function* (versions: ReadonlyArray<string>) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pinned-prune-" });
+    // The symlinked-home case compares against the real spelling, so resolve /var to /private/var on macOS.
+    const baseDir = yield* fs.realPath(
+      yield* fs.makeTempDirectoryScoped({ prefix: "t3-pinned-prune-" }),
+    );
     const versionsDir = path.join(baseDir, "runtime", "versions");
     const now = Duration.toMillis(Duration.days(1));
     yield* TestClock.setTime(now);
