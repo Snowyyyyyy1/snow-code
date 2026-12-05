@@ -164,6 +164,8 @@ export class ScheduledTaskRunGate extends Context.Service<
   {
     /** Why this occurrence should not run, or null to run it. */
     readonly skipReason: (task: ScheduledTask) => Effect.Effect<string | null>;
+    /** The prompt a run of the task sends: the task's own, or one the owner fills in. */
+    readonly prompt: (task: ScheduledTask) => Effect.Effect<string>;
     /** The run's turn completed. */
     readonly runSucceeded: (task: Pick<ScheduledTask, "id" | "botId">) => Effect.Effect<void>;
   }
@@ -1395,7 +1397,9 @@ export const layer = Layer.effect(
             : `${active.id}:webhook:${webhook.deliveryId}`;
         const commandId = CommandId.make(`scheduled-task:${fireKey}`);
         const messageId = MessageId.make(`scheduled-task-message:${fireKey}`);
-        const prompt = webhook?.prompt ?? active.prompt;
+        const prompt =
+          webhook?.prompt ??
+          (runGate === undefined ? active.prompt : yield* runGate.prompt(active));
         const botLaunch =
           bot === null || botThreads === undefined || targetThreadId !== null
             ? null

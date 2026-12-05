@@ -327,6 +327,7 @@ it.effect("a run gate skips a due occurrence to the next one, and a manual run i
           ),
         gate: {
           skipReason: () => Effect.succeed("Nothing to do."),
+          prompt: (task) => Effect.succeed(task.prompt),
           runSucceeded: () => Effect.void,
         },
       },

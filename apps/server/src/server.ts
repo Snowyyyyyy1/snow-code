@@ -130,7 +130,7 @@ import * as BotChannelRelay from "./bots/channels/BotChannelRelay.ts";
 import * as TelegramChannel from "./bots/channels/TelegramChannel.ts";
 import * as BotStore from "./bots/BotStore.ts";
 import * as BotThreads from "./bots/BotThreads.ts";
-import * as BotTidy from "./bots/BotTidy.ts";
+import * as BotRunGate from "./bots/BotRunGate.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Keybindings from "./keybindings.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
@@ -686,7 +686,7 @@ const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
       BotThreads.layer.pipe(
         Layer.provide(Layer.merge(RuntimeLayer.layerEventSink, IdAllocator.layer)),
       ),
-      BotTidy.layerRunGate,
+      BotRunGate.layer,
     ),
   ),
 );

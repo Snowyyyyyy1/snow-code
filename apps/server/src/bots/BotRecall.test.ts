@@ -580,4 +580,33 @@ describe("BotRecall", () => {
       }),
     ),
   );
+
+  it.effect("knows when the owner last wrote, not counting agents, task prompts or replies", () =>
+    withRecall((recall) =>
+      Effect.gen(function* () {
+        const keeper = BotId.make("3a8d5e21-9c4b-4f6a-b2d7-0e1f2a3b4c05");
+        assert.isNull(yield* recall.latestOwnerMessageAt(keeper));
+        yield* insertThread({ id: "thread:keeper", tags: [botThreadTag(keeper)] });
+        const message = (id: string, at: string, extra: Record<string, unknown> = {}) =>
+          insertMessage({
+            id,
+            threadId: "thread:keeper",
+            at,
+            text: id,
+            payload: JSON.stringify({ text: id, createdBy: "user", ...extra }),
+          });
+        yield* message("m:keeper-owner", day("12-01"));
+        yield* message("m:keeper-agent", day("12-02"), { createdBy: "agent" });
+        yield* message("m:keeper-task", day("12-03"), { scheduledTaskId: "scheduled-task:any" });
+        yield* insertMessage({
+          id: "m:keeper-reply",
+          threadId: "thread:keeper",
+          at: day("12-04"),
+          text: "reply",
+          role: "assistant",
+        });
+        assert.strictEqual(yield* recall.latestOwnerMessageAt(keeper), day("12-01"));
+      }),
+    ),
+  );
 });
