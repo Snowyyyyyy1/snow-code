@@ -58,7 +58,7 @@ it.effect("authenticates each release page until the requested channel is found"
     const httpClient = HttpClient.make((request) => {
       const url = new URL(request.url);
       assert.equal(url.origin, "https://api.github.com");
-      assert.equal(url.pathname, "/repos/pingdotgg/snwcode/releases");
+      assert.equal(url.pathname, "/repos/pingdotgg/t3code/releases");
       assert.equal(request.headers.accept, "application/vnd.github+json");
       assert.equal(request.headers.authorization, "Bearer gh-token");
       const page = url.searchParams.get("page") ?? "";
@@ -143,7 +143,7 @@ it.effect("reads the newest version from the update feed file a mirror publishes
     const requested: string[] = [];
     const mirror = {
       organization: "Example Corp",
-      feedUrl: "https://updates.example.com/snwcode/?token=abc",
+      feedUrl: "https://updates.example.com/t3code/?token=abc",
     };
     const resolve = (
       channel: "stable" | "nightly" | "preview",
@@ -174,8 +174,8 @@ it.effect("reads the newest version from the update feed file a mirror publishes
       "1.5.0-nightly.20261101.2",
     );
     assert.deepStrictEqual(requested, [
-      "https://updates.example.com/snwcode/latest-mac.yml?token=abc",
-      "https://updates.example.com/snwcode/nightly-linux-arm64.yml?token=abc",
+      "https://updates.example.com/t3code/latest-mac.yml?token=abc",
+      "https://updates.example.com/t3code/nightly-linux-arm64.yml?token=abc",
     ]);
     // A feed for the wrong track is not trusted to mean the requested one.
     assert.include(
@@ -248,7 +248,7 @@ it.layer(NodeServices.layer)("snw update under a managed policy", (it) => {
     Effect.gen(function* () {
       const requested: string[] = [];
       const error = yield* runWithPolicy(
-        { mode: "auto", feedUrl: "https://updates.example.com/snwcode" },
+        { mode: "auto", feedUrl: "https://updates.example.com/t3code" },
         { channel: "stable" },
         HttpClient.make((request) => {
           requested.push(new URL(request.url).origin);
@@ -826,7 +826,7 @@ it.layer(NodeServices.layer)("snw update checks the database before switching", 
       launcherProtocol: 3,
       preflight: preflightOutput("", 1),
       failure:
-        "t3@0.1.8 could not confirm it supports this database (its check exited with code 1), so t3 did not switch to it.",
+        "@snowyy/snw@0.1.8 could not confirm it supports this database (its check exited with code 1), so snw did not switch to it.",
     },
     {
       // Newer builds keep accepting the current launcher protocol, which may drop 3.
@@ -1028,7 +1028,7 @@ it.layer(NodeServices.layer)("snw update checks the database before switching", 
       Effect.provideService(HostProcess.Environment, {
         PATH: "",
         GH_TOKEN: "gh-secret",
-        T3CODE_RELEASE_BASE_URL: "https://mirror.example.com/snwcode",
+        T3CODE_RELEASE_BASE_URL: "https://mirror.example.com/t3code",
       }),
     ),
   );

@@ -127,7 +127,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("snw uninstall co
       otherFromRead: Infinity,
       removed: [],
       output:
-        "A Snow Code service definition was found, but its T3 home could not be determined, so it was not removed. Check /home/me/.config/systemd/user/snwcode.service.",
+        "A Snow Code service definition was found, but its T3 home could not be determined, so it was not removed. Check /home/me/.config/systemd/user/snowcode.service.",
     },
   ])("$label", (input) =>
     Effect.gen(function* () {
@@ -147,7 +147,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NetService.layer))("snw uninstall co
                 ? {}
                 : { installedBaseDir: input.installedBaseDir }),
               ...(++reads >= input.otherFromRead ? { otherBaseDir: "/home/me/.t3" } : {}),
-              unitPath: "/home/me/.config/systemd/user/snwcode.service",
+              unitPath: "/home/me/.config/systemd/user/snowcode.service",
               logPath: "/home/me/.t3/userdata/logs/boot-service.log",
             })),
             withStopped: (operation) => operation,
