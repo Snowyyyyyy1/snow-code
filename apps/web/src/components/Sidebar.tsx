@@ -1165,8 +1165,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const threads = useQuietThreadShells();
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const botThreadKeys = useSidebarBotThreadKeys();
+  // Search still finds them, as the Bots group is hidden then.
   const unlistedThreads =
-    botThreadKeys.size === 0
+    botThreadKeys.size === 0 || threadSearchQuery.trim().length > 0
       ? threads
       : threads.filter((thread) => !botThreadKeys.has(threadShellKey(thread)));
   const listedThreads =

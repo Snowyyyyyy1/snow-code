@@ -430,7 +430,7 @@ export function HomeScreen(props: HomeScreenProps) {
     useThreadListV2SnoozePresets(snoozePresetsByEnvironmentId, now);
   const resolveProviderInstance = useThreadRowProviderInstanceResolver(providersByEnvironmentId);
   const pendingOrder = usePendingThreadOrder();
-  const listedThreads = useWithoutBotMainThreads(props.threads);
+  const listedThreads = useWithoutBotMainThreads(props.threads, hasSearchQuery);
   const {
     layout: threadListV2Layout,
     items: threadListV2Items,

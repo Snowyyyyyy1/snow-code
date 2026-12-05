@@ -167,7 +167,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   } = useThreadListActions();
   const pendingTasks = usePendingNewTasks();
   const launchingThreads = useLaunchingThreads(threads);
-  const listedThreads = useWithoutBotMainThreads(launchingThreads);
+  const listedThreads = useWithoutBotMainThreads(
+    launchingThreads,
+    props.searchQuery.trim().length > 0,
+  );
   const activeNewTask = useActiveNewTask();
   const queuedThreadKeys = useQueuedThreadKeys();
   const selectDetail = useSelectWorkspaceDetail();

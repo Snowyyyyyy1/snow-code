@@ -54,19 +54,19 @@ const botMainThreadKeysAtom = Atom.make(
     ),
 ).pipe(Atom.withLabel("mobile:bots:main-thread-keys"));
 
-/** The thread list's threads without the bots' main threads, which the Bots group lists. */
+/** The thread list's threads without the bots' main threads, which the Bots group lists; search keeps them. */
 export function useWithoutBotMainThreads<
   T extends { readonly environmentId: EnvironmentId; readonly id: ThreadId },
->(threads: ReadonlyArray<T>): ReadonlyArray<T> {
+>(threads: ReadonlyArray<T>, searching: boolean): ReadonlyArray<T> {
   const botThreadKeys = useAtomValue(botMainThreadKeysAtom);
   return useMemo(
     () =>
-      botThreadKeys.size === 0
+      botThreadKeys.size === 0 || searching
         ? threads
         : threads.filter(
             (thread) => !botThreadKeys.has(scopedThreadKey(thread.environmentId, thread.id)),
           ),
-    [threads, botThreadKeys],
+    [threads, botThreadKeys, searching],
   );
 }
 
