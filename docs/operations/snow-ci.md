@@ -46,6 +46,8 @@ Only pushes to `main` and `sync/**` save caches: the Vite+ task cache, the Vites
 4. Wait for Snow CI to pass on that SHA.
 5. Check `git merge-base --is-ancestor origin/main <sha>`, then fast-forward: `git push origin <sha>:main`. Never force-push `main`.
 
+In zsh, quote a refspec built from a variable: `git push origin "${sha}:refs/heads/main"`. Unquoted, zsh reads `:r` in `$sha:refs/...` as a history modifier and git receives a broken refspec.
+
 If `main` moved during the run, merge again on the sync branch and repeat from step 2.
 
 ## Reading results
