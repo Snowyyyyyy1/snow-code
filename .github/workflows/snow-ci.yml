@@ -262,7 +262,7 @@ jobs:
       - name: Build CLI single-executable
         run: |
           node apps/server/scripts/cli.ts build-exe
-          apps/server/dist-exe/t3 --version
+          apps/server/dist-exe/snw --version
 
       - name: Open the seeded thread in the built desktop app
         id: desktop_launch
