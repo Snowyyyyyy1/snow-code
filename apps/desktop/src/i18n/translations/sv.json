@@ -39,6 +39,18 @@
     ". T3 Code försöker igen i bakgrunden. Loggar: ",
     ["logDir"]
   ],
+  "fbecd088fa73cff9": "Importera",
+  "9145a516edab8a43": "Inte nu",
+  "2a55ad1d6a8c89b7": ["Importera dina data från ", ["app"], "?"],
+  "9559df57a0341158": [
+    "Snow Code kan kopiera dina trådar, projekt, inställningar och bilagor från ",
+    ["app"],
+    ". ",
+    ["app"],
+    " och dess data ändras inte. Enheter som är parkopplade med ",
+    ["app"],
+    " måste parkopplas igen. Du kan också importera senare i Inställningar."
+  ],
   "4f12f349194f1c68": "WSL-backend är fortfarande inte tillgänglig",
   "1f0546c43b56fda7": "T3 Code använder Windows-backend för den här starten och försöker med WSL igen nästa gång appen startar.",
   "1d2cdba7f33a334f": "WSL-backend kunde inte starta",

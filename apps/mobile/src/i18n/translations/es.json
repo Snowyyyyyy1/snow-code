@@ -6957,10 +6957,10 @@
   "5ec39810fe974f5c": ["T3 Connect no pudo acceder al túnel de ", ["host"]],
   "51ae508ed80acee6": ["T3 Code en ", ["host"], " no aceptó este dispositivo"],
   "0bdc021cb93821d7": ["T3 Code en ", ["host"], " no respondió"],
-  "bb54c41bcdcd711b": [
-    "En ",
+  "510be81a5c460e8e": [
+    "On ",
     ["host"],
-    ", revisa Ajustes > Compartir y acceso o ejecuta `t3 connect status`."
+    ", check Settings > Sharing & access or run `snw connect status`."
   ],
   "b3fb340aca1c3cf1": "Conecta este dispositivo a internet. T3 Code se vuelve a conectar solo.",
   "6c121f1343c70355": "Espera un momento. T3 Code lo reintenta solo.",
@@ -6977,10 +6977,10 @@
     ["host"],
     ", abre Ajustes > Compartir y acceso y aprueba este dispositivo."
   ],
-  "f3e316ff9ac84c8f": [
-    "O ejecuta `t3 auth connect-device approve ",
+  "f0b194b712c168ec": [
+    "Or run `snw auth connect-device approve ",
     ["code"],
-    "` en ",
+    "` on ",
     ["host"],
     "."
   ],
@@ -7627,20 +7627,20 @@
   "bc5b3e98befaf0e5": ["El entorno ", ["environmentId"], " está sin conexión."],
   "a73d2c3ed489108b": ["El entorno ", ["environmentId"], " está bloqueado."],
   "c1600e511e771dce": ["El entorno ", ["environmentId"], " no está conectado."],
-  "90164b8a5bf68c9f": [
-    "No se pudo confirmar que el servidor se reanudara en t3@",
+  "6cfbfc932ffed42d": [
+    "Could not confirm that the server resumed on @snowyy/snw@",
     ["version"],
-    ". Vuelve a conectar para comprobar el resultado de la actualización."
+    ". Reconnect to check the update outcome."
   ],
-  "0c081aa150cccda2": [
-    "La actualización a t3@",
+  "e260e96e32ce7b06": [
+    "The @snowyy/snw@",
     ["version"],
-    " terminó antes de que el servidor aceptara el reinicio."
+    " update ended before the server accepted the restart."
   ],
   "a21dc78925a16ea3": "La app de escritorio se reanudó sin instalar la actualización preparada.",
-  "a39fc2719a7760d6": ["La actualización a t3@", ["version"], " se aplicó."],
-  "94a4108f41bb9fa7": ["La actualización a t3@", ["version"], " se revirtió."],
-  "b0e78051d0f50f7d": ["La actualización a t3@", ["version"], " falló."],
+  "692cc742f54be524": ["The @snowyy/snw@", ["version"], " update committed."],
+  "9a96af519d8a906a": ["The @snowyy/snw@", ["version"], " update rolled-back."],
+  "f1bef8d80374c662": ["The @snowyy/snw@", ["version"], " update failed."],
   "271334d88b8554f9": "Falló la actualización del servidor.",
   "65a0c52354e19a48": [
     "Esta compilación ",

@@ -1,6 +1,6 @@
 # Self-hosted VPS relay
 
-Reach your T3 Code hosts from anywhere with the T3 Code mobile and desktop apps, without opening ports on your home or office network, using a small VPS you control instead of the hosted [T3 Connect](./remote-access.md#t3-connect-recommended) service.
+Reach your Snow Code hosts from anywhere with the Snow Code mobile and desktop apps, without opening ports on your home or office network, using a small VPS you control instead of the hosted [T3 Connect](./remote-access.md#t3-connect-recommended) service.
 
 Each host dials out to the relay and keeps a pool of connections open. When a client connects, the relay reads only the server name (SNI) of the TLS handshake and splices the client's byte stream onto one of the host's open connections. Everything after that is end-to-end TLS between the client and your host.
 
@@ -80,8 +80,8 @@ Make it executable (`chmod +x`). The `1000` uid is the unprivileged user the con
 On the VPS, with the DNS records already in place and the certificate issued:
 
 ```sh
-git clone https://github.com/pingdotgg/t3code.git
-cd t3code
+git clone https://github.com/Snowyyyyyy1/snow-code.git
+cd snow-code
 sudo infra/vps-relay/install.sh --relay-name relay.example.com --host mini.example.com
 ```
 
@@ -110,9 +110,9 @@ On every host named in the installer:
 
 No inbound port is needed on the host network; the host only dials out to the relay. The host generates its own TLS key on first use and never sends it anywhere.
 
-When the relay is connected, the host's **Connections** page offers a pairing link for the relay endpoint. That link carries the host key pin. Use it in the T3 Code desktop or mobile app: those apps enforce the pin for every connection. An ordinary browser cannot enforce a pinning instruction from a URL, so browser access is outside the trust model of this first release. If the key ever changes, the app says so and asks you to pair again rather than silently trusting the new key.
+When the relay is connected, the host's **Connections** page offers a pairing link for the relay endpoint. That link carries the host key pin. Use it in the Snow Code desktop or mobile app: those apps enforce the pin for every connection. An ordinary browser cannot enforce a pinning instruction from a URL, so browser access is outside the trust model of this first release. If the key ever changes, the app says so and asks you to pair again rather than silently trusting the new key.
 
-On a headless host, run `t3 pair --relay` instead. It prints the same pinned pairing link and QR code, and refuses while the relay is disabled or not connected.
+On a headless host, run `snw pair --relay` instead. It prints the same pinned pairing link and QR code, and refuses while the relay is disabled or not connected.
 
 Webhooks need no manual path rewriting for scheduled tasks: once the VPS relay settings are enabled, new webhook tasks display a relay URL of the form below. Relay-delivered scheduled-task webhooks must use a third-party signature; unsigned tasks are rejected. Workflow hooks do not yet have a separate signing secret, so this release does not accept them through the relay.
 
@@ -171,7 +171,7 @@ Payload bytes, hook tokens, hook ids, and secrets are never logged — only meta
 ### Upgrade
 
 ```sh
-cd t3code && git pull
+cd snow-code && git pull
 sudo infra/vps-relay/install.sh
 ```
 
@@ -190,7 +190,7 @@ In order of importance:
      tar czf /backup/hooks-data.tar.gz -C /data .
    ```
 
-Restore on a new machine: install Docker, restore `/etc/vps-relay`, put the volume contents back (create the volume once by starting the relay, stop it, extract the tarball into it), then run the installer. Host secrets live in each host's T3 Code settings, not on the relay, so a restored relay needs no host-side changes as long as the config's hashes are intact.
+Restore on a new machine: install Docker, restore `/etc/vps-relay`, put the volume contents back (create the volume once by starting the relay, stop it, extract the tarball into it), then run the installer. Host secrets live in each host's Snow Code settings, not on the relay, so a restored relay needs no host-side changes as long as the config's hashes are intact.
 
 ### Uninstall
 

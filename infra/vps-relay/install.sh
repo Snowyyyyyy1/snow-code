@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# install.sh — one-command deployment of the T3 Code VPS relay on a Linux host.
+# install.sh — one-command deployment of the Snow Code VPS relay on a Linux host.
 #
 #   sudo infra/vps-relay/install.sh --relay-name relay.example.com --host mini.relay.example.com
 #

@@ -36,6 +36,7 @@ import {
 } from "../ui/number-field";
 import { SettingResetButton, SettingsRow, SettingsSection } from "./settingsLayout";
 import { DatabaseStorageNotice } from "./DatabaseStorageNotice";
+import { T3ImportSettings } from "./T3ImportSettings";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { SettingsScopeNotice } from "./SettingsScopeNotice";
@@ -929,6 +930,13 @@ export function StorageCleanupSections() {
       )}
     />
   );
+  const t3Import = (
+    <T3ImportSettings
+      environments={connectedEnvironments.filter(
+        (environment) => environment.serverConfig?.environment.capabilities.t3Import === true,
+      )}
+    />
+  );
   if (!supportsStorageCleanup(connectedEnvironments)) {
     return (
       <>
@@ -936,6 +944,7 @@ export function StorageCleanupSections() {
           <StorageCleanupScopeNotice />
         </SettingsSection>
         {databaseStorageNotice}
+        {t3Import}
       </>
     );
   }
@@ -981,6 +990,7 @@ export function StorageCleanupSections() {
       </SettingsSection>
       <CleanupSection />
       {databaseStorageNotice}
+      {t3Import}
     </>
   );
 }

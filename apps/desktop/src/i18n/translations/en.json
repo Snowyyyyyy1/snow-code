@@ -35,6 +35,18 @@
     ". T3 Code tries again in the background. Logs: ",
     ["logDir"]
   ],
+  "fbecd088fa73cff9": "Import",
+  "9145a516edab8a43": "Not now",
+  "2a55ad1d6a8c89b7": ["Import your data from ", ["app"], "?"],
+  "9559df57a0341158": [
+    "Snow Code can copy your threads, projects, settings, and attachments from ",
+    ["app"],
+    ". ",
+    ["app"],
+    " and its data are not changed. Devices paired with ",
+    ["app"],
+    " need to pair again. You can also import later from Settings."
+  ],
   "4f12f349194f1c68": "WSL backend is still unavailable",
   "1f0546c43b56fda7": "T3 Code will use the Windows backend for this launch and retry WSL the next time the app starts.",
   "1d2cdba7f33a334f": "WSL backend couldn't start",

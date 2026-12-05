@@ -1,4 +1,5 @@
 import { resolveLocaleSelection } from "@t3tools/client-runtime/locales";
+import { installProductNameSubstitution } from "@t3tools/shared/productNameSubstitution";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { getNativeLocales, GTProvider, initializeGT, useLocale } from "gt-react-native";
@@ -30,6 +31,7 @@ initializeGT({
   locales: [...SUPPORTED_LOCALES],
   loadTranslations: async (locale: string) => CATALOGS[locale]?.() ?? {},
 });
+installProductNameSubstitution();
 
 export function useLanguagePreference(): string {
   const preferences = useAtomValue(mobilePreferencesAtom);

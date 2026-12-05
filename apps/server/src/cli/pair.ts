@@ -80,7 +80,7 @@ export class NoRunningServerError extends Schema.TaggedError<NoRunningServerErro
 ) {
   override get message(): string {
     return [
-      "No running T3 Code server found.",
+      "No running Snow Code server found.",
       ...this.checkedStatePaths.map((statePath) => `  checked ${statePath}`),
       ...(this.inLinkedWorktree
         ? ["In a linked worktree, pass --base-dir to pair with a server outside it."]
@@ -100,7 +100,7 @@ export class IncompatibleServerProtocolError extends Schema.TaggedError<Incompat
 ) {
   override get message(): string {
     return [
-      `The running T3 Code server (${this.serverVersion}) speaks orchestration protocol ${String(this.serverProtocolVersion)}, but this CLI speaks protocol ${String(ORCHESTRATION_PROTOCOL_VERSION)}.`,
+      `The running Snow Code server (${this.serverVersion}) speaks orchestration protocol ${String(this.serverProtocolVersion)}, but this CLI speaks protocol ${String(ORCHESTRATION_PROTOCOL_VERSION)}.`,
       `Pair with the matching CLI instead: \`${this.pairCommand}\`.`,
     ].join("\n");
   }
@@ -138,7 +138,7 @@ export class ServesOtherEnvironmentError extends Schema.TaggedError<ServesOtherE
   { servePort: Schema.Number },
 ) {
   override get message(): string {
-    return `Tailscale Serve on HTTPS port ${String(this.servePort)} already fronts a different T3 Code server. Pass --tailscale-serve-port to publish this one on another port.`;
+    return `Tailscale Serve on HTTPS port ${String(this.servePort)} already fronts a different Snow Code server. Pass --tailscale-serve-port to publish this one on another port.`;
   }
 }
 
@@ -174,7 +174,7 @@ export class ServePortOccupiedError extends Schema.TaggedError<ServePortOccupied
   { servePort: Schema.Number },
 ) {
   override get message(): string {
-    return `HTTPS port ${String(this.servePort)} on the tailnet already serves something that is not a T3 Code server. Pass --tailscale-serve-port to publish this one on another port.`;
+    return `HTTPS port ${String(this.servePort)} on the tailnet already serves something that is not a Snow Code server. Pass --tailscale-serve-port to publish this one on another port.`;
   }
 }
 
@@ -210,7 +210,7 @@ export class VpsRelayNotConnectedError extends Schema.TaggedError<VpsRelayNotCon
   { baseUrl: Schema.String },
 ) {
   override get message(): string {
-    return `The VPS relay is enabled, but no T3 Code server answered through ${this.baseUrl}. Check that the host is connected to the relay and that DNS for this host points at the relay, then run this command again.`;
+    return `The VPS relay is enabled, but no Snow Code server answered through ${this.baseUrl}. Check that the host is connected to the relay and that DNS for this host points at the relay, then run this command again.`;
   }
 }
 
@@ -219,7 +219,7 @@ export class VpsRelayNotT3ServerError extends Schema.TaggedError<VpsRelayNotT3Se
   { baseUrl: Schema.String },
 ) {
   override get message(): string {
-    return `The VPS relay endpoint ${this.baseUrl} did not answer as a T3 Code server. Check the relay host name and port before pairing.`;
+    return `The VPS relay endpoint ${this.baseUrl} did not answer as a Snow Code server. Check the relay host name and port before pairing.`;
   }
 }
 
@@ -228,7 +228,7 @@ export class VpsRelayWrongEnvironmentError extends Schema.TaggedError<VpsRelayWr
   { baseUrl: Schema.String },
 ) {
   override get message(): string {
-    return `The VPS relay endpoint ${this.baseUrl} answers as a different T3 Code environment. Check the relay host name before pairing.`;
+    return `The VPS relay endpoint ${this.baseUrl} answers as a different Snow Code environment. Check the relay host name before pairing.`;
   }
 }
 
@@ -636,7 +636,7 @@ const mintPairingLink = Effect.fn("pair.mintPairingLink")(function* (input: {
     return yield* environmentAuth.createPairingLink({
       scopes: input.scopes,
       subject: "one-time-token",
-      label: Option.getOrElse(input.label, () => "t3 pair"),
+      label: Option.getOrElse(input.label, () => "snw pair"),
       ...(Option.isSome(input.ttl) ? { ttl: input.ttl.value } : {}),
     });
   }).pipe(
@@ -690,7 +690,7 @@ export const pairCommand = Command.make("pair", {
   tailscaleServePort: tailscaleServePortFlag,
 }).pipe(
   Command.withDescription(
-    "Mint a pairing token for a running T3 Code server and print it as a QR code.",
+    "Mint a pairing token for a running Snow Code server and print it as a QR code.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -716,7 +716,7 @@ export const pairCommand = Command.make("pair", {
         return yield* new IncompatibleServerProtocolError({
           serverVersion: target.descriptor.serverVersion,
           serverProtocolVersion,
-          pairCommand: `npx t3@${target.descriptor.serverVersion} pair${baseDirArgs}`,
+          pairCommand: `npx @snowyy/snw@${target.descriptor.serverVersion} pair${baseDirArgs}`,
         });
       }
 
@@ -754,7 +754,7 @@ export const pairCommand = Command.make("pair", {
         pairingBaseUrl = resolveDirectPairingBaseUrl(target.state, yield* HostProcess.Platform);
         if (isLoopbackHost(new URL(pairingBaseUrl).hostname)) {
           notes.push(
-            "This URL is only reachable from this machine. To reach it from your other devices, run `t3 up`, or re-run with --tailscale.",
+            "This URL is only reachable from this machine. To reach it from your other devices, run `snw up`, or re-run with --tailscale.",
           );
         } else if (target.state.privateNetworkOnly) {
           notes.push(

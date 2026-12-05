@@ -1,3 +1,4 @@
+import { installProductNameSubstitution } from "@t3tools/shared/productNameSubstitution";
 import { initializeGT } from "gt-react";
 
 import { DEFAULT_LOCALE, SUPPORTED_LOCALES } from "./locales";
@@ -16,4 +17,5 @@ export function initializeI18n(): void {
     locales: [...SUPPORTED_LOCALES],
     loadTranslations,
   });
+  installProductNameSubstitution();
 }

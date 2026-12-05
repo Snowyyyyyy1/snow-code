@@ -37,8 +37,8 @@ RUN pnpm --filter @t3tools/vps-relay build
 # accelerators, so the runtime needs nothing beyond Node and the bundle.
 FROM node:26.13.1-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
 LABEL org.opencontainers.image.title="t3-vps-relay" \
-      org.opencontainers.image.description="Self-hosted SNI relay for T3 Code hosts" \
-      org.opencontainers.image.source="https://github.com/pingdotgg/t3code"
+      org.opencontainers.image.description="Self-hosted SNI relay for Snow Code hosts" \
+      org.opencontainers.image.source="https://github.com/Snowyyyyyy1/snow-code"
 COPY --from=build /t3code/infra/vps-relay/dist/vps-relay.mjs /app/vps-relay.mjs
 # Fresh named volumes copy this ownership, so the unprivileged user can write
 # hooks.sqlite. Bind mounts need the same ownership on the host directory.

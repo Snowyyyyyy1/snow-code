@@ -18,6 +18,7 @@ import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
 import * as DesktopClerk from "./DesktopClerk.ts";
 import * as DesktopCliShim from "./DesktopCliShim.ts";
 import * as DesktopCliCommand from "./DesktopCliCommand.ts";
+import * as DesktopT3Import from "./DesktopT3Import.ts";
 import * as DesktopApplicationMenu from "../window/DesktopApplicationMenu.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as PreviewPasskeys from "../preview/Passkeys.ts";
@@ -251,6 +252,8 @@ const startLocalBackend = Effect.gen(function* () {
     yield* (yield* ElectronApp.ElectronApp).quit;
     return false;
   }
+
+  if (!(settings.wslOnly && settings.wslBackendEnabled)) yield* DesktopT3Import.offerOnFirstLaunch;
 
   const backendPortSelection = yield* resolveDesktopBackendPort(environment.configuredBackendPort);
   const backendPort = backendPortSelection.port;

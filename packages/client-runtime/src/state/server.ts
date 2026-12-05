@@ -136,7 +136,7 @@ export class ServerUpdateResumeTimeoutError extends Schema.TaggedError<ServerUpd
 
   get i18nMessage(): MarkedText {
     return [
-      msg`Could not confirm that the server resumed on t3@${{ version: this.targetVersion }}. Reconnect to check the update outcome.`,
+      msg`Could not confirm that the server resumed on @snowyy/snw@${{ version: this.targetVersion }}. Reconnect to check the update outcome.`,
     ];
   }
 }
@@ -153,7 +153,7 @@ export class ServerUpdateProgressIncompleteError extends Schema.TaggedError<Serv
 
   get i18nMessage(): MarkedText {
     return [
-      msg`The t3@${{ version: this.targetVersion }} update ended before the server accepted the restart.`,
+      msg`The @snowyy/snw@${{ version: this.targetVersion }} update ended before the server accepted the restart.`,
     ];
   }
 }
@@ -186,11 +186,11 @@ export class ServerUpdateTerminalError extends Schema.TaggedError<ServerUpdateTe
     const version = this.targetVersion;
     switch (this.status) {
       case "committed":
-        return [msg`The t3@${{ version }} update committed.`];
+        return [msg`The @snowyy/snw@${{ version }} update committed.`];
       case "rolled-back":
-        return [msg`The t3@${{ version }} update rolled-back.`];
+        return [msg`The @snowyy/snw@${{ version }} update rolled-back.`];
       case "failed":
-        return [msg`The t3@${{ version }} update failed.`];
+        return [msg`The @snowyy/snw@${{ version }} update failed.`];
     }
   }
 }
@@ -1653,6 +1653,17 @@ export function createServerEnvironmentAtoms<R, E>(
     reclaimDatabaseSpace: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:reclaim-database-space",
       tag: WS_METHODS.serverReclaimDatabaseSpace,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    // A request restarts the server; the reconnect reads the outcome again.
+    t3ImportStatus: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:t3-import-status",
+      tag: WS_METHODS.serverGetT3ImportStatus,
+      idleTtlMs: 0,
+    }),
+    requestT3Import: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:request-t3-import",
+      tag: WS_METHODS.serverRequestT3Import,
       concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
     }),
     storageCleanupReport: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
