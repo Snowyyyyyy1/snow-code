@@ -423,18 +423,15 @@ jobs:
         run: node scripts/update-release-package-versions.ts "$VERSION"
 
       # React Native's Podfile hook points the Pods' CC and CXX at ccache when USE_CCACHE=1.
+      # Xcode drops CCACHE_* variables from compiler environments, so ccache keeps its default
+      # directory and React Native's ccache.conf.
       - name: Setup ccache
         env:
           HOMEBREW_NO_AUTO_UPDATE: "1"
           HOMEBREW_NO_INSTALL_CLEANUP: "1"
         run: |
           command -v ccache || brew install ccache
-          {
-            echo "CCACHE_DIR=$RUNNER_TEMP/ccache"
-            echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
-            echo "CCACHE_MAXSIZE=1500M"
-            echo "USE_CCACHE=1"
-          } >> "$GITHUB_ENV"
+          echo "USE_CCACHE=1" >> "$GITHUB_ENV"
 
       - name: Generate the iOS project
         working-directory: apps/mobile
@@ -446,7 +443,7 @@ jobs:
         id: ccache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/ccache
+          path: ~/Library/Caches/ccache
           key: ccache-ios-v1-${{ hashFiles('apps/mobile/ios/Podfile.lock') }}-${{ github.sha }}
           restore-keys: |
             ccache-ios-v1-${{ hashFiles('apps/mobile/ios/Podfile.lock') }}-
@@ -484,6 +481,7 @@ jobs:
             2>&1 | tee >(perl -MPOSIX -pe '$|=1; print strftime("%H:%M:%S ", localtime)' > "$RUNNER_TEMP/xcodebuild.log") \
             | xcbeautify --renderer github-actions
           ccache -s
+          CCACHE_MAXSIZE=1500M ccache --cleanup
           app="$(ls -d "$archive"/Products/Applications/*.app | head -1)"
           stage="$RUNNER_TEMP/ipa"
           mkdir -p "$stage/Payload" "$GITHUB_WORKSPACE/out"
@@ -494,7 +492,7 @@ jobs:
         if: env.SAVE_CACHES == 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/ccache
+          path: ~/Library/Caches/ccache
           key: ${{ steps.ccache.outputs.cache-primary-key }}
 
       - name: Upload xcodebuild log
