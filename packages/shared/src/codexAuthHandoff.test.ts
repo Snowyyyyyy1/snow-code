@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import {
   codexAuthorizationRequest,
@@ -8,6 +8,9 @@ import {
   readCodexAuthDelivery,
   readCodexAuthHandoff,
 } from "./codexAuthHandoff.ts";
+
+// Hosted-app sign-in returns exist only with T3's cloud on; these tests cover that path.
+vi.mock("./t3Cloud.ts", () => ({ T3_CLOUD_ENABLED: true }));
 
 const authorizationUrl = () => {
   const url = new URL("https://auth.openai.com/api/accounts/authorize");
