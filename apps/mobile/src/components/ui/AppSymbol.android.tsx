@@ -7,6 +7,7 @@ import IconAlertCircle from "@tabler/icons-react-native/IconAlertCircle";
 import IconAlertTriangle from "@tabler/icons-react-native/IconAlertTriangle";
 import IconApps from "@tabler/icons-react-native/IconApps";
 import IconArchive from "@tabler/icons-react-native/IconArchive";
+import IconCalendar from "@tabler/icons-react-native/IconCalendar";
 import IconCalendarClock from "@tabler/icons-react-native/IconCalendarClock";
 import IconArrowBackUp from "@tabler/icons-react-native/IconArrowBackUp";
 import IconArrowDown from "@tabler/icons-react-native/IconArrowDown";
@@ -80,6 +81,9 @@ import IconHammer from "@tabler/icons-react-native/IconHammer";
 import IconHome from "@tabler/icons-react-native/IconHome";
 import IconInfoCircle from "@tabler/icons-react-native/IconInfoCircle";
 import IconKeyboard from "@tabler/icons-react-native/IconKeyboard";
+import IconIndentDecrease from "@tabler/icons-react-native/IconIndentDecrease";
+import IconIndentIncrease from "@tabler/icons-react-native/IconIndentIncrease";
+import IconSquareCheck from "@tabler/icons-react-native/IconSquareCheck";
 import IconKeyboardHide from "@tabler/icons-react-native/IconKeyboardHide";
 import IconLock from "@tabler/icons-react-native/IconLock";
 import IconLayoutColumns from "@tabler/icons-react-native/IconLayoutColumns";
@@ -186,6 +190,8 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "chart.bar.xaxis": IconChartBar,
   checkmark: IconCheck,
   "checkmark.circle": IconCircleCheck,
+  "checkmark.square": IconSquareCheck,
+  calendar: IconCalendar,
   "checkmark.circle.fill": IconCircleCheck,
   circle: IconCircle,
   "circle.fill": IconCircleFilled,
@@ -202,6 +208,9 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   cloud: IconCloud,
   cube: IconBox,
   "chevron.down": IconChevronDown,
+  "decrease.indent": IconIndentDecrease,
+  "increase.indent": IconIndentIncrease,
+  "keyboard.chevron.compact.down": IconKeyboardHide,
   "chevron.left": IconChevronLeft,
   "chevron.left.forwardslash.chevron.right": IconCode,
   "chevron.right": IconChevronRight,

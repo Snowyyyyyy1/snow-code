@@ -1,6 +1,10 @@
 import type { MenuAction } from "@react-native-menu/menu";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { OutlineCommand, OutlineRow } from "@t3tools/client-runtime/state/todoOutline";
+import {
+  resolveOutlineKey,
+  type OutlineCommand,
+  type OutlineRow,
+} from "@t3tools/client-runtime/state/todoOutline";
 import {
   dayFromPreset,
   remindAtFromPreset,
@@ -10,8 +14,8 @@ import {
 import type { IsoDate, ProjectId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { useGT } from "gt-react-native";
-import { useState } from "react";
-import { Pressable, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { Pressable, type TextInputInstance, View } from "react-native";
 import ReanimatedSwipeable from "react-native-gesture-handler/ReanimatedSwipeable";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -21,7 +25,7 @@ import { cn } from "../../lib/cn";
 import { useQuietThreadShell } from "../../state/entities";
 import { TodoThreadChip } from "./TodoThreadChip";
 
-const INDENT_PER_LEVEL = 22;
+const INDENT_PER_LEVEL = 18;
 const SWIPE_FAIL_OFFSET_Y: [number, number] = [-12, 12];
 const CONVERT_PREFIX = "convert:";
 const DAY_PREFIX = "day:";
@@ -37,6 +41,14 @@ export interface TodoSchedulePatch {
   readonly day?: IsoDate;
   readonly remindAt?: string | null;
 }
+
+/** What a line's field holds when it runs a command: its text as typed and where the caret is. */
+export interface TodoRowInput {
+  readonly text: string;
+  readonly caret: number;
+}
+
+type MenuProjects = ReadonlyArray<{ readonly id: ProjectId; readonly title: string }>;
 
 function formatRemindAt(remindAt: string, today: string): string {
   const date = new Date(remindAt);
@@ -54,12 +66,6 @@ function formatRemindAt(remindAt: string, today: string): string {
   return `${dayLabel} ${time}`;
 }
 
-/** Commands the long-press menu offers; the keyboard has the rest. */
-export type TodoMenuCommand = Extract<
-  OutlineCommand,
-  "indent" | "outdent" | "moveUp" | "moveDown" | "delete"
->;
-
 export function formatDay(day: string, today: string): string {
   return new Intl.DateTimeFormat(undefined, {
     weekday: "short",
@@ -69,43 +75,27 @@ export function formatDay(day: string, today: string): string {
   }).format(new Date(`${day}T12:00:00`));
 }
 
-/** One line of a day page: a circle to check off a to-do or a dot for a note, its text, and its progress. */
-export function TodoRow(props: {
-  readonly row: OutlineRow;
-  readonly today: string;
-  readonly now: string;
-  readonly editing: boolean;
-  readonly canEdit: boolean;
-  readonly projectLabel: string | null;
-  /** Projects in the to-do's environment a thread can start in. */
-  readonly projects: ReadonlyArray<{ readonly id: ProjectId; readonly title: string }>;
-  readonly onStartEditing: () => void;
-  /** Return pressed: keep the text and start the next line. */
-  readonly onSubmit: (text: string) => void;
-  readonly onEndEditing: (text: string) => void;
-  readonly onToggleComplete: () => void;
-  /** Turns a note line into a to-do, or a to-do back into a note. */
-  readonly onToggleTodo: () => void;
-  readonly onToggleCollapsed: () => void;
-  readonly onCommand: (command: TodoMenuCommand) => void;
-  readonly onConvert: (projectId: ProjectId) => void;
-  readonly onSchedule: (patch: TodoSchedulePatch) => void;
-  readonly onOpenThread: () => void;
-}) {
-  const gt = useGT();
-  const { row } = props;
-  const { todo } = row;
-  const completed = todo.completedAt !== null;
-  const [draft, setDraft] = useState(todo.text);
-  const threadShell = useQuietThreadShell(
-    todo.threadId === null ? null : scopeThreadRef(row.environmentId, todo.threadId),
+/** The thread a line was turned into, while that thread still exists. */
+export function useLinkedThread(row: OutlineRow) {
+  const shell = useQuietThreadShell(
+    row.todo.threadId === null ? null : scopeThreadRef(row.environmentId, row.todo.threadId),
   );
   // A draft never sent, or a deleted thread, leaves no shell; converting again relinks.
-  const linkedThread = threadShell !== null && threadShell.deletedAt === null ? threadShell : null;
-  const ownProject = props.projects.find((project) => project.id === todo.projectId);
+  return shell !== null && shell.deletedAt === null ? shell : null;
+}
+
+/** A line's menu, opened by a long press on the line or from the keyboard toolbar. */
+export function useTodoMenuActions(
+  row: OutlineRow,
+  projects: MenuProjects,
+  linkedThread: boolean,
+): MenuAction[] {
+  const gt = useGT();
+  const { todo } = row;
+  const ownProject = projects.find((project) => project.id === todo.projectId);
   const convertTitle = gt`Turn into a thread`;
   const convertAction: MenuAction | null =
-    linkedThread !== null || props.projects.length === 0
+    linkedThread || projects.length === 0
       ? null
       : ownProject !== undefined
         ? { id: `${CONVERT_PREFIX}${ownProject.id}`, title: convertTitle, image: "bubble.left" }
@@ -113,7 +103,7 @@ export function TodoRow(props: {
             id: "convert",
             title: convertTitle,
             image: "bubble.left",
-            subactions: props.projects.map((project) => ({
+            subactions: projects.map((project) => ({
               id: `${CONVERT_PREFIX}${project.id}`,
               title: project.title,
             })),
@@ -128,7 +118,11 @@ export function TodoRow(props: {
     "this-evening": gt`This evening`,
     "tomorrow-morning": gt`Tomorrow morning`,
   };
-  const scheduleActions: MenuAction[] = [
+  return [
+    ...(convertAction === null ? [] : [convertAction]),
+    todo.isTodo
+      ? { id: "toggleTodo", title: gt`Make it a note`, image: "text.alignleft" }
+      : { id: "toggleTodo", title: gt`Make it a to-do`, image: "checklist" },
     {
       id: "day",
       title: gt`Move to`,
@@ -152,24 +146,101 @@ export function TodoRow(props: {
           : [{ id: `${REMIND_PREFIX}clear`, title: gt`No reminder` }]),
       ],
     },
-  ];
-  const actions: MenuAction[] = [
-    ...(convertAction === null ? [] : [convertAction]),
-    todo.isTodo
-      ? { id: "toggleTodo", title: gt`Make it a note`, image: "text.alignleft" }
-      : { id: "toggleTodo", title: gt`Make it a to-do`, image: "checklist" },
-    ...scheduleActions,
-    { id: "indent", title: gt`Indent`, image: "increase.indent" },
-    { id: "outdent", title: gt`Outdent`, image: "decrease.indent" },
-    { id: "moveUp", title: gt`Move up`, image: "arrow.up" },
-    { id: "moveDown", title: gt`Move down`, image: "arrow.down" },
     { id: "delete", title: gt`Delete`, image: "trash", attributes: { destructive: true } },
   ];
+}
+
+export interface TodoMenuHandlers {
+  readonly onDelete: () => void;
+  readonly onToggleTodo: () => void;
+  readonly onConvert: (projectId: ProjectId) => void;
+  readonly onSchedule: (patch: TodoSchedulePatch) => void;
+}
+
+export function runTodoMenuAction(
+  event: string,
+  projects: MenuProjects,
+  handlers: TodoMenuHandlers,
+): void {
+  const now = DateTime.setZone(DateTime.nowUnsafe(), DateTime.zoneMakeLocal());
+  if (event.startsWith(DAY_PREFIX)) {
+    const preset = DAY_PRESETS.find((candidate) => `${DAY_PREFIX}${candidate}` === event);
+    if (preset !== undefined) handlers.onSchedule({ day: dayFromPreset(preset, now) });
+    return;
+  }
+  if (event.startsWith(REMIND_PREFIX)) {
+    const preset = REMIND_PRESETS.find((candidate) => `${REMIND_PREFIX}${candidate}` === event);
+    handlers.onSchedule({
+      remindAt: preset === undefined ? null : remindAtFromPreset(preset, now),
+    });
+    return;
+  }
+  if (event.startsWith(CONVERT_PREFIX)) {
+    const project = projects.find(
+      (candidate) => candidate.id === event.slice(CONVERT_PREFIX.length),
+    );
+    if (project !== undefined) handlers.onConvert(project.id);
+    return;
+  }
+  if (event === "toggleTodo") handlers.onToggleTodo();
+  if (event === "delete") handlers.onDelete();
+}
+
+/**
+ * One line of a day page, laid out like the web outline: a fold slot, a square to-do box or a
+ * note dot, then the text. The text is always a field, so a tap puts the caret where it lands.
+ */
+export function TodoRow(
+  props: {
+    readonly row: OutlineRow;
+    readonly today: string;
+    readonly now: string;
+    readonly canEdit: boolean;
+    readonly projectLabel: string | null;
+    /** Projects in the line's environment a thread can start in. */
+    readonly projects: MenuProjects;
+    /** Set when the page wants this line focused with the caret after this many characters. */
+    readonly focusCaret: number | null;
+    readonly onFocused: (input: TodoRowInput) => void;
+    readonly onInput: (input: TodoRowInput) => void;
+    /** The field lost focus holding this text. */
+    readonly onBlurred: (text: string) => void;
+    readonly onCommand: (command: OutlineCommand, input: TodoRowInput) => void;
+    readonly onToggleComplete: () => void;
+    readonly onToggleCollapsed: () => void;
+    readonly onOpenThread: () => void;
+  } & TodoMenuHandlers,
+) {
+  const gt = useGT();
+  const { row, focusCaret } = props;
+  const { todo } = row;
+  const completed = todo.completedAt !== null;
+  const [draft, setDraft] = useState<string | null>(null);
+  const text = draft ?? todo.text;
+  const caret = useRef(0);
+  const input = useRef<TextInputInstance>(null);
+  const linkedThread = useLinkedThread(row);
+  // A command already sent the typed text; the blur it causes must not send it again.
+  const skipBlurSave = useRef(false);
+  const actions = useTodoMenuActions(row, props.projects, linkedThread !== null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves native focus and the caret into the field the page asked for; typing must not move it again
+  useEffect(() => {
+    if (focusCaret === null) return;
+    caret.current = focusCaret;
+    input.current?.focus();
+    input.current?.setSelection(focusCaret, focusCaret);
+  }, [focusCaret]);
+
+  const run = (command: OutlineCommand) => {
+    skipBlurSave.current = true;
+    props.onCommand(command, { text, caret: caret.current });
+  };
 
   const line = (
     <View
-      className="min-h-11 flex-row items-center gap-2 border-b border-border-subtle bg-screen pe-4"
-      style={{ paddingStart: 12 + row.depth * INDENT_PER_LEVEL }}
+      className="min-h-9 flex-row items-start bg-screen pe-4"
+      style={{ paddingStart: 8 + row.depth * INDENT_PER_LEVEL }}
     >
       {row.visibleChildCount > 0 ? (
         <Pressable
@@ -177,16 +248,16 @@ export function TodoRow(props: {
           accessibilityLabel={row.collapsed ? gt`Expand children` : gt`Collapse children`}
           hitSlop={8}
           onPress={props.onToggleCollapsed}
-          className="size-5 items-center justify-center"
+          className="h-9 w-5 items-center justify-center"
         >
           <SymbolView
             name={row.collapsed ? "chevron.right" : "chevron.down"}
-            size={12}
+            size={11}
             tintColorClassName="accent-icon-muted"
           />
         </Pressable>
       ) : (
-        <View className="size-5" />
+        <View className="h-9 w-5" />
       )}
       {todo.isTodo ? (
         <Pressable
@@ -196,52 +267,69 @@ export function TodoRow(props: {
           disabled={!props.canEdit}
           hitSlop={10}
           onPress={props.onToggleComplete}
+          className="h-9 w-7 items-center justify-center"
         >
-          <SymbolView
-            name={completed ? "checkmark.circle.fill" : "circle"}
-            size={22}
-            tintColorClassName={completed ? "accent-primary" : "accent-icon-muted"}
-          />
+          <View
+            className={cn(
+              "size-[18px] items-center justify-center rounded-[5px] border-[1.5px] border-foreground-muted",
+              completed && "bg-subtle-strong",
+            )}
+          >
+            {completed ? (
+              <SymbolView name="checkmark" size={11} tintColorClassName="accent-icon-muted" />
+            ) : null}
+          </View>
         </Pressable>
       ) : (
-        <View className="size-[22px] items-center justify-center">
+        <View className="h-9 w-7 items-center justify-center">
           <View className="size-1.5 rounded-full bg-foreground-muted" />
         </View>
       )}
-      {props.editing ? (
-        <AppTextInput
-          autoFocus
-          value={draft}
-          onChangeText={setDraft}
-          placeholder={gt`Write something`}
-          returnKeyType="next"
-          submitBehavior="submit"
-          onSubmitEditing={() => props.onSubmit(draft)}
-          onEndEditing={() => props.onEndEditing(draft)}
-          className="flex-1 py-2.5 text-base text-foreground"
-        />
-      ) : (
-        <Pressable
-          className="flex-1 py-2.5"
-          disabled={!props.canEdit}
-          accessibilityHint={gt`Edits the line`}
-          onPress={() => {
-            setDraft(todo.text);
-            props.onStartEditing();
-          }}
-        >
-          <Text
-            className={cn(
-              "text-base",
-              completed ? "text-foreground-muted line-through" : "text-foreground",
-              todo.text === "" && "text-foreground-muted",
-            )}
-          >
-            {todo.text === "" ? gt`Write something` : todo.text}
-          </Text>
-        </Pressable>
-      )}
-      <View className="flex-row items-center gap-1.5">
+      <AppTextInput
+        ref={input}
+        value={text}
+        editable={props.canEdit}
+        multiline
+        scrollEnabled={false}
+        submitBehavior="submit"
+        accessibilityLabel={gt`Line text`}
+        placeholder={draft === null ? undefined : gt`Write something`}
+        onFocus={() => {
+          skipBlurSave.current = false;
+          setDraft(todo.text);
+          props.onFocused({ text: todo.text, caret: caret.current });
+        }}
+        onBlur={() => {
+          setDraft(null);
+          if (skipBlurSave.current) skipBlurSave.current = false;
+          else props.onBlurred(text);
+        }}
+        onChangeText={(next) => {
+          setDraft(next);
+          props.onInput({ text: next, caret: caret.current });
+        }}
+        onSelectionChange={(event) => {
+          caret.current = event.nativeEvent.selection.start;
+          props.onInput({ text, caret: caret.current });
+        }}
+        onSubmitEditing={() => run("split")}
+        onKeyPress={(event) => {
+          const command = resolveOutlineKey({
+            key: event.nativeEvent.key,
+            mod: false,
+            shift: false,
+            alt: false,
+            caretAtStart: caret.current === 0,
+            empty: text === "",
+          });
+          if (command === "mergeUp" || command === "removeEmpty") run(command);
+        }}
+        className={cn(
+          "min-h-9 flex-1 rounded-none border-0 bg-transparent px-1 py-2 text-base leading-5",
+          completed ? "text-foreground-muted line-through" : "text-foreground",
+        )}
+      />
+      <View className="h-9 flex-row items-center gap-1.5">
         {row.todoChildCount > 0 ? (
           <Text className="text-xs tabular-nums text-foreground-muted">
             {row.completedChildCount}/{row.todoChildCount}
@@ -280,7 +368,7 @@ export function TodoRow(props: {
       failOffsetY={SWIPE_FAIL_OFFSET_Y}
       overshootRight={false}
       onSwipeableOpen={(direction) => {
-        if (direction === "left") props.onCommand("delete");
+        if (direction === "left") props.onDelete();
       }}
       renderRightActions={() => (
         <View className="w-24 items-center justify-center bg-danger">
@@ -292,44 +380,9 @@ export function TodoRow(props: {
         shouldOpenOnLongPress
         title={todo.text}
         actions={actions}
-        onPressAction={({ nativeEvent }) => {
-          const event = nativeEvent.event;
-          const now = DateTime.setZone(DateTime.nowUnsafe(), DateTime.zoneMakeLocal());
-          if (event.startsWith(DAY_PREFIX)) {
-            const preset = DAY_PRESETS.find((candidate) => `${DAY_PREFIX}${candidate}` === event);
-            if (preset !== undefined) props.onSchedule({ day: dayFromPreset(preset, now) });
-            return;
-          }
-          if (event === "toggleTodo") {
-            props.onToggleTodo();
-            return;
-          }
-          if (event.startsWith(REMIND_PREFIX)) {
-            const preset = REMIND_PRESETS.find(
-              (candidate) => `${REMIND_PREFIX}${candidate}` === event,
-            );
-            props.onSchedule({
-              remindAt: preset === undefined ? null : remindAtFromPreset(preset, now),
-            });
-            return;
-          }
-          if (nativeEvent.event.startsWith(CONVERT_PREFIX)) {
-            const projectId = nativeEvent.event.slice(CONVERT_PREFIX.length);
-            const project = props.projects.find((candidate) => candidate.id === projectId);
-            if (project !== undefined) props.onConvert(project.id);
-            return;
-          }
-          const command = actions.find((action) => action.id === nativeEvent.event)?.id;
-          if (
-            command === "indent" ||
-            command === "outdent" ||
-            command === "moveUp" ||
-            command === "moveDown" ||
-            command === "delete"
-          ) {
-            props.onCommand(command);
-          }
-        }}
+        onPressAction={({ nativeEvent }) =>
+          runTodoMenuAction(nativeEvent.event, props.projects, props)
+        }
       >
         {line}
       </Menu>

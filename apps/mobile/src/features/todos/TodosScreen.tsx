@@ -2,6 +2,7 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   applyPending,
   buildOutline,
+  includeUnsavedText,
   leftoverTodos,
   mergeOutlineChanges,
   pendingFor,
@@ -11,6 +12,7 @@ import {
   startPending,
   todoKey,
   type OutlineChange,
+  type OutlineCommand,
   type OutlineRow,
   type PendingTodo,
 } from "@t3tools/client-runtime/state/todoOutline";
@@ -27,13 +29,12 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { useGT } from "gt-react-native";
 import { useContext, useRef, useState } from "react";
-import { View } from "react-native";
+import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
+import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
-import { IconButton } from "../../components/ui/IconButton";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { Toast } from "../../components/ui/Toast";
 import { uuidv4 } from "../../lib/uuid";
@@ -44,9 +45,14 @@ import { useProjects } from "../../state/entities";
 import { useEnvironments } from "../../state/environments";
 import { todoEnvironment } from "../../state/todos";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { formatDay, TodoRow, type TodoMenuCommand } from "./TodoRow";
+import { TodoDayPicker } from "./TodoDayPicker";
+import { TodoKeyboardToolbar } from "./TodoKeyboardToolbar";
+import { formatDay, TodoRow, type TodoMenuHandlers, type TodoRowInput } from "./TodoRow";
 
 const UNDO_VISIBLE_MS = 6_000;
+/** Earlier days the stream adds each time it is scrolled near its end. */
+const STREAM_PAGE_DAYS = 3;
+const STREAM_LOAD_MARGIN = 600;
 
 interface UndoNotice {
   readonly environmentId: EnvironmentId;
@@ -54,7 +60,11 @@ interface UndoNotice {
   readonly keys: ReadonlyArray<string>;
 }
 
-/** The Today tab: one day's page of notes and to-dos across every connected environment. */
+/**
+ * The Today tab: one day's page of notes and to-dos across every connected environment. It edits
+ * like the web outline: every line is a field, and the bar above the keyboard runs the commands
+ * the web binds to keys.
+ */
 export function TodosScreen() {
   const gt = useGT();
   const insets = useSafeAreaInsets();
@@ -70,10 +80,15 @@ export function TodosScreen() {
   const primaryEnvironmentId = environmentIds[0] ?? null;
   const canCreate = useAtomValue(todoEnvironment.upsert.permissionAtom(primaryEnvironmentId));
   const [pickedDay, setPickedDay] = useState<IsoDate | null>(null);
+  const [earlierLimit, setEarlierLimit] = useState(STREAM_PAGE_DAYS);
   const [pending, setPending] = useState<ReadonlyMap<string, PendingTodo>>(new Map());
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
-  const [editingKey, setEditingKey] = useState<string | null>(null);
-  const [newText, setNewText] = useState("");
+  const [focusRequest, setFocusRequest] = useState<{
+    readonly key: string;
+    readonly caret: "start" | "end" | number;
+  } | null>(null);
+  const [activeKey, setActiveKey] = useState<string | null>(null);
+  const activeInput = useRef<TodoRowInput>({ text: "", caret: 0 });
   const [undo, setUndo] = useState<UndoNotice | null>(null);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const selectDetail = useSelectWorkspaceDetail();
@@ -83,7 +98,27 @@ export function TodosScreen() {
   const nowIso = DateTime.formatIso(now);
   const day = pickedDay ?? today;
   const shownTodos = applyPending(todosView.todos, pending);
-  const rows = buildOutline(shownTodos, { day, project: null, collapsed });
+  // Like a journal: the chosen day on top, then each earlier day that has lines, newest first.
+  const earlierDays = [
+    ...new Set(
+      shownTodos
+        .filter((scoped) => scoped.todo.parentId === null && scoped.todo.day < day)
+        .map((scoped) => scoped.todo.day),
+    ),
+  ].sort((left, right) => (left < right ? 1 : -1));
+  const sections = [day, ...earlierDays.slice(0, earlierLimit)].map((sectionDay) => ({
+    day: sectionDay,
+    rows: buildOutline(shownTodos, { day: sectionDay, project: null, collapsed }),
+  }));
+  const rows = sections.flatMap((section) => section.rows);
+  const dayLabel = (sectionDay: IsoDate) =>
+    sectionDay === today
+      ? gt({ context: "day heading" })`Today`
+      : sectionDay === shiftDay(today, -1)
+        ? gt({ context: "day heading" })`Yesterday`
+        : sectionDay === shiftDay(today, 1)
+          ? gt({ context: "day heading" })`Tomorrow`
+          : formatDay(sectionDay, today);
   const leftovers = day === today ? leftoverTodos(shownTodos, { today, project: null }) : [];
   const projectLabels = new Map(
     projects.map((project) => [`${project.environmentId}|${project.id}`, project.title] as const),
@@ -128,25 +163,29 @@ export function TodosScreen() {
     }
   };
 
-  const run = (command: TodoMenuCommand | "split", row: OutlineRow, text: string) => {
+  const runCommand = (command: OutlineCommand, row: OutlineRow, input: TodoRowInput) => {
+    // Commands stay inside the line's own day, as on the web page.
+    const section = sections.find((candidate) =>
+      candidate.rows.some((sectionRow) => sectionRow.key === row.key),
+    );
+    if (section === undefined) return;
     const plan = planOutlineCommand(command, row.key, {
-      rows,
+      rows: section.rows,
       todos: shownTodos,
       newId: () => TodoId.make(uuidv4()),
-      text,
-      caret: text.length,
-      day,
+      text: input.text,
+      caret: input.caret,
+      day: section.day,
     });
     const withText =
-      command === "delete" || text === row.todo.text
-        ? plan.changes
-        : [
-            { environmentId: row.environmentId, upsert: { id: row.todo.id, text } },
-            ...plan.changes,
-          ];
-    commit(withText, { undoable: command === "delete" });
-    if (plan.collapsed !== undefined) toggleCollapsed(plan.collapsed.key, plan.collapsed.value);
-    if (command === "split") setEditingKey(plan.focus?.key ?? null);
+      command === "delete" || command === "removeEmpty"
+        ? plan
+        : includeUnsavedText(plan, row, input.text);
+    commit(withText.changes, { undoable: command === "delete" });
+    if (withText.collapsed !== undefined) {
+      toggleCollapsed(withText.collapsed.key, withText.collapsed.value);
+    }
+    if (withText.focus !== null) setFocusRequest(withText.focus);
   };
 
   const toggleCollapsed = (key: string, value: boolean) =>
@@ -158,12 +197,7 @@ export function TodosScreen() {
     });
 
   const endEditing = (row: OutlineRow, text: string) => {
-    if (editingKey === row.key) setEditingKey(null);
-    // A line left empty with nothing under it was never meant to be kept.
-    if (text.trim() === "" && row.childCount === 0) {
-      commit([{ environmentId: row.environmentId, deleteId: row.todo.id }]);
-      return;
-    }
+    setActiveKey((current) => (current === row.key ? null : current));
     if (text !== row.todo.text) {
       commit([{ environmentId: row.environmentId, upsert: { id: row.todo.id, text } }]);
     }
@@ -193,22 +227,48 @@ export function TodosScreen() {
     });
   };
 
-  const createTodo = () => {
-    const text = newText.trim();
-    if (text === "" || primaryEnvironmentId === null || !canCreate) return;
+  const goToDay = (picked: IsoDate) => {
+    setPickedDay(picked === today ? null : picked);
+    setEarlierLimit(STREAM_PAGE_DAYS);
+  };
+
+  const appendLine = () => {
+    if (primaryEnvironmentId === null || !canCreate) return;
+    const id = TodoId.make(uuidv4());
     commit([
       {
         environmentId: primaryEnvironmentId,
-        upsert: {
-          id: TodoId.make(uuidv4()),
-          text,
-          parentId: null,
-          day,
-        },
+        upsert: { id, text: "", parentId: null, day },
       },
     ]);
-    setNewText("");
+    setFocusRequest({ key: todoKey(primaryEnvironmentId, id), caret: "end" });
   };
+
+  const menuHandlers = (row: OutlineRow): TodoMenuHandlers => ({
+    onDelete: () => runCommand("delete", row, { text: row.todo.text, caret: 0 }),
+    onToggleTodo: () =>
+      commit([
+        { environmentId: row.environmentId, upsert: { id: row.todo.id, isTodo: !row.todo.isTodo } },
+      ]),
+    onConvert: (projectId) => convertToThread(row, projectId),
+    onSchedule: (patch) => {
+      // A reminder rings as a local notification; ask while the choice is fresh.
+      if (patch.remindAt != null) {
+        void Effect.runPromiseExit(requestAgentNotificationPermission);
+      }
+      commit([
+        patch.day === undefined
+          ? {
+              environmentId: row.environmentId,
+              upsert: { id: row.todo.id, remindAt: patch.remindAt ?? null },
+            }
+          : planMoveToDay(row.environmentId, row.todo, patch.day),
+      ]);
+    },
+  });
+  const projectsIn = (row: OutlineRow) =>
+    projects.filter((project) => project.environmentId === row.environmentId);
+  const activeRow = rows.find((row) => row.key === activeKey);
 
   if (isReady && environments.length === 0) {
     return (
@@ -226,42 +286,20 @@ export function TodosScreen() {
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
+        automaticallyAdjustKeyboardInsets
         contentContainerStyle={{ paddingBottom: insets.bottom + 120 }}
+        scrollEventThrottle={200}
+        onScroll={({ nativeEvent }) => {
+          const { contentOffset, contentSize, layoutMeasurement } = nativeEvent;
+          const nearEnd =
+            contentOffset.y + layoutMeasurement.height > contentSize.height - STREAM_LOAD_MARGIN;
+          if (nearEnd && earlierLimit < earlierDays.length) {
+            setEarlierLimit((current) => current + STREAM_PAGE_DAYS);
+          }
+        }}
       >
-        <View className="gap-3 px-4 pb-2 pt-3">
-          <View className="flex-row items-center gap-1">
-            <IconButton
-              icon="chevron.left"
-              accessibilityLabel={gt`Previous day`}
-              onPress={() => setPickedDay(shiftDay(day, -1))}
-            />
-            <Text className="flex-1 text-center text-base font-semibold text-foreground">
-              {formatDay(day, today)}
-            </Text>
-            <IconButton
-              icon="chevron.right"
-              accessibilityLabel={gt`Next day`}
-              onPress={() => setPickedDay(shiftDay(day, 1))}
-            />
-          </View>
-          {day === today ? null : (
-            <Button
-              label={gt`Back to today`}
-              tone="secondary"
-              size="compact"
-              onPress={() => setPickedDay(null)}
-            />
-          )}
-          <AppTextInput
-            value={newText}
-            onChangeText={setNewText}
-            editable={canCreate}
-            placeholder={gt`Write a to-do`}
-            returnKeyType="done"
-            submitBehavior="blurAndSubmit"
-            onSubmitEditing={createTodo}
-            className="rounded-xl bg-subtle px-3 py-2.5 text-base text-foreground"
-          />
+        <View className="flex-row items-center justify-end px-4 pt-1">
+          <TodoDayPicker day={day} onPick={goToDay} />
         </View>
         {todosView.failedEnvironmentIds.length > 0 ? (
           <View className="px-4 pb-2">
@@ -299,77 +337,111 @@ export function TodosScreen() {
             ))}
           </View>
         )}
-        {rows.length === 0 && !todosView.waiting ? (
-          <EmptyState
-            variant="plain"
-            title={gt`Nothing written for this day`}
-            detail={gt`Long-press a line to make it a to-do, move it to another day, or indent it. Swipe left to delete.`}
-          />
-        ) : (
-          rows.map((row) => (
-            <TodoRow
-              key={row.key}
-              row={row}
-              today={today}
-              now={nowIso}
-              editing={editingKey === row.key}
-              canEdit={canCreate}
-              projectLabel={
-                row.todo.projectId === null
-                  ? null
-                  : (projectLabels.get(`${row.environmentId}|${row.todo.projectId}`) ?? null)
-              }
-              onStartEditing={() => setEditingKey(row.key)}
-              onSubmit={(text) => run("split", row, text)}
-              onEndEditing={(text) => endEditing(row, text)}
-              onToggleComplete={() =>
-                commit([
-                  {
-                    environmentId: row.environmentId,
-                    upsert: { id: row.todo.id, completed: row.todo.completedAt === null },
-                  },
-                ])
-              }
-              onToggleTodo={() =>
-                commit([
-                  {
-                    environmentId: row.environmentId,
-                    upsert: { id: row.todo.id, isTodo: !row.todo.isTodo },
-                  },
-                ])
-              }
-              onToggleCollapsed={() => toggleCollapsed(row.key, !row.collapsed)}
-              onCommand={(command) => run(command, row, row.todo.text)}
-              projects={projects.filter((project) => project.environmentId === row.environmentId)}
-              onConvert={(projectId) => convertToThread(row, projectId)}
-              onSchedule={(patch) => {
-                // A reminder rings as a local notification; ask while the choice is fresh.
-                if (patch.remindAt != null) {
-                  void Effect.runPromiseExit(requestAgentNotificationPermission);
+        {sections.map((section) => (
+          <View key={section.day} accessibilityLabel={dayLabel(section.day)} className="pb-2">
+            <Text
+              accessibilityRole="header"
+              className="px-4 pb-1 pt-3 text-sm font-semibold text-foreground-muted"
+            >
+              {dayLabel(section.day)}
+            </Text>
+            {section.rows.length === 0 && section.day === day && !todosView.waiting ? (
+              <Text className="px-4 py-2 text-sm text-foreground-muted">
+                {gt`Nothing written for this day. Tap below to write; the bar above the keyboard indents a line, makes it a to-do, and moves it.`}
+              </Text>
+            ) : null}
+            {section.rows.map((row) => (
+              <TodoRow
+                key={row.key}
+                row={row}
+                today={today}
+                now={nowIso}
+                canEdit={canCreate}
+                focusCaret={
+                  focusRequest?.key !== row.key
+                    ? null
+                    : focusRequest.caret === "start"
+                      ? 0
+                      : focusRequest.caret === "end"
+                        ? row.todo.text.length
+                        : focusRequest.caret
                 }
-                commit([
-                  patch.day === undefined
-                    ? {
-                        environmentId: row.environmentId,
-                        upsert: { id: row.todo.id, remindAt: patch.remindAt ?? null },
-                      }
-                    : planMoveToDay(row.environmentId, row.todo, patch.day),
-                ]);
-              }}
-              onOpenThread={() => {
-                if (row.todo.threadId === null) return;
-                selectDetail({
-                  name: "Thread",
-                  params: {
-                    environmentId: String(row.environmentId),
-                    threadId: String(row.todo.threadId),
-                  },
-                });
-              }}
-            />
-          ))
-        )}
+                onFocused={(input) => {
+                  activeInput.current = input;
+                  setActiveKey(row.key);
+                  setFocusRequest((current) => (current?.key === row.key ? null : current));
+                }}
+                onInput={(input) => {
+                  activeInput.current = input;
+                }}
+                onBlurred={(text) => endEditing(row, text)}
+                onCommand={(command, input) => runCommand(command, row, input)}
+                projectLabel={
+                  row.todo.projectId === null
+                    ? null
+                    : (projectLabels.get(`${row.environmentId}|${row.todo.projectId}`) ?? null)
+                }
+                onToggleComplete={() =>
+                  commit([
+                    {
+                      environmentId: row.environmentId,
+                      upsert: { id: row.todo.id, completed: row.todo.completedAt === null },
+                    },
+                  ])
+                }
+                onToggleCollapsed={() => toggleCollapsed(row.key, !row.collapsed)}
+                projects={projectsIn(row)}
+                {...menuHandlers(row)}
+                onOpenThread={() => {
+                  if (row.todo.threadId === null) return;
+                  selectDetail({
+                    name: "Thread",
+                    params: {
+                      environmentId: String(row.environmentId),
+                      threadId: String(row.todo.threadId),
+                    },
+                  });
+                }}
+              />
+            ))}
+            {canCreate && section.day === day ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt`Add a line`}
+                onPress={appendLine}
+                className="min-h-14 justify-start px-4 pt-2"
+              >
+                <Text className="ps-12 text-base text-foreground-muted">{gt`Write something`}</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ))}
       </ScreenScrollView>
+      {day === today || activeRow !== undefined ? null : (
+        <View
+          className="absolute inset-x-0 items-center"
+          style={{ bottom: insets.bottom + 96 }}
+          pointerEvents="box-none"
+        >
+          {/* Button aligns itself to the start, so a wrapper centers it. */}
+          <View>
+            <Button
+              label={gt`Back to today`}
+              tone="secondary"
+              size="compact"
+              onPress={() => goToDay(today)}
+            />
+          </View>
+        </View>
+      )}
+      {activeRow === undefined ? null : (
+        <TodoKeyboardToolbar
+          row={activeRow}
+          projects={projectsIn(activeRow)}
+          onCommand={(command) => runCommand(command, activeRow, activeInput.current)}
+          {...menuHandlers(activeRow)}
+        />
+      )}
       {undo === null ? null : (
         <View
           className="absolute inset-x-4 z-[100]"

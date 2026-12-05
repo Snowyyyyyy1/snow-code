@@ -2,7 +2,7 @@
 
 **Today** is a page per day for notes and to-dos. Each environment keeps its pages on its server, so every device connected to it sees the same pages. Open **Today** from the sidebar or the command palette on desktop and web, or the **Today** tab on mobile.
 
-Use the arrows to go to the day before or after, or pick a date. **Back to today** returns to today's page.
+Use the arrows to go to the day before or after, or pick a date. **Back to today** returns to today's page. On mobile, the days stack in one scroll: today on top, then each earlier day that has lines. Pick a date with the calendar button to start the scroll at that day.
 
 A line is a note until you make it a to-do. On today's page, **Left over from earlier days** lists the to-dos you did not finish on earlier days. They stay on their own day until you click **Move to today**.
 
@@ -20,7 +20,7 @@ A line is a note until you make it a to-do. On today's page, **Left over from ea
 
 Checking off a parent does not check off the to-dos under it; the parent shows how many are done. Deleting shows an **Undo** button for a few seconds.
 
-On mobile, tap the circle to check a to-do off, swipe left to delete, and long-press to make a line a to-do or a note, move it to another day, set a reminder, indent it, or **Turn into a thread**.
+On mobile, tap a line to edit it. The bar above the keyboard does what the keys above do: indent, outdent, note → to-do → done, move up or down, and collapse. Its **…** button, or a long-press on a line, moves the line to another day, sets a reminder, or turns it into a thread. Tap the box to check a to-do off, and swipe left to delete.
 
 ## Move a line to another day and set reminders
 
