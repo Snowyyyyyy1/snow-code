@@ -106,7 +106,11 @@ const importT3Command = Command.make("t3", {
   Command.withHandler((flags) =>
     Effect.gen(function* () {
       const logLevel = yield* GlobalFlag.LogLevel;
-      const config = yield* resolveCliAuthConfig(flags, logLevel, { quietLogs: true });
+      // Nothing is written to the state directory before the user confirms.
+      const config = yield* resolveCliAuthConfig(flags, logLevel, {
+        quietLogs: true,
+        prepareDirectories: false,
+      });
       const path = yield* Path.Path;
       const sourceDir = Option.isSome(flags.from)
         ? path.resolve(yield* expandHomePath(flags.from.value))
@@ -122,6 +126,10 @@ const importT3Command = Command.make("t3", {
         CliImportError: printRefusal,
         T3ImportError: printRefusal,
         T3ImportFileError: printRefusal,
+        T3ImportIncompleteError: printRefusal,
+        DiskSpaceCheckError: printRefusal,
+        ServerOwnershipError: printRefusal,
+        PlatformError: printRefusal,
       }),
     ),
   ),
