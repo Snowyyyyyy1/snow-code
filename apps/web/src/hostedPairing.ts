@@ -25,6 +25,8 @@ function configuredHostedAppUrl(): string | null {
 export function shareableAppUrl(): string {
   const hosted = configuredHostedAppUrl();
   if (hosted !== null) return hosted;
+  // Windowless callers (unit tests) only read the link's path and query.
+  if (typeof window === "undefined") return "http://localhost";
   const { origin, protocol } = window.location;
   if (protocol === "http:" || protocol === "https:") return origin;
   // The desktop renders from its own scheme; its local server serves the same web UI over HTTP.
