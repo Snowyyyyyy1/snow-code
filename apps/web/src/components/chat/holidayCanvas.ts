@@ -22,6 +22,10 @@ export function setupCanvas(
   const cssHeight = Math.max(0, height);
   canvas.width = Math.max(1, Math.round(cssWidth * dpr));
   canvas.height = Math.max(1, Math.round(cssHeight * dpr));
+  // Overlay invariants live here, not in classes: without the stylesheet an in-flow canvas
+  // sized from its observed host grows the host forever, and it would swallow clicks.
+  canvas.style.position = "absolute";
+  canvas.style.pointerEvents = "none";
   canvas.style.width = `${cssWidth}px`;
   canvas.style.height = `${cssHeight}px`;
   const ctx = canvas.getContext("2d");

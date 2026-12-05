@@ -49,8 +49,8 @@ describe("SeasonalComposerEffects", () => {
     using _settings = seasonalEffectsSettings(true);
     await using screen = await render(<SeasonalComposerFixture />);
 
-    await expect.element(screen.getByTestId("seasonal-composer-snow")).toBeVisible();
-    await expect.element(screen.getByTestId("seasonal-composer-frost")).toBeVisible();
+    await expect.element(screen.getByTestId("seasonal-composer-snow")).toBeInTheDocument();
+    await expect.element(screen.getByTestId("seasonal-composer-frost")).toBeInTheDocument();
     await vi.waitFor(() => {
       const snowCanvas = screen
         .getByTestId("seasonal-composer-snow")

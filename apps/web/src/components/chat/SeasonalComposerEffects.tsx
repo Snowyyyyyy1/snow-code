@@ -96,7 +96,7 @@ export function SeasonalComposerSnow() {
       className="pointer-events-none absolute inset-0 z-30 overflow-visible"
       data-testid="seasonal-composer-snow"
     >
-      <canvas ref={canvasRef} className="absolute block" />
+      <canvas ref={canvasRef} />
     </div>
   );
 }
@@ -115,7 +115,7 @@ export function SeasonalComposerFrost() {
       className="pointer-events-none absolute inset-0 z-0 overflow-hidden rounded-[inherit]"
       data-testid="seasonal-composer-frost"
     >
-      <canvas ref={canvasRef} className="absolute inset-0 block" />
+      <canvas ref={canvasRef} />
     </div>
   );
 }
