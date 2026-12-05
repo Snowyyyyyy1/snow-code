@@ -601,7 +601,22 @@ export async function uploadStandaloneImage(input: {
       },
       transport: (url) =>
         Effect.tryPromise({
-          try: (signal) => uploadBytes({ url, file, mimeType, signal, onProgress: () => {} }),
+          try: (signal) =>
+            uploadBytes({
+              url,
+              file,
+              mimeType,
+              signal,
+              onProgress: () => {},
+              onTransportFailure: () => {
+                void runAtomCommand(
+                  appAtomRegistry,
+                  environmentCatalog.checkHttpOrigin,
+                  environmentId,
+                  { reportFailure: false, reportDefect: false },
+                );
+              },
+            }),
           catch: attachmentUploadError,
         }),
     }),
