@@ -112,6 +112,8 @@ No inbound port is needed on the host network; the host only dials out to the re
 
 When the relay is connected, the host's **Connections** page offers a pairing link for the relay endpoint. That link carries the host key pin. Use it in the T3 Code desktop or mobile app: those apps enforce the pin for every connection. An ordinary browser cannot enforce a pinning instruction from a URL, so browser access is outside the trust model of this first release. If the key ever changes, the app says so and asks you to pair again rather than silently trusting the new key.
 
+On a headless host, run `t3 pair --relay` instead. It prints the same pinned pairing link and QR code, and refuses while the relay is disabled or not connected.
+
 Webhooks need no manual path rewriting for scheduled tasks: once the VPS relay settings are enabled, new webhook tasks display a relay URL of the form below. Relay-delivered scheduled-task webhooks must use a third-party signature; unsigned tasks are rejected. Workflow hooks do not yet have a separate signing secret, so this release does not accept them through the relay.
 
 ### Add a host later

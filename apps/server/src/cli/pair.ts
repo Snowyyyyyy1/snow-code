@@ -2,6 +2,7 @@ import {
   type AuthEnvironmentScope,
   AuthStandardClientScopes,
   ExecutionEnvironmentDescriptor,
+  type HostKeyPin,
   ORCHESTRATION_PROTOCOL_VERSION,
   PortSchema,
 } from "@t3tools/contracts";
@@ -9,7 +10,7 @@ import { resolveWorktreeT3Home } from "@t3tools/shared/devHome";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { formatHostForUrl, isWildcardHost } from "@t3tools/shared/hostClassification";
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
-import { buildPairingAppLink } from "@t3tools/shared/remote";
+import { buildPairingAppLink, setHostKeyPinOnUrl } from "@t3tools/shared/remote";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 import {
   buildTailscaleHttpsBaseUrl,
@@ -23,8 +24,11 @@ import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import { Command, Flag, GlobalFlag } from "effect/cli";
@@ -35,6 +39,10 @@ import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { resolveBaseDir } from "../os-jank.ts";
+import * as PeerTransport from "../peer/PeerTransport.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import { loadHostIdentity } from "../vpsRelay/hostIdentity.ts";
+import { advertisedHttpBaseUrl } from "../vpsRelay/VpsRelay.ts";
 import {
   type PersistedServerRuntimeState,
   isProcessAlive,
@@ -170,6 +178,69 @@ export class ServePortOccupiedError extends Schema.TaggedError<ServePortOccupied
   }
 }
 
+export class PairingTransportConflictError extends Schema.TaggedError<PairingTransportConflictError>()(
+  "PairingTransportConflictError",
+  {},
+) {
+  override get message(): string {
+    return "Pass either --relay or --tailscale, not both.";
+  }
+}
+
+export class VpsRelaySettingsUnreadableError extends Schema.TaggedError<VpsRelaySettingsUnreadableError>()(
+  "VpsRelaySettingsUnreadableError",
+  { settingsPath: Schema.String, cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return `Could not read this server's settings at ${this.settingsPath}. Check the file, then run this command again.`;
+  }
+}
+
+export class VpsRelayNotEnabledError extends Schema.TaggedError<VpsRelayNotEnabledError>()(
+  "VpsRelayNotEnabledError",
+  {},
+) {
+  override get message(): string {
+    return "The VPS relay is not enabled in this server's settings. Turn it on in Settings → Connections → VPS relay, then run this command again.";
+  }
+}
+
+export class VpsRelayNotConnectedError extends Schema.TaggedError<VpsRelayNotConnectedError>()(
+  "VpsRelayNotConnectedError",
+  { baseUrl: Schema.String },
+) {
+  override get message(): string {
+    return `The VPS relay is enabled, but no T3 Code server answered through ${this.baseUrl}. Check that the host is connected to the relay and that DNS for this host points at the relay, then run this command again.`;
+  }
+}
+
+export class VpsRelayNotT3ServerError extends Schema.TaggedError<VpsRelayNotT3ServerError>()(
+  "VpsRelayNotT3ServerError",
+  { baseUrl: Schema.String },
+) {
+  override get message(): string {
+    return `The VPS relay endpoint ${this.baseUrl} did not answer as a T3 Code server. Check the relay host name and port before pairing.`;
+  }
+}
+
+export class VpsRelayWrongEnvironmentError extends Schema.TaggedError<VpsRelayWrongEnvironmentError>()(
+  "VpsRelayWrongEnvironmentError",
+  { baseUrl: Schema.String },
+) {
+  override get message(): string {
+    return `The VPS relay endpoint ${this.baseUrl} answers as a different T3 Code environment. Check the relay host name before pairing.`;
+  }
+}
+
+export class VpsRelayHostKeyMismatchError extends Schema.TaggedError<VpsRelayHostKeyMismatchError>()(
+  "VpsRelayHostKeyMismatchError",
+  { baseUrl: Schema.String },
+) {
+  override get message(): string {
+    return `The VPS relay endpoint ${this.baseUrl} presented a different host key. Do not pair through it; check the relay host mapping and this host's VPS relay settings.`;
+  }
+}
+
 const resolveDirectPairingBaseUrl = (
   state: PersistedServerRuntimeState,
   platform: NodeJS.Platform,
@@ -235,32 +306,58 @@ const formatPairOutput = (input: {
 type EnvironmentProbeResult =
   | { readonly _tag: "descriptor"; readonly descriptor: ExecutionEnvironmentDescriptor }
   | { readonly _tag: "unreachable" }
-  | { readonly _tag: "not-a-t3-server" };
+  | { readonly _tag: "not-a-t3-server" }
+  | { readonly _tag: "host-key-mismatch" };
+
+const probeEnvironmentDescriptorWithClient = Effect.fnUntraced(function* (
+  client: HttpClient.HttpClient,
+  baseUrl: string,
+  errorOutcome: (error: unknown) => EnvironmentProbeResult,
+): Effect.fn.Return<EnvironmentProbeResult> {
+  const request = HttpClientRequest.get(new URL(WELL_KNOWN_ENVIRONMENT_PATH, baseUrl).toString());
+  const response = yield* client
+    .execute(request)
+    .pipe(Effect.timeout(PAIR_PROBE_TIMEOUT), Effect.result);
+  if (Result.isFailure(response)) return errorOutcome(response.failure);
+  // Gateway errors identify stale proxy mappings that pairing may repair.
+  if (
+    response.success.status === 502 ||
+    response.success.status === 503 ||
+    response.success.status === 504
+  ) {
+    return { _tag: "unreachable" } as const;
+  }
+  const descriptor = yield* HttpClientResponse.filterStatusOk(response.success).pipe(
+    Effect.flatMap(HttpClientResponse.schemaBodyJson(ExecutionEnvironmentDescriptor)),
+    Effect.result,
+  );
+  if (Result.isFailure(descriptor)) return { _tag: "not-a-t3-server" } as const;
+  return { _tag: "descriptor", descriptor: descriptor.success } as const;
+});
 
 const probeEnvironmentDescriptor: (
   baseUrl: string,
 ) => Effect.Effect<EnvironmentProbeResult, never, HttpClient.HttpClient> = Effect.fn(
   "pair.probeEnvironmentDescriptor",
-)(
-  function* (baseUrl: string) {
-    const client = yield* HttpClient.HttpClient;
-    const request = HttpClientRequest.get(new URL(WELL_KNOWN_ENVIRONMENT_PATH, baseUrl).toString());
-    const response = yield* client.execute(request).pipe(
-      Effect.timeout(PAIR_PROBE_TIMEOUT),
-      Effect.mapError(() => ({ _tag: "unreachable" }) as const),
-    );
-    // Gateway errors identify stale proxy mappings that pairing may repair.
-    if (response.status === 502 || response.status === 503 || response.status === 504) {
-      return { _tag: "unreachable" } as const;
-    }
-    const descriptor = yield* HttpClientResponse.filterStatusOk(response).pipe(
-      Effect.flatMap(HttpClientResponse.schemaBodyJson(ExecutionEnvironmentDescriptor)),
-      Effect.mapError(() => ({ _tag: "not-a-t3-server" }) as const),
-    );
-    return { _tag: "descriptor", descriptor } as const;
-  },
-  Effect.catch((outcome) => Effect.succeed(outcome)),
-);
+)(function* (baseUrl: string) {
+  const client = yield* HttpClient.HttpClient;
+  return yield* probeEnvironmentDescriptorWithClient(client, baseUrl, () => ({
+    _tag: "unreachable",
+  }));
+});
+
+const probePinnedEnvironmentDescriptor: (
+  baseUrl: string,
+  hostKeyPin: HostKeyPin,
+) => Effect.Effect<EnvironmentProbeResult, never, HttpClient.HttpClient> = Effect.fn(
+  "pair.probePinnedEnvironmentDescriptor",
+)(function* (baseUrl: string, hostKeyPin: HostKeyPin) {
+  const fallback = yield* HttpClient.HttpClient;
+  const client = yield* PeerTransport.httpClientFor(fallback, new URL(baseUrl).origin, hostKeyPin);
+  return yield* probeEnvironmentDescriptorWithClient(client, baseUrl, (error) => ({
+    _tag: PeerTransport.isPinMismatch(error) ? "host-key-mismatch" : "unreachable",
+  }));
+});
 
 interface DiscoveredPairTarget {
   readonly baseDir: string;
@@ -478,6 +575,56 @@ const resolveTailscalePairingBase = Effect.fn("pair.resolveTailscalePairingBase"
   },
 );
 
+const readPairVpsRelaySettings = Effect.fn("pair.readPairVpsRelaySettings")(function* (input: {
+  readonly settingsPath: string;
+  readonly managed: ManagedPolicy.ManagedPolicy["Service"]["settings"];
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const readError = (cause: unknown) =>
+    new VpsRelaySettingsUnreadableError({ settingsPath: input.settingsPath, cause });
+  const exists = yield* fs.exists(input.settingsPath).pipe(Effect.mapError(readError));
+  const raw = exists
+    ? yield* fs.readFileString(input.settingsPath).pipe(Effect.mapError(readError))
+    : "{}";
+  const file = ServerSettings.decodeSettingsFile(raw, input.managed);
+  return input.managed.applyLocks(file.settings).vpsRelay;
+});
+
+const resolveRelayPairingBase = Effect.fn("pair.resolveRelayPairingBase")(function* (input: {
+  readonly target: DiscoveredPairTarget;
+  readonly config: ServerConfig.ServerConfig["Service"];
+  readonly policy: ManagedPolicy.ManagedPolicy["Service"];
+}) {
+  const relay = yield* readPairVpsRelaySettings({
+    settingsPath: input.config.settingsPath,
+    managed: input.policy.settings,
+  });
+  if (!relay.enabled) {
+    return yield* new VpsRelayNotEnabledError();
+  }
+
+  const path = yield* Path.Path;
+  const identity = yield* loadHostIdentity(
+    path.join(input.config.stateDir, "vps-relay"),
+    relay.hostName,
+  );
+  const baseUrl = advertisedHttpBaseUrl(relay);
+  const probed = yield* probePinnedEnvironmentDescriptor(baseUrl, identity.pin);
+  if (probed._tag === "host-key-mismatch") {
+    return yield* new VpsRelayHostKeyMismatchError({ baseUrl });
+  }
+  if (probed._tag === "unreachable") {
+    return yield* new VpsRelayNotConnectedError({ baseUrl });
+  }
+  if (probed._tag === "not-a-t3-server") {
+    return yield* new VpsRelayNotT3ServerError({ baseUrl });
+  }
+  if (probed.descriptor.environmentId !== input.target.descriptor.environmentId) {
+    return yield* new VpsRelayWrongEnvironmentError({ baseUrl });
+  }
+  return { baseUrl, hostKeyPin: identity.pin };
+});
+
 const mintPairingLink = Effect.fn("pair.mintPairingLink")(function* (input: {
   readonly config: ServerConfig.ServerConfig["Service"];
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
@@ -522,6 +669,11 @@ const tailscaleFlag = Flag.Boolean("tailscale").pipe(
   Flag.withDefault(false),
 );
 
+const relayFlag = Flag.Boolean("relay").pipe(
+  Flag.withDescription("Pair through the server's self-hosted VPS relay with a pinned host key."),
+  Flag.withDefault(false),
+);
+
 const tailscaleServePortFlag = Flag.Int("tailscale-serve-port").pipe(
   Flag.withSchema(PortSchema),
   Flag.withDescription("HTTPS port for Tailscale Serve when --tailscale is enabled."),
@@ -534,6 +686,7 @@ export const pairCommand = Command.make("pair", {
   ttl: ttlFlag,
   label: labelFlag,
   tailscale: tailscaleFlag,
+  relay: relayFlag,
   tailscaleServePort: tailscaleServePortFlag,
 }).pipe(
   Command.withDescription(
@@ -543,6 +696,10 @@ export const pairCommand = Command.make("pair", {
     Effect.gen(function* () {
       const cliLogLevel = yield* GlobalFlag.LogLevel;
       const logLevel = Option.getOrElse(cliLogLevel, () => "Warn" as const);
+
+      if (flags.tailscale && flags.relay) {
+        return yield* new PairingTransportConflictError();
+      }
 
       const explicitBaseDir = Option.getOrUndefined(flags.baseDir);
       const target = yield* discoverPairTarget(explicitBaseDir);
@@ -563,11 +720,14 @@ export const pairCommand = Command.make("pair", {
         });
       }
 
+      const config = yield* makePairServerConfig({ target, logLevel });
+      const policy = yield* ManagedPolicy.ManagedPolicy.pipe(Effect.provide(ManagedPolicy.layer));
+
       const notes: Array<string> = [];
       let pairingBaseUrl: string;
+      let hostKeyPin: HostKeyPin | undefined;
       if (flags.tailscale) {
         // Serve stays on after this command exits, so refuse before turning it on.
-        const policy = yield* ManagedPolicy.ManagedPolicy.pipe(Effect.provide(ManagedPolicy.layer));
         if (!ManagedLimits.allowsRemoteClients(policy)) {
           return yield* ManagedLimits.refuseRemoteClients(
             policy,
@@ -580,6 +740,16 @@ export const pairCommand = Command.make("pair", {
         });
         pairingBaseUrl = resolved.baseUrl;
         notes.push(...resolved.notes);
+      } else if (flags.relay) {
+        if (!ManagedLimits.allowsRemoteClients(policy)) {
+          return yield* ManagedLimits.refuseRemoteClients(
+            policy,
+            "so a pairing link cannot use the VPS relay",
+          );
+        }
+        const resolved = yield* resolveRelayPairingBase({ target, config, policy });
+        pairingBaseUrl = resolved.baseUrl;
+        hostKeyPin = resolved.hostKeyPin;
       } else {
         pairingBaseUrl = resolveDirectPairingBaseUrl(target.state, yield* HostProcess.Platform);
         if (isLoopbackHost(new URL(pairingBaseUrl).hostname)) {
@@ -596,9 +766,17 @@ export const pairCommand = Command.make("pair", {
             "This dev server did not record its web URL; restart it so pairing can go through the web origin.",
           );
         }
+        const relay = yield* readPairVpsRelaySettings({
+          settingsPath: config.settingsPath,
+          managed: policy.settings,
+        }).pipe(Effect.option);
+        if (Option.isSome(relay) && relay.value.enabled) {
+          notes.push(
+            "VPS relay is enabled on this server. To pair through it, re-run with --relay.",
+          );
+        }
       }
 
-      const config = yield* makePairServerConfig({ target, logLevel });
       const issued = yield* mintPairingLink({
         config,
         scopes: flags.scopes,
@@ -606,12 +784,16 @@ export const pairCommand = Command.make("pair", {
         label: flags.label,
       });
       const pairingUrl = buildPairingUrl(pairingBaseUrl, issued.credential);
+      const outputPairingUrl =
+        hostKeyPin === undefined
+          ? pairingUrl
+          : setHostKeyPinOnUrl(new URL(pairingUrl), hostKeyPin).toString();
 
       yield* Console.log(
         formatPairOutput({
           serverLabel: target.descriptor.label,
           origin: target.state.origin,
-          pairingUrl,
+          pairingUrl: outputPairingUrl,
           token: issued.credential,
           expiresAt: issued.expiresAt,
           notes,
