@@ -1,9 +1,3 @@
-/**
- * [INPUT]: T3HostKey's native pin registry and per-origin loopback listener.
- * [OUTPUT]: Installs pins and resolves the URLs used by mobile HTTP and media clients.
- * [POS]: Mobile transport boundary for clients whose native stack cannot check the host key.
- * [PROTOCOL]: Update this header on change, then check AGENTS.md
- */
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import * as Schema from "effect/Schema";
 

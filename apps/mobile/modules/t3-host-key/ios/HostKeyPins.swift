@@ -2,10 +2,6 @@ import CryptoKit
 import Foundation
 import Security
 
-/// [INPUT]: TLS challenges and the paired keys.
-/// [OUTPUT]: Per-origin pin verdicts and latched refusals.
-/// [POS]: Shared iOS trust policy for RPC and the media forwarder.
-/// [PROTOCOL]: Update this header on change, then check AGENTS.md
 public final class HostKeyPins {
   public static let shared = HostKeyPins()
 

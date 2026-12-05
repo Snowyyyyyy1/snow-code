@@ -1,9 +1,3 @@
-/**
- * [INPUT]: react-native-webview and the pin-aware forwarder URL rewriting.
- * [OUTPUT]: Workspace document preview with pinned top-frame navigation confinement.
- * [POS]: Web preview surface for HTML and PDF documents under features/files.
- * [PROTOCOL]: Update this header on change, then check CLAUDE.md
- */
 import { T, useGT } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";

@@ -1,9 +1,3 @@
-/**
- * [INPUT]: Shared favicon cache factory, expo-image decoding and the pin-aware URL rewriter.
- * [OUTPUT]: Downscaled project favicon thumbnails persisted in the mobile database.
- * [POS]: Mobile favicon thumbnail loader in lib, wired into the shared cache factory.
- * [PROTOCOL]: Update this header on change, then check CLAUDE.md
- */
 import {
   createProjectFaviconCache as createSharedProjectFaviconCache,
   createProjectFaviconImageLoader,

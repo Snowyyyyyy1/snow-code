@@ -7,12 +7,6 @@ import expo.modules.kotlin.typedarray.Uint8Array
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.security.SecureRandom
 
-/**
- * [INPUT]: Expo calls and HTTPS origins supplied by the mobile connection catalog.
- * [OUTPUT]: Pin registration, refusal status, loopback addresses and pinned socket events.
- * [POS]: Android boundary for the pin registry, forwarder and OkHttp socket.
- * [PROTOCOL]: Update this header on change, then check AGENTS.md
- */
 class T3HostKeyModule : Module() {
   private val forwarders = HashMap<Pair<String, Int>, PinnedForwarder>()
   private val token = Base64.encodeToString(

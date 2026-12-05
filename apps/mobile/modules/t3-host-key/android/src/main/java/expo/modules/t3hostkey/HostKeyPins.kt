@@ -7,12 +7,6 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSession
 import javax.net.ssl.X509TrustManager
 
-/**
- * [INPUT]: Paired origins and the leaf certificates seen by native TLS.
- * [OUTPUT]: Per-origin pins, mismatch state and a pinned trust manager.
- * [POS]: Shared TLS identity policy for Android HTTP forwarding and RPC sockets.
- * [PROTOCOL]: Update this header on change, then check AGENTS.md
- */
 object HostKeyPins {
   enum class Verdict { UNPINNED, ACCEPTED, REFUSED }
 

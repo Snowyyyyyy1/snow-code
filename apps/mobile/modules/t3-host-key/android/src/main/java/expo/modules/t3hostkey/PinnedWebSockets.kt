@@ -12,12 +12,6 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
-/**
- * [INPUT]: Pinned WSS URLs and the host-key trust manager.
- * [OUTPUT]: Per-connection WebSocket events for the mobile RPC socket.
- * [POS]: OkHttp transport for saved pinned origins.
- * [PROTOCOL]: Update this header on change, then check AGENTS.md
- */
 internal class PinnedWebSockets(private val emit: (String, Map<String, Any>) -> Unit) {
   private val nextId = AtomicInteger(1)
   private val sockets = ConcurrentHashMap<Int, WebSocket>()
