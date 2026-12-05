@@ -35,6 +35,18 @@
     ". T3 Code spróbuje ponownie w tle. Dzienniki: ",
     ["logDir"]
   ],
+  "fbecd088fa73cff9": "Importuj",
+  "9145a516edab8a43": "Nie teraz",
+  "2a55ad1d6a8c89b7": ["Zaimportować dane z ", ["app"], "?"],
+  "9559df57a0341158": [
+    "Snow Code może skopiować Twoje wątki, projekty, ustawienia i załączniki z ",
+    ["app"],
+    ". ",
+    ["app"],
+    " i jego dane pozostaną bez zmian. Urządzenia sparowane z ",
+    ["app"],
+    " trzeba sparować ponownie. Możesz też zaimportować później w Ustawieniach."
+  ],
   "4f12f349194f1c68": "Backend WSL nadal jest niedostępny",
   "1f0546c43b56fda7": "Przy tym uruchomieniu T3 Code użyje backendu Windows i spróbuje ponownie z WSL przy następnym starcie aplikacji.",
   "1d2cdba7f33a334f": "Nie udało się uruchomić backendu WSL",

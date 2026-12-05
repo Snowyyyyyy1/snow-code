@@ -243,6 +243,7 @@ export const make = Effect.gen(function* () {
       storageCleanup: true,
       storageCleanupRun: true,
       databaseStorage: true,
+      t3Import: true,
       otlpEndpointCheck: true,
       secretSourceCheck: true,
       projectWorktreeCleanup: true,
@@ -315,7 +316,7 @@ export const make = Effect.gen(function* () {
     },
   };
 
-  // Publishing opt-in and relay links change at runtime (also from the `t3 connect` CLI), so the
+  // Publishing opt-in and relay links change at runtime (also from the `snw connect` CLI), so the
   // capability is read per request. The descriptor is the clients' liveness probe: when file I/O
   // stalls, answer with the last value read and keep one shared read in flight instead of hanging.
   const scope = yield* Effect.scope;
