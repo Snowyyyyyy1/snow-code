@@ -33,7 +33,7 @@ const SCHEDULED_THREAD_ARCHIVE_AFTER = Duration.days(7);
 export const TIDY_TASK_MARKER_FILE = "memory-tidy-task";
 const TIDY_STATE_FILE = "memory-tidy.json";
 
-export const TIDY_TASK_PROMPT = [
+const TIDY_TASK_STEPS = [
   "Weekly memory tidy. Tidy your own memory entries with the memory tools. Never change your persona or long-term rules.",
   "1. memory_list, then memory_read the entries you need.",
   "2. Merge duplicates into one entry and delete the others.",
@@ -41,8 +41,20 @@ export const TIDY_TASK_PROMPT = [
   "4. Delete entries that no longer hold.",
   `5. Keep the index short: fewer than ${BotMemoryStore.MAX_MEMORY_ENTRIES_PER_BOT} entries, one short description each.`,
   `Make at most ${TIDY_MAX_CHANGES_PER_RUN} changes (writes plus deletes) in this run; leave the rest for next week.`,
+];
+
+export const TIDY_TASK_PROMPT = [
+  ...TIDY_TASK_STEPS,
   "Change nothing that does not need it. If nothing needed changing, call bot_end_quietly. End with one line: what you changed, or that nothing needed changing.",
 ].join("\n");
+
+/** Prompts earlier versions saved on tidy tasks; maintenance moves a task still holding one to the current prompt. */
+export const LEGACY_TIDY_TASK_PROMPTS = [
+  [
+    ...TIDY_TASK_STEPS,
+    "Change nothing that does not need it. End with one line: what you changed, or that nothing needed changing.",
+  ].join("\n"),
+];
 
 /** The key the bot's tidy task is saved under, so it is created at most once per bot. */
 export const tidyTaskCommandId = (botId: BotId) => CommandId.make(`bot-memory-tidy:${botId}`);

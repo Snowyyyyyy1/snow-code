@@ -87,11 +87,23 @@ export class BotService extends Context.Service<
   }
 >()("t3/bots/BotService") {}
 
-export const PROPOSAL_TASK_PROMPT = [
+const PROPOSAL_TASK_STEPS = [
   "Daily check-in. Review recent work: your own recent threads (recall with no query), and the user's open threads and pull requests if your tools can see them.",
   "Then propose up to three next steps you could take, one line each with the reason.",
+];
+
+export const PROPOSAL_TASK_PROMPT = [
+  ...PROPOSAL_TASK_STEPS,
   "Do not start any of them. Wait for the user to pick one. If nothing is worth proposing, call bot_end_quietly, then say so in one line.",
 ].join("\n");
+
+/** Prompts earlier versions saved on proposal tasks; maintenance moves a task still holding one to the current prompt. */
+export const LEGACY_PROPOSAL_TASK_PROMPTS = [
+  [
+    ...PROPOSAL_TASK_STEPS,
+    "Do not start any of them. Wait for the user to pick one. If nothing is worth proposing, say so in one line.",
+  ].join("\n"),
+];
 
 /** The id the primary bot's proposal task is saved under, so it is created at most once per bot. */
 export const proposalTaskCommandId = (botId: BotId) => CommandId.make(`bot-proposals:${botId}`);
@@ -222,35 +234,53 @@ export const layer = Layer.effect(
       ),
     );
 
-    // Tidy tasks made before they ran in new threads ran in the bot's main thread.
-    const moveTidyTaskToNewThreads = Effect.fn("BotService.moveTidyTaskToNewThreads")(function* (
+    // Server-made tasks change with new versions: a tidy task made before tidies ran in new
+    // threads ran in the bot's main thread, and a prompt an earlier version saved is replaced by
+    // the current one. A prompt that matches no version we shipped was edited, and is kept.
+    const upgradeSystemTasks = Effect.fn("BotService.upgradeSystemTasks")(function* (
       bot: Bot,
       tasks: ReadonlyArray<ScheduledTask>,
     ) {
-      const task = tasks.find((candidate) => candidate.id === BotTidy.tidyTaskId(bot.id));
-      if (
-        task === undefined ||
-        task.threadId !== null ||
-        scheduledTaskThreadMode(task) !== "continue"
-      ) {
-        return;
+      const systemTasks = [
+        {
+          id: ScheduledTaskService.scheduledTaskIdForCommand(proposalTaskCommandId(bot.id)),
+          prompt: PROPOSAL_TASK_PROMPT,
+          legacyPrompts: LEGACY_PROPOSAL_TASK_PROMPTS,
+          runsInNewThreads: false,
+        },
+        {
+          id: BotTidy.tidyTaskId(bot.id),
+          prompt: BotTidy.TIDY_TASK_PROMPT,
+          legacyPrompts: BotTidy.LEGACY_TIDY_TASK_PROMPTS,
+          runsInNewThreads: true,
+        },
+      ];
+      for (const system of systemTasks) {
+        const task = tasks.find((candidate) => candidate.id === system.id);
+        if (task === undefined) continue;
+        const staleThreadMode =
+          system.runsInNewThreads &&
+          task.threadId === null &&
+          scheduledTaskThreadMode(task) === "continue";
+        const stalePrompt = system.legacyPrompts.includes(task.prompt);
+        if (!staleThreadMode && !stalePrompt) continue;
+        yield* scheduledTasks.upsert({
+          id: task.id,
+          requireExisting: true,
+          title: task.title,
+          prompt: stalePrompt ? system.prompt : task.prompt,
+          enabled: task.enabled,
+          schedule: task.schedule,
+          projectId: task.projectId,
+          ...(staleThreadMode ? { threadMode: "new_thread" as const } : {}),
+          workspaceStrategy: task.workspaceStrategy,
+          modelSelection: task.modelSelection,
+          runtimeMode: task.runtimeMode,
+          interactionMode: task.interactionMode,
+          createdBy: task.createdBy,
+          creationSource: task.creationSource,
+        });
       }
-      yield* scheduledTasks.upsert({
-        id: task.id,
-        requireExisting: true,
-        title: task.title,
-        prompt: task.prompt,
-        enabled: task.enabled,
-        schedule: task.schedule,
-        projectId: task.projectId,
-        threadMode: "new_thread",
-        workspaceStrategy: task.workspaceStrategy,
-        modelSelection: task.modelSelection,
-        runtimeMode: task.runtimeMode,
-        interactionMode: task.interactionMode,
-        createdBy: task.createdBy,
-        creationSource: task.creationSource,
-      });
     });
 
     // Maintenance retries the tasks, so a failure here never blocks the bot.
@@ -462,9 +492,9 @@ export const layer = Layer.effect(
           ensureMemoryTasks(bot).pipe(
             logMemoryTaskFailure,
             Effect.andThen(
-              moveTidyTaskToNewThreads(bot, tasks).pipe(
+              upgradeSystemTasks(bot, tasks).pipe(
                 Effect.catchCause((cause) =>
-                  Effect.logWarning("could not move a bot's memory tidy task to new threads", {
+                  Effect.logWarning("could not upgrade a bot's server-made tasks", {
                     botId: bot.id,
                     cause,
                   }),

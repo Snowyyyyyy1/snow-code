@@ -541,6 +541,55 @@ describe("BotService", () => {
     ),
   );
 
+  it.effect("maintenance moves prompts an earlier version saved to the current ones, once", () =>
+    withService(({ upserts, tasks }) =>
+      Effect.gen(function* () {
+        const service = yield* BotService.BotService;
+        const stale = yield* service.create({ displayName: "Scout" });
+        yield* service.update({ id: stale.id, primary: true });
+        const edited = yield* service.create({ displayName: "Keeper" });
+        const proposalId = (botId: typeof stale.id) =>
+          ScheduledTaskService.scheduledTaskIdForCommand(BotService.proposalTaskCommandId(botId));
+        // As earlier versions stored them: Scout's untouched, Keeper's tidy edited by the user.
+        yield* Ref.update(tasks, (all) =>
+          all.map((task) =>
+            task.id === proposalId(stale.id)
+              ? { ...task, prompt: BotService.LEGACY_PROPOSAL_TASK_PROMPTS[0]! }
+              : task.id === BotTidy.tidyTaskId(stale.id)
+                ? { ...task, prompt: BotTidy.LEGACY_TIDY_TASK_PROMPTS[0]! }
+                : task.id === BotTidy.tidyTaskId(edited.id)
+                  ? { ...task, prompt: "Tidy, but keep every entry about Rust." }
+                  : task,
+          ),
+        );
+        yield* Ref.set(upserts, []);
+
+        yield* service.maintain;
+        yield* service.maintain;
+        const upgraded = yield* Ref.get(upserts);
+        assert.sameMembers(
+          upgraded.map((upsert) => upsert.id),
+          [proposalId(stale.id), BotTidy.tidyTaskId(stale.id)],
+        );
+        const saved = yield* Ref.get(tasks);
+        const promptOf = (id: string) => saved.find((task) => task.id === id)?.prompt;
+        assert.equal(promptOf(proposalId(stale.id)), BotService.PROPOSAL_TASK_PROMPT);
+        assert.equal(promptOf(BotTidy.tidyTaskId(stale.id)), BotTidy.TIDY_TASK_PROMPT);
+        assert.equal(
+          promptOf(BotTidy.tidyTaskId(edited.id)),
+          "Tidy, but keep every entry about Rust.",
+        );
+        // The proposal task keeps running in the main thread.
+        assert.notProperty(
+          upgraded.find((upsert) => upsert.id === proposalId(stale.id)),
+          "threadMode",
+        );
+        assert.include(BotService.PROPOSAL_TASK_PROMPT, "bot_end_quietly");
+        assert.include(BotTidy.TIDY_TASK_PROMPT, "bot_end_quietly");
+      }),
+    ),
+  );
+
   it.effect("every bot gets one hourly memory review task in new threads, made once", () =>
     withService(({ upserts }) =>
       Effect.gen(function* () {
