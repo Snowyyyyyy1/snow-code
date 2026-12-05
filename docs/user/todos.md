@@ -23,7 +23,7 @@ On mobile, tap the circle to check a to-do off, swipe left to delete, and long-p
 
 Hover a to-do and click the calendar button to set a due day (today, tomorrow, next week, or any date) and a reminder (in an hour, this evening, tomorrow morning, or any time).
 
-- **Desktop and web** show the reminder as a notification when the window is in the background, or as a toast when it is in front. Clicking it opens the list on that to-do. Background notifications follow the **Thread notifications** choice in **Settings → Notifications**.
+- **Desktop and web** show the reminder as a notification when the window is in the background, or as a toast when it is in front. Clicking it opens the list on that to-do. The browser asks for notification permission the first time you set a reminder; without it, background reminders stay silent.
 - **Mobile** rings at the reminder time even when the app is closed, and a tap opens the To-dos tab. A reminder set on another device reaches the phone once the app has opened and synced the list.
 
 A reminder rings once. Changing its time sets it again; a finished to-do does not ring.
