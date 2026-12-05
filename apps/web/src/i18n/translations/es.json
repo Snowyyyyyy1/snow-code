@@ -19650,6 +19650,72 @@
   "a899361f5deb3476": "Cualquier archivo local",
   "8c92f29a2b29adb5": "Cambios sin commit",
   "deb572d6e83f3818": "Archivos con seguimiento editados",
+  "f3083752eaf6a312": ["Importar desde ", ["app"]],
+  "f12ee58646b67b68": "Snow Code se está reiniciando para importar los datos.",
+  "05dbdff5b5e24c1a": ["Reinicia Snow Code en ", ["environment"], " para terminar la importación."],
+  "f5176ed90cf59e47": ["La última importación falló: ", ["reason"]],
+  "6b5bc469d7e82e16": [
+    "Importado el ",
+    ["when"],
+    ". Los datos reemplazados están en ",
+    ["folder"],
+    "."
+  ],
+  "ebd02b9a9541a0a0": ["Importado el ", ["when"], "."],
+  "218df62cf5a7edee": ["No se puede importar: ", ["reason"]],
+  "252e1cd72473476c": [
+    "Copia hilos, proyectos, ajustes y archivos adjuntos desde ",
+    ["folder"],
+    ". ",
+    ["app"],
+    " y sus datos no cambian."
+  ],
+  "55edaafe16b5f7b2": ["Importando desde ", ["app"], " en ", ["environment"]],
+  "9c60b2ffe2c2b879": "Snow Code se reinicia allí e importa los datos. Esto puede tardar unos minutos.",
+  "441e4c61b77b48aa": ["Reinicia Snow Code en ", ["environment"], " para importar los datos."],
+  "27770871a1e2b41f": ["No se pudo importar desde ", ["app"], " en ", ["environment"]],
+  "6a40723b807f4104": "Importar…",
+  "2e6086457d836326": [
+    "¿Importar desde ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " en ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "?"
+  ],
+  "9c8cc2d2fac2f6da": [
+    "Snow Code se reinicia y luego copia hilos, proyectos, ajustes y archivos adjuntos desde ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Los datos actuales de Snow Code se mueven primero a una carpeta de copia de seguridad y ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " no cambia. Los dispositivos vinculados deben vincularse de nuevo. Los agentes en ejecución se detienen cuando Snow Code se reinicia."
+  ],
+  "0de71579ea676136": [
+    "La próxima vez que Snow Code se inicie, copiará hilos, proyectos, ajustes y archivos adjuntos desde ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Los datos actuales de Snow Code se mueven primero a una carpeta de copia de seguridad y ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " no cambia. Los dispositivos vinculados deben vincularse de nuevo."
+  ],
+  "c48517c098df749b": "Reiniciar e importar",
+  "ac5e69fdafce3089": "Importar en el próximo inicio",
   "d359c0e820b71a1f": "Endpoint de trazas",
   "e3c9ceb7fbf1f7e7": "Endpoint de métricas",
   "92331a279d905231": "Endpoint de registros",

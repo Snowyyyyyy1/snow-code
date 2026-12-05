@@ -19563,6 +19563,66 @@
   "a899361f5deb3476": "Alla lokala filer",
   "8c92f29a2b29adb5": "Ej committade ändringar",
   "deb572d6e83f3818": "Redigerade spårade filer",
+  "f3083752eaf6a312": ["Importera från ", ["app"]],
+  "f12ee58646b67b68": "Snow Code startar om för att importera data.",
+  "05dbdff5b5e24c1a": ["Starta om Snow Code på ", ["environment"], " för att slutföra importen."],
+  "f5176ed90cf59e47": ["Den senaste importen misslyckades: ", ["reason"]],
+  "6b5bc469d7e82e16": ["Importerat ", ["when"], ". De ersatta data finns i ", ["folder"], "."],
+  "ebd02b9a9541a0a0": ["Importerat ", ["when"], "."],
+  "218df62cf5a7edee": ["Kan inte importera: ", ["reason"]],
+  "252e1cd72473476c": [
+    "Kopierar trådar, projekt, inställningar och bilagor från ",
+    ["folder"],
+    ". ",
+    ["app"],
+    " och dess data ändras inte."
+  ],
+  "55edaafe16b5f7b2": ["Importerar från ", ["app"], " på ", ["environment"]],
+  "9c60b2ffe2c2b879": "Snow Code startar om där och importerar data. Det kan ta några minuter.",
+  "441e4c61b77b48aa": ["Starta om Snow Code på ", ["environment"], " för att importera data."],
+  "27770871a1e2b41f": ["Kunde inte importera från ", ["app"], " på ", ["environment"]],
+  "6a40723b807f4104": "Importera…",
+  "2e6086457d836326": [
+    "Importera från ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " på ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "?"
+  ],
+  "9c8cc2d2fac2f6da": [
+    "Snow Code startar om och kopierar sedan trådar, projekt, inställningar och bilagor från ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Snow Codes nuvarande data flyttas först till en mapp för säkerhetskopior, och ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ändras inte. Parkopplade enheter måste parkopplas igen. Agenter som körs stoppas när Snow Code startar om."
+  ],
+  "0de71579ea676136": [
+    "Nästa gång Snow Code startar kopierar den trådar, projekt, inställningar och bilagor från ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Snow Codes nuvarande data flyttas först till en mapp för säkerhetskopior, och ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ändras inte. Parkopplade enheter måste parkopplas igen."
+  ],
+  "c48517c098df749b": "Starta om och importera",
+  "ac5e69fdafce3089": "Importera vid nästa start",
   "d359c0e820b71a1f": "Slutpunkt för spårningar",
   "e3c9ceb7fbf1f7e7": "Slutpunkt för mätvärden",
   "92331a279d905231": "Slutpunkt för loggar",

@@ -21088,6 +21088,74 @@
   "a899361f5deb3476": "Dowolne lokalne pliki",
   "8c92f29a2b29adb5": "Niezacommitowane zmiany",
   "deb572d6e83f3818": "Edytowane pliki śledzone",
+  "f3083752eaf6a312": ["Import z ", ["app"]],
+  "f12ee58646b67b68": "Snow Code uruchamia się ponownie, aby zaimportować dane.",
+  "05dbdff5b5e24c1a": [
+    "Uruchom ponownie Snow Code na ",
+    ["environment"],
+    ", aby dokończyć import."
+  ],
+  "f5176ed90cf59e47": ["Ostatni import się nie powiódł: ", ["reason"]],
+  "6b5bc469d7e82e16": ["Zaimportowano ", ["when"], ". Zastąpione dane są w ", ["folder"], "."],
+  "ebd02b9a9541a0a0": ["Zaimportowano ", ["when"], "."],
+  "218df62cf5a7edee": ["Nie można zaimportować: ", ["reason"]],
+  "252e1cd72473476c": [
+    "Kopiuje wątki, projekty, ustawienia i załączniki z ",
+    ["folder"],
+    ". ",
+    ["app"],
+    " i jego dane pozostają bez zmian."
+  ],
+  "55edaafe16b5f7b2": ["Import z ", ["app"], " na ", ["environment"]],
+  "9c60b2ffe2c2b879": "Snow Code uruchomi się tam ponownie i zaimportuje dane. Może to potrwać kilka minut.",
+  "441e4c61b77b48aa": [
+    "Uruchom ponownie Snow Code na ",
+    ["environment"],
+    ", aby zaimportować dane."
+  ],
+  "27770871a1e2b41f": ["Nie udało się zaimportować z ", ["app"], " na ", ["environment"]],
+  "6a40723b807f4104": "Importuj…",
+  "2e6086457d836326": [
+    "Zaimportować z ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " na ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "?"
+  ],
+  "9c8cc2d2fac2f6da": [
+    "Snow Code uruchomi się ponownie, a potem skopiuje wątki, projekty, ustawienia i załączniki z ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Bieżące dane Snow Code zostaną najpierw przeniesione do folderu kopii zapasowej, a ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " pozostanie bez zmian. Sparowane urządzenia trzeba sparować ponownie. Działające agenty zatrzymają się przy restarcie Snow Code."
+  ],
+  "0de71579ea676136": [
+    "Przy następnym uruchomieniu Snow Code skopiuje wątki, projekty, ustawienia i załączniki z ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Bieżące dane Snow Code zostaną najpierw przeniesione do folderu kopii zapasowej, a ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " pozostanie bez zmian. Sparowane urządzenia trzeba sparować ponownie."
+  ],
+  "c48517c098df749b": "Uruchom ponownie i zaimportuj",
+  "ac5e69fdafce3089": "Zaimportuj przy następnym uruchomieniu",
   "d359c0e820b71a1f": "Punkt końcowy trace'ów",
   "e3c9ceb7fbf1f7e7": "Punkt końcowy metryk",
   "92331a279d905231": "Punkt końcowy logów",

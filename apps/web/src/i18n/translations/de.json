@@ -19716,6 +19716,80 @@
   "a899361f5deb3476": "Beliebige lokale Dateien",
   "8c92f29a2b29adb5": "Nicht committete Änderungen",
   "deb572d6e83f3818": "Bearbeitete versionierte Dateien",
+  "f3083752eaf6a312": ["Import aus ", ["app"]],
+  "f12ee58646b67b68": "Snow Code startet neu, um die Daten zu importieren.",
+  "05dbdff5b5e24c1a": [
+    "Starte Snow Code auf ",
+    ["environment"],
+    " neu, um den Import abzuschließen."
+  ],
+  "f5176ed90cf59e47": ["Der letzte Import ist fehlgeschlagen: ", ["reason"]],
+  "6b5bc469d7e82e16": [
+    "Importiert ",
+    ["when"],
+    ". Die ersetzten Daten liegen in ",
+    ["folder"],
+    "."
+  ],
+  "ebd02b9a9541a0a0": ["Importiert ", ["when"], "."],
+  "218df62cf5a7edee": ["Import nicht möglich: ", ["reason"]],
+  "252e1cd72473476c": [
+    "Kopiert Threads, Projekte, Einstellungen und Anhänge aus ",
+    ["folder"],
+    ". ",
+    ["app"],
+    " und seine Daten bleiben unverändert."
+  ],
+  "55edaafe16b5f7b2": ["Import aus ", ["app"], " auf ", ["environment"]],
+  "9c60b2ffe2c2b879": "Snow Code startet dort neu und importiert die Daten. Das kann einige Minuten dauern.",
+  "441e4c61b77b48aa": [
+    "Starte Snow Code auf ",
+    ["environment"],
+    " neu, um die Daten zu importieren."
+  ],
+  "27770871a1e2b41f": ["Import aus ", ["app"], " auf ", ["environment"], " fehlgeschlagen"],
+  "6a40723b807f4104": "Importieren…",
+  "2e6086457d836326": [
+    "Aus ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " auf ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " importieren?"
+  ],
+  "9c8cc2d2fac2f6da": [
+    "Snow Code startet neu und kopiert dann Threads, Projekte, Einstellungen und Anhänge aus ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Die aktuellen Daten von Snow Code werden zuerst in einen Backup-Ordner verschoben, und ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " bleibt unverändert. Gekoppelte Geräte müssen neu gekoppelt werden. Laufende Agenten werden beim Neustart von Snow Code beendet."
+  ],
+  "0de71579ea676136": [
+    "Beim nächsten Start kopiert Snow Code Threads, Projekte, Einstellungen und Anhänge aus ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Die aktuellen Daten von Snow Code werden zuerst in einen Backup-Ordner verschoben, und ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " bleibt unverändert. Gekoppelte Geräte müssen neu gekoppelt werden."
+  ],
+  "c48517c098df749b": "Neu starten und importieren",
+  "ac5e69fdafce3089": "Beim nächsten Start importieren",
   "d359c0e820b71a1f": "Traces-Endpunkt",
   "e3c9ceb7fbf1f7e7": "Metriken-Endpunkt",
   "92331a279d905231": "Logs-Endpunkt",

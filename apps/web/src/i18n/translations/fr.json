@@ -19753,6 +19753,76 @@
   "a899361f5deb3476": "Tous les fichiers locaux",
   "8c92f29a2b29adb5": "Modifications non commitées",
   "deb572d6e83f3818": "Fichiers suivis modifiés",
+  "f3083752eaf6a312": ["Importer depuis ", ["app"]],
+  "f12ee58646b67b68": "Snow Code redémarre pour importer les données.",
+  "05dbdff5b5e24c1a": [
+    "Redémarrez Snow Code sur ",
+    ["environment"],
+    " pour terminer l’importation."
+  ],
+  "f5176ed90cf59e47": ["La dernière importation a échoué : ", ["reason"]],
+  "6b5bc469d7e82e16": [
+    "Importé le ",
+    ["when"],
+    ". Les données remplacées se trouvent dans ",
+    ["folder"],
+    "."
+  ],
+  "ebd02b9a9541a0a0": ["Importé le ", ["when"], "."],
+  "218df62cf5a7edee": ["Importation impossible : ", ["reason"]],
+  "252e1cd72473476c": [
+    "Copie les conversations, projets, paramètres et pièces jointes depuis ",
+    ["folder"],
+    ". ",
+    ["app"],
+    " et ses données ne sont pas modifiés."
+  ],
+  "55edaafe16b5f7b2": ["Importation depuis ", ["app"], " sur ", ["environment"]],
+  "9c60b2ffe2c2b879": "Snow Code y redémarre et importe les données. Cela peut prendre quelques minutes.",
+  "441e4c61b77b48aa": ["Redémarrez Snow Code sur ", ["environment"], " pour importer les données."],
+  "27770871a1e2b41f": ["Impossible d’importer depuis ", ["app"], " sur ", ["environment"]],
+  "6a40723b807f4104": "Importer…",
+  "2e6086457d836326": [
+    "Importer depuis ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " sur ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ?"
+  ],
+  "9c8cc2d2fac2f6da": [
+    "Snow Code redémarre, puis copie les conversations, projets, paramètres et pièces jointes depuis ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Les données actuelles de Snow Code sont d’abord déplacées dans un dossier de sauvegarde, et ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " n’est pas modifié. Les appareils associés devront être associés à nouveau. Les agents en cours s’arrêtent au redémarrage de Snow Code."
+  ],
+  "0de71579ea676136": [
+    "Au prochain démarrage, Snow Code copie les conversations, projets, paramètres et pièces jointes depuis ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Les données actuelles de Snow Code sont d’abord déplacées dans un dossier de sauvegarde, et ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " n’est pas modifié. Les appareils associés devront être associés à nouveau."
+  ],
+  "c48517c098df749b": "Redémarrer et importer",
+  "ac5e69fdafce3089": "Importer au prochain démarrage",
   "d359c0e820b71a1f": "Point de terminaison des traces",
   "e3c9ceb7fbf1f7e7": "Point de terminaison des métriques",
   "92331a279d905231": "Point de terminaison des journaux",

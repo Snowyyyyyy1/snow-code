@@ -19683,6 +19683,72 @@
   "a899361f5deb3476": "Quaisquer arquivos locais",
   "8c92f29a2b29adb5": "Alterações sem commit",
   "deb572d6e83f3818": "Arquivos rastreados editados",
+  "f3083752eaf6a312": ["Importar do ", ["app"]],
+  "f12ee58646b67b68": "O Snow Code está reiniciando para importar os dados.",
+  "05dbdff5b5e24c1a": ["Reinicie o Snow Code em ", ["environment"], " para concluir a importação."],
+  "f5176ed90cf59e47": ["A última importação falhou: ", ["reason"]],
+  "6b5bc469d7e82e16": [
+    "Importado em ",
+    ["when"],
+    ". Os dados substituídos estão em ",
+    ["folder"],
+    "."
+  ],
+  "ebd02b9a9541a0a0": ["Importado em ", ["when"], "."],
+  "218df62cf5a7edee": ["Não é possível importar: ", ["reason"]],
+  "252e1cd72473476c": [
+    "Copia threads, projetos, configurações e anexos de ",
+    ["folder"],
+    ". O ",
+    ["app"],
+    " e os dados dele não são alterados."
+  ],
+  "55edaafe16b5f7b2": ["Importando do ", ["app"], " em ", ["environment"]],
+  "9c60b2ffe2c2b879": "O Snow Code reinicia lá e importa os dados. Isso pode levar alguns minutos.",
+  "441e4c61b77b48aa": ["Reinicie o Snow Code em ", ["environment"], " para importar os dados."],
+  "27770871a1e2b41f": ["Não foi possível importar do ", ["app"], " em ", ["environment"]],
+  "6a40723b807f4104": "Importar…",
+  "2e6086457d836326": [
+    "Importar do ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " em ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "?"
+  ],
+  "9c8cc2d2fac2f6da": [
+    "O Snow Code reinicia e depois copia threads, projetos, configurações e anexos do ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Os dados atuais do Snow Code são movidos antes para uma pasta de backup, e o ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " não é alterado. Dispositivos pareados precisam ser pareados novamente. Os agentes em execução param quando o Snow Code reinicia."
+  ],
+  "0de71579ea676136": [
+    "Na próxima vez que o Snow Code iniciar, ele copiará threads, projetos, configurações e anexos do ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Os dados atuais do Snow Code são movidos antes para uma pasta de backup, e o ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " não é alterado. Dispositivos pareados precisam ser pareados novamente."
+  ],
+  "c48517c098df749b": "Reiniciar e importar",
+  "ac5e69fdafce3089": "Importar na próxima inicialização",
   "d359c0e820b71a1f": "Endpoint de traces",
   "e3c9ceb7fbf1f7e7": "Endpoint de métricas",
   "92331a279d905231": "Endpoint de logs",

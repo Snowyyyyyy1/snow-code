@@ -19434,6 +19434,66 @@
   "a899361f5deb3476": "Any local files",
   "8c92f29a2b29adb5": "Uncommitted changes",
   "deb572d6e83f3818": "Edited tracked files",
+  "f3083752eaf6a312": ["Import from ", ["app"]],
+  "f12ee58646b67b68": "Snow Code is restarting to import the data.",
+  "05dbdff5b5e24c1a": ["Restart Snow Code on ", ["environment"], " to finish the import."],
+  "f5176ed90cf59e47": ["The last import failed: ", ["reason"]],
+  "6b5bc469d7e82e16": ["Imported ", ["when"], ". The data it replaced is in ", ["folder"], "."],
+  "ebd02b9a9541a0a0": ["Imported ", ["when"], "."],
+  "218df62cf5a7edee": ["Can't import: ", ["reason"]],
+  "252e1cd72473476c": [
+    "Copy threads, projects, settings, and attachments from ",
+    ["folder"],
+    ". ",
+    ["app"],
+    " and its data are not changed."
+  ],
+  "55edaafe16b5f7b2": ["Importing from ", ["app"], " on ", ["environment"]],
+  "9c60b2ffe2c2b879": "Snow Code there restarts and imports the data. This can take a few minutes.",
+  "441e4c61b77b48aa": ["Restart Snow Code on ", ["environment"], " to import the data."],
+  "27770871a1e2b41f": ["Could not import from ", ["app"], " on ", ["environment"]],
+  "6a40723b807f4104": "Import…",
+  "2e6086457d836326": [
+    "Import from ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " on ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    "?"
+  ],
+  "9c8cc2d2fac2f6da": [
+    "Snow Code restarts, then copies threads, projects, settings, and attachments from ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Snow Code's current data is moved to a backup folder first, and ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " is not changed. Paired devices need to pair again. Running agents stop when Snow Code restarts."
+  ],
+  "0de71579ea676136": [
+    "The next time Snow Code starts, it copies threads, projects, settings, and attachments from ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Snow Code's current data is moved to a backup folder first, and ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " is not changed. Paired devices need to pair again."
+  ],
+  "c48517c098df749b": "Restart and import",
+  "ac5e69fdafce3089": "Import at next start",
   "d359c0e820b71a1f": "Traces endpoint",
   "e3c9ceb7fbf1f7e7": "Metrics endpoint",
   "92331a279d905231": "Logs endpoint",

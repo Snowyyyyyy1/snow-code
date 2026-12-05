@@ -1607,6 +1607,17 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverReclaimDatabaseSpace,
       concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
     }),
+    // A request restarts the server; the reconnect reads the outcome again.
+    t3ImportStatus: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:t3-import-status",
+      tag: WS_METHODS.serverGetT3ImportStatus,
+      idleTtlMs: 0,
+    }),
+    requestT3Import: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:request-t3-import",
+      tag: WS_METHODS.serverRequestT3Import,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
     storageCleanupReport: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:storage-cleanup-report",
       tag: WS_METHODS.serverGetStorageCleanupReport,
