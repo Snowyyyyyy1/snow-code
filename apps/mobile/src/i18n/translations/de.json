@@ -2591,10 +2591,10 @@
   "5ec39810fe974f5c": ["T3 Connect konnte den Tunnel von ", ["host"], " nicht erreichen"],
   "51ae508ed80acee6": ["T3 Code auf ", ["host"], " hat dieses Gerät nicht akzeptiert"],
   "0bdc021cb93821d7": ["T3 Code auf ", ["host"], " hat nicht geantwortet"],
-  "bb54c41bcdcd711b": [
-    "Prüfe auf ",
+  "510be81a5c460e8e": [
+    "On ",
     ["host"],
-    " Einstellungen > Freigabe & Zugriff oder führe `t3 connect status` aus."
+    ", check Settings > Sharing & access or run `snw connect status`."
   ],
   "b3fb340aca1c3cf1": "Verbinde dieses Gerät mit dem Internet. T3 Code verbindet sich von selbst neu.",
   "6c121f1343c70355": "Warte einen Moment. T3 Code versucht es von selbst erneut.",
@@ -2611,12 +2611,12 @@
     ["host"],
     " verbunden ist, Einstellungen > Freigabe & Zugriff und genehmige dieses Gerät."
   ],
-  "f3e316ff9ac84c8f": [
-    "Oder führe `t3 auth connect-device approve ",
+  "f0b194b712c168ec": [
+    "Or run `snw auth connect-device approve ",
     ["code"],
-    "` auf ",
+    "` on ",
     ["host"],
-    " aus."
+    "."
   ],
   "2cdb53a074eaf3e2": ["Aktualisiere T3 Code auf ", ["host"], "."],
   "1bac9f2b328d0f1a": [
@@ -2980,8 +2980,8 @@
   "e64a058cde21bcdc": "Aktualisiere Client und Server auf kompatible Versionen.",
   "2682ac8c9cb59733": "Upload fehlgeschlagen. Zum Wiederholen tippen.",
   "e8e07f50232cd188": "0 Byte",
-  "afdd4f7405c2b82b": [["size"], " MB"],
   "355422b3b11276a5": [["size"], " KB"],
+  "afdd4f7405c2b82b": [["size"], " MB"],
   "de748d475a22455f": [["count"], " MB"],
   "6cb5e268412dbce5": [["count"], " KB"],
   "8393d630bdc22274": [
@@ -3289,20 +3289,20 @@
   "bc5b3e98befaf0e5": ["Umgebung ", ["environmentId"], " ist offline."],
   "a73d2c3ed489108b": ["Umgebung ", ["environmentId"], " ist blockiert."],
   "c1600e511e771dce": ["Umgebung ", ["environmentId"], " ist nicht verbunden."],
-  "90164b8a5bf68c9f": [
-    "Es konnte nicht bestätigt werden, dass der Server mit t3@",
+  "6cfbfc932ffed42d": [
+    "Could not confirm that the server resumed on @snowyy/snw@",
     ["version"],
-    " weiterläuft. Verbinde dich erneut, um das Ergebnis des Updates zu prüfen."
+    ". Reconnect to check the update outcome."
   ],
-  "0c081aa150cccda2": [
-    "Das Update auf t3@",
+  "e260e96e32ce7b06": [
+    "The @snowyy/snw@",
     ["version"],
-    " wurde beendet, bevor der Server den Neustart angenommen hat."
+    " update ended before the server accepted the restart."
   ],
   "a21dc78925a16ea3": "Die Desktop-App wurde fortgesetzt, ohne das vorbereitete Update zu installieren.",
-  "a39fc2719a7760d6": ["Das Update auf t3@", ["version"], " wurde übernommen."],
-  "94a4108f41bb9fa7": ["Das Update auf t3@", ["version"], " wurde zurückgerollt."],
-  "b0e78051d0f50f7d": ["Das Update auf t3@", ["version"], " ist fehlgeschlagen."],
+  "692cc742f54be524": ["The @snowyy/snw@", ["version"], " update committed."],
+  "9a96af519d8a906a": ["The @snowyy/snw@", ["version"], " update rolled-back."],
+  "f1bef8d80374c662": ["The @snowyy/snw@", ["version"], " update failed."],
   "271334d88b8554f9": "Server-Update fehlgeschlagen.",
   "65a0c52354e19a48": [
     "Dieser ",
@@ -7308,11 +7308,6 @@
   "4999654db9f660b2": "Zurück zum Dokument",
   "5957c075ecbc3906": "Vorschau fehlgeschlagen",
   "c93f1b3dfbe58a92": "Zu groß zum Durchsuchen",
-  "c1d2d725cc63205d": [
-    "Durchsuchen funktioniert bis ",
-    ["size"],
-    ". Speichere die ZIP-Datei, um sie in einer anderen App zu öffnen."
-  ],
   "ea130b171ebcb8cd": "Download abgebrochen",
   "bde787813659d239": "Die ZIP-Datei wurde nicht heruntergeladen. Versuch es erneut, um ihre Dateien aufzulisten.",
   "b401dc3c2f7e61bb": "Diese ZIP-Datei konnte nicht heruntergeladen werden",
@@ -7335,6 +7330,11 @@
     " bei dieser Verbindung."
   ],
   "38c6c6f018794713": "Die ZIP-Datei wird heruntergeladen, damit ihre Dateien aufgelistet werden können.",
+  "c1d2d725cc63205d": [
+    "Durchsuchen funktioniert bis ",
+    ["size"],
+    ". Speichere die ZIP-Datei, um sie in einer anderen App zu öffnen."
+  ],
   "d54c1e5dcbd19298": "Dateien in der ZIP-Datei filtern",
   "1b3dad9b33723237": [
     [

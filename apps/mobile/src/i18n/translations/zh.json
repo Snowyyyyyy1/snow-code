@@ -2222,10 +2222,10 @@
   "5ec39810fe974f5c": ["T3 Connect 无法访问 ", ["host"], " 的隧道"],
   "51ae508ed80acee6": [["host"], " 上的 T3 Code 未接受此设备"],
   "0bdc021cb93821d7": [["host"], " 上的 T3 Code 没有响应"],
-  "bb54c41bcdcd711b": [
-    "请在 ",
+  "510be81a5c460e8e": [
+    "On ",
     ["host"],
-    " 上查看“设置 > 共享与访问”，或运行 `t3 connect status`。"
+    ", check Settings > Sharing & access or run `snw connect status`."
   ],
   "b3fb340aca1c3cf1": "请将此设备连接到互联网。T3 Code 会自动重新连接。",
   "6c121f1343c70355": "请稍等。T3 Code 会自动重试。",
@@ -2238,12 +2238,12 @@
     " 的设备。"
   ],
   "da67210520c11ad7": ["在已连接到 ", ["host"], " 的设备上，打开“设置 > 共享与访问”，批准此设备。"],
-  "f3e316ff9ac84c8f": [
-    "或在 ",
-    ["host"],
-    " 上运行 `t3 auth connect-device approve ",
+  "f0b194b712c168ec": [
+    "Or run `snw auth connect-device approve ",
     ["code"],
-    "`。"
+    "` on ",
+    ["host"],
+    "."
   ],
   "2cdb53a074eaf3e2": ["请更新 ", ["host"], " 上的 T3 Code。"],
   "1bac9f2b328d0f1a": ["请在此设备和 ", ["host"], " 上开启自动日期与时间，然后重试。"],
@@ -2500,8 +2500,8 @@
   "e64a058cde21bcdc": "请将客户端和服务器更新到兼容的版本。",
   "2682ac8c9cb59733": "上传失败。点按以重试。",
   "e8e07f50232cd188": "0 字节",
-  "afdd4f7405c2b82b": [["size"], " MB"],
   "355422b3b11276a5": [["size"], " KB"],
+  "afdd4f7405c2b82b": [["size"], " MB"],
   "de748d475a22455f": [["count"], " MB"],
   "6cb5e268412dbce5": [["count"], " KB"],
   "8393d630bdc22274": [
@@ -2778,16 +2778,20 @@
   "bc5b3e98befaf0e5": ["环境 ", ["environmentId"], " 已离线。"],
   "a73d2c3ed489108b": ["环境 ", ["environmentId"], " 已被阻止。"],
   "c1600e511e771dce": ["环境 ", ["environmentId"], " 未连接。"],
-  "90164b8a5bf68c9f": [
-    "无法确认服务器已在 t3@",
+  "6cfbfc932ffed42d": [
+    "Could not confirm that the server resumed on @snowyy/snw@",
     ["version"],
-    " 上恢复。请重新连接以查看更新结果。"
+    ". Reconnect to check the update outcome."
   ],
-  "0c081aa150cccda2": ["t3@", ["version"], " 更新在服务器接受重启前结束。"],
+  "e260e96e32ce7b06": [
+    "The @snowyy/snw@",
+    ["version"],
+    " update ended before the server accepted the restart."
+  ],
   "a21dc78925a16ea3": "桌面应用已恢复，但未安装准备好的更新。",
-  "a39fc2719a7760d6": ["t3@", ["version"], " 更新已提交。"],
-  "94a4108f41bb9fa7": ["t3@", ["version"], " 更新已回滚。"],
-  "b0e78051d0f50f7d": ["t3@", ["version"], " 更新失败。"],
+  "692cc742f54be524": ["The @snowyy/snw@", ["version"], " update committed."],
+  "9a96af519d8a906a": ["The @snowyy/snw@", ["version"], " update rolled-back."],
+  "f1bef8d80374c662": ["The @snowyy/snw@", ["version"], " update failed."],
   "271334d88b8554f9": "服务器更新失败。",
   "65a0c52354e19a48": [
     "此 ",
@@ -6512,7 +6516,6 @@
   "4999654db9f660b2": "返回文档",
   "5957c075ecbc3906": "预览失败",
   "c93f1b3dfbe58a92": "文件过大，无法在此浏览",
-  "c1d2d725cc63205d": ["最多可浏览 ", ["size"], "。保存 ZIP 后在其他应用中打开。"],
   "ea130b171ebcb8cd": "下载已取消",
   "bde787813659d239": "ZIP 未下载。请重试以列出其文件。",
   "b401dc3c2f7e61bb": "无法下载此 ZIP",
@@ -6528,6 +6531,7 @@
   "79e71935e7270c07": "ZIP 下载进度",
   "ef8f35e57f70b21c": ["正在下载 ZIP 以列出其文件。按当前连接速度还需 ", ["timeLeft"], "。"],
   "38c6c6f018794713": "正在下载 ZIP 以列出其文件。",
+  "c1d2d725cc63205d": ["最多可浏览 ", ["size"], "。保存 ZIP 后在其他应用中打开。"],
   "d54c1e5dcbd19298": "筛选 ZIP 中的文件",
   "1b3dad9b33723237": [
     [

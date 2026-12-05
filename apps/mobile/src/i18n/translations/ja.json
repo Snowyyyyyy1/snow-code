@@ -2313,9 +2313,10 @@
   "5ec39810fe974f5c": ["T3 Connect が ", ["host"], " のトンネルに接続できませんでした"],
   "51ae508ed80acee6": [["host"], " の T3 Code がこのデバイスを受け付けませんでした"],
   "0bdc021cb93821d7": [["host"], " の T3 Code が応答しませんでした"],
-  "bb54c41bcdcd711b": [
+  "510be81a5c460e8e": [
+    "On ",
     ["host"],
-    " で [設定] > [共有とアクセス] を確認するか、`t3 connect status` を実行してください。"
+    ", check Settings > Sharing & access or run `snw connect status`."
   ],
   "b3fb340aca1c3cf1": "このデバイスをインターネットに接続してください。T3 Code は自動的に再接続します。",
   "6c121f1343c70355": "しばらくお待ちください。T3 Code は自動的に再試行します。",
@@ -2330,12 +2331,12 @@
     ["host"],
     " に接続済みのデバイスで [設定] > [共有とアクセス] を開き、このデバイスを承認してください。"
   ],
-  "f3e316ff9ac84c8f": [
-    "または ",
-    ["host"],
-    " で `t3 auth connect-device approve ",
+  "f0b194b712c168ec": [
+    "Or run `snw auth connect-device approve ",
     ["code"],
-    "` を実行してください。"
+    "` on ",
+    ["host"],
+    "."
   ],
   "2cdb53a074eaf3e2": [["host"], " の T3 Code を更新してください。"],
   "1bac9f2b328d0f1a": [
@@ -2672,8 +2673,8 @@
   "e64a058cde21bcdc": "クライアントとサーバーを互換性のあるバージョンに更新してください。",
   "2682ac8c9cb59733": "アップロードに失敗しました。タップして再試行してください。",
   "e8e07f50232cd188": "0 バイト",
-  "afdd4f7405c2b82b": [["size"], " MB"],
   "355422b3b11276a5": [["size"], " KB"],
+  "afdd4f7405c2b82b": [["size"], " MB"],
   "de748d475a22455f": [["count"], " MB"],
   "6cb5e268412dbce5": [["count"], " KB"],
   "8393d630bdc22274": [
@@ -2987,20 +2988,20 @@
   "bc5b3e98befaf0e5": ["環境 ", ["environmentId"], " はオフラインです。"],
   "a73d2c3ed489108b": ["環境 ", ["environmentId"], " はブロックされています。"],
   "c1600e511e771dce": ["環境 ", ["environmentId"], " は接続されていません。"],
-  "90164b8a5bf68c9f": [
-    "サーバーが t3@",
+  "6cfbfc932ffed42d": [
+    "Could not confirm that the server resumed on @snowyy/snw@",
     ["version"],
-    " で再開したことを確認できませんでした。更新の結果を確認するには再接続してください。"
+    ". Reconnect to check the update outcome."
   ],
-  "0c081aa150cccda2": [
-    "サーバーが再起動を受け付ける前に t3@",
+  "e260e96e32ce7b06": [
+    "The @snowyy/snw@",
     ["version"],
-    " の更新が終了しました。"
+    " update ended before the server accepted the restart."
   ],
   "a21dc78925a16ea3": "デスクトップアプリは準備済みの更新をインストールせずに再開しました。",
-  "a39fc2719a7760d6": ["t3@", ["version"], " の更新が確定しました。"],
-  "94a4108f41bb9fa7": ["t3@", ["version"], " の更新はロールバックされました。"],
-  "b0e78051d0f50f7d": ["t3@", ["version"], " の更新に失敗しました。"],
+  "692cc742f54be524": ["The @snowyy/snw@", ["version"], " update committed."],
+  "9a96af519d8a906a": ["The @snowyy/snw@", ["version"], " update rolled-back."],
+  "f1bef8d80374c662": ["The @snowyy/snw@", ["version"], " update failed."],
   "271334d88b8554f9": "サーバーの更新に失敗しました。",
   "65a0c52354e19a48": [
     "この ",
@@ -6804,11 +6805,6 @@
   "4999654db9f660b2": "ドキュメントに戻る",
   "5957c075ecbc3906": "プレビューに失敗しました",
   "c93f1b3dfbe58a92": "ここで閲覧するには大きすぎます",
-  "c1d2d725cc63205d": [
-    "閲覧できるのは ",
-    ["size"],
-    " までです。別のアプリで開くには ZIP を保存してください。"
-  ],
   "ea130b171ebcb8cd": "ダウンロードをキャンセルしました",
   "bde787813659d239": "ZIP はダウンロードされませんでした。ファイルを一覧表示するにはもう一度お試しください。",
   "b401dc3c2f7e61bb": "この ZIP をダウンロードできませんでした",
@@ -6828,6 +6824,11 @@
     "。"
   ],
   "38c6c6f018794713": "ファイルを一覧表示するために ZIP をダウンロードしています。",
+  "c1d2d725cc63205d": [
+    "閲覧できるのは ",
+    ["size"],
+    " までです。別のアプリで開くには ZIP を保存してください。"
+  ],
   "d54c1e5dcbd19298": "ZIP 内のファイルを絞り込む",
   "1b3dad9b33723237": [
     [
