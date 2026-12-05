@@ -6,6 +6,7 @@ import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import type { CallbackResponse } from "electron";
 import { expect, vi } from "vite-plus/test";
 
 type Proc = (
@@ -14,12 +15,29 @@ type Proc = (
 ) => void;
 
 const native = vi.hoisted(() => {
-  const makeSession = () => ({
-    proc: undefined as Proc | undefined,
-    setCertificateVerifyProc(proc: Proc) {
-      this.proc = proc;
-    },
-  });
+  const makeSession = () => {
+    let beforeRequest:
+      | ((request: { url: string }, respond: (result: CallbackResponse) => void) => void)
+      | undefined;
+    return {
+      proc: undefined as Proc | undefined,
+      closed: 0,
+      setCertificateVerifyProc(proc: Proc) {
+        this.proc = proc;
+      },
+      closeAllConnections() {
+        this.closed++;
+        return Promise.resolve();
+      },
+      webRequest: {
+        onBeforeRequest(_filter: unknown, listener: typeof beforeRequest) {
+          beforeRequest = listener;
+        },
+      },
+      request: (url: string) =>
+        new Promise<CallbackResponse>((respond) => beforeRequest!({ url }, respond)),
+    };
+  };
   return { makeSession, defaultSession: makeSession(), listeners: new Map<string, Function>() };
 });
 vi.mock("electron", () => ({
@@ -73,6 +91,10 @@ it.effect("pins every session from the app window's trust and reports refused ke
           Effect.promise(() => trust({ origin, hostKeyPin }));
         expect(yield* trustPin(hostPin)).toBe("trusted");
         for (const session of [native.defaultSession, preview]) {
+          expect(yield* Effect.promise(() => session.request(origin))).toEqual({});
+          expect(yield* Effect.promise(() => session.request("http://relay.example:9443"))).toEqual(
+            { cancel: true },
+          );
           expect(yield* Effect.promise(() => verify(session, "relay.example", hostCert))).toBe(0);
           expect(yield* Effect.promise(() => verify(session, "other.example", otherCert))).toBe(-3);
         }
@@ -88,10 +110,20 @@ it.effect("pins every session from the app window's trust and reports refused ke
         expect(yield* Queue.size(sent)).toBe(0);
         expect(yield* trustPin(hostPin)).toBe("mismatch");
         // A re-pair is applied only after a restart, so the old key stays refused until then.
+        const closedBefore = [native.defaultSession.closed, preview.closed];
         expect(yield* trustPin(otherPin)).toBe("restart-required");
-        expect(
-          yield* Effect.promise(() => verify(native.defaultSession, "relay.example", hostCert)),
-        ).toBe(-2);
+        for (const session of [native.defaultSession, preview]) {
+          expect(yield* Effect.promise(() => verify(session, "relay.example", hostCert))).toBe(-2);
+          expect(yield* Effect.promise(() => session.request(origin))).toEqual({ cancel: true });
+          expect(yield* Effect.promise(() => session.request("wss://relay.example:9443"))).toEqual({
+            cancel: true,
+          });
+          expect(yield* Effect.promise(() => session.request("https://other.example"))).toEqual({});
+        }
+        expect(yield* trustPin(hostPin)).toBe("restart-required");
+        expect([native.defaultSession.closed, preview.closed]).toEqual(
+          closedBefore.map((n) => n + 1),
+        );
       }),
     ).pipe(
       Effect.provide([

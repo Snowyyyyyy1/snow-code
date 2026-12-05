@@ -85,7 +85,10 @@ export const make = (): HostKeyPins["Service"] => {
       const hostname = hostnameOf(origin);
       const host = hosts.get(hostname);
       if (host === undefined) {
-        if (verifiedHosts.has(hostname)) return "restart-required";
+        if (verifiedHosts.has(hostname)) {
+          hosts.set(hostname, { kind: "revoked", origins: new Set([origin]) });
+          return "restart-required";
+        }
         hosts.set(hostname, pinnedHost(pin, origin));
         return "trusted";
       }
@@ -94,13 +97,9 @@ export const make = (): HostKeyPins["Service"] => {
         return host.refused ? "mismatch" : "trusted";
       }
       if (!host.origins.has(origin) || host.origins.size > 1) return "hostname-conflict";
-      if (verifiedHosts.has(hostname)) {
-        hosts.set(hostname, { kind: "revoked", origins: host.origins });
-        return "restart-required";
-      }
-      // Chromium has not decided this hostname yet, so no verdict can outlive the old pin.
-      hosts.set(hostname, pinnedHost(pin, origin));
-      return "trusted";
+      // The first trust call may have already released requests using the earlier pin.
+      hosts.set(hostname, { kind: "revoked", origins: host.origins });
+      return "restart-required";
     },
     lookup: (origin) => {
       const host = hosts.get(hostnameOf(origin));
