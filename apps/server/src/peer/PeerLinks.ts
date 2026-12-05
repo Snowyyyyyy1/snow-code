@@ -188,7 +188,9 @@ const readPairingInput = (
   const address = URL.parse(input.url);
   const addressLink =
     readPairingAppLink(input.url) ??
-    (address !== null && stripPairingTokenFromUrl(address).href !== address.href
+    (address !== null &&
+    (address.protocol === "https:" || address.protocol === "http:") &&
+    stripPairingTokenFromUrl(address).href !== address.href
       ? input.url
       : null);
   if (codeLink === null && addressLink === null) {
