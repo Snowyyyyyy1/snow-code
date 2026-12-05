@@ -41,10 +41,12 @@ type BotAvatarProps = {
   readonly activity?: BotActivity;
   /** What it last showed in another seat, so the move still plays the beat between the two. */
   readonly from?: BotActivity | undefined;
+  /** Rests and fills its box, as in a list where many bots stand side by side. */
+  readonly still?: boolean;
 };
 
 /** The bot's emoji, picture or character, showing what the bot is doing. */
-export function BotAvatar({ activity = "idle", from, ...props }: BotAvatarProps) {
+export function BotAvatar({ activity = "idle", from, still = false, ...props }: BotAvatarProps) {
   const gt = useGT();
   const state = useBotAvatarState(activity, from);
   const label = botAvatarStateLabel(gt, state);
@@ -54,7 +56,8 @@ export function BotAvatar({ activity = "idle", from, ...props }: BotAvatarProps)
     characterRenderer?.shapes.some((shape) => shape.id === avatar.shape)
       ? characterRenderer
       : null;
-  const marked = character === null || props.size < BOT_CHARACTER_MARK_MAX_SIZE;
+  const rests = still || props.size < BOT_CHARACTER_MARK_MAX_SIZE;
+  const marked = character === null || rests;
   return (
     <PopView size={props.size} pops={marked && state === "arrived"} accessibilityLabel={label}>
       {character !== null && avatar.kind === "character" ? (
@@ -62,8 +65,9 @@ export function BotAvatar({ activity = "idle", from, ...props }: BotAvatarProps)
           renderer={character}
           shape={avatar.shape}
           color={avatar.color}
-          state={marked ? "idle" : state}
+          state={rests ? "idle" : state}
           size={props.size}
+          still={rests}
         />
       ) : (
         <StaticFace {...props} />
@@ -179,13 +183,16 @@ function CharacterFace(props: {
   readonly color: string;
   readonly state: BotAvatarState;
   readonly size: number;
+  readonly still: boolean;
 }) {
-  const { renderer, shape, color, state, size } = props;
-  const [player] = useState(() => renderer.createPlayer({ look: { shape, color }, state, size }));
+  const { renderer, shape, color, state, size, still } = props;
+  const [player] = useState(() =>
+    renderer.createPlayer({ look: { shape, color }, state, size, still }),
+  );
   const [markup, setMarkup] = useState(() => player.still());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- feeds the character player its frame, then draws it on animation frames while it plays and the app is active
   useEffect(() => {
-    player.update({ look: { shape, color }, state, size });
+    player.update({ look: { shape, color }, state, size, still });
     let request: number | null = null;
     let previous: number | null = null;
     let due = 0;
@@ -221,7 +228,7 @@ function CharacterFace(props: {
       stop();
       subscription.remove();
     };
-  }, [player, shape, color, state, size]);
+  }, [player, shape, color, state, size, still]);
   return <SvgXml xml={markup} width={size} height={size} />;
 }
 

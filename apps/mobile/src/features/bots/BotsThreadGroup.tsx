@@ -145,6 +145,7 @@ function BotThreadRow(props: {
         botId={bot.id}
         activity={activity}
         size={44}
+        still
       />
       <View className="min-w-0 flex-1 gap-0.5">
         <View className="flex-row items-baseline gap-3">

@@ -147,4 +147,6 @@ export interface BotCharacterFrame {
   readonly look: BotCharacterLook;
   readonly state: BotAvatarState;
   readonly size: number;
+  /** A still character rests and fills its box like an emoji. Unset, it stays still only when small. */
+  readonly still?: boolean;
 }
