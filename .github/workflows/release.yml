@@ -403,8 +403,8 @@ jobs:
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 5
     # Previews build any branch, but production admits only main and v* tags.
-    # The empty name runs previews with no environment, so their Clerk and relay
-    # ids come from .env.example. Everything else matches nightly: the tracing
+    # The empty name runs previews with no environment and no Clerk or relay
+    # ids. Everything else matches nightly: the tracing
     # read below needs only repository-level Cloudflare credentials.
     environment:
       name: ${{ inputs.channel != 'preview' && 'production' || '' }}
@@ -478,12 +478,12 @@ jobs:
         run: |
           set -euo pipefail
 
+          # Snow Code previews bake no Clerk or relay values; T3's cloud is off in the app.
           if [[ "$PREVIEW" == "true" ]]; then
-            env_example() { sed -n "s|^T3CODE_$1=||p" .env.example; }
-            CLERK_PUBLISHABLE_KEY="$(env_example CLERK_PUBLISHABLE_KEY)"
-            CLERK_JWT_TEMPLATE="$(env_example CLERK_JWT_TEMPLATE)"
-            CLERK_CLI_OAUTH_CLIENT_ID="$(env_example CLERK_CLI_OAUTH_CLIENT_ID)"
-            RELAY_DOMAIN="$(sed -n 's|^T3CODE_RELAY_URL=https://||p' .env.example)"
+            for key in clerk_publishable_key clerk_jwt_template clerk_cli_oauth_client_id relay_url; do
+              echo "$key=" >> "$GITHUB_OUTPUT"
+            done
+            exit 0
           fi
 
           relay_domain="${RELAY_DOMAIN:-}"
