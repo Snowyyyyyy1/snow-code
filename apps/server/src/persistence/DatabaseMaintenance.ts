@@ -387,7 +387,7 @@ const sqliteTempDirectory = Effect.gen(function* () {
   return ".";
 });
 
-const freeBytes = (directory: string) =>
+export const freeBytes = (directory: string) =>
   Effect.tryPromise({
     try: () => NodeFSP.statfs(directory),
     catch: (cause) => new DiskSpaceCheckError({ path: directory, cause }),

@@ -195,6 +195,7 @@ import {
   ReviewDiffPreviewResult,
 } from "./review.ts";
 import { KeybindingsConfigError } from "./keybindings.ts";
+import { T3ImportError, T3ImportRequestOutcome, T3ImportStatus } from "./t3Import.ts";
 import { OrchestrationSearchThreadsError } from "./threadSearch.ts";
 import {
   ProviderMcpSignInCompleteInput,
@@ -618,6 +619,8 @@ export const WS_METHODS = {
   serverGetStorageCleanupReport: "server.getStorageCleanupReport",
   serverGetDatabaseStorage: "server.getDatabaseStorage",
   serverReclaimDatabaseSpace: "server.reclaimDatabaseSpace",
+  serverGetT3ImportStatus: "server.getT3ImportStatus",
+  serverRequestT3Import: "server.requestT3Import",
   peerLinksList: "peerLinks.list",
   peerLinksNames: "peerLinks.names",
   threadHandoffOptions: "threadHandoff.options",
@@ -1049,6 +1052,19 @@ const WsThreadHandoffAdoptRpc = Rpc.make(WS_METHODS.threadHandoffAdopt, {
 const WsServerReclaimDatabaseSpaceRpc = Rpc.make(WS_METHODS.serverReclaimDatabaseSpace, {
   payload: Schema.Struct({}),
   error: Schema.Union([DatabaseReclaimError, EnvironmentAuthorizationError]),
+});
+
+const WsServerGetT3ImportStatusRpc = Rpc.make(WS_METHODS.serverGetT3ImportStatus, {
+  payload: Schema.Struct({}),
+  success: T3ImportStatus,
+  error: EnvironmentAuthorizationError,
+});
+
+/** Validates the source, records the request, and restarts the server when something supervises it. */
+const WsServerRequestT3ImportRpc = Rpc.make(WS_METHODS.serverRequestT3Import, {
+  payload: Schema.Struct({}),
+  success: T3ImportRequestOutcome,
+  error: Schema.Union([T3ImportError, EnvironmentAuthorizationError]),
 });
 
 const WsPeerLinksListRpc = Rpc.make(WS_METHODS.peerLinksList, {
@@ -2644,6 +2660,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetDatabaseStorageRpc,
   WsServerGetSettingsRpc,
   WsServerReclaimDatabaseSpaceRpc,
+  WsServerGetT3ImportStatusRpc,
+  WsServerRequestT3ImportRpc,
   WsServerUpdateSettingsRpc,
   WsPeerLinksListRpc,
   WsPeerLinksNamesRpc,
