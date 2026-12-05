@@ -137,6 +137,15 @@ describe("ClientSettings terminal close confirmation", () => {
   });
 });
 
+describe("ClientSettings seasonal effects", () => {
+  it("defaults enabled and accepts a device preference patch", () => {
+    expect(decodeClientSettings({}).seasonalEffectsEnabled).toBe(true);
+    expect(decodeClientSettingsPatch({ seasonalEffectsEnabled: false })).toEqual({
+      seasonalEffectsEnabled: false,
+    });
+  });
+});
+
 describe("ServerSettings usage price overrides", () => {
   const prices = { inputCostPerMillionTokens: 2, outputCostPerMillionTokens: 8 };
 
