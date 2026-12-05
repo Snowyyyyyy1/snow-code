@@ -355,6 +355,10 @@
       "types": "./src/productNameSubstitution.ts",
       "import": "./src/productNameSubstitution.ts"
     },
+    "./t3Cloud": {
+      "types": "./src/t3Cloud.ts",
+      "import": "./src/t3Cloud.ts"
+    },
     "./threadLinks": {
       "types": "./src/threadLinks.ts",
       "import": "./src/threadLinks.ts"
