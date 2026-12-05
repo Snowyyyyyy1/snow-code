@@ -2,10 +2,6 @@ import ExpoModulesCore
 import Foundation
 import Security
 
-/// [INPUT]: Expo calls and HTTPS origins supplied by the connection catalog.
-/// [OUTPUT]: Pin registration, refusal status and listener addresses.
-/// [POS]: iOS boundary for the pin registry and the forwarder.
-/// [PROTOCOL]: Update this header on change, then check AGENTS.md
 public final class T3HostKeyModule: Module {
   public func definition() -> ModuleDefinition {
     Name("T3HostKey")

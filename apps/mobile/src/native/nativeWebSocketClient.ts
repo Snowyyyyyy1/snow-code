@@ -1,9 +1,3 @@
-/**
- * [INPUT]: A platform module with per-socket native events.
- * [OUTPUT]: Effect WebSocket constructors over the native module, and a platform fallback that refuses pinned origins.
- * [POS]: Shared adapter for URLSession on iOS and pinned OkHttp sockets on Android.
- * [PROTOCOL]: Update this header on change, then check AGENTS.md
- */
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Socket from "effect/socket/Socket";

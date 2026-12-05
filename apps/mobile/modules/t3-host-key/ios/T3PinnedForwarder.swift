@@ -18,10 +18,6 @@ enum ForwarderError: Error {
   case connectFailed
 }
 
-/// [INPUT]: Loopback HTTP clients and the origin's stored key.
-/// [OUTPUT]: HTTP responses and upgraded streams over pinned TLS.
-/// [POS]: Transport for players and WebViews that use system networking.
-/// [PROTOCOL]: Update this header on change, then check AGENTS.md
 final class T3PinnedForwarder {
   let host: String
   let port: Int
