@@ -73,6 +73,11 @@
     ["app"],
     " ne reprennent pas tout seuls. Vous pouvez le réactiver dans les Paramètres."
   ],
+  "32cf31f69b0c7a5a": [
+    "« Reprendre après les limites d’utilisation » est désactivé : les fils de ",
+    ["app"],
+    " ne reprennent pas d’eux-mêmes quand une limite est réinitialisée. Vous pouvez le réactiver dans les Réglages."
+  ],
   "e65bbe9fcd576a10": "OK",
   "06cfbb4b1f6ca809": ["Vos données ont été importées depuis ", ["app"]],
   "4f12f349194f1c68": "Le backend WSL est toujours indisponible",

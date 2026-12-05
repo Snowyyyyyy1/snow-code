@@ -29,6 +29,8 @@ export const T3ImportPaused = Schema.Struct({
    * that no longer start a turn. Their threads stay as they were; the user continues them.
    */
   threadWakes: Schema.optionalKey(Schema.Number),
+  /** Whether Resume after usage limits was on and is now off. */
+  autoResumeOnLimit: Schema.optionalKey(Schema.Boolean),
 });
 export type T3ImportPaused = typeof T3ImportPaused.Type;
 

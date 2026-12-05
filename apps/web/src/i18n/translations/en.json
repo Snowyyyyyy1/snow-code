@@ -19959,6 +19959,11 @@
     ["app"],
     " don't resume on their own. You can turn it back on in Settings."
   ],
+  "32cf31f69b0c7a5a": [
+    "Resume after usage limits is off, so threads from ",
+    ["app"],
+    " don't resume on their own when a limit resets. You can turn it back on in Settings."
+  ],
   "f12ee58646b67b68": "Snow Code is restarting to import the data.",
   "a3fbcb4631d1284f": [
     "The import runs the next time Snow Code starts. Restart Snow Code on ",

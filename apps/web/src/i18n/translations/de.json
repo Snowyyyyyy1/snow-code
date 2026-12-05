@@ -20259,6 +20259,11 @@
     ["app"],
     " nicht von selbst weiterlaufen. Du kannst es in den Einstellungen wieder einschalten."
   ],
+  "32cf31f69b0c7a5a": [
+    "„Nach Nutzungslimits fortsetzen“ ist aus, daher werden Threads aus ",
+    ["app"],
+    " nicht von selbst fortgesetzt, wenn ein Limit zurückgesetzt wird. Du kannst es in den Einstellungen wieder einschalten."
+  ],
   "f12ee58646b67b68": "Snow Code startet neu, um die Daten zu importieren.",
   "a3fbcb4631d1284f": [
     "Der Import läuft beim nächsten Start von Snow Code. Starte Snow Code auf ",

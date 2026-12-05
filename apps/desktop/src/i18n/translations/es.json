@@ -73,6 +73,11 @@
     ["app"],
     " no se reanudan por sí solos. Puedes volver a activarlo en Ajustes."
   ],
+  "32cf31f69b0c7a5a": [
+    "«Reanudar tras los límites de uso» está desactivado, así que los hilos de ",
+    ["app"],
+    " no se reanudan solos cuando se restablece un límite. Puedes volver a activarlo en Ajustes."
+  ],
   "e65bbe9fcd576a10": "Aceptar",
   "06cfbb4b1f6ca809": ["Se importaron tus datos de ", ["app"]],
   "4f12f349194f1c68": "El backend de WSL sigue sin estar disponible",

@@ -425,6 +425,7 @@ describe("T3 Code import", () => {
           scheduledTasks: 2,
           restartContinuation: true,
           threadWakes: 0,
+          autoResumeOnLimit: false,
         });
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
@@ -452,7 +453,29 @@ describe("T3 Code import", () => {
           scheduledTasks: 0,
           restartContinuation: true,
           threadWakes: 0,
+          autoResumeOnLimit: false,
         });
+        assert.deepEqual(readResult(stateDir).paused, result.paused);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("turns resume after usage limits off in the copy, never in the source", () =>
+    withDirectories(({ sourceDir, stateDir }) =>
+      Effect.gen(function* () {
+        makeSource(sourceDir);
+        write(sourceDir, "settings.json", '{"source":"t3","autoResumeLimitedThreads":true}');
+        const before = fingerprint(sourceDir);
+
+        const result = yield* runAndRecordImport({ sourceDir, stateDir });
+
+        assert.deepEqual(fingerprint(sourceDir), before);
+        assert.deepEqual(readJson(NodePath.join(stateDir, "settings.json")), {
+          source: "t3",
+          autoResumeLimitedThreads: false,
+          continueThreadsAfterServerUpdate: false,
+        });
+        assert.equal(result.paused?.autoResumeOnLimit, true);
         assert.deepEqual(readResult(stateDir).paused, result.paused);
       }),
     ).pipe(Effect.provide(NodeServices.layer)),

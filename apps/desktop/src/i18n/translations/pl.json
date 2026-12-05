@@ -69,6 +69,11 @@
     ["app"],
     " nie wznawiają się same. Możesz to ponownie włączyć w Ustawieniach."
   ],
+  "32cf31f69b0c7a5a": [
+    "„Wznawianie po limitach użycia” jest wyłączone, więc wątki z ",
+    ["app"],
+    " nie wznowią się same po odnowieniu limitu. Możesz je ponownie włączyć w Ustawieniach."
+  ],
   "e65bbe9fcd576a10": "OK",
   "06cfbb4b1f6ca809": ["Zaimportowano dane z ", ["app"]],
   "4f12f349194f1c68": "Backend WSL nadal jest niedostępny",

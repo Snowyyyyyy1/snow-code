@@ -20085,6 +20085,11 @@
     ["app"],
     " återupptas inte av sig själva. Du kan slå på det igen i Inställningar."
   ],
+  "32cf31f69b0c7a5a": [
+    "”Återuppta efter användningsgränser” är av, så trådar från ",
+    ["app"],
+    " återupptas inte av sig själva när en gräns återställs. Du kan slå på det igen i Inställningar."
+  ],
   "f12ee58646b67b68": "Snow Code startar om för att importera data.",
   "a3fbcb4631d1284f": [
     "Importen körs nästa gång Snow Code startar. Starta om Snow Code på ",

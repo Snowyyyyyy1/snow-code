@@ -81,7 +81,7 @@ export const offerOnFirstLaunch = Effect.gen(function* () {
   Effect.withSpan("desktop.t3Import.offerOnFirstLaunch"),
 );
 
-const pausedNotice = (paused: T3ImportPaused | undefined) => {
+const settingsNotice = (paused: T3ImportPaused | undefined) => {
   const tasks = (paused?.scheduledTasks ?? 0) > 0;
   if (tasks && paused?.restartContinuation === true) {
     return m(
@@ -99,6 +99,18 @@ const pausedNotice = (paused: T3ImportPaused | undefined) => {
     );
   }
   return undefined;
+};
+
+const pausedNotice = (paused: T3ImportPaused | undefined) => {
+  const notes = [
+    settingsNotice(paused),
+    paused?.autoResumeOnLimit === true
+      ? m(
+          msg`Resume after usage limits is off, so threads from ${{ app }} don't resume on their own when a limit resets. You can turn it back on in Settings.`,
+        )
+      : undefined,
+  ].filter((note) => note !== undefined);
+  return notes.length === 0 ? undefined : notes.join(" ");
 };
 
 /** Once the backend that applied the requested import is ready, says what the import paused. */

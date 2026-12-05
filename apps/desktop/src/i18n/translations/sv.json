@@ -73,6 +73,11 @@
     ["app"],
     " återupptas inte av sig själva. Du kan slå på det igen i Inställningar."
   ],
+  "32cf31f69b0c7a5a": [
+    "”Återuppta efter användningsgränser” är av, så trådar från ",
+    ["app"],
+    " återupptas inte av sig själva när en gräns återställs. Du kan slå på det igen i Inställningar."
+  ],
   "e65bbe9fcd576a10": "OK",
   "06cfbb4b1f6ca809": ["Dina data från ", ["app"], " har importerats"],
   "4f12f349194f1c68": "WSL-backend är fortfarande inte tillgänglig",

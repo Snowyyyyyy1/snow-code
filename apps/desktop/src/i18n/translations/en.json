@@ -69,6 +69,11 @@
     ["app"],
     " don't resume on their own. You can turn it back on in Settings."
   ],
+  "32cf31f69b0c7a5a": [
+    "Resume after usage limits is off, so threads from ",
+    ["app"],
+    " don't resume on their own when a limit resets. You can turn it back on in Settings."
+  ],
   "e65bbe9fcd576a10": "OK",
   "06cfbb4b1f6ca809": ["Imported your data from ", ["app"]],
   "4f12f349194f1c68": "WSL backend is still unavailable",

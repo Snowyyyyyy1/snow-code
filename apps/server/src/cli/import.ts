@@ -98,6 +98,11 @@ const runImportT3 = Effect.fn("cli.import.t3")(function* (input: {
       "Turned off Continue threads after restarts so interrupted threads do not resume on their own. Turn it back on in Settings → Maintenance.",
     );
   }
+  if (result.paused?.autoResumeOnLimit === true) {
+    yield* Console.log(
+      "Turned off Resume after usage limits so threads do not resume on their own when a limit resets. Turn it back on in Settings → Usage limits.",
+    );
+  }
 });
 
 const importT3Command = Command.make("t3", {

@@ -118,12 +118,18 @@ function T3ImportRow({
         : paused?.restartContinuation === true
           ? gt`Continue threads after restarts is off, so threads from ${{ app }} don't resume on their own. You can turn it back on in Settings.`
           : undefined;
+  const autoResumeNote =
+    paused?.autoResumeOnLimit === true
+      ? gt`Resume after usage limits is off, so threads from ${{ app }} don't resume on their own when a limit resets. You can turn it back on in Settings.`
+      : undefined;
   const description = status.pending
     ? status.canRestart
       ? gt`Snow Code is restarting to import the data.`
       : gt`The import runs the next time Snow Code starts. Restart Snow Code on ${{ environment: label }}.`
     : blocked !== undefined || outcome !== undefined
-      ? [blocked, outcome, pausedNote].filter((line) => line !== undefined).join(" ")
+      ? [blocked, outcome, pausedNote, autoResumeNote]
+          .filter((line) => line !== undefined)
+          .join(" ")
       : gt`Copy threads, projects, settings, and attachments from ${{ folder: status.sourceDir }}. ${{ app }} and its data are not changed.`;
 
   const start = async () => {

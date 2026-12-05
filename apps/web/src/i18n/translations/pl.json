@@ -21648,6 +21648,11 @@
     ["app"],
     " nie wznawiają się same. Możesz to ponownie włączyć w Ustawieniach."
   ],
+  "32cf31f69b0c7a5a": [
+    "„Wznawianie po limitach użycia” jest wyłączone, więc wątki z ",
+    ["app"],
+    " nie wznowią się same po odnowieniu limitu. Możesz je ponownie włączyć w Ustawieniach."
+  ],
   "f12ee58646b67b68": "Snow Code uruchamia się ponownie, aby zaimportować dane.",
   "a3fbcb4631d1284f": [
     "Import zostanie wykonany przy następnym uruchomieniu Snow Code. Uruchom ponownie Snow Code na ",

@@ -69,6 +69,11 @@
     ["app"],
     " não são retomadas sozinhas. Você pode reativá-lo em Configurações."
   ],
+  "32cf31f69b0c7a5a": [
+    "“Retomar após limites de uso” está desativado, então as conversas do ",
+    ["app"],
+    " não são retomadas sozinhas quando um limite é redefinido. Você pode ativá-lo de novo nas Configurações."
+  ],
   "e65bbe9fcd576a10": "OK",
   "06cfbb4b1f6ca809": ["Seus dados do ", ["app"], " foram importados"],
   "4f12f349194f1c68": "O backend do WSL continua indisponível",

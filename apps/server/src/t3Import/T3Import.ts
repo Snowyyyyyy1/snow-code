@@ -474,8 +474,17 @@ const pauseAutomation = Effect.fnUntraced(function* (stateDir: string, stagedFil
     return { paused, addedSettings: false };
   }
   const { wasOn, settings } = withoutRestartContinuation(parsed.value);
-  yield* fs.writeFileString(staged, `${yield* encodeSettings(settings).pipe(Effect.orDie)}\n`);
-  const paused: T3ImportPaused = { scheduledTasks, restartContinuation: wasOn, threadWakes };
+  const autoResumeOnLimit = parsed.value.autoResumeLimitedThreads === true;
+  yield* fs.writeFileString(
+    staged,
+    `${yield* encodeSettings(autoResumeOnLimit ? { ...settings, autoResumeLimitedThreads: false } : settings).pipe(Effect.orDie)}\n`,
+  );
+  const paused: T3ImportPaused = {
+    scheduledTasks,
+    restartContinuation: wasOn,
+    threadWakes,
+    autoResumeOnLimit,
+  };
   return { paused, addedSettings: !settingsStaged };
 });
 
