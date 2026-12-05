@@ -5,7 +5,7 @@ import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { Modal, Pressable, View } from "react-native";
 
-import { IconButton } from "../../components/ui/IconButton";
+import { SymbolView } from "../../components/ui/AppSymbol";
 
 const localDay = (date: Date): IsoDate =>
   `${String(date.getFullYear()).padStart(4, "0")}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -19,12 +19,15 @@ export function TodoDayPicker(props: {
   const [open, setOpen] = useState(false);
   return (
     <>
-      {/* SwiftUI's compact DatePicker keeps an accessibility frame under 44pt, so a full-size button opens the calendar. */}
-      <IconButton
-        icon="calendar"
+      {/* SwiftUI's compact DatePicker and IconButton's size-12 (42pt at this app's rem) both fall under 44pt. */}
+      <Pressable
+        accessibilityRole="button"
         accessibilityLabel={gt`Go to day`}
         onPress={() => setOpen(true)}
-      />
+        className="size-[48px] items-center justify-center"
+      >
+        <SymbolView name="calendar" size={24} tintColorClassName="accent-foreground" />
+      </Pressable>
       <Modal transparent visible={open} animationType="fade" onRequestClose={() => setOpen(false)}>
         <Pressable
           className="flex-1 justify-center bg-black/40 px-4"
