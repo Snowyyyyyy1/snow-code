@@ -21,7 +21,7 @@ concurrency:
 env:
   # Caches are written only by pushes to main and sync/**, so feature branches
   # never evict the entries everyone else reads.
-  SAVE_CACHE: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/sync/') || github.ref == 'refs/heads/ci/snow-ci') }}
+  SAVE_CACHE: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/sync/')) }}
 
 jobs:
   # main and sync/** run every Linux job, as upstream's main does. Other branches
@@ -141,7 +141,7 @@ jobs:
         run: vp run knip:check
 
       - name: Save Knip cache
-        if: env.SAVE_CACHE == 'true'
+        if: env.SAVE_CACHE == 'true' && steps.knip_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: node_modules/.cache/knip-check
@@ -198,7 +198,7 @@ jobs:
         run: vpr typecheck
 
       - name: Save Vite+ task cache
-        if: env.SAVE_CACHE == 'true'
+        if: env.SAVE_CACHE == 'true' && steps.task_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: node_modules/.vite/task-cache
@@ -506,14 +506,14 @@ jobs:
           --verify-hits 1 apps/server
 
       - name: Save Vitest module cache
-        if: env.SAVE_CACHE == 'true'
+        if: env.SAVE_CACHE == 'true' && steps.vitest_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: node_modules/.vitest-cache
           key: ${{ steps.vitest_cache.outputs.cache-primary-key }}
 
       - name: Save Vite+ task cache
-        if: env.SAVE_CACHE == 'true'
+        if: env.SAVE_CACHE == 'true' && steps.task_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: node_modules/.vite/task-cache
