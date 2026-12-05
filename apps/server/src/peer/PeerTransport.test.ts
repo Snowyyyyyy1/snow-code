@@ -28,8 +28,10 @@ const accept = NodeCrypto.createHash("sha1")
 
 const serve = async (credentials: ReturnType<typeof identity>) => {
   let bytes = 0;
+  let connections = 0;
   const server = NodeHttps.createServer(credentials, (_request, response) => response.end("ok"));
   server.on("secureConnection", (socket) => {
+    connections += 1;
     socket.on("data", (chunk: Buffer) => {
       bytes += chunk.length;
     });
@@ -46,6 +48,7 @@ const serve = async (credentials: ReturnType<typeof identity>) => {
   return {
     origin: `https://127.0.0.1:${address.port}`,
     bytes: () => bytes,
+    connections: () => connections,
     [Symbol.asyncDispose]: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
 };
@@ -90,6 +93,15 @@ it.effect("connects over HTTP and upgrades to WebSocket with the pinned key", ()
     expect(yield* get(peer.origin)).toBe("ok");
     expect(yield* Effect.promise(() => upgrade(peer.origin, new PinnedHttpsAgent(pin)))).toBe(101);
     expect(peer.bytes()).toBeGreaterThan(0);
+  }),
+);
+
+it.effect("reuses one pinned TLS connection for sequential requests", () =>
+  Effect.gen(function* () {
+    const peer = yield* listen(host);
+    expect(yield* get(peer.origin)).toBe("ok");
+    expect(yield* get(peer.origin)).toBe("ok");
+    expect(peer.connections()).toBe(1);
   }),
 );
 

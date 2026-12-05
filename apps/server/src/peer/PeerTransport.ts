@@ -42,7 +42,7 @@ export class PinnedHttpsAgent extends NodeHttps.Agent {
   readonly #pin: HostKeyPin;
 
   constructor(pin: HostKeyPin) {
-    super({ keepAlive: false, maxCachedSessions: 0 });
+    super({ keepAlive: true, maxCachedSessions: 0 });
     this.#pin = pin;
   }
 
@@ -92,6 +92,17 @@ export class PinnedHttpsAgent extends NodeHttps.Agent {
   }
 }
 
+const pinnedAgents = new Map<string, PinnedHttpsAgent>();
+
+const pinnedAgentFor = (origin: string, pin: HostKeyPin) => {
+  const key = `${origin}\n${pin}`;
+  const existing = pinnedAgents.get(key);
+  if (existing !== undefined) return existing;
+  const agent = new PinnedHttpsAgent(pin);
+  pinnedAgents.set(key, agent);
+  return agent;
+};
+
 export const httpClientFor = (
   fallback: HttpClient.HttpClient,
   origin: string,
@@ -101,7 +112,7 @@ export const httpClientFor = (
   return NodeHttpClient.makeNodeHttp.pipe(
     Effect.provideServiceEffect(
       NodeHttpClient.HttpAgent,
-      Effect.sync(() => ({ http: NodeHttp.globalAgent, https: new PinnedHttpsAgent(pin) })),
+      Effect.sync(() => ({ http: NodeHttp.globalAgent, https: pinnedAgentFor(origin, pin) })),
     ),
     Effect.map((client) =>
       // Validate the final URL after HttpApiClient has applied its base URL.

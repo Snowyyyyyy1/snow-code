@@ -23,9 +23,59 @@ const secureContext = NodeTls.createSecureContext({
   minVersion: "TLSv1.3",
 });
 
+const HELLO_RETRY_REQUEST_RANDOM = Buffer.from(
+  "cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c",
+  "hex",
+);
+
+const groupOfServerHello = (body: Buffer): number | undefined => {
+  if (body.length < 38 || body.subarray(2, 34).equals(HELLO_RETRY_REQUEST_RANDOM)) return undefined;
+  let offset = 34;
+  offset += 1 + body[offset]!;
+  offset += 3;
+  if (offset + 2 > body.length) return undefined;
+  const end = Math.min(body.length, offset + 2 + body.readUInt16BE(offset));
+  for (offset += 2; offset + 4 <= end;) {
+    const type = body.readUInt16BE(offset);
+    const length = body.readUInt16BE(offset + 2);
+    if (offset + 4 + length > end) return undefined;
+    if (type === 0x0033 && length >= 2) return body.readUInt16BE(offset + 4);
+    offset += 4 + length;
+  }
+  return undefined;
+};
+
+const negotiatedGroup = (bytes: Buffer): number | undefined => {
+  let handshake = Buffer.alloc(0);
+  for (let offset = 0; offset + 5 <= bytes.length;) {
+    const type = bytes[offset]!;
+    const length = bytes.readUInt16BE(offset + 3);
+    if (offset + 5 + length > bytes.length) return undefined;
+    const fragment = bytes.subarray(offset + 5, offset + 5 + length);
+    offset += 5 + length;
+    if (type === 20) continue;
+    if (type !== 22) return undefined;
+    handshake = Buffer.concat([handshake, fragment]);
+    while (handshake.length >= 4) {
+      const messageLength = handshake.readUIntBE(1, 3);
+      if (handshake.length < 4 + messageLength) break;
+      const messageType = handshake[0]!;
+      const body = handshake.subarray(4, 4 + messageLength);
+      handshake = handshake.subarray(4 + messageLength);
+      if (messageType !== 2) continue;
+      const group = groupOfServerHello(body);
+      if (group !== undefined) return group;
+    }
+  }
+  return undefined;
+};
+
+const X25519 = 0x001d;
+const X25519_MLKEM768 = 0x11ec;
+
 interface Outcome {
   readonly recorded: string | undefined;
-  readonly negotiated: string | undefined;
+  readonly negotiatedGroup: number | undefined;
   readonly serverBytes: Buffer;
   readonly clientError: string | undefined;
 }
@@ -59,12 +109,12 @@ const handshake = (options: NodeTls.ConnectionOptions) =>
         ...options,
       });
       const finish = (clientError: string | undefined) => {
-        const key = clientError === undefined ? client.getEphemeralKeyInfo() : null;
+        const serverBytes = Buffer.concat(written);
         resume(
           Effect.succeed({
             recorded: relayRouteOf(terminated)?.keyExchange,
-            negotiated: key !== null && "name" in key ? String(key.name) : undefined,
-            serverBytes: Buffer.concat(written),
+            negotiatedGroup: clientError === undefined ? negotiatedGroup(serverBytes) : undefined,
+            serverBytes,
             clientError,
           }),
         );
@@ -81,12 +131,15 @@ describe("terminateRelayTls", () => {
   it.effect("records whether the key exchange the host chose is post-quantum", () =>
     Effect.gen(function* () {
       const hybrid = yield* handshake({ ecdhCurve: "X25519MLKEM768:X25519" });
-      expect([hybrid.recorded, hybrid.negotiated]).toEqual(["post-quantum", "X25519MLKEM768"]);
+      expect([hybrid.recorded, hybrid.negotiatedGroup]).toEqual(["post-quantum", X25519_MLKEM768]);
       const classical = yield* handshake({ ecdhCurve: "X25519" });
-      expect([classical.recorded, classical.negotiated]).toEqual(["classical", "X25519"]);
+      expect([classical.recorded, classical.negotiatedGroup]).toEqual(["classical", X25519]);
       // The client sends an X25519 share first, so the host asks again for the hybrid group.
       const retried = yield* handshake({ ecdhCurve: "X25519:X25519MLKEM768" });
-      expect([retried.recorded, retried.negotiated]).toEqual(["post-quantum", "X25519MLKEM768"]);
+      expect([retried.recorded, retried.negotiatedGroup]).toEqual([
+        "post-quantum",
+        X25519_MLKEM768,
+      ]);
 
       const reader = new ServerHelloKeyExchangeReader();
       const byByte = [...retried.serverBytes].map((byte) => reader.push(Uint8Array.of(byte)));
@@ -98,7 +151,7 @@ describe("terminateRelayTls", () => {
     Effect.gen(function* () {
       const outcome = yield* handshake({ maxVersion: "TLSv1.2" });
       expect(outcome.clientError).toMatch(/PROTOCOL_VERSION|UNSUPPORTED_PROTOCOL/);
-      expect(outcome.negotiated).toBeUndefined();
+      expect(outcome.negotiatedGroup).toBeUndefined();
     }),
   );
 });

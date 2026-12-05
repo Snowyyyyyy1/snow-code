@@ -756,33 +756,38 @@ it.effect("a held request already delivered directly runs only once", () =>
   ),
 );
 
-it.effect("a restart releases a claim that never reached acceptance", () =>
-  withService(({ service, sql }) =>
+it.effect("a restart keeps a durable claim and retries a delivery never accepted", () =>
+  withService(({ service, sql, launches }) =>
     Effect.gen(function* () {
       const { task } = yield* service.upsert(yield* webhookTaskInput());
-      const seenAt = "2026-01-01T00:00:00.000Z";
-      yield* sql`
-        INSERT INTO scheduled_task_webhook_relay_deliveries
-          (relay_delivery_id, task_id, seen_at, accepted_at)
-        VALUES
-          ('orphaned', ${task.id}, ${seenAt}, NULL),
-          ('accepted', ${task.id}, ${seenAt}, ${seenAt})
-      `;
+      assert.deepEqual(
+        (yield* sql<{
+          readonly name: string;
+        }>`PRAGMA table_info(scheduled_task_webhook_relay_deliveries)`).map(
+          (column) => column.name,
+        ),
+        ["relay_delivery_id", "task_id", "seen_at"],
+      );
+      const accepted = yield* service.triggerWebhook(
+        requestFor(task, { relayDeliveryId: "accepted" }),
+      );
+      assert.equal(accepted._tag === "accepted" && accepted.outcome, "accepted");
+      yield* Queue.take(launches);
 
       yield* withService(
-        ({ service: restarted, launches }) =>
+        ({ service: restarted, launches: restartedLaunches }) =>
           Effect.gen(function* () {
-            const retried = yield* restarted.triggerWebhook(
-              requestFor(task, { relayDeliveryId: "orphaned" }),
-            );
-            assert.equal(retried._tag === "accepted" && retried.outcome, "accepted");
-            yield* Queue.take(launches);
-
             const replayed = yield* restarted.triggerWebhook(
               requestFor(task, { relayDeliveryId: "accepted" }),
             );
             assert.equal(replayed._tag === "accepted" && replayed.outcome, "duplicate");
-            assert.equal(yield* Queue.size(launches), 0);
+            assert.equal(yield* Queue.size(restartedLaunches), 0);
+
+            const retried = yield* restarted.triggerWebhook(
+              requestFor(task, { relayDeliveryId: "never-accepted" }),
+            );
+            assert.equal(retried._tag === "accepted" && retried.outcome, "accepted");
+            yield* Queue.take(restartedLaunches);
           }),
         { sql, workers: new Map() },
       );
@@ -802,13 +807,22 @@ it.effect("relay retries recover failed acceptance without releasing another req
           SELECT RAISE(FAIL, 'injected delivery log failure');
         END
       `;
+      yield* sql`
+        CREATE TRIGGER fail_relay_claim_release
+        BEFORE DELETE ON scheduled_task_webhook_relay_deliveries
+        BEGIN
+          SELECT RAISE(FAIL, 'injected claim release failure');
+        END
+      `;
       const error = yield* service.triggerWebhook(request).pipe(Effect.flip);
       assert.equal(error.message, "Could not record webhook delivery.");
       assert.equal(yield* Queue.size(launches), 0);
       assert.isEmpty(
         (yield* service.listWebhookDeliveries({ id: task.id, acceptAnyOutcome: true })).deliveries,
       );
+      assert.isEmpty(yield* sql`SELECT * FROM scheduled_task_webhook_relay_deliveries`);
       yield* sql`DROP TRIGGER fail_webhook_delivery_log`;
+      yield* sql`DROP TRIGGER fail_relay_claim_release`;
 
       const retried = yield* Effect.all(
         [service.triggerWebhook(request), service.triggerWebhook(request)],
@@ -827,16 +841,23 @@ it.effect("relay retries recover failed acceptance without releasing another req
           SELECT RAISE(FAIL, 'injected claim failure');
         END
       `;
-      const retryError = yield* service.triggerWebhook(request).pipe(Effect.flip);
+      const failing = requestFor(task, { relayDeliveryId: "claim-insert-failure" });
+      const retryError = yield* service.triggerWebhook(failing).pipe(Effect.flip);
       assert.equal(retryError.message, "Could not record webhook delivery.");
+      assert.equal(
+        (yield* sql`SELECT 1 FROM scheduled_task_webhook_relay_deliveries WHERE relay_delivery_id = 'claim-insert-failure'`)
+          .length,
+        0,
+      );
       yield* sql`DROP TRIGGER fail_webhook_claim`;
-      const replayed = yield* service.triggerWebhook(request);
-      assert.equal(replayed._tag === "accepted" ? replayed.outcome : replayed._tag, "duplicate");
+      const replayed = yield* service.triggerWebhook(failing);
+      assert.equal(replayed._tag === "accepted" ? replayed.outcome : replayed._tag, "accepted");
+      assert.include((yield* Queue.take(launches)).commandId, failing.relayDeliveryId!);
       assert.equal(yield* Queue.size(launches), 0);
       assert.equal(
         (yield* service.listWebhookDeliveries({ id: task.id, acceptAnyOutcome: true })).deliveries
           .length,
-        1,
+        2,
       );
     }),
   ),

@@ -32,8 +32,8 @@ export class VpsRelayDisconnectedError extends Schema.TaggedError<VpsRelayDiscon
 
 /** Idle streams kept open: R0c saw a browser open six connections at once. */
 const POOL_SIZE = 6;
-/** A relay that asks for more than this in one message is asking for a flood. */
-const MAX_DEMAND = 32;
+/** Total idle and dialing streams; matches the relay's own per-host idle ceiling. */
+const MAX_STREAMS = 32;
 const STREAM_RETRY_MS = 2_000;
 const DIAL_TIMEOUT_MS = 10_000;
 const HEARTBEAT_MS = 30_000;
@@ -85,8 +85,7 @@ const controlMessageAction = (
     actions.hooksPending(message.value.count);
     return;
   }
-  // The relay already nets out the streams it asked for and has not received yet.
-  actions.openStreams(Math.min(message.value.count, MAX_DEMAND));
+  actions.openStreams(message.value.count);
 };
 
 interface RelayLinkInput {
@@ -95,6 +94,7 @@ interface RelayLinkInput {
   /** Trust anchor for the relay's own certificate. Unset, the system store decides; tests pass a private one. */
   readonly ca?: string;
   readonly onPoolChange: (idleStreams: number, problem?: VpsRelayProblem) => void;
+  readonly onStreamOpen?: () => void;
   readonly onClient: (socket: NodeTls.TLSSocket) => void;
   /** Runs when the relay says webhooks are held; it never opens streams. */
   readonly onHooksPending: (count: number) => void;
@@ -185,6 +185,7 @@ const openRelayLink = (
   };
 
   const openStream = () => {
+    input.onStreamOpen?.();
     const request = NodeHttps.request(new URL(VPS_RELAY_STREAM_PATH, relay.endpoint), {
       method: "GET",
       agent: false,
@@ -270,7 +271,8 @@ const openRelayLink = (
     if (closed || isBinary) return;
     controlMessageAction(data.toString(), {
       openStreams: (count) => {
-        for (let index = 0; index < count; index++) openStream();
+        for (let index = 0; index < count && idle.size + pending.size < MAX_STREAMS; index++)
+          openStream();
       },
       hooksPending: input.onHooksPending,
     });

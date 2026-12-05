@@ -349,6 +349,34 @@ describe("connectRelayLink", () => {
     }),
   );
 
+  it.live("caps open streams when the relay keeps demanding more", () =>
+    Effect.gen(function* () {
+      const relay = yield* FakeRelay.start();
+      const host = identity(HOST_NAME);
+      const demandRead = yield* Deferred.make<void>();
+      let dialed = 0;
+      yield* connectRelayLink({
+        relay: settingsFor(relay),
+        secureContext: NodeTls.createSecureContext({ key: host.key, cert: host.cert }),
+        onPoolChange: () => {},
+        onStreamOpen: () => {
+          dialed += 1;
+        },
+        onClient: (socket) => socket.destroy(),
+        onHooksPending: () => Deferred.doneUnsafe(demandRead, Effect.void),
+      }).pipe(Effect.forkScoped);
+      yield* relay.until(() => relay.idle.length === 6);
+      relay.control!.send(JSON.stringify({ type: "demand", count: 30 }));
+      relay.control!.send(JSON.stringify({ type: "demand", count: 30 }));
+      relay.control!.send(JSON.stringify({ type: "hooks-pending", count: 1 }));
+      yield* Deferred.await(demandRead);
+
+      expect(dialed).toBeLessThanOrEqual(32);
+      yield* relay.until(() => relay.streamsOpened === dialed);
+      expect(relay.idle.length).toBeLessThanOrEqual(32);
+    }),
+  );
+
   it.live("invokes the hooks callback instead of opening streams for hooks-pending", () =>
     Effect.gen(function* () {
       const relay = yield* FakeRelay.start();
