@@ -624,6 +624,154 @@ export function planDrop(
   };
 }
 
+/**
+ * The gap a drag reaches, as an index into `rows` that the dragged row's subtree is lifted out of.
+ * Null when the gap lies inside that subtree, the row is unknown, or the gap touches another
+ * environment or day. `rows` should be one day's rows, so a drag never moves a line to another day.
+ */
+interface DropSlot {
+  readonly active: OutlineRow;
+  /** `rows` without the dragged row and its subtree. */
+  readonly rest: ReadonlyArray<OutlineRow>;
+  /** The dragged row lands before `rest[gap]`. */
+  readonly gap: number;
+  readonly day: IsoDate;
+  /** The deepest level a row may take here: one below the row above, or its own level when folded. */
+  readonly maxDepth: number;
+}
+
+function dropSlot(
+  rows: ReadonlyArray<OutlineRow>,
+  todos: ReadonlyArray<ScopedTodo>,
+  activeKey: string,
+  slotIndex: number,
+): DropSlot | null {
+  const from = rows.findIndex((row) => row.key === activeKey);
+  if (from === -1 || slotIndex < 0 || slotIndex > rows.length) return null;
+  const active = rows[from]!;
+  let end = from;
+  while (
+    end + 1 < rows.length &&
+    rows[end + 1]!.environmentId === active.environmentId &&
+    rows[end + 1]!.depth > active.depth
+  ) {
+    end++;
+  }
+  if (slotIndex > from && slotIndex <= end) return null;
+  const size = end - from + 1;
+  const gap = slotIndex > end ? slotIndex - size : slotIndex;
+  const rest = rows.filter((_, at) => at < from || at > end);
+  const above = rest[gap - 1];
+  const below = rest[gap];
+  const days = rootDays(groupByEnvironment(todos).get(active.environmentId) ?? []);
+  const day = days.get(active.todo.id);
+  if (day === undefined) return null;
+  for (const neighbor of [above, below]) {
+    if (
+      neighbor !== undefined &&
+      (neighbor.environmentId !== active.environmentId || days.get(neighbor.todo.id) !== day)
+    ) {
+      return null;
+    }
+  }
+  const maxDepth = above === undefined ? 0 : above.collapsed ? above.depth : above.depth + 1;
+  return { active, rest, gap, day, maxDepth };
+}
+
+/** The deepest level a dragged row may take at a slot, or null when the drop is refused there. */
+export function dropMaxDepth(
+  rows: ReadonlyArray<OutlineRow>,
+  todos: ReadonlyArray<ScopedTodo>,
+  activeKey: string,
+  slotIndex: number,
+): number | null {
+  return dropSlot(rows, todos, activeKey, slotIndex)?.maxDepth ?? null;
+}
+
+/**
+ * The slot a dragged row reaches after moving `offsetY` pixels: the gap after the last other row
+ * whose middle the dragged row's middle has passed. `heights` holds each row's height by key.
+ */
+export function dropSlotAtOffset(
+  rows: ReadonlyArray<OutlineRow>,
+  heights: ReadonlyMap<string, number>,
+  activeKey: string,
+  offsetY: number,
+): number | null {
+  const from = rows.findIndex((row) => row.key === activeKey);
+  if (from === -1) return null;
+  let top = 0;
+  const middles = rows.map((row) => {
+    const height = heights.get(row.key) ?? 0;
+    const middle = top + height / 2;
+    top += height;
+    return middle;
+  });
+  const center = middles[from]! + offsetY;
+  let slot = 0;
+  middles.forEach((middle, at) => {
+    if (at !== from && middle < center) slot = at + 1;
+  });
+  return slot;
+}
+
+/**
+ * Where a dragged row lands when dropped in a gap of `rows` at `depth`. The depth is clamped to
+ * `dropMaxDepth`. The new parent is the nearest row above at one level shallower, and the row takes
+ * its place between the siblings on either side of the gap. Null when the drop is refused or would
+ * leave the row where it is.
+ */
+export function planDropAt(
+  rows: ReadonlyArray<OutlineRow>,
+  todos: ReadonlyArray<ScopedTodo>,
+  activeKey: string,
+  slotIndex: number,
+  depth: number,
+): OutlineChange | null {
+  const slot = dropSlot(rows, todos, activeKey, slotIndex);
+  if (slot === null) return null;
+  const { active, rest, gap, day, maxDepth } = slot;
+  const level = Math.min(Math.max(Math.round(depth), 0), maxDepth);
+  let parent: OutlineRow | undefined;
+  if (level > 0) {
+    for (let at = gap - 1; at >= 0 && parent === undefined; at--) {
+      if (rest[at]!.depth < level) parent = rest[at];
+    }
+    if (
+      parent === undefined ||
+      parent.depth !== level - 1 ||
+      parent.environmentId !== active.environmentId
+    ) {
+      return null;
+    }
+  }
+  const parentId = parent?.todo.id ?? null;
+  const placed = new Map(rest.map((row, at) => [row.todo.id, at]));
+  const siblings = realSiblings(todos, active.environmentId, parentId, day).filter((sibling) =>
+    placed.has(sibling.id),
+  );
+  const prev = siblings.filter((sibling) => placed.get(sibling.id)! < gap).at(-1);
+  const next = siblings.find((sibling) => placed.get(sibling.id)! >= gap);
+  const current = realSiblings(todos, active.environmentId, active.todo.parentId, day);
+  const at = current.findIndex((sibling) => sibling.id === active.todo.id);
+  if (at === -1) return null;
+  if (
+    parentId === active.todo.parentId &&
+    prev?.id === current[at - 1]?.id &&
+    next?.id === current[at + 1]?.id
+  ) {
+    return null;
+  }
+  return {
+    environmentId: active.environmentId,
+    upsert: {
+      id: active.todo.id,
+      parentId,
+      ...withOrderKey(keyBetween(prev, next)),
+    },
+  };
+}
+
 /** A change applied locally before the server confirms it. */
 export interface PendingTodo {
   readonly todo: ScopedTodo | null;

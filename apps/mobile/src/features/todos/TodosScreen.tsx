@@ -2,10 +2,13 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   applyPending,
   buildOutline,
+  dropMaxDepth,
+  dropSlotAtOffset,
   includeUnsavedText,
   leftoverTodos,
   mergeOutlineChanges,
   pendingFor,
+  planDropAt,
   planMoveToDay,
   planOutlineCommand,
   settlePending,
@@ -69,12 +72,35 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { TodoDayPicker } from "./TodoDayPicker";
 import { TodoKeyboardToolbar } from "./TodoKeyboardToolbar";
 import { TodoSelectionBar } from "./TodoSelectionBar";
-import { formatDay, TodoRow, type TodoMenuHandlers, type TodoRowInput } from "./TodoRow";
+import {
+  formatDay,
+  INDENT_PER_LEVEL,
+  TodoRow,
+  type TodoMenuHandlers,
+  type TodoRowInput,
+} from "./TodoRow";
 
 const UNDO_VISIBLE_MS = 6_000;
 /** Earlier days the stream adds each time it is scrolled near its end. */
 const STREAM_PAGE_DAYS = 3;
 const STREAM_LOAD_MARGIN = 600;
+
+/** A line being dragged: the slot and depth it would land at, or null while that is refused. */
+interface DragState {
+  readonly key: string;
+  readonly day: IsoDate;
+  readonly slot: number | null;
+  readonly depth: number | null;
+}
+
+const sameDrag = (left: DragState | null, right: DragState | null) =>
+  left === right ||
+  (left !== null &&
+    right !== null &&
+    left.key === right.key &&
+    left.day === right.day &&
+    left.slot === right.slot &&
+    left.depth === right.depth);
 
 interface UndoNotice {
   readonly environmentId: EnvironmentId;
@@ -117,6 +143,9 @@ export function TodosScreen() {
   /** Keys of selected lines while selecting; null when not selecting. */
   const [selected, setSelected] = useState<ReadonlySet<string> | null>(null);
   const [draftEpochs, setDraftEpochs] = useState<ReadonlyMap<string, number>>(new Map());
+  const [drag, setDrag] = useState<DragState | null>(null);
+  /** Measured height of each shown line, by key, for turning a drag offset into a slot. */
+  const rowHeights = useRef(new Map<string, number>());
   const [, setMidnightTick] = useState(0);
   const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const selectDetail = useSelectWorkspaceDetail();
@@ -423,6 +452,62 @@ export function TodosScreen() {
     projects.filter((project) => project.environmentId === row.environmentId);
   const activeRow = rows.find((row) => row.key === activeKey);
 
+  // A drag stays inside its own day section, so the slot and depth come from that section's rows.
+  const sectionOf = (key: string) =>
+    sections.find((section) => section.rows.some((row) => row.key === key));
+  const dragTarget = (key: string, translationX: number, translationY: number) => {
+    const section = sectionOf(key);
+    const active = section?.rows.find((row) => row.key === key);
+    if (section === undefined || active === undefined) return null;
+    const slot = dropSlotAtOffset(section.rows, rowHeights.current, key, translationY);
+    if (slot === null) return null;
+    const maxDepth = dropMaxDepth(section.rows, shownTodos, key, slot);
+    const depth =
+      maxDepth === null
+        ? null
+        : Math.min(
+            Math.max(active.depth + Math.round(translationX / INDENT_PER_LEVEL), 0),
+            maxDepth,
+          );
+    return { day: section.day, slot, depth };
+  };
+  const startDrag = (key: string) => {
+    const section = sectionOf(key);
+    if (section === undefined) return;
+    setDrag({ key, day: section.day, slot: null, depth: null });
+  };
+  const moveDrag = (key: string, translationX: number, translationY: number) => {
+    const target = dragTarget(key, translationX, translationY);
+    const next = target === null ? null : { key, ...target };
+    setDrag((current) => (sameDrag(current, next) ? current : next));
+  };
+  const endDrag = (key: string, translationX: number, translationY: number, cancelled: boolean) => {
+    setDrag(null);
+    const target = cancelled ? null : dragTarget(key, translationX, translationY);
+    const section = sectionOf(key);
+    const row = section?.rows.find((candidate) => candidate.key === key);
+    if (section === undefined || row === undefined || target === null || target.depth === null) {
+      return;
+    }
+    const plan = planDropAt(section.rows, shownTodos, key, target.slot, target.depth);
+    if (plan === null) return;
+    // The dragged line's typed text moves with it, so the drop never loses unsaved typing.
+    const editing = activeKey === key;
+    const text = editing ? activeInput.current.text : row.todo.text;
+    commit(includeUnsavedText({ changes: [plan], focus: null }, row, text).changes);
+    if (editing) setFocusRequest({ key, caret: activeInput.current.caret });
+  };
+  const dropMarker = (section: (typeof sections)[number], at: number) => {
+    if (drag === null || drag.day !== section.day || drag.slot === null || drag.depth === null) {
+      return null;
+    }
+    if (drag.slot === at) return { edge: "top" as const, depth: drag.depth };
+    if (drag.slot === section.rows.length && at === section.rows.length - 1) {
+      return { edge: "bottom" as const, depth: drag.depth };
+    }
+    return null;
+  };
+
   if (isReady && environments.length === 0) {
     return (
       <EmptyState
@@ -439,6 +524,7 @@ export function TodosScreen() {
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
+        scrollEnabled={drag === null}
         automaticallyAdjustKeyboardInsets
         contentContainerStyle={{ paddingBottom: insets.bottom + 120 }}
         scrollEventThrottle={200}
@@ -595,10 +681,20 @@ export function TodosScreen() {
                 {gt`Nothing written for this day. Tap below to write; the bar above the keyboard indents a line, makes it a to-do, and moves it.`}
               </Text>
             ) : null}
-            {section.rows.map((row) => (
+            {section.rows.map((row, at) => (
               <TodoRow
                 key={row.key}
                 row={row}
+                dragging={drag?.key === row.key}
+                drop={dropMarker(section, at)}
+                onHeight={(height) => rowHeights.current.set(row.key, height)}
+                onDragStart={() => startDrag(row.key)}
+                onDragMove={(translationX, translationY) =>
+                  moveDrag(row.key, translationX, translationY)
+                }
+                onDragEnd={(translationX, translationY, cancelled) =>
+                  endDrag(row.key, translationX, translationY, cancelled)
+                }
                 today={today}
                 now={nowIso}
                 canEdit={canCreate}
