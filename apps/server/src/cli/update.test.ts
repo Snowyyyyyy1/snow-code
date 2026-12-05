@@ -61,7 +61,7 @@ it.effect("authenticates each release page until the requested channel is found"
       assert.equal(request.headers.authorization, "Bearer gh-token");
       const page = url.searchParams.get("page") ?? "";
       pages.push(page);
-      const tag_name = page === "1" ? "v1.2.4-preview.20260101.1" : "v1.2.3";
+      const tag_name = page === "1" ? "snw-v1.2.4-preview.20260101.1" : "snw-v1.2.3";
       return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json([{ tag_name }])));
     });
     const version = yield* resolveNewestVersion("stable").pipe(
@@ -469,34 +469,34 @@ it.layer(NodeServices.layer)("snw update checks the database before switching", 
     stderrInvalidUtf8: false,
   });
   const blockedReason =
-    "This database has migrations that @snowyy/snw@0.1.8 does not know: 79_example.";
+    "This database has migrations that @snowyy/snw@0.0.50 does not know: 79_example.";
 
   it.effect.each([
     {
       name: "installs an older target that accepts this database",
-      targetVersion: "0.1.8",
+      targetVersion: "0.0.50",
       launcherProtocol: 3,
       preflight: preflightOutput(
-        JSON.stringify({ status: "ready", version: "0.1.8", launcherProtocol: 3 }),
+        JSON.stringify({ status: "ready", version: "0.0.50", launcherProtocol: 3 }),
       ),
       failure: undefined,
     },
     {
       name: "refuses an older target the database is too new for",
-      targetVersion: "0.1.8",
+      targetVersion: "0.0.50",
       launcherProtocol: 3,
       preflight: preflightOutput(
-        JSON.stringify({ status: "blocked", version: "0.1.8", reason: blockedReason }),
+        JSON.stringify({ status: "blocked", version: "0.0.50", reason: blockedReason }),
       ),
       failure: blockedReason,
     },
     {
       name: "refuses an older target too old to check the database",
-      targetVersion: "0.1.8",
+      targetVersion: "0.0.50",
       launcherProtocol: 3,
       preflight: preflightOutput("", 1),
       failure:
-        "@snowyy/snw@0.1.8 could not confirm it supports this database (its check exited with code 1), so snw did not switch to it.",
+        "@snowyy/snw@0.0.50 could not confirm it supports this database (its check exited with code 1), so snw did not switch to it.",
     },
     {
       // Newer builds keep accepting the current launcher protocol, which may drop 3.
