@@ -47,6 +47,23 @@
     ["app"],
     " need to pair again. You can also import later from Settings."
   ],
+  "786074338e30c810": [
+    "Scheduled tasks from ",
+    ["app"],
+    " are paused and Continue threads after restarts is off, so nothing runs on its own. You can turn them back on in Settings."
+  ],
+  "f360b447e68bfa52": [
+    "Scheduled tasks from ",
+    ["app"],
+    " are paused, so they don't run on their own. You can resume them in Settings."
+  ],
+  "aecf828e48b88c55": [
+    "Continue threads after restarts is off, so threads from ",
+    ["app"],
+    " don't resume on their own. You can turn it back on in Settings."
+  ],
+  "e65bbe9fcd576a10": "OK",
+  "06cfbb4b1f6ca809": ["Imported your data from ", ["app"]],
   "4f12f349194f1c68": "WSL backend is still unavailable",
   "1f0546c43b56fda7": "T3 Code will use the Windows backend for this launch and retry WSL the next time the app starts.",
   "1d2cdba7f33a334f": "WSL backend couldn't start",
@@ -116,7 +133,6 @@
   "b99b41c2bbd45a69": "Block",
   "50f30c68d9047924": [["origin"], " wants to know your location"],
   "d2531b5fc19c58b3": [["origin"], " wants to see text and images copied to the clipboard"],
-  "e65bbe9fcd576a10": "OK",
   "3e5d36d1fd7f2bf4": "Allow T3 Code in System Settings › Privacy & Security, then restart T3 Code.",
   "2605288cfd106cc8": ["Preview · ", ["title"]],
   "5fc83e63e028cfed": "Browser preview",

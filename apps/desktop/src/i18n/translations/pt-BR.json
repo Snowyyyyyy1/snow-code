@@ -47,6 +47,23 @@
     ["app"],
     " precisam ser pareados novamente. Você também pode importar depois em Configurações."
   ],
+  "786074338e30c810": [
+    "As tarefas agendadas do ",
+    ["app"],
+    " estão pausadas e \"Continuar threads após reinícios\" está desativado, então nada é executado sozinho. Você pode reativá-los em Configurações."
+  ],
+  "f360b447e68bfa52": [
+    "As tarefas agendadas do ",
+    ["app"],
+    " estão pausadas, então não são executadas sozinhas. Você pode retomá-las em Configurações."
+  ],
+  "aecf828e48b88c55": [
+    "\"Continuar threads após reinícios\" está desativado, então as threads do ",
+    ["app"],
+    " não são retomadas sozinhas. Você pode reativá-lo em Configurações."
+  ],
+  "e65bbe9fcd576a10": "OK",
+  "06cfbb4b1f6ca809": ["Seus dados do ", ["app"], " foram importados"],
   "4f12f349194f1c68": "O backend do WSL continua indisponível",
   "1f0546c43b56fda7": "O T3 Code vai usar o backend do Windows nesta execução e tentar o WSL de novo na próxima vez que o app iniciar.",
   "1d2cdba7f33a334f": "O backend do WSL não pôde iniciar",
@@ -119,7 +136,6 @@
     ["origin"],
     " quer ver textos e imagens copiados para a área de transferência"
   ],
-  "e65bbe9fcd576a10": "OK",
   "3e5d36d1fd7f2bf4": "Permita o T3 Code em Ajustes do Sistema › Privacidade e Segurança e reinicie o T3 Code.",
   "2605288cfd106cc8": ["Pré-visualização · ", ["title"]],
   "5fc83e63e028cfed": "Pré-visualização do navegador",

@@ -1,5 +1,6 @@
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -253,7 +254,10 @@ const startLocalBackend = Effect.gen(function* () {
     return false;
   }
 
-  if (!(settings.wslOnly && settings.wslBackendEnabled)) yield* DesktopT3Import.offerOnFirstLaunch;
+  const importRequestedAt =
+    settings.wslOnly && settings.wslBackendEnabled
+      ? Option.none<number>()
+      : yield* DesktopT3Import.offerOnFirstLaunch;
 
   const backendPortSelection = yield* resolveDesktopBackendPort(environment.configuredBackendPort);
   const backendPort = backendPortSelection.port;
@@ -298,6 +302,14 @@ const startLocalBackend = Effect.gen(function* () {
   }
   yield* primaryBackend.start;
   yield* logBootstrapInfo("bootstrap backend start requested");
+  if (Option.isSome(importRequestedAt)) {
+    yield* Effect.forkScoped(
+      DesktopT3Import.reportPausedAfterImport(
+        importRequestedAt.value,
+        primaryBackend.waitForReady(Duration.infinity),
+      ),
+    );
+  }
   yield* Effect.forkScoped(restartOnFeatureFlagChange(primaryBackend));
   // The renderer asks for this token first; minting it at readiness saves a round trip.
   yield* Effect.forkScoped(
