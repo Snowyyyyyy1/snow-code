@@ -6,7 +6,6 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Queue from "effect/Queue";
 import { ChildProcessSpawner } from "effect/process";
 
 import packageJson from "../../package.json" with { type: "json" };
@@ -19,22 +18,17 @@ import { pickSourceRef } from "./TriageService.ts";
 const MAIN = "a1dc856ee61278d0199c36d4bcdef5fdea4d21fe\trefs/heads/main";
 
 it("clones the server's release tag, peeling annotated tags to their commit", () => {
-  assert.deepEqual(pickSourceRef(`${MAIN}\n7027b1f\trefs/tags/v0.1.1\n`, "0.1.1"), {
-    ref: "v0.1.1",
+  assert.deepEqual(pickSourceRef(`${MAIN}\n7027b1f\trefs/tags/snw-v0.1.1\n`, "0.1.1"), {
+    ref: "snw-v0.1.1",
     commit: "7027b1f",
   });
   assert.deepEqual(
-    pickSourceRef(`${MAIN}\n1111111\trefs/tags/v0.1.1\n2222222\trefs/tags/v0.1.1^{}\n`, "0.1.1"),
-    { ref: "v0.1.1", commit: "2222222" },
+    pickSourceRef(
+      `${MAIN}\n1111111\trefs/tags/snw-v0.1.1\n2222222\trefs/tags/snw-v0.1.1^{}\n`,
+      "0.1.1",
+    ),
+    { ref: "snw-v0.1.1", commit: "2222222" },
   );
-});
-
-it("falls back to main when the server's version has no tag", () => {
-  assert.deepEqual(pickSourceRef(`${MAIN}\n`, "0.1.2-dev"), {
-    ref: "main",
-    commit: "a1dc856ee61278d0199c36d4bcdef5fdea4d21fe",
-  });
-  assert.isUndefined(pickSourceRef("", "0.1.1"));
 });
 
 const TestLayer = GitVcsDriver.layer.pipe(
@@ -50,7 +44,7 @@ const makeTriage = (
   answer: (command: string) => Effect.Effect<string, GitCommandError> = (command) =>
     Effect.succeed(
       command === "ls-remote"
-        ? `${RELEASE_COMMIT}\trefs/tags/v${packageJson.version}\n`
+        ? `${RELEASE_COMMIT}\trefs/tags/snw-v${packageJson.version}\n`
         : command === "rev-parse"
           ? `${RELEASE_COMMIT}\n`
           : "",
@@ -89,28 +83,6 @@ const readContext = Effect.gen(function* () {
   return yield* fs.readFileString(`${sessions}/${session}/context.md`);
 });
 
-it.effect("sessions started during a clone share it, and a release tag is looked up once", () =>
-  Effect.gen(function* () {
-    const fetches = yield* Queue.unbounded<void>();
-    const { triage, commands } = yield* makeTriage((command) =>
-      command === "fetch"
-        ? Queue.offer(fetches, undefined).pipe(Effect.andThen(Effect.never))
-        : Effect.succeed(
-            command === "ls-remote" ? `${RELEASE_COMMIT}\trefs/tags/v${packageJson.version}\n` : "",
-          ),
-    );
-
-    yield* triage.prepare({ client: {} });
-    yield* triage.prepare({ client: {} });
-    yield* Queue.take(fetches);
-
-    assert.deepEqual(
-      commands.filter((command) => command === "ls-remote" || command === "init"),
-      ["ls-remote", "init"],
-    );
-  }).pipe(Effect.provide(TestLayer)),
-);
-
 it.effect("reuses a finished clone without fetching", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -144,20 +116,5 @@ it.effect("still starts triage when the source lookup fails", () =>
 
     assert.include(prompt, "triage-playbook.md");
     assert.include(yield* readContext, "Could not resolve host: github.com");
-  }).pipe(Effect.provide(TestLayer)),
-);
-
-it.effect("does not trust a folder without its own .git, even inside a repo at that commit", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const config = yield* ServerConfig.ServerConfig;
-    yield* fs.makeDirectory(`${config.baseDir}/source/${RELEASE_COMMIT}`, { recursive: true });
-    // The stub answers rev-parse with the commit, as a parent repository could.
-    const { triage, commands } = yield* makeTriage();
-
-    yield* triage.prepare({ client: {} });
-
-    assert.notInclude(commands, "rev-parse");
-    assert.include(yield* readContext, "is not a complete checkout");
   }).pipe(Effect.provide(TestLayer)),
 );

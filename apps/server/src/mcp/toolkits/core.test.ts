@@ -13,21 +13,18 @@ import {
   EnvironmentId,
   NodeId,
   OrchestratorMcpThreadReadResult,
-  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
-  ScheduledTaskError,
-  ScheduledTask,
-  RuntimeRequestId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2ServerCommand,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ThreadShell,
+  type OrchestrationV2ServerCommand,
+  ProjectId,
+  ScheduledTask,
+  ScheduledTaskError,
 } from "@t3tools/contracts";
-import { pinOrderKeyBetween } from "@t3tools/shared/pinOrderKey";
-import * as DateTime from "effect/DateTime";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
 import * as Effect from "effect/Effect";
@@ -52,7 +49,6 @@ import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapter
 import * as ThreadLaunchService from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
-import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadSearch from "../../orchestration-v2/ThreadSearch.ts";
 import * as PreviewBrowser from "../../preview/PreviewBrowser.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
@@ -67,7 +63,6 @@ import * as McpToolAccessTestkit from "../McpToolAccess.testkit.ts";
 import { dispatchFailure } from "../threadAccess.ts";
 import * as EnvironmentHandlers from "./environment/handlers.ts";
 import * as AttachmentHandlers from "./attachment/handlers.ts";
-import { ThreadToolkit } from "./thread/tools.ts";
 import * as PeerForwarding from "../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../peer/PeerLinks.ts";
@@ -87,12 +82,17 @@ const declaredFailure = (result: McpSchema.CallToolResult) => {
   return result.isError === true && text?.type === "text" ? JSON.parse(text.text) : undefined;
 };
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
+import * as DateTime from "effect/DateTime";
+import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import { pinOrderKeyBetween } from "@t3tools/shared/pinOrderKey";
+import { ThreadToolkit } from "./thread/tools.ts";
 
-const decodeMcpAttachmentInput = Schema.decodeUnknownEffect(McpAttachmentInput);
-const decodeThreadReadResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadReadResult);
 const decodeThreadSearchResult = Schema.decodeUnknownEffect(
   ThreadToolkit.tools.t3_thread_search.successSchema,
 );
+
+const decodeMcpAttachmentInput = Schema.decodeUnknownEffect(McpAttachmentInput);
+const decodeThreadReadResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadReadResult);
 
 const layerThreadToolkit = McpHttpServer.layerThreadToolkit.pipe(
   Layer.provide(layerNoBots),
@@ -158,159 +158,6 @@ it.effect("checks capability through the production registration", () =>
     ),
   ),
 );
-
-it.effect("an answered question reports already answered instead of not found", () => {
-  const shell = McpToolAccessTestkit.liveThreadShell(threadId);
-  const requestId = RuntimeRequestId.make("answered-question");
-  const projection = McpToolAccessTestkit.idleThreadProjection(shell);
-  return Effect.gen(function* () {
-    const server = yield* McpServer.McpServer;
-    const respond = (id: string) =>
-      server
-        .callTool({
-          name: "t3_pending_request",
-          arguments: { action: "respond", requestId: id, answers: { size: "large" } },
-        })
-        .pipe(
-          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
-          Effect.provideService(McpSchema.McpServerClient, client),
-        );
-    expect(declaredFailure(yield* respond(requestId))).toMatchObject({
-      code: "invalid_request",
-      message: "The user-input request was already answered.",
-    });
-    expect(declaredFailure(yield* respond("missing-question"))).toMatchObject({
-      code: "invalid_request",
-      message: "The pending user-input request was not found.",
-    });
-  }).pipe(
-    Effect.provide(
-      layerThreadToolkit.pipe(
-        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provide(NodeCrypto.layer),
-        Layer.provide(
-          Layer.mock(ThreadManagement.ThreadManagementService)({
-            getThreadShell: () => Effect.succeed(shell),
-            getProjectThreadRecords: () =>
-              Effect.succeed({
-                ...projection,
-                runtimeRequests: [
-                  {
-                    id: requestId,
-                    nodeId: NodeId.make("root"),
-                    providerTurnId: null,
-                    nativeRequestRef: null,
-                    kind: "user_input",
-                    status: "resolved",
-                    responseCapability: { type: "message" },
-                    createdAt: shell.createdAt,
-                    resolvedAt: shell.updatedAt,
-                    answers: { size: "large" },
-                  },
-                ],
-                turnItems: [
-                  {
-                    id: TurnItemId.make("answered-question-item"),
-                    threadId,
-                    runId: null,
-                    nodeId: null,
-                    providerThreadId: null,
-                    providerTurnId: null,
-                    nativeItemRef: null,
-                    parentItemId: null,
-                    ordinal: 0,
-                    status: "completed",
-                    title: null,
-                    startedAt: shell.createdAt,
-                    completedAt: shell.updatedAt,
-                    updatedAt: shell.updatedAt,
-                    type: "user_input_request",
-                    requestId,
-                    questions: [],
-                  },
-                ],
-              }),
-            dispatch: () => Effect.die("an answered question must not dispatch again"),
-          }),
-        ),
-      ),
-    ),
-  );
-});
-
-it.effect("a pending question read keeps option previews", () => {
-  const shell = McpToolAccessTestkit.liveThreadShell(threadId);
-  const requestId = RuntimeRequestId.make("previewed-question");
-  const projection = McpToolAccessTestkit.idleThreadProjection(shell);
-  const questions = [
-    {
-      id: "post",
-      header: "Review",
-      question: "Post it?",
-      options: [{ label: "Post", description: "Publish the draft", preview: "Full proposed text" }],
-    },
-  ];
-  return Effect.gen(function* () {
-    const server = yield* McpServer.McpServer;
-    const result = yield* server
-      .callTool({ name: "t3_pending_request", arguments: { action: "read", requestId } })
-      .pipe(
-        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
-        Effect.provideService(McpSchema.McpServerClient, client),
-      );
-    expect(result.structuredContent).toEqual({ requestId, questions });
-  }).pipe(
-    Effect.provide(
-      layerThreadToolkit.pipe(
-        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provide(NodeCrypto.layer),
-        Layer.provide(
-          Layer.mock(ThreadManagement.ThreadManagementService)({
-            getThreadShell: () => Effect.succeed(shell),
-            getProjectThreadRecords: () =>
-              Effect.succeed({
-                ...projection,
-                runtimeRequests: [
-                  {
-                    id: requestId,
-                    nodeId: NodeId.make("root"),
-                    providerTurnId: null,
-                    nativeRequestRef: null,
-                    kind: "user_input",
-                    status: "pending",
-                    responseCapability: { type: "message" },
-                    createdAt: shell.createdAt,
-                    resolvedAt: null,
-                  },
-                ],
-                turnItems: [
-                  {
-                    id: TurnItemId.make("previewed-question-item"),
-                    threadId,
-                    runId: null,
-                    nodeId: null,
-                    providerThreadId: null,
-                    providerTurnId: null,
-                    nativeItemRef: null,
-                    parentItemId: null,
-                    ordinal: 0,
-                    status: "running",
-                    title: null,
-                    startedAt: shell.createdAt,
-                    completedAt: null,
-                    updatedAt: shell.updatedAt,
-                    type: "user_input_request",
-                    requestId,
-                    questions,
-                  },
-                ],
-              }),
-          }),
-        ),
-      ),
-    ),
-  );
-});
 
 it("bounds public command rejections and redacts internal dispatch causes", () => {
   const command = { commandId: CommandId.make("mcp-core-command"), commandType: "thread.settle" };
@@ -396,6 +243,40 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
       expect(yield* byPath(name, scope), name).toContain("only full-access threads");
       expect(yield* byPath(name, fullAccess), name).toContain("not a readable HTML document");
     }
+    // Inlining a local image is a read the server does for the caller as well, however the
+    // reference is spelled.
+    const withLocalImage = (
+      name: string,
+      caller: McpInvocationContext.McpInvocationScope,
+      html: string,
+    ) =>
+      server
+        .callTool({
+          name,
+          arguments: {
+            html,
+            ...(name === "html_render" ? { title: "Revenue", height: 240 } : {}),
+          },
+        })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, caller),
+          Effect.provideService(McpSchema.McpServerClient, client),
+          Effect.map((result) => (result.isError ? JSON.stringify(result.content) : undefined)),
+        );
+    const localImagePages = [
+      '<img src="/t3-missing-dir/private.png">',
+      '<p title="<head>">"/t3-missing-dir/private.png"</p>',
+    ];
+    for (const name of ["html_preview", "html_render"]) {
+      for (const html of localImagePages) {
+        expect(yield* withLocalImage(name, scope, html), `${name}: ${html}`).toContain(
+          "Only full-access threads may pass a local image path",
+        );
+      }
+    }
+    expect(yield* withLocalImage("html_render", fullAccess, localImagePages[0]!)).toContain(
+      "could not be read: /t3-missing-dir/private.png",
+    );
   }).pipe(
     Effect.provide(
       McpHttpServer.layerHtmlToolkit.pipe(

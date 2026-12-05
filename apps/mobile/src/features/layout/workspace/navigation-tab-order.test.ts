@@ -1,17 +1,17 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
-  NAVIGATION_TAB_ORDER,
-  navigationCustomizationAvailable,
-  moveNavigationTab,
-  overflowNavigationTabs,
-  enabledNavigationTabs,
-  sharedSlotAbsentee,
   effectiveHiddenNavigationTabs,
-  toggleNavigationTabVisibility,
-  resolveSelectedNavigationTab,
-  resolveNavigationTabOrder,
-  selectedNavigationTab,
   visibleNavigationTabs,
+  NAVIGATION_TAB_ORDER,
+  enabledNavigationTabs,
+  moveNavigationTab,
+  navigationCustomizationAvailable,
+  overflowNavigationTabs,
+  resolveNavigationTabOrder,
+  resolveSelectedNavigationTab,
+  selectedNavigationTab,
+  sharedSlotAbsentee,
+  toggleNavigationTabVisibility,
 } from "./navigation-tab-order";
 
 describe("navigation tab order", () => {

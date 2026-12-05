@@ -9598,6 +9598,8 @@
   "2b36dc7c5be8ad4e": "Next media",
   "49e543f73bb88d18": "Reconnect to this environment and open the media again.",
   "d6b607cda6d4b09c": "The environment returned an invalid media URL.",
+  "a2d36524ccd2b5fb": ["Lines ", ["lineStart"], "–", ["lineEnd"]],
+  "f63fb71a692af97e": "File contents",
   "a74ff7b09cc64019": [
     [
       "count",
@@ -10153,7 +10155,6 @@
   "80c1884a08d542b2": "interrupted",
   "a004925201ea5f96": ["Terminal excerpt, ", ["label"]],
   "f983c86e40757526": ["Line ", ["lineStart"]],
-  "a2d36524ccd2b5fb": ["Lines ", ["lineStart"], "–", ["lineEnd"]],
   "5ab46cb99970414f": "Captured terminal output",
   "557a3ede45db441c": ["Terminal excerpt, ", ["label"], ", expired"],
   "ebd68575d384a0ee": [
@@ -12111,7 +12112,6 @@
       }
     ]
   ],
-  "f63fb71a692af97e": "File contents",
   "ae286e68c57057fb": "Could not read file",
   "ef170ae189520528": "Unable to load file preview.",
   "bc03e11dd5872fd5": "Unable to load workspace image.",
@@ -16532,6 +16532,7 @@
   "72a07b3f7c9cb16d": "Subprocess",
   "a87be252d4ce5239": "Agent",
   "ac786bcaa3edca41": "Process",
+  "a12ba629b93d7100": [["label"], " details"],
   "a8f05727e4d69325": "Copied trace ID",
   "2cf70b56d2730517": "Copy full trace ID",
   "9af1bc483925f286": ["Collapse ", ["name"]],
@@ -19189,8 +19190,20 @@
   "df39fd80b3b9e7e7": "Settings search results",
   "be82bbfef472ab44": "No settings found",
   "6dc60d2bf74253b3": "Show all navigation entries",
-  "16e1ad980b8f2122": ["Show ", ["entry"], " in navigation"],
+  "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"],
   "e164e8883d084536": "Choose which links appear in the sidebar. Settings always stays visible. Saved on this device.",
+  "7d79f3ae32610465": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " of ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " on"
+  ],
   "f9f538bd9cc68303": "Choose what sidebar thread cards show, and where.",
   "333f3ccf5decfe2b": "Reset sidebar thread rows to default",
   "5493cf82a84deb83": ["Removed ", ["item"], "."],
@@ -20451,18 +20464,6 @@
   "fa7d4ad3c25e571f": "Choose what the thread details card shows. On the card, right-click for this list or drag an item to move it.",
   "924e03e2b25540c1": "Reset thread details to default",
   "6376ba05eace0f70": ["Thread details: ", ["enabled"], " of ", ["total"], " on"],
-  "7d79f3ae32610465": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " of ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " on"
-  ],
   "101fae6e491fcc9e": "Appended to the prompt for new and regenerated thread titles.",
   "c8d5543577ecec87": "Reset thread title instructions to default",
   "4a1a459e284d0d3e": "Keep titles to a few words. Lead with the main subject.",
@@ -21768,10 +21769,6 @@
   "2f94bc6466445a0b": "Include the to-dos it sits under",
   "3c6e7b02cb4c62de": "Prompt",
   "3941f81a1626b5a2": "Open thread draft",
-  "3dcbd348a630166e": "Mention a thread",
-  "367fab878cfd0424": "No matching threads",
-  "31a015355ca74dc7": "Thread unavailable",
-  "841207e5d9488af7": "Remove thread mention",
   "33f65229a25b5738": "Resize Today column",
   "74f70a0c8191cb5d": "Unpin Today",
   "546fd24dadd4500b": "Reopen to-do",
@@ -21780,6 +21777,10 @@
   "db046871e24073f1": "Today",
   "f34ace9b6b6bbd9c": "Nothing planned for today.",
   "a2f401dd34db2a11": "Open Today",
+  "3dcbd348a630166e": "Mention a thread",
+  "367fab878cfd0424": "No matching threads",
+  "31a015355ca74dc7": "Thread unavailable",
+  "841207e5d9488af7": "Remove thread mention",
   "e8a2eaf13e0aced3": "Drag to-do",
   "e202c5a00be8a667": "Expand children",
   "b7d41a538c6dfe13": "Collapse children",

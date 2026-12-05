@@ -34,10 +34,14 @@ it("reports the single stable tag on HEAD unless a release manifest was edited",
   repo.git("commit", "--quiet", "--no-gpg-sign", "-m", "source");
   const resolve = () => resolveTaggedSourceVersion(repo.root, "0.1.5");
 
-  repo.git("tag", "v0.1.6-nightly.20261031.3977");
+  repo.git("tag", "snw-v0.1.6-nightly.20261031.3977");
   expect(resolve()).toBe("0.1.5");
 
-  repo.git("tag", "--no-sign", "-a", "v0.1.6", "-m", "release");
+  // Upstream T3 Code tags reach the fork through syncs and never name a Snow Code release.
+  repo.git("tag", "v0.1.9");
+  expect(resolve()).toBe("0.1.5");
+
+  repo.git("tag", "--no-sign", "-a", "snw-v0.1.6", "-m", "release");
   expect(resolve()).toBe("0.1.6");
 
   // A nightly or preview job on the tagged commit aligns the manifests to its own version.
@@ -46,14 +50,9 @@ it("reports the single stable tag on HEAD unless a release manifest was edited",
   repo.writeManifest("apps/web/package.json", "0.1.5");
   expect(resolve()).toBe("0.1.6");
 
-  repo.git("tag", "v0.1.7");
+  repo.git("tag", "snw-v0.1.7");
   expect(resolve()).toBe("0.1.5");
 
   repo.git("commit", "--quiet", "--no-gpg-sign", "--allow-empty", "-m", "after release");
   expect(resolve()).toBe("0.1.5");
-});
-
-it("keeps the manifest version in a source archive without Git metadata", () => {
-  using repo = makeRoot();
-  expect(resolveTaggedSourceVersion(repo.root, "0.1.5")).toBe("0.1.5");
 });

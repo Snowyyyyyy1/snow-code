@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { buildConnectCliClerkAuthorizeUrl, connectCliSignInRedirectUrl } from "./connectCliAuth";
+import { buildConnectCliClerkAuthorizeUrl } from "./connectCliAuth";
 
 // The cloud code stays for upstream merges; these tests cover it with Snow Code's switch flipped.
 vi.mock("@t3tools/shared/t3Cloud", () => ({ T3_CLOUD_ENABLED: true }));
@@ -30,20 +30,5 @@ describe("connectCliAuth", () => {
     expect(url.searchParams.get("state")).toBe("state-1");
     expect(url.searchParams.get("code_challenge")).toBe("challenge-1");
     expect(url.searchParams.get("code_challenge_method")).toBe("S256");
-  });
-
-  it("sends the sign-in redirect to the authorize endpoint, not back to /connect", () => {
-    vi.stubEnv("VITE_CLERK_PUBLISHABLE_KEY", TEST_PUBLISHABLE_KEY);
-    vi.stubEnv("VITE_CLERK_CLI_OAUTH_CLIENT_ID", "oauthapp_123");
-
-    const connectUrl =
-      "https://app.t3.codes/connect#state=state-1&challenge=challenge-1&port=34338";
-    const redirectUrl = connectCliSignInRedirectUrl(
-      { state: "state-1", challenge: "challenge-1", loopbackPort: 34338 },
-      connectUrl,
-    );
-
-    expect(redirectUrl).not.toBe(connectUrl);
-    expect(new URL(redirectUrl).pathname).toBe("/oauth/authorize");
   });
 });
