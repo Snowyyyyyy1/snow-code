@@ -431,6 +431,10 @@
       "types": "./src/databaseMigrationLog.ts",
       "import": "./src/databaseMigrationLog.ts"
     },
+    "./t3ImportLog": {
+      "types": "./src/t3ImportLog.ts",
+      "import": "./src/t3ImportLog.ts"
+    },
     "./httpReadiness": {
       "types": "./src/httpReadiness.ts",
       "import": "./src/httpReadiness.ts"

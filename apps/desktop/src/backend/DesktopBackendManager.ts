@@ -32,6 +32,7 @@ import {
   isRunningDatabaseMigrations,
 } from "@t3tools/shared/databaseMigrationLog";
 import { waitForHttpReady as waitForHttpReadyShared } from "@t3tools/shared/httpReadiness";
+import { isRunningT3Import } from "@t3tools/shared/t3ImportLog";
 
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
@@ -1070,6 +1071,12 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                 isRunningDatabaseMigrations(yield* Ref.get(outputTail))
               ) {
                 yield* logInstanceWarning("backend is still migrating its database; waiting", {
+                  error: error.message,
+                });
+                return;
+              }
+              if (isRunningT3Import(yield* Ref.get(outputTail))) {
+                yield* logInstanceWarning("backend is still importing T3 Code data; waiting", {
                   error: error.message,
                 });
                 return;

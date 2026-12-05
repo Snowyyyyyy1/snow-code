@@ -47,6 +47,38 @@ const readLabel = (path: string) => {
   }
 };
 
+/** Secrets settings.json and the stores refer to, which the import must bring along. */
+const IMPORTED_SECRETS = [
+  "server-signing-key",
+  "asset-access-signing-key",
+  "mcp-oauth-signing-key",
+  "secret-request-salt",
+  "peer-link-abc123",
+  "guest-share-signing-key",
+  "provider-config-codex-api-key",
+  "provider-env-claude-ANTHROPIC_API_KEY",
+  "source-control-github-token",
+  "usage-limit-source-cursor",
+  "text-generator-openai",
+  "device-host-mac-mini",
+  "simlock-device-host-lab",
+  "voice-cloud-key",
+  "mcp-env-linear-TOKEN",
+  "mcp-project-abc-TOKEN",
+  "issue-tracker-linear",
+  "provider-auth-codex",
+];
+/** T3 Connect credentials and replay caches, which belong to T3 Code's environment id. */
+const SKIPPED_SECRETS = [
+  "cloud-relay-url",
+  "cloud-link-ed25519-private-key",
+  "cloud-mint-jti-1234",
+  "cloud-health-nonce-5678",
+  "dpop-proof-xyz",
+  "relay-nonce-abc",
+  "session-jti-def",
+];
+
 /** A T3 Code state directory with everything an import takes and everything it leaves. */
 const makeSource = (root: string, migration = 1) => {
   makeDatabase(NodePath.join(root, "statev2.sqlite"), { migration, label: "from T3 Code" });
@@ -58,19 +90,10 @@ const makeSource = (root: string, migration = 1) => {
   write(root, "attachments/a.png", "png");
   write(root, "providers/antigravity/home/config.json", "{}");
   write(root, "browser-artifacts/shot.png", "png");
-  for (const name of [
-    "server-signing-key",
-    "asset-access-signing-key",
-    "mcp-oauth-signing-key",
-    "secret-request-salt",
-    "peer-link-abc123",
-  ]) {
+  for (const name of [...IMPORTED_SECRETS, ...SKIPPED_SECRETS]) {
     write(root, `secrets/${name}.bin`, `t3 ${name}`);
   }
   write(root, "secrets/files/token", "file secret");
-  write(root, "secrets/cloud-relay-url.bin", "t3 cloud");
-  write(root, "secrets/dpop-proof-xyz.bin", "proof");
-  write(root, "secrets/cloud-mint-jti-1234.bin", "jti");
   write(root, "environment-id", "t3-environment");
   write(root, "anonymous-id", "t3-anonymous");
   write(root, "server-runtime.json", "{}");
@@ -112,6 +135,25 @@ const withDirectories = <A, E, R>(
     (root) => Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true })),
   );
 
+const readResult = (stateDir: string) =>
+  JSON.parse(NodeFS.readFileSync(NodePath.join(stateDir, "t3-import-result.json"), "utf8"));
+
+/** A staged copy as a run killed between staging and publishing leaves it. */
+const writeReady = (stateDir: string, sourceDir: string, staged: Record<string, string>) => {
+  for (const [relative, content] of Object.entries(staged)) {
+    write(stateDir, `.t3-import-ready/files/${relative}`, content);
+  }
+  write(
+    stateDir,
+    ".t3-import-ready/manifest.json",
+    JSON.stringify({
+      sourceDir,
+      backupDir: "backups/t3-import-test",
+      items: Object.keys(staged).map((path) => ({ path, kind: "file" })),
+    }),
+  );
+};
+
 const backups = (stateDir: string) => {
   const root = NodePath.join(stateDir, "backups");
   return NodeFS.existsSync(root)
@@ -139,19 +181,13 @@ describe("T3 Code import", () => {
           "attachments/a.png",
           "providers/antigravity/home/config.json",
           "browser-artifacts/shot.png",
-          "secrets/server-signing-key.bin",
-          "secrets/asset-access-signing-key.bin",
-          "secrets/mcp-oauth-signing-key.bin",
-          "secrets/secret-request-salt.bin",
-          "secrets/peer-link-abc123.bin",
+          ...IMPORTED_SECRETS.map((name) => `secrets/${name}.bin`),
           "secrets/files/token",
         ]) {
           assert.isTrue(NodeFS.existsSync(NodePath.join(stateDir, copied)), copied);
         }
         for (const skipped of [
-          "secrets/cloud-relay-url.bin",
-          "secrets/dpop-proof-xyz.bin",
-          "secrets/cloud-mint-jti-1234.bin",
+          ...SKIPPED_SECRETS.map((name) => `secrets/${name}.bin`),
           "environment-id",
           "anonymous-id",
           "server-runtime.json",
@@ -341,6 +377,143 @@ describe("T3 Code import", () => {
               readLabel(NodePath.join(backup, "statev2.sqlite")) === "mine",
           ),
         );
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+  it.effect("refuses to start on a half-published database and finishes at the next start", () =>
+    withDirectories(({ sourceDir, stateDir }) =>
+      Effect.gen(function* () {
+        makeSource(sourceDir);
+        makeDatabase(NodePath.join(stateDir, "statev2.sqlite"), { migration: 1, label: "mine" });
+        write(stateDir, T3_IMPORT_REQUEST_FILE, JSON.stringify({ sourceDir }));
+        // The old database moves aside, then its stray journal cannot: a directory without write permission.
+        const journal = NodePath.join(stateDir, "statev2.sqlite-journal");
+        write(journal, "keep", "x");
+        NodeFS.chmodSync(journal, 0o500);
+
+        const failure = yield* Effect.flip(applyPendingImport(stateDir)).pipe(
+          Effect.ensuring(Effect.sync(() => NodeFS.chmodSync(journal, 0o700))),
+        );
+
+        assert.equal(failure._tag, "T3ImportIncompleteError");
+        assert.include(failure.message, NodePath.join(stateDir, ".t3-import-ready"));
+        assert.include(failure.message, NodePath.join(stateDir, "backups"));
+        assert.isFalse(NodeFS.existsSync(NodePath.join(stateDir, "statev2.sqlite")));
+
+        yield* applyPendingImport(stateDir);
+
+        assert.equal(readLabel(NodePath.join(stateDir, "statev2.sqlite")), "from T3 Code");
+        const [backup, ...others] = backups(stateDir);
+        assert.deepEqual(others, []);
+        assert.isTrue(NodeFS.existsSync(NodePath.join(backup!, "statev2.sqlite-journal/keep")));
+        // SQLite cannot open a database beside a directory named as its journal; read a copy.
+        const copy = NodePath.join(stateDir, "backup-copy.sqlite");
+        NodeFS.copyFileSync(NodePath.join(backup!, "statev2.sqlite"), copy);
+        assert.equal(readLabel(copy), "mine");
+        assert.isFalse(NodeFS.existsSync(NodePath.join(stateDir, T3_IMPORT_REQUEST_FILE)));
+        assert.isFalse(NodeFS.existsSync(NodePath.join(stateDir, ".t3-import-ready")));
+        assert.isUndefined(readResult(stateDir).failure);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("publishes a staged copy left by a crash without importing its request again", () =>
+    withDirectories(({ sourceDir, stateDir }) =>
+      Effect.gen(function* () {
+        makeSource(sourceDir);
+        write(stateDir, "settings.json", '{"source":"snw"}');
+        writeReady(stateDir, sourceDir, { "settings.json": '{"source":"staged"}' });
+        write(stateDir, T3_IMPORT_REQUEST_FILE, JSON.stringify({ sourceDir }));
+        write(
+          stateDir,
+          "t3-import-result.json",
+          JSON.stringify({ sourceDir, finishedAt: 1, failure: "an earlier failure" }),
+        );
+
+        yield* applyPendingImport(stateDir);
+
+        assert.equal(
+          NodeFS.readFileSync(NodePath.join(stateDir, "settings.json"), "utf8"),
+          '{"source":"staged"}',
+        );
+        // The request already produced this copy: nothing else is copied and only one backup exists.
+        assert.isFalse(NodeFS.existsSync(NodePath.join(stateDir, "statev2.sqlite")));
+        assert.lengthOf(backups(stateDir), 1);
+        assert.isFalse(NodeFS.existsSync(NodePath.join(stateDir, T3_IMPORT_REQUEST_FILE)));
+        const result = readResult(stateDir);
+        assert.equal(result.sourceDir, sourceDir);
+        assert.isUndefined(result.failure);
+        assert.equal(result.backupDir, "backups/t3-import-test");
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("records a finished publish at startup even without a request", () =>
+    withDirectories(({ sourceDir, stateDir }) =>
+      Effect.gen(function* () {
+        writeReady(stateDir, sourceDir, { "settings.json": '{"source":"staged"}' });
+        write(
+          stateDir,
+          "t3-import-result.json",
+          JSON.stringify({ sourceDir, finishedAt: 1, failure: "an earlier failure" }),
+        );
+
+        yield* applyPendingImport(stateDir);
+
+        assert.isUndefined(readResult(stateDir).failure);
+        assert.isFalse(NodeFS.existsSync(NodePath.join(stateDir, ".t3-import-ready")));
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("discards a staged copy without a manifest and records the failure", () =>
+    withDirectories(({ stateDir }) =>
+      Effect.gen(function* () {
+        write(stateDir, "settings.json", '{"source":"snw"}');
+        write(stateDir, ".t3-import-ready/files/settings.json", '{"source":"staged"}');
+
+        yield* applyPendingImport(stateDir);
+
+        assert.deepEqual(
+          NodeFS.readdirSync(stateDir).filter((name) => name.startsWith(".t3-import")),
+          [],
+        );
+        assert.equal(
+          NodeFS.readFileSync(NodePath.join(stateDir, "settings.json"), "utf8"),
+          '{"source":"snw"}',
+        );
+        assert.include(readResult(stateDir).failure, "Nothing was replaced");
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("skips links into T3 Code's directory and keeps links elsewhere", () =>
+    withDirectories(({ sourceDir, stateDir }) =>
+      Effect.gen(function* () {
+        makeSource(sourceDir);
+        const elsewhere = NodePath.join(sourceDir, "..", "..", "gemini");
+        write(elsewhere, "settings.json", "{}");
+        const home = NodePath.join(sourceDir, "providers", "antigravity", "home");
+        NodeFS.symlinkSync(
+          NodePath.join(sourceDir, "settings.json"),
+          NodePath.join(home, "absolute"),
+        );
+        // Resolves into T3 Code's directory from Snow Code's at the same depth.
+        NodeFS.symlinkSync("../../../../../t3/userdata/themes", NodePath.join(home, "relative"));
+        NodeFS.symlinkSync(elsewhere, NodePath.join(home, "gemini"));
+        NodeFS.symlinkSync(
+          NodePath.join(sourceDir, "missing"),
+          NodePath.join(sourceDir, "secrets", "dangling.bin"),
+        );
+
+        yield* runImport({ sourceDir, stateDir });
+
+        const imported = NodePath.join(stateDir, "providers", "antigravity", "home");
+        assert.isTrue(NodeFS.existsSync(NodePath.join(imported, "config.json")));
+        assert.equal(NodeFS.readlinkSync(NodePath.join(imported, "gemini")), elsewhere);
+        for (const skipped of ["absolute", "relative"]) {
+          assert.throws(() => NodeFS.lstatSync(NodePath.join(imported, skipped)), /ENOENT/);
+        }
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
   );
