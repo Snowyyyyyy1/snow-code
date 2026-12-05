@@ -15,7 +15,12 @@ import {
   type ThreadId,
   type ContextMenuSource,
 } from "@t3tools/contracts";
+import { addThreadToToday, openTodoForThread } from "@t3tools/client-runtime/state/todos";
+import { TodoId } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import { msg } from "gt-react";
 
 import { pickSnoozePreset, resolveSnoozePresets } from "../components/Sidebar.snooze";
@@ -53,6 +58,10 @@ import {
 } from "@t3tools/client-runtime/state/project-grouping";
 import { buildPhysicalToLogicalProjectKeyMap } from "../sidebarProjectGrouping";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { todoEnvironment } from "../state/todos";
+import { useAtomCommand } from "../state/use-atom-command";
+import { randomUUID } from "../lib/utils";
 import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
@@ -103,6 +112,9 @@ export function useThreadActionMenu(input: {
     reportFailure: false,
   });
   const handleNewThread = useNewThreadHandler();
+  const upsertTodo = useAtomCommand(todoEnvironment.upsert, "Add to Today");
+  const deleteTodo = useAtomCommand(todoEnvironment.delete, "Remove from Today");
+  const restoreTodos = useAtomCommand(todoEnvironment.restore, "Restore to-do");
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
@@ -137,6 +149,15 @@ export function useThreadActionMenu(input: {
     };
     const isRegeneratingTitle = thread.titleRegeneration != null;
     const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId);
+    const today = DateTime.formatIsoDate(
+      DateTime.setZone(DateTime.fromDateUnsafe(now), DateTime.zoneMakeLocal()),
+    );
+    const todosAtom = todoEnvironment.forEnvironment(threadRef.environmentId);
+    const todosResult = appAtomRegistry.get(todosAtom);
+    // Null until this environment's to-dos load; adding waits for them so it never doubles a line.
+    const todos = AsyncResult.isSuccess(todosResult) ? todosResult.value : null;
+    const linkedTodo =
+      todos === null ? undefined : openTodoForThread(todos, threadRef.threadId, today);
     const items = buildThreadActionMenuItems({
       canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
       canTriage: threadTriagePermitted(threadRef.environmentId),
@@ -162,6 +183,7 @@ export function useThreadActionMenu(input: {
       canContinueElsewhere:
         threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+      onToday: todos === null ? null : linkedTodo?.day === today,
     });
     const run = async (action: ThreadActionMenuId) => {
       const api = readLocalApi();
@@ -280,6 +302,52 @@ export function useThreadActionMenu(input: {
         case "mark-unread":
           markThreadUnread(threadRef);
           return;
+        case "add-to-today": {
+          const current =
+            todos ??
+            (await Effect.runPromise(
+              AtomRegistry.getResult(appAtomRegistry, todosAtom).pipe(
+                Effect.timeout("10 seconds"),
+                Effect.orElseSucceed(() => []),
+              ),
+            ));
+          const result = await upsertTodo({
+            environmentId: threadRef.environmentId,
+            input: addThreadToToday(current, thread, today, () => TodoId.make(randomUUID())),
+          });
+          if (result._tag === "Success") {
+            toastManager.add({
+              type: "success",
+              title: m(msg("Added to Today")),
+              description: thread.title,
+            });
+          }
+          return;
+        }
+        case "remove-from-today": {
+          if (linkedTodo === undefined) return;
+          const result = await deleteTodo({
+            environmentId: threadRef.environmentId,
+            input: { id: linkedTodo.id },
+          });
+          if (result._tag !== "Success") return;
+          const id = toastManager.add({
+            type: "info",
+            title: m(msg("Removed from Today")),
+            description: linkedTodo.text,
+            actionProps: {
+              children: m(msg("Undo")),
+              onClick: () => {
+                toastManager.close(id);
+                void restoreTodos({
+                  environmentId: threadRef.environmentId,
+                  input: { ids: result.value.deletedIds },
+                });
+              },
+            },
+          });
+          return;
+        }
         case "move-workspace":
           openThreadWorkspaceDialog(threadRef, "project");
           return;

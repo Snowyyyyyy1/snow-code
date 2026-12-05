@@ -86,6 +86,18 @@ describe("buildThreadActionMenuItems", () => {
     expect(items.map((item) => item.id)).not.toContain("mark-unread");
   });
 
+  it("offers adding to Today, or removing once the thread is on it", () => {
+    const ids = (onToday: boolean | null) =>
+      buildThreadActionMenuItems({ ...baseState, onToday }).map((item) => item.id);
+    expect(buildThreadActionMenuItems(baseState).map((item) => item.id)).not.toContain(
+      "add-to-today",
+    );
+    expect(ids(null)).toContain("add-to-today");
+    expect(ids(false)).toContain("add-to-today");
+    expect(ids(true)).toContain("remove-from-today");
+    expect(ids(true)).not.toContain("add-to-today");
+  });
+
   it("disables only rename where no inline title editor exists", () => {
     const items = buildThreadActionMenuItems({ ...baseState, canRename: false });
     expect(items.filter((item) => item.disabled).map((item) => item.id)).toEqual(["rename"]);

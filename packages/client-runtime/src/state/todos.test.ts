@@ -1,4 +1,11 @@
-import { EnvironmentId, type Todo, TodoId, type TodosUpdate, WS_METHODS } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ThreadId,
+  type Todo,
+  TodoId,
+  type TodosUpdate,
+  WS_METHODS,
+} from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -11,7 +18,11 @@ import { Atom, AtomRegistry } from "effect/reactivity";
 import { EnvironmentRegistry } from "../connection/registry.ts";
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import type { RpcSession } from "../rpc/session.ts";
-import { createTodoEnvironmentAtoms, type TodosAcrossEnvironments } from "./todos.ts";
+import {
+  addThreadToToday,
+  createTodoEnvironmentAtoms,
+  type TodosAcrossEnvironments,
+} from "./todos.ts";
 
 const todo = (id: string, text = id): Todo => ({
   id: TodoId.make(id),
@@ -98,3 +109,23 @@ it.effect("merges every environment's list and applies each change", () =>
     ).toEqual(["home:b edited", "home:d", "vps:c"]);
   }).pipe(Effect.scoped),
 );
+
+it("adds a thread to today once, moving its open to-do there", () => {
+  const threadId = ThreadId.make("thread-1");
+  const thread = { id: threadId, title: "Fix login", projectId: null };
+  const newId = () => TodoId.make("new");
+  expect(addThreadToToday([], thread, "2026-12-05", newId)).toEqual({
+    id: "new",
+    text: "Fix login",
+    threadId,
+    projectId: null,
+    day: "2026-12-05",
+  });
+  const yesterday = { ...todo("old"), threadId, day: "2026-12-04" as const };
+  const done = { ...todo("done"), threadId, completedAt: "2026-12-04T10:00:00.000Z" };
+  expect(addThreadToToday([done, yesterday], thread, "2026-12-05", newId)).toEqual({
+    id: "old",
+    parentId: null,
+    day: "2026-12-05",
+  });
+});

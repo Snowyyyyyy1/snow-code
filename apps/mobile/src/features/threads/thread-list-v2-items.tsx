@@ -14,6 +14,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useAddThreadToToday } from "../todos/useAddThreadToToday";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import type { ThreadMoveDestination } from "./threadOrder";
 import type {
@@ -1057,6 +1058,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
 
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
+  const addThreadToToday = useAddThreadToToday();
   const handleAcknowledgeWoke = useCallback(() => {
     if (props.wokeAt === null) return;
     void visitThread({
@@ -1268,6 +1270,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             },
           ]
         : []),
+      { id: "add-to-today", title: gt`Add to Today`, image: "checklist" },
       { id: "copy-thread", title: gt`Copy thread`, image: "text.bubble" },
       { id: "copy-thread-id", title: gt`Copy thread ID`, image: "doc.on.doc" },
       ...(canShareWithGuest
@@ -1423,6 +1426,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           if (!didCopy) Dialog.alert(target.failureTitle, gt`Try copying this thread again.`);
         });
       }
+      if (nativeEvent.event === "add-to-today") void addThreadToToday(thread);
       if (nativeEvent.event === "copy-thread-id") {
         copyTextWithHaptic(thread.id, { target: "thread-id" });
       }
@@ -1466,6 +1470,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       }
     },
     [
+      addThreadToToday,
       gt,
       m,
       onNewThreadOnBranch,

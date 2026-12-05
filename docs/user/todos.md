@@ -44,3 +44,9 @@ A reminder rings once. Changing its time sets it again; a finished to-do does no
 Click the speech-bubble button on a to-do (long-press on mobile) and choose a project. T3 Code opens a new-thread draft with the to-do and its subtasks as a checklist; you can include the to-dos above it, edit the prompt, and pick the model before sending.
 
 The to-do then shows its thread's state—working, needs you, snoozed, unread, or done—and opens the thread when clicked. When the thread is settled, the to-do checks itself off; un-settling the thread reopens it. A to-do you checked off yourself stays checked.
+
+Right-click the thread's state to settle, un-settle, snooze, wake, or mark it unread without leaving Today. On mobile, long-press it to settle, un-settle, wake, or mark it unread.
+
+## Put a thread on Today
+
+Choose **Add to Today** from a thread's menu in the sidebar, the command palette, or the mobile thread list. Today gets a line with the thread's title and state. If the thread already has an open line on another day, that line moves to today instead of being copied. On desktop and web, the same menu then offers **Remove from Today**; the toast that follows can undo it.

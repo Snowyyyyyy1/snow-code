@@ -1,7 +1,12 @@
 import {
   applyTodosUpdate,
   type EnvironmentId,
+  type IsoDate,
+  type ProjectId,
+  type ThreadId,
   type Todo,
+  type TodoId,
+  type TodoUpsertInput,
   type TodosUpdate,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -100,5 +105,37 @@ export function createTodoEnvironmentAtoms<R, E>(
       scheduler,
       concurrency,
     }),
+  };
+}
+
+/** The open to-do that links a thread, preferring one on `today`. */
+export function openTodoForThread(
+  todos: ReadonlyArray<Todo>,
+  threadId: ThreadId,
+  today: IsoDate,
+): Todo | undefined {
+  const linked = todos.filter((todo) => todo.threadId === threadId && todo.completedAt === null);
+  return linked.find((todo) => todo.day === today) ?? linked[0];
+}
+
+/** Puts a thread on today's page: moves its open to-do there, or writes a new top-level line. */
+export function addThreadToToday(
+  todos: ReadonlyArray<Todo>,
+  thread: {
+    readonly id: ThreadId;
+    readonly title: string;
+    readonly projectId: ProjectId | null;
+  },
+  today: IsoDate,
+  newId: () => TodoId,
+): TodoUpsertInput {
+  const existing = openTodoForThread(todos, thread.id, today);
+  if (existing !== undefined) return { id: existing.id, parentId: null, day: today };
+  return {
+    id: newId(),
+    text: thread.title,
+    threadId: thread.id,
+    projectId: thread.projectId,
+    day: today,
   };
 }

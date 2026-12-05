@@ -59,6 +59,13 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
     { tag: "line", attrs: { x1: "10", x2: "8", y1: "3", y2: "21" } },
     { tag: "line", attrs: { x1: "16", x2: "14", y1: "3", y2: "21" } },
   ],
+  "list-todo": [
+    { tag: "rect", attrs: { x: "3", y: "5", width: "6", height: "6", rx: "1" } },
+    { tag: "path", attrs: { d: "m3 17 2 2 4-4" } },
+    { tag: "path", attrs: { d: "M13 6h8" } },
+    { tag: "path", attrs: { d: "M13 12h8" } },
+    { tag: "path", attrs: { d: "M13 18h8" } },
+  ],
   "mail-open": [
     {
       tag: "path",

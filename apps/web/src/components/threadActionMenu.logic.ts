@@ -23,6 +23,8 @@ export type ThreadActionMenuId =
   | "rename"
   | "regenerate-title"
   | "mark-unread"
+  | "add-to-today"
+  | "remove-from-today"
   | "share-guest"
   | "move-workspace"
   | "continue-elsewhere"
@@ -132,6 +134,8 @@ export interface ThreadActionMenuState {
   readonly canMoveWorkspace?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
+  /** Whether an open line on today's to-do page links this thread; null when unknown. */
+  readonly onToday?: boolean | null;
 }
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
@@ -229,6 +233,21 @@ export function buildThreadActionMenuItems(
               },
         ]
       : []),
+    ...(state.onToday === undefined
+      ? []
+      : [
+          state.onToday === true
+            ? {
+                id: "remove-from-today" as const,
+                label: resolve(msg("Remove from Today")),
+                icon: "list-todo",
+              }
+            : {
+                id: "add-to-today" as const,
+                label: resolve(msg("Add to Today")),
+                icon: "list-todo",
+              },
+        ]),
     {
       id: "rename",
       label: resolve(msg("Rename thread")),
