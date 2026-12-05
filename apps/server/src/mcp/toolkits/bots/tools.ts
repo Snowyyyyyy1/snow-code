@@ -17,6 +17,7 @@ import * as BotStore from "../../../bots/BotStore.ts";
 import { BotSkillInput } from "../../../bots/BotSkills.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const shared = {
@@ -27,6 +28,7 @@ const shared = {
     ThreadManagementService.ThreadManagementService,
     BotStore.BotStore,
     BotService.BotService,
+    ScheduledTaskService.ScheduledTaskService,
     ServerConfig.ServerConfig,
     FileSystem.FileSystem,
     Path.Path,
@@ -104,9 +106,22 @@ const BotHandoffTool = Tool.make("bot_handoff", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenUnlessBotThread);
 
+const BotEndQuietlyTool = Tool.make("bot_end_quietly", {
+  ...shared,
+  description:
+    "In a run a scheduled task or webhook started, call this when it found nothing the owner needs to see. Nobody is notified, and a thread the run opened is archived. Then end your turn with one short line. Never in a reply to the owner.",
+  parameters: Schema.Struct({}),
+  success: Schema.Struct({ quiet: Schema.Boolean }),
+})
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenUnlessBotThread);
+
 export const BotsToolkit = Toolkit.make(
   BotCreateTool,
   BotSaveSkillTool,
   BotConsultTool,
   BotHandoffTool,
+  BotEndQuietlyTool,
 );

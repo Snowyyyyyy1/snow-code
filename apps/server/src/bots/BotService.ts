@@ -89,7 +89,7 @@ export class BotService extends Context.Service<
 export const PROPOSAL_TASK_PROMPT = [
   "Daily check-in. Review recent work: your own recent threads (recall with no query), and the user's open threads and pull requests if your tools can see them.",
   "Then propose up to three next steps you could take, one line each with the reason.",
-  "Do not start any of them. Wait for the user to pick one. If nothing is worth proposing, say so in one line.",
+  "Do not start any of them. Wait for the user to pick one. If nothing is worth proposing, call bot_end_quietly, then say so in one line.",
 ].join("\n");
 
 /** The id the primary bot's proposal task is saved under, so it is created at most once per bot. */

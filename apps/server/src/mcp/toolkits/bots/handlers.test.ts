@@ -11,6 +11,7 @@ import {
   ProviderInstanceId,
   RunId,
   type RuntimeMode,
+  ScheduledTaskError,
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -25,6 +26,7 @@ import { BOT_SKILL_BODY_MAX_LENGTH, saveBotSkill } from "../../../bots/BotSkills
 import * as BotStore from "../../../bots/BotStore.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { liveThreadShell } from "../../McpToolAccess.testkit.ts";
@@ -46,10 +48,14 @@ const threadScope = (threadId: ThreadId): McpInvocationContext.McpThreadInvocati
   issuedAt: 0,
 });
 
+const unusedScheduledTasks = Layer.mock(ScheduledTaskService.ScheduledTaskService)({});
+
 const callTools = Effect.fnUntraced(function* (input: {
   readonly threadId: ThreadId;
   readonly tags: ReadonlyArray<string>;
   readonly runtimeMode?: RuntimeMode;
+  readonly activeRunId?: RunId | null;
+  readonly scheduledTasks?: Layer.Layer<ScheduledTaskService.ScheduledTaskService>;
 }) {
   const toolkit = yield* BotsToolkit.pipe(
     Effect.provide(McpToolAccess.HandlersLayer.layer(BotsHandlers.layer)),
@@ -57,10 +63,10 @@ const callTools = Effect.fnUntraced(function* (input: {
   const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
     getThreadShell: (threadId) =>
       Effect.succeed({
-        ...liveThreadShell(
-          threadId,
-          input.runtimeMode === undefined ? {} : { runtimeMode: input.runtimeMode },
-        ),
+        ...liveThreadShell(threadId, {
+          ...(input.runtimeMode === undefined ? {} : { runtimeMode: input.runtimeMode }),
+          ...(input.activeRunId === undefined ? {} : { activeRunId: input.activeRunId }),
+        }),
         tags: [...input.tags],
       }),
   });
@@ -75,6 +81,7 @@ const callTools = Effect.fnUntraced(function* (input: {
       Effect.provide(
         Layer.mergeAll(
           threads,
+          input.scheduledTasks ?? unusedScheduledTasks,
           Layer.succeed(McpInvocationContext.McpInvocationContext, threadScope(input.threadId)),
         ),
       ),
@@ -305,6 +312,7 @@ const makeWorld = Effect.gen(function* () {
         Layer.mergeAll(
           threadService,
           botService,
+          unusedScheduledTasks,
           Layer.succeed(McpInvocationContext.McpInvocationContext, threadScope(threadId)),
         ),
       ),
@@ -507,6 +515,62 @@ it.effect("refuses private bots both ways, unknown names and plain threads", () 
       ).toMatchObject({ code: "capability_denied" });
       expect(world.launches).toHaveLength(0);
       expect(world.sends).toHaveLength(0);
+    }),
+  ),
+);
+
+it.effect("ends a scheduled run quietly only from a bot thread with a running turn", () =>
+  withBotState(
+    Effect.gen(function* () {
+      const store = yield* BotStore.BotStore;
+      const bot = yield* store.create({ displayName: "Watcher" });
+      const threadId = ThreadId.make("thread:watcher-run");
+      const runId = RunId.make("run:watcher");
+      const ended: Array<{ readonly threadId: ThreadId; readonly runId: RunId }> = [];
+      const scheduledTasks = (refusal?: string) =>
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+          endRunQuietly: (input) =>
+            refusal === undefined
+              ? Effect.sync(() => void ended.push(input))
+              : Effect.fail(new ScheduledTaskError({ message: refusal })),
+        });
+      const endQuietly = (input: {
+        readonly tags: ReadonlyArray<string>;
+        readonly activeRunId: RunId | null;
+        readonly refusal?: string;
+      }) =>
+        callTools({
+          threadId,
+          tags: input.tags,
+          activeRunId: input.activeRunId,
+          scheduledTasks: scheduledTasks(input.refusal),
+        }).pipe(
+          Effect.flatMap((calls) => calls("bot_end_quietly", {})),
+          Effect.provide(Layer.mock(BotService.BotService)({})),
+        );
+
+      expect(yield* endQuietly({ tags: [botThreadTag(bot.id)], activeRunId: runId })).toEqual({
+        quiet: true,
+      });
+      expect(ended).toEqual([{ threadId, runId }]);
+
+      expect(yield* endQuietly({ tags: [], activeRunId: runId })).toMatchObject({
+        code: "capability_denied",
+      });
+      expect(yield* endQuietly({ tags: [botThreadTag(bot.id)], activeRunId: null })).toMatchObject({
+        code: "parent_not_active",
+      });
+      expect(
+        yield* endQuietly({
+          tags: [botThreadTag(bot.id)],
+          activeRunId: runId,
+          refusal: "Only a run that a scheduled task or webhook started can end quietly.",
+        }),
+      ).toMatchObject({
+        code: "invalid_request",
+        message: "Only a run that a scheduled task or webhook started can end quietly.",
+      });
+      expect(ended).toHaveLength(1);
     }),
   ),
 );

@@ -42,7 +42,7 @@ export const TIDY_TASK_PROMPT = [
   "4. Delete entries that no longer hold.",
   `5. Keep the index short: fewer than ${BotMemoryStore.MAX_MEMORY_ENTRIES_PER_BOT} entries, one short description each.`,
   `Make at most ${TIDY_MAX_CHANGES_PER_RUN} changes (writes plus deletes) in this run; leave the rest for next week.`,
-  "Change nothing that does not need it. End with one line: what you changed, or that nothing needed changing.",
+  "Change nothing that does not need it. If nothing needed changing, call bot_end_quietly. End with one line: what you changed, or that nothing needed changing.",
 ].join("\n");
 
 /** The key the bot's tidy task is saved under, so it is created at most once per bot. */

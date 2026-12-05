@@ -22,6 +22,7 @@ import * as BotService from "../../../bots/BotService.ts";
 import { saveBotSkill } from "../../../bots/BotSkills.ts";
 import * as BotStore from "../../../bots/BotStore.ts";
 import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import {
@@ -265,6 +266,30 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
         link: McpInvocationContext.threadLinkFor(scope, target.id, relay.to.displayName),
         runId: sent.run.id,
       };
+    }),
+  ),
+  bot_end_quietly: McpToolAccess.actsAsCaller(() =>
+    Effect.gen(function* () {
+      const { caller } = yield* loadCaller();
+      if (caller === undefined || botIdFromThreadTags(caller.tags) === undefined) {
+        return yield* denied("Only a bot's thread can end a run quietly.");
+      }
+      if (caller.activeRunId === null) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "This thread has no running turn to end quietly.",
+        });
+      }
+      const tasks = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* tasks
+        .endRunQuietly({ threadId: caller.id, runId: caller.activeRunId })
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
+          ),
+        );
+      return { quiet: true };
     }),
   ),
 });
