@@ -117,7 +117,6 @@ const BotEndQuietlyTool = Tool.make("bot_end_quietly", {
   ...shared,
   description:
     "In a run a scheduled task or webhook started, call this when it found nothing the owner needs to see. Nobody is notified, and a thread the run opened is archived. Then end your turn with one short line. Never in a reply to the owner.",
-  parameters: Schema.Struct({}),
   success: Schema.Struct({ quiet: Schema.Boolean }),
 })
   .annotate(Tool.Destructive, false)
