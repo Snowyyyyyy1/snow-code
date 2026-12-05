@@ -1,0 +1,366 @@
+# Snow Code's own release packages. The upstream release workflows need
+# Blacksmith runners and T3's Apple, Azure and Cloudflare credentials, so the
+# fork builds unsigned packages (plus a signed Android APK) on GitHub-hosted
+# runners and leaves them in a draft release for a human to publish.
+name: Snow Code release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to draft a release for. Empty builds the packages without a release."
+        required: false
+        type: string
+
+concurrency:
+  group: snow-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  APP_VARIANT: production
+  EXPO_NO_GIT_STATUS: "1"
+  T3CODE_DESKTOP_SIGNED: "false"
+
+jobs:
+  desktop_dmg:
+    name: macOS arm64 DMG (unsigned)
+    if: github.repository == 'Snowyyyyyy1/snow-code'
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+
+      - name: Build DMG
+        run: vp run dist:desktop:dmg:arm64
+
+      - name: Collect DMG
+        run: |
+          mkdir -p out
+          find release -maxdepth 1 -name '*.dmg' -exec cp {} out/ \;
+          ls -l out
+          test -n "$(ls out/*.dmg)"
+
+      - name: Upload DMG
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pkg-desktop-dmg
+          path: out/*.dmg
+          if-no-files-found: error
+          retention-days: 7
+
+  cli_launcher:
+    name: snw npm package (packed, not published)
+    if: github.repository == 'Snowyyyyyy1/snow-code'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/scripts...
+
+      - name: Build and pack the launcher
+        run: |
+          version="$(node -p "require('./apps/desktop/package.json').version")"
+          node scripts/build-npm-launcher.ts --version "$version" --output-dir npm-packages
+          mkdir -p out
+          npm pack ./npm-packages/snw --pack-destination out
+          ls -l out
+
+      - name: Upload launcher
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pkg-cli
+          path: out/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  android_apk:
+    name: Android release APK (signed)
+    if: github.repository == 'Snowyyyyyy1/snow-code'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      # The React Native build and the workspace install outgrow the runner's
+      # free disk otherwise.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/node_modules /opt/ghc /usr/local/.ghcup /usr/share/swift /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/mobile... --filter=@t3tools/scripts...
+
+      - name: Setup Java
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+
+      - name: Generate the Android project
+        working-directory: apps/mobile
+        run: node_modules/.bin/expo prebuild --clean --platform android --no-install
+
+      # AGP's injected signing properties override the release signing config
+      # that prebuild generates. Gradle reads them from GRADLE_USER_HOME.
+      - name: Configure release signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.SNW_ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.SNW_ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SNW_ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.SNW_ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::The SNW_ANDROID_* signing secrets are not set."
+            exit 1
+          fi
+          keystore="$RUNNER_TEMP/release.jks"
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keystore"
+          gradle_home="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          mkdir -p "$gradle_home"
+          {
+            printf 'android.injected.signing.store.file=%s\n' "$keystore"
+            printf 'android.injected.signing.store.password=%s\n' "$KEYSTORE_PASSWORD"
+            printf 'android.injected.signing.key.alias=%s\n' "$KEY_ALIAS"
+            printf 'android.injected.signing.key.password=%s\n' "$KEY_PASSWORD"
+          } >> "$gradle_home/gradle.properties"
+
+      # arm64-v8a covers current Android phones and halves the native build.
+      - name: Build APK
+        working-directory: apps/mobile/android
+        run: ./gradlew :app:assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
+
+      - name: Verify APK signature
+        run: |
+          version="$(node -p "require('./apps/desktop/package.json').version")"
+          apk="apps/mobile/android/app/build/outputs/apk/release/app-release.apk"
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"
+          "$apksigner" verify --verbose "$apk"
+          certs="$("$apksigner" verify --print-certs "$apk")"
+          echo "$certs"
+          if grep -q 'CN=Android Debug' <<<"$certs"; then
+            echo "::error::The APK is signed with the debug key."
+            exit 1
+          fi
+          mkdir -p out
+          cp "$apk" "out/snow-code-$version-android-arm64.apk"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pkg-android
+          path: out/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  ios:
+    name: iOS ${{ matrix.kind }} (unsigned)
+    if: github.repository == 'Snowyyyyyy1/snow-code'
+    runs-on: macos-26
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [simulator, device]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      # eas.json builds with Xcode 27.1; fall back to the newest Xcode on the image.
+      - name: Select Xcode
+        run: |
+          xcode=/Applications/Xcode_27.1.app
+          if [ ! -d "$xcode" ]; then
+            ls -d /Applications/Xcode*.app
+            xcode="$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+            echo "::warning::Xcode 27.1 is not on this runner; using $(basename "$xcode")."
+          fi
+          sudo xcode-select -s "$xcode/Contents/Developer"
+          xcodebuild -version
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/mobile... --filter=@t3tools/scripts...
+
+      - name: Generate the iOS project
+        working-directory: apps/mobile
+        run: |
+          command -v pod || sudo gem install cocoapods --no-document
+          node_modules/.bin/expo prebuild --clean --platform ios
+
+      - name: Resolve workspace and scheme
+        id: xcode
+        working-directory: apps/mobile/ios
+        run: |
+          workspace="$(find . -maxdepth 1 -name '*.xcworkspace' | head -1)"
+          workspace="${workspace#./}"
+          {
+            echo "workspace=$workspace"
+            echo "scheme=${workspace%.xcworkspace}"
+            echo "version=$(node -p "require('../../desktop/package.json').version")"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build simulator app
+        if: matrix.kind == 'simulator'
+        working-directory: apps/mobile/ios
+        env:
+          WORKSPACE: ${{ steps.xcode.outputs.workspace }}
+          SCHEME: ${{ steps.xcode.outputs.scheme }}
+          VERSION: ${{ steps.xcode.outputs.version }}
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -workspace "$WORKSPACE" -scheme "$SCHEME" -configuration Release \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            CODE_SIGNING_ALLOWED=NO | tail -n 200
+          app="$(ls -d "$RUNNER_TEMP"/dd/Build/Products/Release-iphonesimulator/*.app | head -1)"
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          ditto -c -k --keepParent "$app" "$GITHUB_WORKSPACE/out/snow-code-$VERSION-ios-simulator.zip"
+
+      - name: Build unsigned IPA
+        if: matrix.kind == 'device'
+        working-directory: apps/mobile/ios
+        env:
+          WORKSPACE: ${{ steps.xcode.outputs.workspace }}
+          SCHEME: ${{ steps.xcode.outputs.scheme }}
+          VERSION: ${{ steps.xcode.outputs.version }}
+        run: |
+          set -o pipefail
+          archive="$RUNNER_TEMP/SnowCode.xcarchive"
+          xcodebuild archive \
+            -workspace "$WORKSPACE" -scheme "$SCHEME" -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -archivePath "$archive" \
+            CODE_SIGNING_ALLOWED=NO | tail -n 200
+          app="$(ls -d "$archive"/Products/Applications/*.app | head -1)"
+          stage="$RUNNER_TEMP/ipa"
+          mkdir -p "$stage/Payload" "$GITHUB_WORKSPACE/out"
+          cp -R "$app" "$stage/Payload/"
+          (cd "$stage" && zip -qry "$GITHUB_WORKSPACE/out/snow-code-$VERSION-ios-unsigned.ipa" Payload)
+
+      - name: Upload iOS package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pkg-ios-${{ matrix.kind }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 7
+
+  draft_release:
+    name: Draft GitHub release
+    needs: [desktop_dmg, cli_launcher, android_apk, ios]
+    if: github.repository == 'Snowyyyyyy1/snow-code' && (github.event_name == 'push' || inputs.tag != '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: apps/desktop/package.json
+          sparse-checkout-cone-mode: false
+
+      - name: Check the tag matches the app version
+        run: |
+          version="$(node -p "require('./apps/desktop/package.json').version")"
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::Tag $TAG does not match apps/desktop version $version."
+            exit 1
+          fi
+
+      - name: Download packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pkg-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Write checksums and notes
+        run: |
+          cd release-assets
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+          dmg="$(ls -- *.dmg)"; apk="$(ls -- *.apk)"; tgz="$(ls -- *.tgz)"
+          sim="$(ls -- *-ios-simulator.zip)"; ipa="$(ls -- *.ipa)"
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          Snow Code $TAG, built by GitHub Actions from ${GITHUB_SHA::10}.
+
+          Only the Android APK is signed. The macOS and iOS builds are unsigned and not notarized.
+
+          | Package | Install |
+          | --- | --- |
+          | \`$dmg\` | macOS on Apple silicon. Open the DMG and drag Snow Code to Applications. The app is unsigned, so the first launch needs right-click → Open, or \`xattr -dr com.apple.quarantine "/Applications/Snow Code.app"\`. |
+          | \`$apk\` | Android (arm64). Allow installs from unknown sources, then open the APK. |
+          | \`$ipa\` | iPhone. Unsigned: re-sign it with your own Apple ID or certificate (for example with Sideloadly or AltStore) before installing. |
+          | \`$sim\` | iOS Simulator. Unzip, then \`xcrun simctl install booted <App>.app\`. |
+          | \`$tgz\` | The \`snw\` npm launcher, not published to npm. \`npm install -g ./$tgz\`. |
+
+          Check downloads against \`SHA256SUMS\`.
+          EOF
+
+      # Never touches a published release: an existing draft only gets its
+      # assets replaced, anything else fails.
+      - name: Create or update the draft release
+        run: |
+          if gh release view "$TAG" --json isDraft --jq .isDraft > "$RUNNER_TEMP/draft" 2>/dev/null; then
+            if [ "$(cat "$RUNNER_TEMP/draft")" != "true" ]; then
+              echo "::error::Release $TAG is already published; not changing it."
+              exit 1
+            fi
+            gh release upload "$TAG" release-assets/* --clobber
+            gh release edit "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+          else
+            gh release create "$TAG" release-assets/* --draft --verify-tag \
+              --title "Snow Code $TAG" --notes-file "$RUNNER_TEMP/notes.md"
+          fi
+          gh release view "$TAG" --json url,isDraft,assets --jq '{url, isDraft, assets: [.assets[].name]}'
