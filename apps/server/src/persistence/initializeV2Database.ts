@@ -31,14 +31,49 @@ const isProcessAlive = (pid: number): boolean => {
 const snapshotWorkerSource = `
 const { workerData } = require("node:worker_threads");
 const { DatabaseSync } = require("node:sqlite");
-const database = new DatabaseSync(workerData.sourcePath, { readOnly: true });
+const { pathToFileURL } = require("node:url");
+const location = workerData.immutable ? pathToFileURL(workerData.sourcePath) : workerData.sourcePath;
+if (workerData.immutable) location.search = "immutable=1";
+const database = new DatabaseSync(location, { readOnly: true });
 try {
-  database.exec("PRAGMA auto_vacuum = INCREMENTAL");
+  // Setting the mode a database already has writes its header, which a read-only handle refuses.
+  if (database.prepare("PRAGMA auto_vacuum").get().auto_vacuum === 0) {
+    database.exec("PRAGMA auto_vacuum = INCREMENTAL");
+  }
   database.prepare("VACUUM INTO ?").run(workerData.snapshotPath);
 } finally {
   database.close();
 }
 `;
+
+export class DatabaseSnapshotError extends Schema.TaggedError<DatabaseSnapshotError>()(
+  "DatabaseSnapshotError",
+  { sourcePath: Schema.String, snapshotPath: Schema.String, cause: Schema.Defect() },
+) {
+  override get message() {
+    return `Could not copy the database at ${this.sourcePath}.`;
+  }
+}
+
+/** Copies a database through a read-only handle, off the event loop. `immutable` skips locking and
+ * the -wal and -shm files a read-only handle would otherwise create; only for a database nothing writes. */
+export const snapshotDatabase = (
+  sourcePath: string,
+  snapshotPath: string,
+  options: { readonly immutable?: boolean } = {},
+) =>
+  Effect.callback<void, DatabaseSnapshotError>((resume) => {
+    const fail = (cause: unknown) =>
+      resume(Effect.fail(new DatabaseSnapshotError({ sourcePath, snapshotPath, cause })));
+    const worker = new NodeWorkerThreads.Worker(snapshotWorkerSource, {
+      eval: true,
+      workerData: { sourcePath, snapshotPath, immutable: options.immutable === true },
+    });
+    worker.once("error", fail);
+    worker.once("exit", (code) => (code === 0 ? resume(Effect.void) : fail({ exitCode: code })));
+    // Interruption waits for the worker to exit before the caller removes its directory.
+    return Effect.promise(() => worker.terminate());
+  });
 
 // Legacy names have no PID; newer copies stay while their process is alive.
 const removeAbandonedCopies = Effect.fn("removeAbandonedCopies")(function* (directory: string) {
@@ -74,20 +109,9 @@ export const initializeV2Database = Effect.fn("initializeV2Database")(function* 
       prefix: `.v2-import-${process.pid}-`,
     });
     const snapshotPath = path.join(temporaryDirectory, "snapshot.sqlite");
-    yield* Effect.callback<void, V2DatabaseImportError>((resume) => {
-      const fail = (cause: unknown) =>
-        resume(Effect.fail(new V2DatabaseImportError({ sourcePath, destinationPath, cause })));
-      const worker = new NodeWorkerThreads.Worker(snapshotWorkerSource, {
-        eval: true,
-        workerData: { sourcePath, snapshotPath },
-      });
-      worker.once("error", fail);
-      worker.once("exit", (code) =>
-        code === 0 ? resume(Effect.void) : fail(new Error(`Snapshot worker exited with ${code}`)),
-      );
-      // Interruption waits for the worker to exit before the scope removes its directory.
-      return Effect.promise(() => worker.terminate());
-    });
+    yield* snapshotDatabase(sourcePath, snapshotPath).pipe(
+      Effect.mapError((cause) => new V2DatabaseImportError({ sourcePath, destinationPath, cause })),
+    );
     // Publish only a complete snapshot, without replacing an existing V2 database.
     yield* fs.link(snapshotPath, destinationPath).pipe(
       Effect.catchIf(

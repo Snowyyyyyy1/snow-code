@@ -10,6 +10,7 @@ import {
   DATABASE_MIGRATIONS_FINISHED_MESSAGE,
   DATABASE_MIGRATIONS_STARTED_MESSAGE,
 } from "@t3tools/shared/databaseMigrationLog";
+import { T3_IMPORT_FINISHED_MESSAGE, T3_IMPORT_STARTED_MESSAGE } from "@t3tools/shared/t3ImportLog";
 import { assert, describe, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
@@ -983,10 +984,15 @@ describe("DesktopBackendManager", () => {
       yield* Deferred.await(migrated);
       assert.isNull(progress.at(-1));
 
+      // A T3 Code import at startup can outlast the deadline the same way.
+      yield* startInstance(yield* Ref.make(503), undefined, `INFO ${T3_IMPORT_STARTED_MESSAGE}\n`);
+      yield* TestClock.adjust(Duration.minutes(10));
+      assert.isTrue(Option.isNone(yield* Queue.poll(reports)));
+
       yield* startInstance(
         yield* Ref.make(503),
         undefined,
-        `${DATABASE_MIGRATIONS_STARTED_MESSAGE}\n${DATABASE_MIGRATIONS_FINISHED_MESSAGE}\n`,
+        `${T3_IMPORT_STARTED_MESSAGE}\n${T3_IMPORT_FINISHED_MESSAGE}\n${DATABASE_MIGRATIONS_STARTED_MESSAGE}\n${DATABASE_MIGRATIONS_FINISHED_MESSAGE}\n`,
       );
       yield* TestClock.adjust(Duration.seconds(179));
       assert.isTrue(Option.isNone(yield* Queue.poll(reports)));

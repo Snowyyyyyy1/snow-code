@@ -1,4 +1,5 @@
 import { resolveLocale } from "@t3tools/client-runtime/locales";
+import { installProductNameSubstitution } from "@t3tools/shared/productNameSubstitution";
 import * as Effect from "effect/Effect";
 import { initializeGT, setLocale } from "gt-i18n";
 
@@ -35,6 +36,7 @@ void initializeGT({
   locales: SUPPORTED_LOCALES,
   loadTranslations: async (locale) => (await CATALOGS[locale]!()).default,
 });
+installProductNameSubstitution();
 
 /** Activates the saved `language` client setting; "system" follows the OS language order. */
 export const applyLanguage = Effect.fn("desktop.i18n.applyLanguage")(function* (language: string) {

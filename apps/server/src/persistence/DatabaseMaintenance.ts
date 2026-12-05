@@ -38,7 +38,7 @@ export class DatabaseInUseError extends Schema.TaggedError<DatabaseInUseError>()
 ) {
   override get message() {
     if (this.pid !== undefined) {
-      return `Stop T3 Code server process ${this.pid}${this.serviceManaged ? "" : ", which the background service did not start,"} before repairing the database.`;
+      return `Stop Snow Code server process ${this.pid}${this.serviceManaged ? "" : ", which the background service did not start,"} before repairing the database.`;
     }
     return "Stop the T3 Code server and desktop app, including any version before 0.1.0, before repairing the database.";
   }
@@ -387,7 +387,7 @@ const sqliteTempDirectory = Effect.gen(function* () {
   return ".";
 });
 
-const freeBytes = (directory: string) =>
+export const freeBytes = (directory: string) =>
   Effect.tryPromise({
     try: () => NodeFSP.statfs(directory),
     catch: (cause) => new DiskSpaceCheckError({ path: directory, cause }),

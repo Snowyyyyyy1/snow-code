@@ -41,7 +41,7 @@ A reminder rings once. Changing its time sets it again; a finished to-do does no
 
 ## Turn a to-do into a thread
 
-Click the speech-bubble button on a to-do (long-press on mobile) and choose a project. T3 Code opens a new-thread draft with the to-do and its subtasks as a checklist; you can include the to-dos above it, edit the prompt, and pick the model before sending.
+Click the speech-bubble button on a to-do (long-press on mobile) and choose a project. Snow Code opens a new-thread draft with the to-do and its subtasks as a checklist; you can include the to-dos above it, edit the prompt, and pick the model before sending.
 
 The to-do then shows its thread's state—working, needs you, snoozed, unread, or done—and opens the thread when clicked. When the thread is settled, the to-do checks itself off; un-settling the thread reopens it. A to-do you checked off yourself stays checked.
 

@@ -622,13 +622,13 @@ describe("workflowAnswer", () => {
       workflowAnswer({
         choice: "Hold",
         reason: "Too risky",
-        answeredBy: "t3 workflow signal",
+        answeredBy: "snw workflow signal",
         answeredAt: "2026-11-24T10:00:00.000Z",
       }),
     ).toEqual({
       choice: "Hold",
       reason: "Too risky",
-      answeredBy: "t3 workflow signal",
+      answeredBy: "snw workflow signal",
       answeredBySession: null,
       answeredAt: "2026-11-24T10:00:00.000Z",
     });
@@ -645,7 +645,7 @@ describe("workflowAnswer", () => {
     expect(own(fromBrowser, "session-b")).toBe(false);
     // An agent and the CLI answer as a thread or a tool, which no viewer is.
     expect(own({ answeredBy: "Fix the login bug" }, "session-a")).toBe(false);
-    expect(own({ answeredBy: "t3 workflow signal" }, "session-a")).toBe(false);
+    expect(own({ answeredBy: "snw workflow signal" }, "session-a")).toBe(false);
     // An answer kept before answers recorded a session, and a viewer whose own is not known.
     expect(own({ answeredBy: "Chrome on Linux" }, "session-a")).toBe(false);
     expect(own({}, undefined)).toBe(false);
@@ -723,15 +723,20 @@ describe("workflow references", () => {
 
 describe("workflowStepTime", () => {
   it("keeps one shape down the column", () => {
-    expect(workflowStepTime(9)).toBe("0.1s");
-    expect(workflowStepTime(342)).toBe("0.3s");
-    expect(workflowStepTime(9_700)).toBe("9.7s");
-    expect(workflowStepTime(9_949)).toBe("9.9s");
-    expect(workflowStepTime(9_950)).toBe("10s");
-    expect(workflowStepTime(4_000)).toBe("4s");
-    expect(workflowStepTime(12_400)).toBe("12s");
-    expect(workflowStepTime(59_499)).toBe("59s");
-    expect(workflowStepTime(59_500)).toBe("1m 0s");
+    expect(workflowStepTime(9, undefined, "en-US")).toBe("0.1s");
+    expect(workflowStepTime(342, undefined, "en-US")).toBe("0.3s");
+    expect(workflowStepTime(1_450, undefined, "en-US")).toBe("1.4s");
+    expect(workflowStepTime(9_700, undefined, "en-US")).toBe("9.7s");
+    expect(workflowStepTime(9_949, undefined, "en-US")).toBe("9.9s");
+    expect(workflowStepTime(9_950, undefined, "en-US")).toBe("10s");
+    expect(workflowStepTime(4_000, undefined, "en-US")).toBe("4s");
+    expect(workflowStepTime(12_400, undefined, "en-US")).toBe("12s");
+    expect(workflowStepTime(59_499, undefined, "en-US")).toBe("59s");
+    expect(workflowStepTime(59_500, undefined, "en-US")).toBe("1m 0s");
+  });
+
+  it("uses the app language's decimal separator", () => {
+    expect(workflowStepTime(1_500, undefined, "de")).toBe("1,5s");
   });
 });
 
@@ -854,8 +859,8 @@ describe("workflowOneLine", () => {
 describe("workflowWithdrawal", () => {
   it("reads who withdrew a question, and why, off its result", () => {
     expect(
-      workflowWithdrawal({ withdrawn: { by: "t3 CLI", reason: "settled elsewhere" } }),
-    ).toEqual({ by: "t3 CLI", reason: "settled elsewhere" });
+      workflowWithdrawal({ withdrawn: { by: "snw CLI", reason: "settled elsewhere" } }),
+    ).toEqual({ by: "snw CLI", reason: "settled elsewhere" });
     expect(workflowWithdrawal({ withdrawn: { by: "run r1", reason: null } })).toEqual({
       by: "run r1",
       reason: null,

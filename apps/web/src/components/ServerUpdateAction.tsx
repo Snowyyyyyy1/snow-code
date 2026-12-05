@@ -175,7 +175,7 @@ export function useServerUpdate() {
         description:
           selfUpdate === "desktop-managed"
             ? m(msg`Desktop app relaunched on ${{ version: result.value.targetVersion }}.`)
-            : m(msg`Reconnected on t3@${{ version: result.value.targetVersion }}.`),
+            : m(msg`Reconnected on @snowyy/snw@${{ version: result.value.targetVersion }}.`),
       });
     }
     return { status: "updated" };
@@ -463,7 +463,7 @@ export function OutdatedServerUpdateAction({
     toastManager.add({
       type: "success",
       title: m(msg`${{ serverLabel }} updated`),
-      description: m(msg`Reconnected on t3@${{ version: result.value.targetVersion }}.`),
+      description: m(msg`Reconnected on @snowyy/snw@${{ version: result.value.targetVersion }}.`),
     });
   };
   if (fromVersion !== undefined && crossesReleaseTrack(fromVersion, targetVersion)) {
