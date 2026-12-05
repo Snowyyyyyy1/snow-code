@@ -8,6 +8,7 @@ import {
   type ModelSelection,
   NodeId,
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
+  botIdFromThreadTags,
   TurnItemId,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
@@ -67,6 +68,7 @@ import {
   latestProviderTurnForAttempt,
   resolveProjectProviderInstanceEnabled,
   SECRET_REQUEST_UNSAVED_NOTE,
+  inheritedThreadTags,
 } from "@t3tools/contracts";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -91,6 +93,13 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as BotStore from "../bots/BotStore.ts";
+import {
+  hiddenBotsFor,
+  isHiddenScheduledTask,
+  isHiddenThread,
+  launchRuntimeModeFor,
+} from "../bots/privateBots.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
@@ -142,6 +151,7 @@ import {
   taskPrompt,
 } from "./delegatedTaskModes.ts";
 import {
+  assertBotLaunchCapacity,
   assertTargetWithinLimits,
   isLiveCallerShell,
   readableDelegatedTaskId,
@@ -1462,6 +1472,7 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+  const botStore = yield* BotStore.BotStore;
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
   const projects = yield* ProjectService.ProjectService;
@@ -1587,11 +1598,13 @@ const make = Effect.gen(function* () {
   const loadTargetThread = Effect.fn("OrchestratorMcpService.loadTargetThread")(function* (
     scope: McpInvocationScope,
     threadId: ThreadId,
+    callerTags: ReadonlyArray<string> | undefined,
   ) {
     const shell = yield* threadManagement
       .getThreadShell(threadId)
       .pipe(Effect.mapError(threadManagementFailure));
-    if (shell === null || shell.deletedAt !== null) {
+    const hidden = yield* hiddenBotsFor(botStore, callerTags);
+    if (shell === null || shell.deletedAt !== null || isHiddenThread(hidden, shell.tags)) {
       return yield* threadNotFound(
         threadManagement,
         scope,
@@ -1613,7 +1626,7 @@ const make = Effect.gen(function* () {
     const target: Pick<OrchestrationV2ThreadProjection, "thread"> =
       caller.parent !== undefined && threadId === caller.parent.thread.id
         ? caller.parent
-        : yield* loadTargetThread(scope, threadId);
+        : yield* loadTargetThread(scope, threadId, caller.parent?.thread.tags);
     return { ...caller, target } as const;
   });
 
@@ -1700,7 +1713,8 @@ const make = Effect.gen(function* () {
         : yield* threadManagement
             .getThreadShell(candidate)
             .pipe(Effect.mapError(threadManagementFailure));
-    if (shell === null || shell.deletedAt !== null) {
+    const hidden = yield* hiddenBotsFor(botStore, parent?.thread.tags);
+    if (shell === null || shell.deletedAt !== null || isHiddenThread(hidden, shell.tags)) {
       return yield* threadNotFound(
         threadManagement,
         scope,
@@ -2559,10 +2573,24 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const visibleScheduledTasks = Effect.fn("OrchestratorMcpService.visibleScheduledTasks")(
+    function* (tasks: ReadonlyArray<ScheduledTask>, callerTags: ReadonlyArray<string> | undefined) {
+      const hidden = yield* hiddenBotsFor(botStore, callerTags);
+      return yield* Effect.filter(tasks, (task) =>
+        isHiddenScheduledTask(hidden, task, (threadId) =>
+          threadManagement.getThreadShell(threadId).pipe(
+            Effect.map((shell) => shell?.tags),
+            Effect.mapError(threadManagementFailure),
+          ),
+        ).pipe(Effect.map((isHidden) => !isHidden)),
+      );
+    },
+  );
+
   /**
    * A scheduled task the caller may change: one whose runs execute at modes no
    * broader than the caller's own, so editing its prompt cannot run work above
-   * the caller's limits.
+   * the caller's limits. Another bot's private task reads as missing.
    */
   const loadScheduledTask = Effect.fn("OrchestratorMcpService.loadScheduledTask")(function* (
     scheduledTaskId: ScheduledTask["id"],
@@ -2570,6 +2598,7 @@ const make = Effect.gen(function* () {
       readonly runtimeMode: RuntimeMode;
       readonly interactionMode: ProviderInteractionMode;
     },
+    callerTags: ReadonlyArray<string> | undefined,
   ): Effect.fn.Return<ScheduledTask, OrchestratorMcpFailure> {
     const { tasks } = yield* scheduledTasks
       .list()
@@ -2578,7 +2607,10 @@ const make = Effect.gen(function* () {
           failure("orchestration_error", `Could not load scheduled task: ${error.message}`),
         ),
       );
-    const task = tasks.find((candidate) => candidate.id === scheduledTaskId);
+    const [task] = yield* visibleScheduledTasks(
+      tasks.filter((candidate) => candidate.id === scheduledTaskId),
+      callerTags,
+    );
     if (task === undefined) {
       return yield* failure("task_not_found", `Scheduled task ${scheduledTaskId} was not found.`);
     }
@@ -2605,6 +2637,8 @@ const make = Effect.gen(function* () {
       }
       const modelSelection =
         parent?.thread.modelSelection ?? (yield* projectDefaultModelSelection(project));
+      // A bot that schedules work from its own thread owns that work.
+      const callerBotId = botIdFromThreadTags(parent?.thread.tags) ?? null;
       const derivedTitle = promptTitle(input.prompt);
       const title =
         firstLineTitle(input.title) ?? (derivedTitle.length > 0 ? derivedTitle : "Scheduled task");
@@ -2637,6 +2671,7 @@ const make = Effect.gen(function* () {
         createdBy: "agent",
         creationSource: "mcp",
         ...(commandId === undefined ? {} : { commandId }),
+        ...(callerBotId === null ? {} : { botId: callerBotId }),
       };
       // A replayed key rewrites the task it created, which its user may since have raised or
       // rebound: that is an edit of the task as it now stands.
@@ -2672,21 +2707,25 @@ const make = Effect.gen(function* () {
               failure("orchestration_error", `Could not list scheduled tasks: ${error.message}`),
             ),
           );
-        return {
-          tasks: tasks
-            .filter(
-              (task) =>
-                (projectId === undefined || task.projectId === projectId) &&
-                (input.scheduledTaskId === undefined || task.id === input.scheduledTaskId),
-            )
-            .map((task) => scheduledTaskSummary(task, false)),
-        };
+        const visible = yield* visibleScheduledTasks(
+          tasks.filter(
+            (task) =>
+              (projectId === undefined || task.projectId === projectId) &&
+              (input.scheduledTaskId === undefined || task.id === input.scheduledTaskId),
+          ),
+          parent?.thread.tags,
+        );
+        return { tasks: visible.map((task) => scheduledTaskSummary(task, false)) };
       },
     ),
     updateScheduledTask: Effect.fn("OrchestratorMcpService.updateScheduledTask")(
       function* (scope, input) {
         const { parent, limits } = yield* loadCaller(scope, ["runs"]);
-        const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
+        const existing = yield* loadScheduledTask(
+          input.scheduledTaskId,
+          limits,
+          parent?.thread.tags,
+        );
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
         if (
           input.bindToCurrentThread === true &&
@@ -2763,7 +2802,11 @@ const make = Effect.gen(function* () {
     deleteScheduledTask: Effect.fn("OrchestratorMcpService.deleteScheduledTask")(
       function* (scope, input) {
         const { parent, limits } = yield* loadCaller(scope, ["runs"]);
-        const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
+        const existing = yield* loadScheduledTask(
+          input.scheduledTaskId,
+          limits,
+          parent?.thread.tags,
+        );
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
         yield* scheduledTasks
           .delete({ id: existing.id })
@@ -3114,10 +3157,11 @@ const make = Effect.gen(function* () {
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
       });
-      const runtimeMode = yield* resolveRuntimeMode(
-        parent.thread.runtimeMode,
-        input.runtimeMode,
-        target,
+      // The child keeps its parent's bot, so a private bot's child never runs above auto.
+      const runtimeMode = yield* launchRuntimeModeFor(
+        botStore,
+        parent.thread.tags,
+        yield* resolveRuntimeMode(parent.thread.runtimeMode, input.runtimeMode, target),
       );
       const interactionMode = yield* resolveInteractionMode(
         parent.thread.interactionMode,
@@ -3528,6 +3572,9 @@ const make = Effect.gen(function* () {
                     .getThreadShell(threadId)
                     .pipe(Effect.mapError(threadManagementFailure))
                 : null;
+              if (!isRetryOfAcceptedCreation) {
+                yield* assertBotLaunchCapacity(botStore, threadManagement, parent.thread);
+              }
               const target = yield* resolveTargetRechecking({
                 parent,
                 target:
@@ -3542,10 +3589,10 @@ const make = Effect.gen(function* () {
                 skipProjectEnablementFilter: isRetryOfAcceptedCreation,
                 skipAgentModeRefusal: isRetryOfAcceptedCreation,
               });
-              const runtimeMode = yield* resolveRuntimeMode(
-                parent.thread.runtimeMode,
-                request.runtimeMode,
-                target,
+              const runtimeMode = yield* launchRuntimeModeFor(
+                botStore,
+                inheritedThreadTags(parent.thread.tags),
+                yield* resolveRuntimeMode(parent.thread.runtimeMode, request.runtimeMode, target),
               );
               const interactionMode = yield* resolveInteractionMode(
                 parent.thread.interactionMode,
@@ -3589,6 +3636,7 @@ const make = Effect.gen(function* () {
                   ...(parent.thread.toolOverrides === undefined
                     ? {}
                     : { toolOverrides: parent.thread.toolOverrides }),
+                  tags: inheritedThreadTags(parent.thread.tags),
                   ...(parent.thread.linkOrigin === undefined
                     ? {}
                     : { linkOrigin: parent.thread.linkOrigin }),
@@ -3776,14 +3824,16 @@ const make = Effect.gen(function* () {
               );
       const cursor = input.cursor ?? 0;
       const limit = input.limit ?? DEFAULT_THREAD_LIST_LIMIT;
+      const hidden = yield* hiddenBotsFor(botStore, parent?.thread.tags);
       let page: ReadonlyArray<OrchestrationV2ThreadShell>;
       let total: number;
-      if (statuses === null && input.snoozed === undefined) {
+      if (statuses === null && input.snoozed === undefined && hidden.size === 0) {
         total = candidates.length;
         page = yield* shellsOf(candidates.slice(cursor, cursor + limit));
       } else {
-        // Status and snooze state are derived from the shell.
+        // Status, snooze state and the thread's bot are read from the shell.
         const filtered = (yield* shellsOf(candidates))
+          .filter((thread) => !isHiddenThread(hidden, thread.tags))
           .filter((thread) => statuses === null || statuses.has(threadStatus(thread)))
           .filter(
             (thread) => input.snoozed === undefined || isSnoozed(thread, nowMs) === input.snoozed,
@@ -4150,4 +4200,5 @@ export const layer: Layer.Layer<
   | SecretRequests.SecretRequests
   | ServerSettings.ServerSettingsService
   | RemoteDelegation.RemoteDelegation
+  | BotStore.BotStore
 > = Layer.effect(OrchestratorMcpService, make);

@@ -34,6 +34,8 @@ export const verifyWebhookSignature = Effect.fn("webhookVerification.verifyWebho
     const prefix = input.signature.prefix;
     if (prefix !== "" && !value.toLowerCase().startsWith(prefix.toLowerCase())) return false;
     const candidate = value.slice(prefix.length);
+    if (input.signature.encoding === "token")
+      return yield* constantTimeEquals(candidate, input.secret);
     const tag =
       input.signature.encoding === "hex"
         ? Hex.decode(candidate.toLowerCase())

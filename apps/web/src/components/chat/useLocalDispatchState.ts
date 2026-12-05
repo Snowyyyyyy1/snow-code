@@ -1,4 +1,5 @@
 import {
+  botGroupIdFromThreadTags,
   type EnvironmentId,
   type MessageId,
   type ProviderInstanceId,
@@ -45,6 +46,7 @@ export function useLocalDispatchState(input: {
     hasPendingApproval: input.activePendingApproval !== null,
     hasPendingUserInput: input.activePendingUserInput !== null,
     threadError: input.threadError,
+    startsNoRun: botGroupIdFromThreadTags(input.activeThread?.source.tags) !== undefined,
   });
   const activeLocalDispatch = serverAcknowledgedLocalDispatch ? null : localDispatch;
   const beginLocalDispatch = (options?: {

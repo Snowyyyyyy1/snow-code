@@ -586,6 +586,29 @@ describe("MuseAdapterV2", () => {
     ),
   );
 
+  it.effect("adds the bot identity to the hidden first part, after the runtime instructions", () =>
+    Effect.gen(function* () {
+      const identity = "<snow_bot_identity>\nYou are Pip.\n</snow_bot_identity>";
+      const firstPartFor = Effect.fnUntraced(function* (botIdentity: string | undefined) {
+        const fake = yield* makeFakeMuse();
+        const harness = yield* makeHarness(fake);
+        yield* harness.runtime.startTurn({
+          ...(yield* turnInput(harness.providerThread, 1, harness.policy)),
+          ...(botIdentity === undefined ? {} : { botIdentity }),
+        });
+        const call = yield* fake.takeCall("turn/start");
+        const input = call.params.input as ReadonlyArray<{ type: string; text?: string }>;
+        assert.deepStrictEqual(input[1], { type: "text", text: "Hello Muse" });
+        assert.strictEqual(call.params.displayText, "Hello Muse");
+        return input[0]?.text ?? "";
+      });
+      const plain = yield* firstPartFor(undefined);
+      assert.include(plain, "<runtime_info>");
+      assert.notInclude(plain, "snow_bot_identity");
+      assert.strictEqual(yield* firstPartFor(identity), `${plain}\n\n${identity}`);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
   it.effect("pins sessions and turns to native canonical case", () =>
     Effect.gen(function* () {
       using _realpath = vi.spyOn(NodeFSP, "realpath").mockResolvedValue("/workspace/eevee");

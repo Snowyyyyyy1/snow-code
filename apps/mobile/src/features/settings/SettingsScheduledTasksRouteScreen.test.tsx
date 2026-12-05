@@ -49,6 +49,7 @@ vi.mock("../../components/EnvironmentMachineSymbol", () => ({
   EnvironmentMachineSymbol: () => null,
   ENVIRONMENT_MACHINE_SYMBOLS: {},
 }));
+vi.mock("../bots/BotAvatar", () => ({ BotAvatar: () => null }));
 vi.mock("../../components/ui/Menu", () => ({
   Menu: ({
     actions,
@@ -145,6 +146,7 @@ vi.mock("../../state/query", () => ({
   useEnvironmentQuery: () => ({ data: { tasks: mocks.tasks, threads: [] } }),
 }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.upsert }));
+vi.mock("../../state/bots", () => ({ useEnvironmentBots: () => [] }));
 vi.mock("../../state/queries", () => ({
   usePaginatedBranches: () => ({ refs: [], data: null, error: null }),
 }));

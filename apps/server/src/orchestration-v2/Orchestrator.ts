@@ -14,7 +14,12 @@ import {
   runRanAfter,
   usageLimitBlockedRun,
 } from "@t3tools/shared/orchestrationV2ThreadError";
-import { threadIssueKeysEqual } from "@t3tools/contracts";
+import {
+  botIdFromThreadTags,
+  botThreadTag,
+  isBotThreadTag,
+  threadIssueKeysEqual,
+} from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
@@ -25,6 +30,7 @@ import {
 } from "../sourceControl/threadPullRequests.ts";
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  botGroupIdFromThreadTags,
   type ChatAttachment,
   CommandId,
   type GuestMessageId,
@@ -321,6 +327,16 @@ export class OrchestratorSubagentThreadReadOnlyError extends Schema.TaggedError<
   }
 }
 
+/** A bot group chat's thread runs no provider; only its owner posts there, through BotGroups. */
+export class OrchestratorBotGroupThreadError extends Schema.TaggedError<OrchestratorBotGroupThreadError>()(
+  "OrchestratorBotGroupThreadError",
+  { commandId: CommandId, threadId: ThreadId },
+) {
+  override get message(): string {
+    return "This thread is a bot group chat and takes messages only from its owner in the chat. Message a member bot's own thread instead.";
+  }
+}
+
 /** The thread is moving, or has moved, to a linked environment and takes no new turns here. */
 export class OrchestratorThreadMovedError extends Schema.TaggedError<OrchestratorThreadMovedError>()(
   "OrchestratorThreadMovedError",
@@ -425,6 +441,7 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorCommandPreviouslyRejectedError,
   OrchestratorCommandIdConflictError,
   OrchestratorSubagentThreadReadOnlyError,
+  OrchestratorBotGroupThreadError,
   OrchestratorThreadMovedError,
   OrchestratorThreadAboveModeLimitError,
   OrchestratorProviderSelectionBusyError,
@@ -572,6 +589,9 @@ export interface OrchestratorV2Shape {
     OrchestratorV2Error
   >;
   readonly countThreads: () => Effect.Effect<number, OrchestratorV2Error>;
+  readonly countActiveThreadsStartedBy: (
+    senderThreadId: ThreadId,
+  ) => Effect.Effect<number, OrchestratorV2Error>;
   readonly listActiveShellIndex: () => Effect.Effect<
     ReadonlyArray<ActiveShellIndexEntry>,
     OrchestratorV2Error
@@ -707,6 +727,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.pin.reorder":
     case "thread.active.reorder":
     case "thread.tag.set":
+    case "thread.bot.set":
     case "thread.tool-overrides.set":
     case "thread.visit":
     case "thread.mark-unread":
@@ -4347,6 +4368,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       branch: command.branch,
       worktreePath: command.worktreePath,
       ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),
+      ...(command.tags === undefined || command.tags.length === 0 ? {} : { tags: command.tags }),
       activeProviderThreadId: null,
       pullRequests: [],
       ...(command.linkOrigin === undefined ? {} : { linkOrigin: command.linkOrigin }),
@@ -4694,6 +4716,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.unpin"
           | "thread.pin.reorder"
           | "thread.tag.set"
+          | "thread.bot.set"
           | "thread.tool-overrides.set"
           | "thread.active.reorder"
           | "thread.mark-unread"
@@ -5095,11 +5118,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     // A repaired project folder keeps the thread's path fields, but live sessions still run in the old folder.
     const workspaceSessionsDetach = workspaceChanged || command.type === "thread.workspace.move";
-    const toolOverridesChanged =
-      command.type === "thread.tool-overrides.set" &&
-      !threadToolOverridesEqual(command.toolOverrides, thread.toolOverrides);
+    // A session's tools are fixed when it opens, and a bot brings its own tools and rules.
+    const sessionToolsChanged =
+      (command.type === "thread.tool-overrides.set" &&
+        !threadToolOverridesEqual(command.toolOverrides, thread.toolOverrides)) ||
+      (command.type === "thread.bot.set" &&
+        (botIdFromThreadTags(thread.tags) ?? null) !== command.botId);
     const needsProviderState =
-      toolOverridesChanged ||
+      sessionToolsChanged ||
       command.type === "thread.runtime-mode.set" ||
       command.type === "thread.model-selection.set" ||
       command.type === "provider.switch" ||
@@ -5163,7 +5189,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   (session) => !session.capabilities.sessions.supportsRuntimeModeSwitchInSession,
                 )
                 .map((session) => session.id)
-            : toolOverridesChanged
+            : sessionToolsChanged
               ? (providerContext?.providerSessions ?? []).map((session) => session.id)
               : (providerSwitchPlan?.releaseProviderSessionIds ?? []),
     );
@@ -5214,7 +5240,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     const now = yield* DateTime.now;
-    if (toolOverridesChanged) {
+    if (sessionToolsChanged) {
       const projection = yield* loadProjectionForCommand(command, ["runs", "runtimeRequests"], {
         turnItemTypes: [],
       });
@@ -5223,7 +5249,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: "Tools can change once the thread's current work finishes.",
+          cause:
+            command.type === "thread.bot.set"
+              ? "The bot can change once the thread's current work finishes."
+              : "Tools can change once the thread's current work finishes.",
         });
       }
     }
@@ -5502,6 +5531,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ? current
                 : [...current, command.tag]
               : current.filter((tag) => tag !== command.tag),
+          };
+        }
+        case "thread.bot.set": {
+          const kept = (thread.tags ?? []).filter((tag) => !isBotThreadTag(tag));
+          return {
+            ...thread,
+            tags: command.botId === null ? kept : [...kept, botThreadTag(command.botId)],
           };
         }
         case "thread.mark-unread": {
@@ -6030,6 +6066,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.active.reorder":
           return "thread.active-reordered" as const;
         case "thread.tag.set":
+        case "thread.bot.set":
           return "thread.tags-updated" as const;
         case "thread.tool-overrides.set":
           return "thread.tool-overrides-updated" as const;
@@ -6266,7 +6303,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                           ? "Runtime mode changed."
                           : command.type === "thread.tool-overrides.set"
                             ? "Tools changed."
-                            : "Provider or model selection changed.",
+                            : command.type === "thread.bot.set"
+                              ? "Bot changed."
+                              : "Provider or model selection changed.",
               },
             });
             const pendingEffect = {
@@ -6287,7 +6326,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                           ? "Runtime mode changed."
                           : command.type === "thread.tool-overrides.set"
                             ? "Tools changed."
-                            : "Provider or model selection changed.",
+                            : command.type === "thread.bot.set"
+                              ? "Bot changed."
+                              : "Provider or model selection changed.",
                 // Terminal detaches revoke MCP credentials; reattachments need other detach reasons to preserve them.
                 ...(command.type === "thread.archive" ? { revokeMcpCredential: true } : {}),
               },
@@ -7667,7 +7708,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   // Providers own native subagent conversations; messages cannot target them, and adapters ask questions on the parent.
-  const refuseNativeSubagentMessage = Effect.fnUntraced(function* (
+  const refuseReadOnlyThread = Effect.fnUntraced(function* (
     command: Pick<OrchestrationV2Command, "commandId"> & { readonly threadId: ThreadId },
   ) {
     const thread = yield* projectionStore
@@ -7679,6 +7720,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     if (isProviderNativeSubagentThread(thread)) {
       return yield* new OrchestratorSubagentThreadReadOnlyError({
+        commandId: command.commandId,
+        threadId: command.threadId,
+      });
+    }
+    // Every writer reaches here, so an agent's send cannot start a turn in a group chat.
+    if (botGroupIdFromThreadTags(thread.tags) !== undefined) {
+      return yield* new OrchestratorBotGroupThreadError({
         commandId: command.commandId,
         threadId: command.threadId,
       });
@@ -17147,6 +17195,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.pin.reorder":
       case "thread.active.reorder":
       case "thread.tag.set":
+      case "thread.bot.set":
       case "thread.tool-overrides.set":
       case "thread.mark-unread":
       case "thread.pull-request.link":
@@ -17167,7 +17216,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.metadata.update": {
         const continuation = metadataUpdateContinuation(command);
         if (continuation !== undefined) {
-          const thread = yield* refuseNativeSubagentMessage(command);
+          const thread = yield* refuseReadOnlyThread(command);
           yield* refuseMovedThread(command, thread.handoff);
         }
         yield* dispatchThreadMutation(command, events, effects);
@@ -17197,7 +17246,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchThreadProjectAdoptFolder(command, events);
         break;
       case "message.dispatch": {
-        const thread = yield* refuseNativeSubagentMessage(command);
+        const thread = yield* refuseReadOnlyThread(command);
         yield* refuseMovedThread(command, thread.handoff);
         const guestSend =
           command.guestMessageId === undefined
@@ -18741,6 +18790,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     countThreads: Effect.fn("OrchestratorV2.countThreads")(function () {
       return projectionStore.countThreads().pipe(Effect.mapError(shellProjectionError));
     }),
+    countActiveThreadsStartedBy: Effect.fn("OrchestratorV2.countActiveThreadsStartedBy")(
+      function (senderThreadId) {
+        return projectionStore
+          .countActiveThreadsStartedBy(senderThreadId)
+          .pipe(Effect.mapError(shellProjectionError));
+      },
+    ),
     listActiveShellIndex: Effect.fn("OrchestratorV2.listActiveShellIndex")(function () {
       return projectionStore.listActiveShellIndex().pipe(Effect.mapError(shellProjectionError));
     }),

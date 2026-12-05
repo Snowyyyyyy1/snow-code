@@ -125,6 +125,13 @@ import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
+import * as BotImport from "./bots/BotImport.ts";
+import * as BotMemoryStore from "./bots/BotMemoryStore.ts";
+import * as BotGroups from "./bots/BotGroups.ts";
+import * as BotService from "./bots/BotService.ts";
+import * as TelegramChannel from "./bots/channels/TelegramChannel.ts";
+import * as BotStore from "./bots/BotStore.ts";
+import { refusePrivateBotFullAccess } from "./bots/privateBots.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
@@ -1450,6 +1457,12 @@ export const layerWsRpc = (
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
+      const botStore = yield* BotStore.BotStore;
+      const botMemories = yield* BotMemoryStore.BotMemoryStore;
+      const botImport = yield* BotImport.BotImport;
+      const botService = yield* BotService.BotService;
+      const botGroups = yield* BotGroups.BotGroups;
+      const telegramChannel = yield* TelegramChannel.TelegramChannel;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
@@ -2037,20 +2050,38 @@ export const layerWsRpc = (
             Effect.andThen(
               startup
                 .enqueueCommand(
-                  (command.type === "prepared-run.retry"
-                    ? threadLaunch.retryPreparation(command)
-                    : ThreadMessageIntake.dispatchCommand(
-                        ThreadManagementService.withCreationProvenance(command, {
-                          createdBy: "user",
-                          creationSource:
-                            "creationSource" in command ? command.creationSource : "web",
-                        }),
-                        {
-                          managesProviders:
-                            currentSession.scopes.includes(AuthProvidersManageScope),
-                        },
-                      )
-                  ).pipe(Effect.provide(intakeContext)),
+                  refusePrivateBotFullAccess(
+                    botStore,
+                    threadManagement.getThreadShell,
+                    command,
+                  ).pipe(
+                    Effect.andThen(
+                      command.type === "prepared-run.retry"
+                        ? threadLaunch.retryPreparation(command)
+                        : // A group chat's thread runs no provider; its members answer instead.
+                          (command.type === "message.dispatch"
+                            ? botGroups.postOwnerMessage(command)
+                            : Effect.succeed(null)
+                          ).pipe(
+                            Effect.filterOrElse(
+                              (posted) => posted !== null,
+                              () =>
+                                ThreadMessageIntake.dispatchCommand(
+                                  ThreadManagementService.withCreationProvenance(command, {
+                                    createdBy: "user",
+                                    creationSource:
+                                      "creationSource" in command ? command.creationSource : "web",
+                                  }),
+                                  {
+                                    managesProviders:
+                                      currentSession.scopes.includes(AuthProvidersManageScope),
+                                  },
+                                ),
+                            ),
+                          ),
+                    ),
+                    Effect.provide(intakeContext),
+                  ),
                 )
                 .pipe(
                   Effect.map((result) => ({ sequence: result.sequence })),
@@ -2415,6 +2446,34 @@ export const layerWsRpc = (
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(scheduledTasks.rotateWebhookToken(input)),
           ),
+        [WS_METHODS.botsList]: (_input) => Effect.map(botStore.list, (bots) => ({ bots })),
+        [WS_METHODS.botsSubscribe]: (_input) =>
+          botStore.streamChanges.pipe(Stream.map((bots) => ({ bots }))),
+        [WS_METHODS.botsGet]: (input) => Effect.map(botStore.get(input.id), (bot) => ({ bot })),
+        [WS_METHODS.botsCreate]: (input) =>
+          Effect.map(botService.create(input), (bot) => ({ bot })),
+        [WS_METHODS.botsUpdate]: (input) =>
+          Effect.map(botService.update(input), (bot) => ({ bot })),
+        [WS_METHODS.botsDelete]: (input) =>
+          Effect.as(botService.delete(input.id), { id: input.id }),
+        [WS_METHODS.botsMemoryList]: (input) =>
+          Effect.map(botMemories.list(input.botId), (entries) => ({ entries })),
+        [WS_METHODS.botsMemoryWrite]: (input) =>
+          Effect.map(botMemories.write(input.botId, input.entry), ({ entry }) => ({ entry })),
+        [WS_METHODS.botsMemoryDelete]: (input) =>
+          Effect.as(botMemories.delete(input.botId, input), input),
+        [WS_METHODS.botsImportCindy]: (input) => botImport.importCindy(input),
+        [WS_METHODS.botsImportNowledge]: (input) => botImport.importNowledge(input),
+        [WS_METHODS.botsTelegramTokenGet]: (input) => telegramChannel.tokenStatus(input.id),
+        [WS_METHODS.botsTelegramTokenSet]: (input) => telegramChannel.setToken(input),
+        [WS_METHODS.botsGroupsList]: (_input) =>
+          Effect.map(botGroups.list, (groups) => ({ groups })),
+        [WS_METHODS.botsGroupsCreate]: (input) =>
+          Effect.map(botGroups.create(input), (group) => ({ group })),
+        [WS_METHODS.botsGroupsUpdate]: (input) =>
+          Effect.map(botGroups.update(input), (group) => ({ group })),
+        [WS_METHODS.botsGroupsDelete]: (input) =>
+          Effect.as(botGroups.delete(input.id), { id: input.id }),
         [WS_METHODS.guestShareCreate]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(guestShares.create(input)),
@@ -3278,6 +3337,7 @@ export const layerWsRpc = (
               input.resource._tag === "attachment" ||
               input.resource._tag === "native-app-icon" ||
               input.resource._tag === "environment-theme-background" ||
+              input.resource._tag === "bot-avatar" ||
               input.resource._tag === "tool-output-image" ||
               input.resource._tag === SOURCE_CONTROL_MEDIA_ASSET ||
               // A network path is served only from the thread's project, looked up below.

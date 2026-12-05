@@ -23,6 +23,24 @@ describe("ScheduledTaskSchedule", () => {
     });
   });
 
+  it("accepts a five-field cron expression in a named zone", () => {
+    expect(
+      decodeUpsertSchedule({
+        type: "cron",
+        expression: " 0 9 * * 1-5 ",
+        timeZone: "Europe/Berlin",
+      }),
+    ).toEqual({ type: "cron", expression: "0 9 * * 1-5", timeZone: "Europe/Berlin" });
+    for (const schedule of [
+      { type: "cron", expression: "* * * * * *" },
+      { type: "cron", expression: "61 * * * *" },
+      { type: "cron", expression: "@daily" },
+      { type: "cron", expression: "0 9 * * *", timeZone: "Mars/Olympus" },
+    ]) {
+      expect(() => decodeUpsertSchedule(schedule)).toThrow();
+    }
+  });
+
   it("accepts a one-time run only with an offset", () => {
     for (const runAt of ["2026-11-03T09:00Z", "2026-11-03T09:00:00.000-08:00"]) {
       expect(decodeUpsertSchedule({ type: "once", runAt })).toEqual({ type: "once", runAt });

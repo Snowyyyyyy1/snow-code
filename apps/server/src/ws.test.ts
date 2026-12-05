@@ -98,6 +98,13 @@ import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as VpsRelay from "./vpsRelay/VpsRelay.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
+import * as BotImport from "./bots/BotImport.ts";
+import * as BotMemoryStore from "./bots/BotMemoryStore.ts";
+import * as BotConsultAnswers from "./bots/BotConsultAnswers.ts";
+import * as BotService from "./bots/BotService.ts";
+import * as BotGroups from "./bots/BotGroups.ts";
+import * as TelegramChannel from "./bots/channels/TelegramChannel.ts";
+import * as BotStore from "./bots/BotStore.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
@@ -1002,6 +1009,15 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(CodexInstallation.CodexInstallation)({ managedDirectory: "/unused" }),
   Layer.mock(DeviceService.DeviceService)({}),
   Layer.mock(EnvironmentTheme.EnvironmentThemeService)({}),
+  Layer.mock(BotStore.BotStore)({}),
+  Layer.mock(BotMemoryStore.BotMemoryStore)({}),
+  Layer.mock(BotImport.BotImport)({}),
+  Layer.mock(BotService.BotService)({}),
+  Layer.mock(BotConsultAnswers.BotConsultAnswers)({}),
+  Layer.mock(BotGroups.BotGroups)({
+    postOwnerMessage: () => Effect.succeed(null),
+  }),
+  Layer.mock(TelegramChannel.TelegramChannel)({}),
   Layer.mock(GitWorkflowService.GitWorkflowService)({}),
   Layer.mock(HostResources.HostResources)({}),
   Layer.mock(McpAppRequests.McpAppRequests)({}),

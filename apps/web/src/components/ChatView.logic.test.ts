@@ -220,6 +220,27 @@ describe("hasServerAcknowledgedLocalDispatch", () => {
     ).toBe(true);
   });
 
+  it("acknowledges a group chat message once it lands, since no run starts there", () => {
+    const localDispatch = createLocalDispatchSnapshot(makeThread(), {
+      latestUserMessageId: MessageId.make("message-before-send"),
+    });
+    const acknowledged = (latestUserMessageId: string) =>
+      hasServerAcknowledgedLocalDispatch({
+        localDispatch,
+        phase: "disconnected",
+        latestRun: null,
+        latestUserMessageId: MessageId.make(latestUserMessageId),
+        runtime: null,
+        hasPendingApproval: false,
+        hasPendingUserInput: false,
+        threadError: null,
+        startsNoRun: true,
+      });
+
+    expect(acknowledged("message-before-send")).toBe(false);
+    expect(acknowledged("message-sent")).toBe(true);
+  });
+
   it("holds a first send while the thread shell still reports a preparing run", () => {
     const localDispatch = createLocalDispatchSnapshot(makeThread());
     const preparingRun = {

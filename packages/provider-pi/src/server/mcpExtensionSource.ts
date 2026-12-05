@@ -9,6 +9,7 @@ export const T3_MCP_BEARER_ENV = "T3_MCP_BEARER_TOKEN";
 export const T3_PI_RUNTIME_MODE_ENV = "T3_PI_RUNTIME_MODE";
 export const T3_PI_MCP_EXTENSION_PATH_ENV = "T3_PI_MCP_EXTENSION_PATH";
 export const PI_T3_SERVICE_TIER_COMMAND = "t3-service-tier";
+export const PI_T3_BOT_IDENTITY_COMMAND = "t3-bot-identity";
 
 // These tools trigger file-change approvals, bypassed by Auto-accept edits.
 export const PI_FILE_CHANGE_TOOLS = ["edit", "write"] as const;
@@ -27,6 +28,7 @@ const EXTENSION_PATH_ENV = ${JSON.stringify(T3_PI_MCP_EXTENSION_PATH_ENV)};
 const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim())};
 const PULL_REQUEST_LINKING_INSTRUCTIONS = ${JSON.stringify(PULL_REQUEST_LINKING_INSTRUCTIONS)};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_T3_SERVICE_TIER_COMMAND)};
+const BOT_IDENTITY_COMMAND = ${JSON.stringify(PI_T3_BOT_IDENTITY_COMMAND)};
 const PROTOCOL = "2025-06-18";
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
 const FILE_CHANGE_TOOLS = new Set(${JSON.stringify(PI_FILE_CHANGE_TOOLS)});
@@ -414,6 +416,38 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     }
   });
 
+  // T3 sends this before each turn: session replacement reruns this factory and drops the value.
+  // Base64 keeps newlines and a leading slash out of Pi's command arguments.
+  let botIdentity: string | undefined;
+  pi.registerCommand(BOT_IDENTITY_COMMAND, {
+    description: "Set the bot identity T3 Code adds to the system prompt",
+    handler: async (args) => {
+      const encoded = args.trim();
+      botIdentity = encoded ? Buffer.from(encoded, "base64").toString("utf8") : undefined;
+    },
+  });
+
+  // Set below only when T3's MCP server is reachable; the bot identity applies either way.
+  let orchestration:
+    | { readonly instructions: string; readonly reconcile: (ctx: ExtensionContext) => void }
+    | undefined;
+  // Keep guidance in the system prompt so leading slash commands still expand.
+  pi.on("before_agent_start", (event, ctx) => {
+    orchestration?.reconcile(ctx);
+    const added = [orchestration?.instructions, botIdentity].filter(
+      (part): part is string => part !== undefined,
+    );
+    if (added.length === 0) return undefined;
+    const sections = event.systemPromptOptions?.sections;
+    if (sections && typeof sections === "object" && event.systemPromptOptions?.forceSystemPrompt === undefined) {
+      // A full prompt override bypasses Pi's later section rendering.
+      if (orchestration !== undefined) sections.t3_code_orchestration = orchestration.instructions;
+      if (botIdentity !== undefined) sections.t3_bot_identity = botIdentity;
+      return undefined;
+    }
+    return { systemPrompt: [event.systemPrompt, ...added].join("\\n\\n") };
+  });
+
   const endpoint = env(URL_ENV);
   const token = env(TOKEN_ENV);
   if (endpoint === undefined || token === undefined) {
@@ -586,17 +620,9 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     }
   });
 
-  // Keep guidance in the system prompt so leading slash commands still expand.
-  pi.on("before_agent_start", (event, ctx) => {
-    reconcileDiscovery(ctx);
-    const instructions = ORCHESTRATION_INSTRUCTIONS + "\\n\\n" + PULL_REQUEST_LINKING_INSTRUCTIONS;
-    const sections = event.systemPromptOptions?.sections;
-    if (sections && typeof sections === "object" && event.systemPromptOptions?.forceSystemPrompt === undefined) {
-      // A full prompt override bypasses Pi's later section rendering.
-      sections.t3_code_orchestration = instructions;
-      return undefined;
-    }
-    return { systemPrompt: event.systemPrompt + "\\n\\n" + instructions };
-  });
+  orchestration = {
+    instructions: ORCHESTRATION_INSTRUCTIONS + "\\n\\n" + PULL_REQUEST_LINKING_INSTRUCTIONS,
+    reconcile: reconcileDiscovery,
+  };
 }
 `;

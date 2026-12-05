@@ -128,6 +128,20 @@ import * as PreviewBrowser from "./preview/PreviewBrowser.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
+import * as BotImport from "./bots/BotImport.ts";
+import * as BotMemoryStore from "./bots/BotMemoryStore.ts";
+import * as BotRecall from "./bots/BotRecall.ts";
+import * as BotService from "./bots/BotService.ts";
+import * as BotGroupStore from "./bots/BotGroupStore.ts";
+import * as BotGroups from "./bots/BotGroups.ts";
+import * as BotChannelRelay from "./bots/channels/BotChannelRelay.ts";
+import * as TelegramChannel from "./bots/channels/TelegramChannel.ts";
+import * as BotConsultAnswers from "./bots/BotConsultAnswers.ts";
+import * as BotReportReactor from "./bots/BotReportReactor.ts";
+import * as BotStore from "./bots/BotStore.ts";
+import * as BotThreads from "./bots/BotThreads.ts";
+import * as BotRunGate from "./bots/BotRunGate.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Keybindings from "./keybindings.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServerOwnership from "./serverOwnership.ts";
@@ -253,7 +267,6 @@ import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as RunFinalizationService from "./orchestration-v2/RunFinalizationService.ts";
 import * as ProjectionMaintenance from "./orchestration-v2/ProjectionMaintenance.ts";
 import * as ProjectionStoreV2 from "./orchestration-v2/ProjectionStore.ts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { makePersistedServerRuntimeState } from "./serverRuntimeState.ts";
 import { closeNonPrivateNetworkConnections, loopbackUrlHostForAddress } from "./startupAccess.ts";
 import * as OrchestrationHttp from "./orchestration-v2/http.ts";
@@ -691,6 +704,15 @@ const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
       Layer.provide(RuntimeLayer.layerProjectService),
     ),
   ),
+  // Scheduled tasks read these when present; BotService above the runtime uses the same BotThreads.
+  Layer.provideMerge(
+    Layer.merge(
+      BotThreads.layer.pipe(
+        Layer.provide(Layer.merge(RuntimeLayer.layerEventSink, IdAllocator.layer)),
+      ),
+      BotRunGate.layer,
+    ),
+  ),
 );
 
 const layerOrchestrationApplication = Layer.merge(
@@ -798,6 +820,12 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ).pipe(Layer.provide(DelegatedTaskQuestionReactor.layer), Layer.provide(ProjectionStoreV2.layer)),
   Layer.effectDiscard(
     Effect.gen(function* () {
+      const service = yield* BotReportReactor.BotReportReactor;
+      yield* service.start();
+    }),
+  ).pipe(Layer.provide(BotReportReactor.layer), Layer.provide(ProjectionStoreV2.layer)),
+  Layer.effectDiscard(
+    Effect.gen(function* () {
       yield* (yield* OrchestrationMilestones.OrchestrationMilestones).start();
     }),
   ).pipe(Layer.provide(OrchestrationMilestones.layer), Layer.provide(ProjectionStoreV2.layer)),
@@ -805,6 +833,13 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerProviderInstallationRefresh,
   ProviderInstallation.layer,
   ReplayMarkers.layer,
+  BotGroups.layer.pipe(
+    Layer.provide(Layer.merge(RuntimeLayer.layerEventSink, IdAllocator.layer)),
+    Layer.provideMerge(BotGroupStore.layer),
+    Layer.provideMerge(BotService.layerMaintenance.pipe(Layer.provideMerge(BotService.layer))),
+    Layer.provideMerge(BotConsultAnswers.layer),
+  ),
+  TelegramChannel.layer.pipe(Layer.provide(BotChannelRelay.layer)),
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
 ).pipe(
   Layer.provideMerge(layerOrchestrationApplication),
@@ -819,7 +854,16 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(SecretCheck.layer),
   Layer.provideMerge(SecretResolver.layer),
   // Above the settings it writes when a theme is applied.
-  Layer.provideMerge(EnvironmentTheme.layer),
+  Layer.provideMerge(
+    Layer.mergeAll(
+      EnvironmentTheme.layer,
+      BotImport.layer.pipe(
+        Layer.provideMerge(BotMemoryStore.layer),
+        Layer.provideMerge(BotStore.layer),
+      ),
+      BotRecall.layer,
+    ),
+  ),
   Layer.provideMerge(layerServerSettings),
   Layer.provideMerge(layerSourceControlProviderRegistry),
   Layer.provideMerge(layerGit),
@@ -851,6 +895,13 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
 );
 
 const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
+  // One model loader and busy gate for the /api/voice routes and Telegram voice notes.
+  Layer.provideMerge(
+    Layer.merge(
+      SpeechService.layer.pipe(Layer.provide(SpeechModelStore.layer)),
+      CloudSpeech.layer.pipe(Layer.provide(SecretResolver.layer)),
+    ).pipe(Layer.provide(layerServerSettings)),
+  ),
   Layer.provideMerge(layerPtyAdapter),
   Layer.provideMerge(AcpRegistrySupport.layerFromHost.pipe(Layer.provide(ProviderHostLive.layer))),
   Layer.provideMerge(
@@ -1010,13 +1061,6 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provideMerge(PeerLinks.layer),
     ),
   ),
-  Layer.provide(
-    SpeechService.layer.pipe(
-      Layer.provide(layerServerSettings),
-      Layer.provide(SpeechModelStore.layer),
-    ),
-  ),
-  Layer.provide(CloudSpeech.layer.pipe(Layer.provide(SecretResolver.layer))),
   Layer.provide(layerServerSettings),
   Layer.provide(PreviewAutomationBroker.layer),
   Layer.provide(ServerSelfUpdate.layer.pipe(Layer.provide(layerDesktopAppUpdate))),

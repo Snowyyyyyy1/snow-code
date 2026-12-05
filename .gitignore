@@ -33,6 +33,8 @@ dist-electron/
 .showcase/
 apps/mobile/.showcase/
 apps/mobile/.generated/
+# Private overlays such as the bot character renderer; never committed.
+/private/
 apps/mobile/.android-cache/
 /.generated/
 artifacts/app-store/screenshots/

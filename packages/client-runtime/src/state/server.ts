@@ -1866,6 +1866,18 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:scheduled-tasks:live",
       tag: WS_METHODS.scheduledTasksSubscribe,
     }),
+    botsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:bots:live",
+      tag: WS_METHODS.botsSubscribe,
+    }),
+    botMemories: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:bots:memories",
+      tag: WS_METHODS.botsMemoryList,
+    }),
+    botGroups: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:bots:groups",
+      tag: WS_METHODS.botsGroupsList,
+    }),
     // A cold transcript scan is measured in seconds, so persist settled daily summaries
     // locally and keep results warm across window switches and revisits. Automatic reads
     // allow the server to reuse a recent superset scan; explicit Refresh forces a fresh scan.
@@ -2184,6 +2196,66 @@ export function createServerEnvironmentAtoms<R, E>(
     rotateScheduledTaskWebhookToken: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:scheduled-task:rotate-webhook-token",
       tag: WS_METHODS.scheduledTasksRotateWebhookToken,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    createBot: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:create",
+      tag: WS_METHODS.botsCreate,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    updateBot: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:update",
+      tag: WS_METHODS.botsUpdate,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    deleteBot: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:delete",
+      tag: WS_METHODS.botsDelete,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    writeBotMemory: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:memory-write",
+      tag: WS_METHODS.botsMemoryWrite,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    deleteBotMemory: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:memory-delete",
+      tag: WS_METHODS.botsMemoryDelete,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    createBotGroup: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:group-create",
+      tag: WS_METHODS.botsGroupsCreate,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    updateBotGroup: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:group-update",
+      tag: WS_METHODS.botsGroupsUpdate,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    deleteBotGroup: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:group-delete",
+      tag: WS_METHODS.botsGroupsDelete,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    importCindyBot: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:import-cindy",
+      tag: WS_METHODS.botsImportCindy,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    importNowledgeBot: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:import-nowledge",
+      tag: WS_METHODS.botsImportNowledge,
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),

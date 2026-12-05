@@ -5952,6 +5952,38 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("puts the bot identity in the session instructions only when it changes", () =>
+    Effect.gen(function* () {
+      const identity = "<snow_bot_identity>\nYou are Pip.\n</snow_bot_identity>";
+      const plain = buildRuntimeInstructions({ harness: "OpenCode", model: bigPickle.model });
+      const turn = [
+        out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+        promptAccepted,
+        event("session.execution.succeeded", { sessionID: SESSION }),
+      ];
+      const put = (value: string) => [
+        out("session.instructions.entry.put", { sessionID: SESSION, key: "t3-code", value }),
+        reply("session.instructions.entry.put", null),
+      ];
+      const { runtime, thread } = yield* resumed([
+        ...turn,
+        ...put(`${plain}\n\n${identity}`),
+        ...turn,
+        ...turn,
+        ...put(plain),
+        ...turn,
+      ]);
+      for (const botIdentity of [undefined, identity, identity, undefined]) {
+        const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+        yield* runtime.startTurn({
+          ...turnInput(thread),
+          ...(botIdentity === undefined ? {} : { botIdentity }),
+        });
+        assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+      }
+    }),
+  );
+
   it.effect("re-registers T3 MCP each turn and drops its instructions when adding fails", () =>
     Effect.gen(function* () {
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;

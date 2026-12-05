@@ -5,6 +5,7 @@ import { describe, it } from "vite-plus/test";
 
 import {
   buildCodexAdditionalContext,
+  buildCodexBotIdentityContext,
   CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES,
 } from "./CodexDeveloperInstructions.ts";
 
@@ -28,6 +29,40 @@ describe("buildCodexAdditionalContext", () => {
         }
       },
     );
+  });
+});
+
+describe("buildCodexBotIdentityContext", () => {
+  it("keeps a short identity in one entry", () => {
+    NodeAssert.deepEqual(buildCodexBotIdentityContext("You are Pip."), {
+      t3_bot_identity_01: { kind: "application", value: "You are Pip." },
+    });
+  });
+
+  it("splits a long identity into ordered entries within the cap without breaking characters", () => {
+    // Three-byte and four-byte characters straddle the cap at different offsets.
+    const identity = `${"人格".repeat(1_500)}${"🦉".repeat(800)}tail`;
+    const context = buildCodexBotIdentityContext(identity);
+    const keys = Object.keys(context);
+
+    NodeAssert.deepEqual(keys, [
+      "t3_bot_identity_01",
+      "t3_bot_identity_02",
+      "t3_bot_identity_03",
+      "t3_bot_identity_04",
+    ]);
+    NodeAssert.equal(
+      keys.map((key) => context[key]!.value).join(""),
+      identity,
+      "the entries rejoin to the original text",
+    );
+    for (const entry of Object.values(context)) {
+      NodeAssert.equal(entry.kind, "application");
+      NodeAssert.ok(
+        Buffer.byteLength(entry.value, "utf8") <= CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES,
+      );
+      NodeAssert.ok(!entry.value.includes("\uFFFD"));
+    }
   });
 });
 

@@ -13,7 +13,8 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-
+import * as BotStore from "../bots/BotStore.ts";
+import { hiddenBotsFor, isHiddenThread } from "../bots/privateBots.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { firstLineTitle } from "./firstLineTitle.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
@@ -113,6 +114,7 @@ function resultFromThread(input: {
 const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+  const botStore = yield* BotStore.BotStore;
 
   const update = Effect.fn("ThreadMetadataMcpService.update")(function* (
     scope: McpInvocationScope,
@@ -132,17 +134,23 @@ const make = Effect.gen(function* () {
         "Pass threadId: this MCP client is not running inside a T3 thread.",
       );
     }
-    const shell = yield* threadManagement
-      .getThreadShell(threadId)
-      .pipe(
-        Effect.mapError((error) =>
-          failure(
-            "orchestration_error",
-            `Unable to locate thread ${threadId}: ${errorMessage(error)}`,
+    const readShell = (id: ThreadId) =>
+      threadManagement
+        .getThreadShell(id)
+        .pipe(
+          Effect.mapError((error) =>
+            failure("orchestration_error", `Unable to locate thread ${id}: ${errorMessage(error)}`),
           ),
-        ),
-      );
-    if (shell === null || shell.deletedAt !== null) {
+        );
+    const shell = yield* readShell(threadId);
+    const caller =
+      scope.thread === undefined
+        ? null
+        : scope.thread.threadId === threadId
+          ? shell
+          : yield* readShell(scope.thread.threadId);
+    const hidden = yield* hiddenBotsFor(botStore, caller?.tags);
+    if (shell === null || shell.deletedAt !== null || isHiddenThread(hidden, shell.tags)) {
       return yield* threadNotFound(
         threadManagement,
         scope,
@@ -204,5 +212,5 @@ const make = Effect.gen(function* () {
 export const layer: Layer.Layer<
   ThreadMetadataMcpService,
   never,
-  SecureRandom.SecureRandom | ThreadManagementService.ThreadManagementService
+  SecureRandom.SecureRandom | ThreadManagementService.ThreadManagementService | BotStore.BotStore
 > = Layer.effect(ThreadMetadataMcpService, make);

@@ -3,6 +3,7 @@ import type {
   ProjectionRecordFilter,
 } from "../orchestration-v2/ProjectionStore.ts";
 import {
+  botIdFromThreadTags,
   CommandId,
   type EnvironmentId,
   isRuntimeModeAbove,
@@ -24,6 +25,9 @@ import { hasPendingBackgroundSubagent } from "@t3tools/shared/orchestrationV2Pen
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 
+import * as BotStore from "../bots/BotStore.ts";
+import { BOT_MAIN_THREAD_LAUNCH_CAP } from "../bots/botWork.ts";
+import { hiddenBotsFor, isHiddenThread } from "../bots/privateBots.ts";
 import type { OrchestratorV2Error } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
@@ -276,13 +280,34 @@ const resolveThreadId = (context: Caller, threadId: ThreadId | undefined) =>
           }),
         );
 
+/** A bot's main thread opens a new thread only while fewer than the cap it opened are running. */
+export const assertBotLaunchCapacity = Effect.fn("mcp.assertBotLaunchCapacity")(function* (
+  botStore: BotStore.BotStore["Service"],
+  threads: ThreadManagement.ThreadManagementService["Service"],
+  caller: Pick<OrchestrationV2ThreadShell, "id" | "tags"> | undefined,
+) {
+  const botId = botIdFromThreadTags(caller?.tags);
+  if (caller === undefined || botId === undefined) return;
+  const bot = (yield* botStore.list).find((candidate) => candidate.id === botId);
+  if (bot?.mainThreadId !== caller.id) return;
+  const running = yield* threads
+    .countActiveThreadsStartedBy(caller.id)
+    .pipe(Effect.mapError(unavailable));
+  if (running < BOT_MAIN_THREAD_LAUNCH_CAP) return;
+  return yield* new OrchestratorMcpFailure({
+    code: "invalid_request",
+    message: `This bot already has ${BOT_MAIN_THREAD_LAUNCH_CAP} opened threads running work. Wait for one to report back, or reuse an existing thread with t3_thread_send instead of opening another.`,
+  });
+});
+
 export const readThread = Effect.fn("mcp.readThread")(function* <
   K extends ProjectionRecordField = never,
 >(threadId?: ThreadId, fields: ReadonlyArray<K> = [], filter?: ProjectionRecordFilter) {
   const context = yield* readCaller();
   const targetId = yield* resolveThreadId(context, threadId);
   const shell = yield* context.threads.getThreadShell(targetId).pipe(Effect.mapError(unavailable));
-  if (shell === null || shell.deletedAt !== null) {
+  const hidden = yield* hiddenBotsFor(yield* BotStore.BotStore, context.caller?.tags);
+  if (shell === null || shell.deletedAt !== null || isHiddenThread(hidden, shell.tags)) {
     return yield* threadNotFound(
       context.threads,
       context.scope,

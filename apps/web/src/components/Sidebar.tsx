@@ -265,6 +265,7 @@ import {
   useComboboxFilter,
 } from "./ui/combobox";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
+import { SidebarBotsGroup, useSidebarBotThreadKeys } from "./sidebar/SidebarBotsGroup";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
@@ -1157,10 +1158,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
   const threads = useQuietThreadShells();
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
+  const botThreadKeys = useSidebarBotThreadKeys();
+  // Search still finds them, as the Bots group is hidden then.
+  const unlistedThreads =
+    botThreadKeys.size === 0 || threadSearchQuery.trim().length > 0
+      ? threads
+      : threads.filter((thread) => !botThreadKeys.has(threadShellKey(thread)));
   const listedThreads =
     promotingDraftThreadKeys.length === 0
-      ? threads
-      : threads.map((thread) =>
+      ? unlistedThreads
+      : unlistedThreads.map((thread) =>
           promotingDraftThreadKeys.includes(threadShellKey(thread))
             ? asLaunchingThread(thread)
             : thread,
@@ -3491,6 +3498,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         }
       >
         <SidebarGroup className="flex-1" role="presentation">
+          {isSearchingThreads ? null : <SidebarBotsGroup activeThreadKey={routeRowThreadKey} />}
           {isSearchingThreads ? (
             threadSearchResults.length > 0 ? (
               <DndContext
