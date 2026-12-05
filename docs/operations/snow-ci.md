@@ -38,6 +38,20 @@ There is no Release Smoke job. `scripts/release-smoke.ts` tests upstream's `rele
 
 Only pushes to `main` and `sync/**` save caches: the Vite+ task cache, the Vitest module cache, the knip cache and Rust builds. Other branches restore `main`'s entries and never evict them.
 
+## Release caches
+
+`snow-release.yml` keeps three compiler caches. Only `main` and `snw-v*` tags write them.
+
+| Cache                                          | Size    | Keyed by                     |
+| ---------------------------------------------- | ------- | ---------------------------- |
+| Xcode compilation cache (iOS, Swift and clang) | ~1.2 GB | `Podfile.lock`               |
+| Gradle build cache (Android)                   | ~150 MB | `pnpm-lock.yaml` and the SHA |
+| ccache for the NDK (Android)                   | ~130 MB | `pnpm-lock.yaml`             |
+
+GitHub scopes a tag's caches to that tag, so the next release cannot read them. A release reads warm caches only after a build-only run on `main` saved them: `gh workflow run snow-release.yml -R Snowyyyyyy1/snow-code --ref main`. Without one, the mobile jobs build cold.
+
+All caches share the repository's 10 GB, and GitHub evicts the least recently used. setup-gradle's own cache stays off: it saved 2.4 GB of downloaded dependencies and evicted `main`'s other caches.
+
 ## Upstream sync
 
 1. In a side worktree, with `rerere` on: `git merge upstream/main`. Resolve conflicts.

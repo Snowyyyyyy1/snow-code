@@ -27,7 +27,7 @@ env:
   EXPO_NO_GIT_STATUS: "1"
   T3CODE_DESKTOP_SIGNED: "false"
   # Compiler and Gradle caches are written only by main and release tags; other refs read main's.
-  SAVE_CACHES: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/snw-v') || startsWith(github.ref, 'refs/heads/ci/release-speed') }}
+  SAVE_CACHES: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/snw-v') }}
 
 jobs:
   # Snow Code numbers its releases apart from upstream: tag snw-vX.Y.Z builds version X.Y.Z.
