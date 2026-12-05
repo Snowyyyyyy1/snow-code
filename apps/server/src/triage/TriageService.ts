@@ -4,6 +4,7 @@ import {
   type ServerPrepareTriageInput,
   type ServerPrepareTriageResult,
 } from "@t3tools/contracts";
+import { releaseTagForVersion } from "@t3tools/shared/cliRelease";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -57,7 +58,7 @@ export const pickSourceRef = (lsRemoteOutput: string, version: string) => {
       .filter((fields): fields is [string, string] => fields.length === 2)
       .map(([commit, ref]) => [ref, commit]),
   );
-  const tag = `v${version}`;
+  const tag = releaseTagForVersion(version);
   // Annotated tags list the tag object first and the commit as `^{}`.
   const tagCommit = commits.get(`refs/tags/${tag}^{}`) ?? commits.get(`refs/tags/${tag}`);
   if (tagCommit !== undefined) return { ref: tag, commit: tagCommit };
@@ -126,7 +127,7 @@ const make = Effect.gen(function* () {
   let releaseSource: { readonly ref: string; readonly commit: string } | undefined;
   const resolveSource = Effect.fn("TriageService.resolveSource")(function* () {
     if (releaseSource !== undefined) return releaseSource;
-    const tag = `refs/tags/v${serverVersion}`;
+    const tag = `refs/tags/${releaseTagForVersion(serverVersion)}`;
     const listed = yield* runGit(
       "resolveSourceRef",
       sourceDir,

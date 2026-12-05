@@ -18,13 +18,16 @@ import { pickSourceRef } from "./TriageService.ts";
 const MAIN = "a1dc856ee61278d0199c36d4bcdef5fdea4d21fe\trefs/heads/main";
 
 it("clones the server's release tag, peeling annotated tags to their commit", () => {
-  assert.deepEqual(pickSourceRef(`${MAIN}\n7027b1f\trefs/tags/v0.1.1\n`, "0.1.1"), {
-    ref: "v0.1.1",
+  assert.deepEqual(pickSourceRef(`${MAIN}\n7027b1f\trefs/tags/snw-v0.1.1\n`, "0.1.1"), {
+    ref: "snw-v0.1.1",
     commit: "7027b1f",
   });
   assert.deepEqual(
-    pickSourceRef(`${MAIN}\n1111111\trefs/tags/v0.1.1\n2222222\trefs/tags/v0.1.1^{}\n`, "0.1.1"),
-    { ref: "v0.1.1", commit: "2222222" },
+    pickSourceRef(
+      `${MAIN}\n1111111\trefs/tags/snw-v0.1.1\n2222222\trefs/tags/snw-v0.1.1^{}\n`,
+      "0.1.1",
+    ),
+    { ref: "snw-v0.1.1", commit: "2222222" },
   );
 });
 
@@ -41,7 +44,7 @@ const makeTriage = (
   answer: (command: string) => Effect.Effect<string, GitCommandError> = (command) =>
     Effect.succeed(
       command === "ls-remote"
-        ? `${RELEASE_COMMIT}\trefs/tags/v${packageJson.version}\n`
+        ? `${RELEASE_COMMIT}\trefs/tags/snw-v${packageJson.version}\n`
         : command === "rev-parse"
           ? `${RELEASE_COMMIT}\n`
           : "",

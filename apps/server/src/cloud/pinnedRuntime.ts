@@ -20,6 +20,7 @@ import {
   cliReleaseAssetUrl,
   cliReleaseChannelOf,
   cliReleaseIndexPageUrl,
+  releaseTagForVersion,
   type CliArchivePlatformKey,
   parseChecksums,
 } from "@t3tools/shared/cliRelease";
@@ -173,7 +174,7 @@ const decodeGithubReleaseIndex = Schema.decodeUnknownEffect(
 
 const resolveGithubReleaseAssets = Effect.fn("cloud.pinned_runtime.resolve_github_release_assets")(
   function* (httpClient: HttpClient.HttpClient, version: string, githubToken: string) {
-    const tag = `v${version}`;
+    const tag = releaseTagForVersion(version);
     for (let page = 1; page <= GITHUB_RELEASE_INDEX_MAX_PAGES; page += 1) {
       const url = cliReleaseIndexPageUrl(page);
       const request = HttpClientRequest.get(url).pipe(

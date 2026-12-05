@@ -35,6 +35,15 @@ const provider: ServerProvider = {
 };
 
 describe("provider compatibility", () => {
+  it("rates providers against the upstream release the fork tracks, not Snow Code's own version", () => {
+    const upstreamOnly: ProviderCompatibilityPolicy = { ...policy, t3CodeRange: ">=0.1.10" };
+    assert.strictEqual(
+      resolveProviderCompatibility([upstreamOnly], driver, "2.1.0")?.status,
+      "supported",
+    );
+    assert.isUndefined(resolveProviderCompatibility([upstreamOnly], driver, "2.1.0", "0.1.0"));
+  });
+
   it("keeps releases before V2 on the OpenCode 1 policy they shipped with", () => {
     // Older builds fetch main's manifest; their V1 orchestrator cannot drive OpenCode 2.
     const opencode = ProviderDriverKind.make("opencode");
