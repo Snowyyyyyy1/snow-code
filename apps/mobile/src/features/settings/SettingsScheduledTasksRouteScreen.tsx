@@ -1,4 +1,5 @@
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
+import { botLabel } from "@t3tools/client-runtime/bots";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
@@ -1821,6 +1822,14 @@ function EnvironmentTasks({
   const visibleTasks = tasks.data?.tasks.filter(
     (task) => projectIds === null || projectIds.includes(task.projectId),
   );
+  // Every bot gets its own review and tidy tasks, which share a title.
+  const bots = useEnvironmentBots(environmentId);
+  const botSuffix = (task: ScheduledTask) => {
+    const bot = bots?.find((candidate) => candidate.id === task.botId);
+    return bot === undefined ? null : (
+      <Text className="text-foreground-muted"> · {botLabel(bot)}</Text>
+    );
+  };
   const canOperate = useAtomValue(
     serverEnvironment.upsertScheduledTask.permissionAtom(environmentId),
   );
@@ -1904,6 +1913,7 @@ function EnvironmentTasks({
             >
               <Text textRole="body" className="text-foreground" numberOfLines={1}>
                 {task.title}
+                {botSuffix(task)}
               </Text>
               <Text className="text-sm text-foreground-muted" numberOfLines={2}>
                 {!task.enabled

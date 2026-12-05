@@ -1,6 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
+import { botLabel } from "@t3tools/client-runtime/bots";
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import { AsyncResult } from "effect/reactivity";
 import {
@@ -831,6 +832,8 @@ function ScheduledTaskRow({
   const [busy, setBusy] = useState(false);
   const [deliveriesOpen, setDeliveriesOpen] = useState(false);
   const isWebhook = task.schedule.type === "webhook";
+  const bots = useEnvironmentBots(task.botId === undefined ? null : environmentId);
+  const bot = bots?.find((candidate) => candidate.id === task.botId);
   const toggle = useAtomCommand(serverEnvironment.setScheduledTaskEnabled, {
     label: "scheduled task enabled",
   });
@@ -873,6 +876,8 @@ function ScheduledTaskRow({
       description={<span className="line-clamp-2">{task.prompt}</span>}
       status={
         <div className="flex flex-wrap items-center gap-2">
+          {/* Every bot gets its own review and tidy tasks, which share a title. */}
+          {bot === undefined ? null : <Badge variant="outline">{botLabel(bot)}</Badge>}
           <span>
             {scheduleLabel(
               task.schedule,
