@@ -128,6 +128,20 @@ import * as PreviewBrowser from "./preview/PreviewBrowser.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
+import * as BotImport from "./bots/BotImport.ts";
+import * as BotMemoryStore from "./bots/BotMemoryStore.ts";
+import * as BotRecall from "./bots/BotRecall.ts";
+import * as BotService from "./bots/BotService.ts";
+import * as BotGroupStore from "./bots/BotGroupStore.ts";
+import * as BotGroups from "./bots/BotGroups.ts";
+import * as BotChannelRelay from "./bots/channels/BotChannelRelay.ts";
+import * as TelegramChannel from "./bots/channels/TelegramChannel.ts";
+import * as BotConsultAnswers from "./bots/BotConsultAnswers.ts";
+import * as BotReportReactor from "./bots/BotReportReactor.ts";
+import * as BotStore from "./bots/BotStore.ts";
+import * as BotThreads from "./bots/BotThreads.ts";
+import * as BotRunGate from "./bots/BotRunGate.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Keybindings from "./keybindings.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServerOwnership from "./serverOwnership.ts";
@@ -179,6 +193,7 @@ import * as HeapSnapshot from "./observability/HeapSnapshot.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
+import * as VpsRelay from "./vpsRelay/VpsRelay.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as AuthHttp from "./auth/http.ts";
 import * as ReplayMarkers from "./auth/replayMarkers.ts";
@@ -191,6 +206,7 @@ import * as McpOAuth from "./auth/McpOAuth.ts";
 import * as McpOAuthHttp from "./auth/mcpOAuthHttp.ts";
 import {
   relayHookBaseUrl,
+  vpsRelayHookBaseUrl,
   ScheduledTaskWebhookOrigin,
 } from "./scheduledTasks/ScheduledTaskService.ts";
 import {
@@ -251,7 +267,6 @@ import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as RunFinalizationService from "./orchestration-v2/RunFinalizationService.ts";
 import * as ProjectionMaintenance from "./orchestration-v2/ProjectionMaintenance.ts";
 import * as ProjectionStoreV2 from "./orchestration-v2/ProjectionStore.ts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { makePersistedServerRuntimeState } from "./serverRuntimeState.ts";
 import { closeNonPrivateNetworkConnections, loopbackUrlHostForAddress } from "./startupAccess.ts";
 import * as OrchestrationHttp from "./orchestration-v2/http.ts";
@@ -401,29 +416,31 @@ const layerHttpServer = Layer.unwrap(
       privateNetworkOnly: config.privateNetworkOnly,
     });
     yield* ManagedLimits.closeTailscaleServeTo(policy, { host: bindHost, port: config.port });
-    const runSync = Effect.runSyncWith(yield* Effect.context<never>());
-    return NodeHttpServer.layer(
-      () => {
-        const server = rejectRequestsUntilServing(
-          keepIdleConnections(guardHttpResponseWriteErrors(NodeHttp.createServer())),
-          () => Ref.getUnsafe(migrationProgress.current),
-        );
-        if (config.privateNetworkOnly) {
-          runSync(closeNonPrivateNetworkConnections(server));
-        }
-        return server;
-      },
-      {
-        host: bindHost,
-        port: config.port,
-        gracefulShutdownTimeout: HTTP_PREEMPTIVE_SHUTDOWN_GRACE_MS,
-        // Context takeover stays enabled (ws default) so the compression
-        // window is shared across frames — that also makes small frames cheap
-        // to compress, so no size threshold is set (ws only honors
-        // `threshold` when context takeover is disabled).
-        websocket: { perMessageDeflate: true },
-      },
-    ).pipe(Layer.merge(layerSpawner), Layer.merge(layerFileSystem));
+    const server = rejectRequestsUntilServing(
+      keepIdleConnections(guardHttpResponseWriteErrors(NodeHttp.createServer())),
+      () => Ref.getUnsafe(migrationProgress.current),
+    );
+    if (config.privateNetworkOnly) {
+      yield* closeNonPrivateNetworkConnections(server);
+    }
+    // Relay clients join the same server as direct ones, with no loopback hop.
+    const relayConnectionSink = Layer.succeed(VpsRelay.VpsRelayConnectionSink, {
+      accept: (socket) => server.emit("connection", socket),
+    });
+    return NodeHttpServer.layer(() => server, {
+      host: bindHost,
+      port: config.port,
+      gracefulShutdownTimeout: HTTP_PREEMPTIVE_SHUTDOWN_GRACE_MS,
+      // Context takeover stays enabled (ws default) so the compression
+      // window is shared across frames — that also makes small frames cheap
+      // to compress, so no size threshold is set (ws only honors
+      // `threshold` when context takeover is disabled).
+      websocket: { perMessageDeflate: true },
+    }).pipe(
+      Layer.merge(layerSpawner),
+      Layer.merge(layerFileSystem),
+      Layer.merge(relayConnectionSink),
+    );
   }),
 ).pipe(
   Layer.provide(ManagedPolicy.layer),
@@ -628,7 +645,13 @@ const layerScheduledTaskWebhookOrigin = Layer.effect(
   ScheduledTaskWebhookOrigin,
   Effect.gen(function* () {
     const secrets = yield* ServerSecretStore.ServerSecretStore;
+    const settings = yield* ServerSettings.ServerSettingsService;
     return Effect.gen(function* () {
+      // An explicitly configured self-hosted relay takes precedence: unlike Connect's managed
+      // tunnel, its hook path names the host directly and needs no cloud endpoint key.
+      const current = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
+      const vpsRelayBase = current === null ? null : vpsRelayHookBaseUrl(current.vpsRelay);
+      if (vpsRelayBase !== null) return { relayHookBaseUrl: vpsRelayBase };
       const [relayUrl, tunnelConfig] = yield* Effect.all([
         secrets.get(RELAY_URL_SECRET),
         secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG),
@@ -679,6 +702,15 @@ const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
       Layer.provide(ProjectionStoreV2.layer),
       Layer.provide(layerPullRequestService),
       Layer.provide(RuntimeLayer.layerProjectService),
+    ),
+  ),
+  // Scheduled tasks read these when present; BotService above the runtime uses the same BotThreads.
+  Layer.provideMerge(
+    Layer.merge(
+      BotThreads.layer.pipe(
+        Layer.provide(Layer.merge(RuntimeLayer.layerEventSink, IdAllocator.layer)),
+      ),
+      BotRunGate.layer,
     ),
   ),
 );
@@ -788,6 +820,12 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ).pipe(Layer.provide(DelegatedTaskQuestionReactor.layer), Layer.provide(ProjectionStoreV2.layer)),
   Layer.effectDiscard(
     Effect.gen(function* () {
+      const service = yield* BotReportReactor.BotReportReactor;
+      yield* service.start();
+    }),
+  ).pipe(Layer.provide(BotReportReactor.layer), Layer.provide(ProjectionStoreV2.layer)),
+  Layer.effectDiscard(
+    Effect.gen(function* () {
       yield* (yield* OrchestrationMilestones.OrchestrationMilestones).start();
     }),
   ).pipe(Layer.provide(OrchestrationMilestones.layer), Layer.provide(ProjectionStoreV2.layer)),
@@ -795,6 +833,13 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   layerProviderInstallationRefresh,
   ProviderInstallation.layer,
   ReplayMarkers.layer,
+  BotGroups.layer.pipe(
+    Layer.provide(Layer.merge(RuntimeLayer.layerEventSink, IdAllocator.layer)),
+    Layer.provideMerge(BotGroupStore.layer),
+    Layer.provideMerge(BotService.layerMaintenance.pipe(Layer.provideMerge(BotService.layer))),
+    Layer.provideMerge(BotConsultAnswers.layer),
+  ),
+  TelegramChannel.layer.pipe(Layer.provide(BotChannelRelay.layer)),
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
 ).pipe(
   Layer.provideMerge(layerOrchestrationApplication),
@@ -809,7 +854,16 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(SecretCheck.layer),
   Layer.provideMerge(SecretResolver.layer),
   // Above the settings it writes when a theme is applied.
-  Layer.provideMerge(EnvironmentTheme.layer),
+  Layer.provideMerge(
+    Layer.mergeAll(
+      EnvironmentTheme.layer,
+      BotImport.layer.pipe(
+        Layer.provideMerge(BotMemoryStore.layer),
+        Layer.provideMerge(BotStore.layer),
+      ),
+      BotRecall.layer,
+    ),
+  ),
   Layer.provideMerge(layerServerSettings),
   Layer.provideMerge(layerSourceControlProviderRegistry),
   Layer.provideMerge(layerGit),
@@ -841,6 +895,13 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
 );
 
 const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
+  // One model loader and busy gate for the /api/voice routes and Telegram voice notes.
+  Layer.provideMerge(
+    Layer.merge(
+      SpeechService.layer.pipe(Layer.provide(SpeechModelStore.layer)),
+      CloudSpeech.layer.pipe(Layer.provide(SecretResolver.layer)),
+    ).pipe(Layer.provide(layerServerSettings)),
+  ),
   Layer.provideMerge(layerPtyAdapter),
   Layer.provideMerge(AcpRegistrySupport.layerFromHost.pipe(Layer.provide(ProviderHostLive.layer))),
   Layer.provideMerge(
@@ -1000,13 +1061,6 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provideMerge(PeerLinks.layer),
     ),
   ),
-  Layer.provide(
-    SpeechService.layer.pipe(
-      Layer.provide(layerServerSettings),
-      Layer.provide(SpeechModelStore.layer),
-    ),
-  ),
-  Layer.provide(CloudSpeech.layer.pipe(Layer.provide(SecretResolver.layer))),
   Layer.provide(layerServerSettings),
   Layer.provide(PreviewAutomationBroker.layer),
   Layer.provide(ServerSelfUpdate.layer.pipe(Layer.provide(layerDesktopAppUpdate))),
@@ -1465,6 +1519,12 @@ const layerMakeServer = Layer.unwrap(
 
     return layerServerApplication.pipe(
       Layer.provide(CloudLink.layer.pipe(Layer.provideMerge(ConnectReachability.layer))),
+      // The relay drains held webhooks through the orchestration runtime, so it provides the
+      // routes from inside the runtime services its drain consumes: its own requirements
+      // propagate outward and the runtime services satisfy them.
+      Layer.provideMerge(
+        VpsRelay.layer.pipe(Layer.provide(layerServerSettings), Layer.provide(ManagedPolicy.layer)),
+      ),
       Layer.provideMerge(layerRuntimeServices),
       // One gateway for the sessions that route through it and the /mcp/up route that serves them.
       Layer.provideMerge(

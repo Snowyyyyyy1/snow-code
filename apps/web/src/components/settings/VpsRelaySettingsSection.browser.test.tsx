@@ -1,0 +1,73 @@
+import { EnvironmentId, HostKeyPin, SECRET_REDACTED } from "@t3tools/contracts";
+import { expect, it, vi } from "vite-plus/test";
+
+import "~/index.css";
+import { render } from "../../../test/render";
+import { VpsRelaySettingsSection } from "./VpsRelaySettingsSection";
+
+const update = vi.hoisted(() => vi.fn());
+vi.mock(import("~/state/use-atom-command"), async (original) => ({
+  ...(await original()),
+  useAtomCommand: () => update,
+}));
+
+const environmentId = EnvironmentId.make("relay-test");
+const saved = {
+  enabled: true,
+  endpoint: "https://relay.example.com",
+  hostName: "mini.example.com",
+  secret: SECRET_REDACTED,
+};
+
+it("shows the live pool and key pin and keeps the stored secret on save", async () => {
+  update.mockResolvedValue({ _tag: "Success", value: undefined });
+  const hostKeyPin = HostKeyPin.make("sha256/" + "a".repeat(43));
+  await using screen = await render(
+    <VpsRelaySettingsSection
+      environmentId={environmentId}
+      saved={saved}
+      status={{
+        state: "connected",
+        poolSize: 6,
+        endpoint: { httpBaseUrl: "https://mini.example.com/", hostKeyPin },
+      }}
+      canEdit
+    />,
+  );
+  await expect.element(screen.getByText(hostKeyPin)).toBeVisible();
+  await expect
+    .element(screen.getByRole("status"))
+    .toHaveTextContent("Relay connected · Idle streams: 6");
+  await expect.element(screen.getByLabelText("Relay secret")).toHaveValue("");
+  await screen.getByLabelText("Relay host name (SNI)").fill("STUDIO.example.com");
+  await screen.getByRole("button", { name: "Save" }).click();
+  await vi.waitFor(() =>
+    expect(update).toHaveBeenCalledExactlyOnceWith({
+      environmentId,
+      input: {
+        patch: {
+          vpsRelay: {
+            enabled: true,
+            endpoint: "https://relay.example.com",
+            hostName: "studio.example.com",
+          },
+        },
+      },
+    }),
+  );
+});
+
+it("shows the reason a private-network server blocks the relay", async () => {
+  await using screen = await render(
+    <VpsRelaySettingsSection
+      environmentId={environmentId}
+      saved={saved}
+      status={{ state: "blocked", blockedBy: "private-network-only" }}
+      canEdit={false}
+    />,
+  );
+  await expect
+    .element(screen.getByText("This server only accepts private-network connections."))
+    .toBeVisible();
+  await expect.element(screen.getByRole("switch")).toBeDisabled();
+});

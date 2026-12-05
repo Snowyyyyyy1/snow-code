@@ -2,6 +2,9 @@ import * as NodeSqlite from "node:sqlite";
 
 import { assert, it } from "@effect/vitest";
 import {
+  BotGroupId,
+  BotId,
+  botGroupThreadTag,
   CommandId,
   MessageId,
   EventId,
@@ -52,6 +55,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 declare module "node:sqlite" {
@@ -508,6 +512,147 @@ it.effect("a change to a thread's tool overrides waits for its work and replaces
     const unchanged = CommandId.make("tool-overrides:unchanged");
     yield* setOverrides(unchanged);
     assert.deepEqual(yield* outbox.listByCommandId(unchanged), []);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a change to a thread's bot waits for its work and replaces its session", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const threadId = ThreadId.make("thread:bot-set");
+    const sessionId = ProviderSessionId.make("session:bot-set");
+    const now = yield* DateTime.now;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-bot-set"),
+      threadId,
+      projectId: ProjectId.make("project:bot-set"),
+      title: "Tools",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* projections.apply({
+      id: EventId.make("session:bot-set"),
+      type: "provider-session.attached",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: sessionId,
+        driver: adapter.driver,
+        providerInstanceId: instanceId,
+        status: "ready",
+        cwd: "/repo",
+        model: modelSelection.model,
+        capabilities: CodexProviderCapabilitiesV2,
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      },
+    });
+    const request = (status: "pending" | "resolved") =>
+      projections.apply({
+        id: EventId.make(`request:bot-set:${status}`),
+        type: "runtime-request.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: RuntimeRequestId.make("bot-set"),
+          nodeId: NodeId.make("node:bot-set"),
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "command",
+          status,
+          responseCapability: {
+            type: "live",
+            providerSessionId: sessionId,
+            supportsFeedback: false,
+          },
+          createdAt: now,
+          resolvedAt: status === "resolved" ? now : null,
+        },
+      });
+    const botId = BotId.make("01a23bfb-0bac-72e1-8c7b-e3faddb4ec40");
+    const setOverrides = (commandId: CommandId) =>
+      orchestrator.dispatch({ type: "thread.bot.set", commandId, threadId, botId });
+
+    yield* request("pending");
+    const busy = CommandId.make("bot-set:busy");
+    assert.isTrue(Result.isFailure(yield* setOverrides(busy).pipe(Effect.result)));
+    assert.deepEqual(yield* outbox.listByCommandId(busy), []);
+
+    yield* request("resolved");
+    const changed = CommandId.make("bot-set:changed");
+    yield* setOverrides(changed);
+    assert.deepEqual((yield* projections.getThreadProjection(threadId)).thread.tags, [
+      `bot:${botId}`,
+    ]);
+    assert.deepEqual(
+      (yield* outbox.listByCommandId(changed)).map((effect) => effect.request),
+      [{ type: "provider-session.detach", providerSessionId: sessionId, detail: "Bot changed." }],
+    );
+    // The same bot again leaves the session alone.
+    const unchanged = CommandId.make("bot-set:unchanged");
+    yield* setOverrides(unchanged);
+    assert.deepEqual(yield* outbox.listByCommandId(unchanged), []);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("an agent's send into a bot group chat starts no turn there", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:bot-group");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-bot-group"),
+      threadId,
+      projectId: ProjectId.make("project:bot-group"),
+      title: "Team",
+      modelSelection,
+      runtimeMode: "auto",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      tags: [botGroupThreadTag(BotGroupId.make("0b3c9a52-6f1e-4c55-9d1a-2f4e8c7b6a10"))],
+      createdBy: "user",
+      creationSource: "server",
+    });
+
+    const sent = yield* orchestrator
+      .dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("bot-group:mcp-send"),
+        threadId,
+        messageId: MessageId.make("bot-group:mcp-send"),
+        text: "@Ada answer this",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "agent",
+        creationSource: "mcp",
+      })
+      .pipe(Effect.flip);
+    assert.equal(sent._tag, "OrchestratorBotGroupThreadError");
+    assert.match(userFacingDispatchErrorMessage(sent) ?? "", /bot group chat/);
+    const continued = yield* orchestrator
+      .dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("bot-group:continue"),
+        threadId,
+        title: "Renamed",
+        continuation: { messageId: MessageId.make("bot-group:continue"), text: "Go on" },
+      })
+      .pipe(Effect.flip);
+    assert.equal(continued._tag, "OrchestratorBotGroupThreadError");
+
+    const projection = yield* projections.getThreadProjection(threadId);
+    assert.deepEqual(projection.runs, []);
+    assert.deepEqual(projection.messages, []);
   }).pipe(Effect.provide(layerTest)),
 );
 

@@ -58,3 +58,34 @@ export function buildCodexAdditionalContext(
     ...(tools ? { t3_code_tools: { kind: "application", value: tools } } : {}),
   };
 }
+
+/** Splits on code points, so no chunk ends inside a multi-byte character. */
+function splitUtf8(text: string, maxBytes: number): ReadonlyArray<string> {
+  const chunks: Array<string> = [];
+  let chunk = "";
+  let chunkBytes = 0;
+  for (const char of text) {
+    const bytes = Buffer.byteLength(char, "utf8");
+    if (chunkBytes + bytes > maxBytes) {
+      chunks.push(chunk);
+      chunk = "";
+      chunkBytes = 0;
+    }
+    chunk += char;
+    chunkBytes += bytes;
+  }
+  if (chunk !== "") chunks.push(chunk);
+  return chunks;
+}
+
+/** The bot identity as numbered entries, each within Codex's per-entry cap. */
+export function buildCodexBotIdentityContext(
+  botIdentity: string,
+): Record<string, V2TurnStartParams__AdditionalContextEntry> {
+  return Object.fromEntries(
+    splitUtf8(botIdentity, CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES).map((value, index) => [
+      `t3_bot_identity_${String(index + 1).padStart(2, "0")}`,
+      { kind: "application" as const, value },
+    ]),
+  );
+}

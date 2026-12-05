@@ -8,7 +8,12 @@ import { WorkflowForge, unavailable as unavailableForge } from "../workflows/Wor
 import { settleTurn } from "../workflows/workflowAgent.ts";
 import * as ThreadIssueService from "./ThreadIssueService.ts";
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
-import { PullRequestUnavailableError, SourceControlProviderKind } from "@t3tools/contracts";
+import {
+  BotId,
+  PullRequestUnavailableError,
+  SourceControlProviderKind,
+  botThreadTag,
+} from "@t3tools/contracts";
 import { limitRecoveryCommand } from "./UsageLimitRecoveryWorker.ts";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -3948,6 +3953,68 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.isNotNull((yield* orchestrator.getThreadProjection(childId)).thread.deletedAt);
       assert.isNotNull((yield* orchestrator.getThreadProjection(grandchildId)).thread.deletedAt);
       assert.isNull((yield* orchestrator.getThreadProjection(otherId)).thread.deletedAt);
+    }),
+  );
+
+  it.effect("thread.create takes tags and thread.bot.set swaps the bot tag in one event", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projectId = ProjectId.make("runtime-layer-bot-project");
+      yield* seedProject({
+        projectId,
+        title: "Bot project",
+        workspaceRoot: "/workspace/bot-project",
+        defaultModelSelection: null,
+        createdAt: "2026-09-07T00:00:00.000Z",
+      });
+      const create = (id: string, tags?: ReadonlyArray<string>) =>
+        orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`runtime-layer-bot-create-${id}`),
+          threadId: ThreadId.make(`runtime-layer-bot-thread-${id}`),
+          projectId,
+          title: "Bot thread",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          ...(tags === undefined ? {} : { tags }),
+        });
+      const tagsOf = (id: string) =>
+        orchestrator
+          .getThreadProjection(ThreadId.make(`runtime-layer-bot-thread-${id}`))
+          .pipe(Effect.map((projection) => projection.thread.tags));
+
+      yield* create("plain");
+      assert.isUndefined(yield* tagsOf("plain"));
+
+      const first = BotId.make("6f1c2a52-4c4e-4d8e-9a43-1b2f9d1c0a01");
+      const second = BotId.make("0e7f9c3d-2b1a-4f5e-8d6c-7a9b0c1d2e03");
+      yield* create("tagged", ["private", botThreadTag(first)]);
+      assert.deepEqual(yield* tagsOf("tagged"), ["private", botThreadTag(first)]);
+
+      const setBot = (step: string, botId: BotId | null) =>
+        orchestrator.dispatch({
+          type: "thread.bot.set",
+          commandId: CommandId.make(`runtime-layer-bot-set-${step}`),
+          threadId: ThreadId.make("runtime-layer-bot-thread-tagged"),
+          botId,
+        });
+      const swapped = yield* setBot("swap", second);
+      assert.deepEqual(
+        swapped.storedEvents.map(({ event }) => event.type),
+        ["thread.tags-updated"],
+      );
+      assert.deepEqual(yield* tagsOf("tagged"), ["private", botThreadTag(second)]);
+
+      yield* setBot("clear", null);
+      assert.deepEqual(yield* tagsOf("tagged"), ["private"]);
+
+      yield* setBot("set-after-clear", first);
+      assert.deepEqual(yield* tagsOf("tagged"), ["private", botThreadTag(first)]);
     }),
   );
 

@@ -9,5 +9,6 @@ Pod::Spec.new do |s|
   s.source = { :path => '.' }
   s.static_framework = true
   s.dependency 'ExpoModulesCore'
+  s.dependency 'T3HostKey'
   s.source_files = '*.swift'
 end

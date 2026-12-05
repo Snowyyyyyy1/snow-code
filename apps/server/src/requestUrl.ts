@@ -1,6 +1,8 @@
 import * as Option from "effect/Option";
 import { HttpServerRequest } from "effect/http";
 
+import { relayRouteFromRequestSource } from "./vpsRelay/relayRoute.ts";
+
 /**
  * `HttpServerRequest.toURL` that honors `X-Forwarded-Proto: https`. Effect 4.1
  * stopped reading it, but TLS-terminating proxies in front of the server
@@ -8,7 +10,9 @@ import { HttpServerRequest } from "effect/http";
  */
 export const requestUrl = (request: HttpServerRequest.HttpServerRequest): Option.Option<URL> =>
   HttpServerRequest.toURL(
-    request.headers["x-forwarded-proto"] === "https" && request.protocol !== "https"
+    request.protocol !== "https" &&
+      (relayRouteFromRequestSource(request.source) !== undefined ||
+        request.headers["x-forwarded-proto"] === "https")
       ? request.modify({ protocol: "https" })
       : request,
   );

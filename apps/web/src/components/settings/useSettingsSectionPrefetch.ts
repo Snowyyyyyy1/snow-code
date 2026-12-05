@@ -25,6 +25,10 @@ export function useSettingsSectionPrefetch() {
       const input = { environmentId: environment.environmentId, input: {} };
       registry.mount(sourceControlEnvironment.discovery(input))();
     }
+    if (to === "/settings/bots" && environment?.connection.phase === "connected") {
+      const input = { environmentId: environment.environmentId, input: {} };
+      registry.mount(serverEnvironment.botsLive(input))();
+    }
     if (to === "/settings/scheduled-tasks") {
       for (const entry of scope?.environments ?? []) {
         if (entry.connection.phase !== "connected" || entry.serverConfig === null) continue;

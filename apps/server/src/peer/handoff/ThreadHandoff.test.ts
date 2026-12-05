@@ -21,6 +21,7 @@ import * as Queue from "effect/Queue";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as BotStore from "../../bots/BotStore.ts";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
@@ -218,6 +219,7 @@ const unusedServices = Layer.mergeAll(
   Layer.mock(PeerForwarding.PeerForwarding)({}),
   Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
   Layer.mock(PeerLinks.PeerLinks)({}),
+  Layer.mock(BotStore.BotStore)({ list: Effect.succeed([]) }),
   // The box takes moves; it never starts one.
   Layer.mock(ThreadHandoff.ThreadHandoff)({}),
 );

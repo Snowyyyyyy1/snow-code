@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off - CLI integration exercises Node HTTP and filesystem boundaries.
 import * as NodeHttp from "node:http";
+import * as NodeHttps from "node:https";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -38,6 +39,7 @@ import {
   type PersistedServerRuntimeState,
 } from "../serverRuntimeState.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
+import { loadHostIdentity } from "../vpsRelay/hostIdentity.ts";
 import {
   DevServerNotProxiableError,
   resolveTailscaleLocalTarget,
@@ -138,7 +140,126 @@ const withDescriptorServer = <A, E, R>(
     (server) => Effect.sync(() => server.close()),
   );
 
+const withHttpsDescriptorServer = <A, E, R>(
+  identity: { readonly key: string; readonly cert: string },
+  run: (port: number) => Effect.Effect<A, E, R>,
+  descriptor: object = testDescriptor,
+) =>
+  Effect.acquireUseRelease(
+    Effect.callback<NodeHttps.Server>((resume) => {
+      const server = NodeHttps.createServer(
+        { key: identity.key, cert: identity.cert, minVersion: "TLSv1.3" },
+        (request, response) => {
+          if (request.url === "/.well-known/t3/environment") {
+            response.writeHead(200, { "content-type": "application/json" });
+            response.end(JSON.stringify(descriptor));
+            return;
+          }
+          response.writeHead(404);
+          response.end();
+        },
+      );
+      server.listen(0, "localhost", () => resume(Effect.succeed(server)));
+    }),
+    (server) => {
+      const address = server.address();
+      if (address === null || typeof address === "string") {
+        return Effect.die(new Error("Expected a TCP address"));
+      }
+      return run(address.port);
+    },
+    (server) => Effect.sync(() => server.close()),
+  );
+
 describe("snw pair", () => {
+  it.effect("pairs through the VPS relay with a pinned pairing URL", () =>
+    withDescriptorServer((origin) =>
+      Effect.gen(function* () {
+        const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pair-relay-test-"));
+        yield* persistServerRuntimeState({
+          path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+          state: yield* makePersistedServerRuntimeState({
+            config: { host: "127.0.0.1", devUrl: undefined },
+            port: Number(new URL(origin).port),
+          }),
+        });
+        const identity = yield* loadHostIdentity(
+          NodePath.join(baseDir, "userdata", "vps-relay"),
+          "mini.localhost",
+        );
+
+        yield* withHttpsDescriptorServer(
+          { key: identity.privateKeyPem, cert: identity.certificatePem },
+          (relayPort) =>
+            Effect.gen(function* () {
+              NodeFS.writeFileSync(
+                NodePath.join(baseDir, "userdata", "settings.json"),
+                JSON.stringify({
+                  vpsRelay: {
+                    enabled: true,
+                    endpoint: `https://relay.localhost:${String(relayPort)}/`,
+                    hostName: "mini.localhost",
+                    secret: "relay-test-secret",
+                  },
+                }),
+              );
+
+              const output = yield* captureStdout(
+                runCli(["pair", "--base-dir", baseDir, "--relay"]),
+              );
+              const printed = /Pairing URL: (\S+)/.exec(output)?.[1];
+              if (printed === undefined)
+                return yield* Effect.die("Pairing URL missing from output");
+              const pairingUrl = new URL(printed);
+              assert.equal(pairingUrl.origin, `https://mini.localhost:${String(relayPort)}`);
+              assert.equal(pairingUrl.pathname, "/pair");
+              const fragment = new URLSearchParams(pairingUrl.hash.slice(1));
+              assert.isString(fragment.get("token"));
+              assert.equal(fragment.get("hostKey"), identity.pin);
+            }),
+        );
+      }),
+    ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect("refuses --relay when the VPS relay is disabled", () =>
+    withDescriptorServer((origin) =>
+      Effect.gen(function* () {
+        const baseDir = NodeFS.mkdtempSync(
+          NodePath.join(NodeOS.tmpdir(), "t3-pair-relay-disabled-test-"),
+        );
+        yield* persistServerRuntimeState({
+          path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
+          state: yield* makePersistedServerRuntimeState({
+            config: { host: "127.0.0.1", devUrl: undefined },
+            port: Number(new URL(origin).port),
+          }),
+        });
+        NodeFS.writeFileSync(
+          NodePath.join(baseDir, "userdata", "settings.json"),
+          JSON.stringify({ vpsRelay: { enabled: false } }),
+        );
+
+        const error = yield* provideCliTestLayers(
+          runCli(["pair", "--base-dir", baseDir, "--relay"]).pipe(Effect.flip),
+        );
+
+        assert.include(String(error), "The VPS relay is not enabled in this server's settings.");
+        assert.include(String(error), "Settings → Connections → VPS relay");
+      }),
+    ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect("refuses --relay together with --tailscale", () =>
+    Effect.gen(function* () {
+      const error = yield* provideCliTestLayers(
+        runCli(["pair", "--relay", "--tailscale"]).pipe(Effect.flip),
+      );
+
+      assert.include(String(error), "Pass either --relay or --tailscale, not both.");
+    }),
+  );
+
   it.effect("publishes an IPv6-only server through Tailscale Serve when pairing", () =>
     withDescriptorServer(
       (origin) =>
@@ -311,10 +432,22 @@ describe("snw pair", () => {
             port,
           }),
         });
+        NodeFS.writeFileSync(
+          NodePath.join(baseDir, "userdata", "settings.json"),
+          JSON.stringify({
+            vpsRelay: {
+              enabled: true,
+              endpoint: "https://relay.example.com",
+              hostName: "mini.example.com",
+              secret: "relay-test-secret",
+            },
+          }),
+        );
 
         const output = yield* captureStdout(runCli(["pair", "--base-dir", baseDir]));
 
         assert.include(output, `Pairing with pair-test (${origin})`);
+        assert.include(output, "To pair through it, re-run with --relay.");
         assert.include(output, `Pairing URL: ${origin}/pair#token=`);
         assert.isTrue(output.includes("█") || output.includes("▀") || output.includes("▄"));
         assert.include(output, "only reachable from this machine");

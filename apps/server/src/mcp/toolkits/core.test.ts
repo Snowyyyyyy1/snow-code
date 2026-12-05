@@ -4,6 +4,9 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
+  type Bot,
+  BotId,
+  botThreadTag,
   DEFAULT_SERVER_SETTINGS,
   ChatImageAttachment,
   CommandId,
@@ -68,8 +71,13 @@ import { ThreadToolkit } from "./thread/tools.ts";
 import * as PeerForwarding from "../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../peer/PeerLinks.ts";
+import * as BotStore from "../../bots/BotStore.ts";
+import { isHiddenThread } from "../../bots/privateBots.ts";
+
+const layerNoBots = Layer.mock(BotStore.BotStore)({ list: Effect.succeed([]) });
 
 const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
+  Layer.provide(layerNoBots),
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
   Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
 );
@@ -87,6 +95,7 @@ const decodeThreadSearchResult = Schema.decodeUnknownEffect(
 );
 
 const layerThreadToolkit = McpHttpServer.layerThreadToolkit.pipe(
+  Layer.provide(layerNoBots),
   Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
   Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
   Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
@@ -873,6 +882,7 @@ it.effect("search names the calling thread, so an agent can tell its own match a
   }).pipe(
     Effect.provide(
       McpHttpServer.layerThreadToolkit.pipe(
+        Layer.provide(layerNoBots),
         Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
@@ -900,6 +910,122 @@ it.effect("search names the calling thread, so an agent can tell its own match a
     ),
   ),
 );
+
+it.effect("another bot's thread tools do not see a private bot's threads", () => {
+  const secret = BotId.make("6f1c2a52-4c4e-4d8e-9a43-1b2f9d1c0a0a");
+  const helper = BotId.make("6f1c2a52-4c4e-4d8e-9a43-1b2f9d1c0a0b");
+  const open = BotId.make("6f1c2a52-4c4e-4d8e-9a43-1b2f9d1c0a0c");
+  const secretThread = ThreadId.make("secret-bot-thread");
+  const openThread = ThreadId.make("open-bot-thread");
+  const plainThread = ThreadId.make("plain-thread");
+  const helperThread = ThreadId.make("helper-bot-thread");
+  const tags: Record<string, ReadonlyArray<string>> = {
+    [secretThread]: [botThreadTag(secret)],
+    [openThread]: [botThreadTag(open)],
+    [helperThread]: [botThreadTag(helper)],
+  };
+  const callerScope = (caller: ThreadId): McpInvocationContext.McpInvocationScope => ({
+    ...scope,
+    thread: { ...scope.thread!, threadId: caller },
+  });
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const call = (caller: ThreadId, name: string, args: Record<string, unknown>) =>
+      server
+        .callTool({ name, arguments: args })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, callerScope(caller)),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+    const searched = (caller: ThreadId) =>
+      call(caller, "t3_thread_search", { query: "notes" }).pipe(
+        Effect.map((result) =>
+          (
+            result.structuredContent as { matches: ReadonlyArray<{ threadId: string }> }
+          ).matches.map((match) => match.threadId),
+        ),
+      );
+
+    expect(yield* searched(helperThread)).toEqual([openThread, plainThread]);
+    expect(yield* searched(plainThread)).toEqual([secretThread, openThread, plainThread]);
+    expect(yield* searched(secretThread)).toEqual([secretThread, openThread, plainThread]);
+
+    const read = yield* call(helperThread, "t3_thread_transfer", {
+      action: "status",
+      threadId: secretThread,
+    });
+    expect(declaredFailure(read)).toMatchObject({ code: "thread_not_found" });
+
+    for (const taskId of ["task-secret-owned", "task-secret-bound"]) {
+      const ran = yield* call(helperThread, "run_scheduled_task_now", { taskId });
+      expect(declaredFailure(ran)).toMatchObject({
+        code: "invalid_request",
+        message: "The scheduled task was not found.",
+      });
+    }
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerThreadToolkit.pipe(
+        Layer.provide(
+          Layer.mock(BotStore.BotStore)({
+            list: Effect.succeed([
+              { id: secret, private: true },
+              { id: helper, private: false },
+              { id: open, private: false },
+            ] as unknown as ReadonlyArray<Bot>),
+          }),
+        ),
+        Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: (id) =>
+              Effect.succeed({
+                ...McpToolAccessTestkit.liveThreadShell(id),
+                tags: tags[id] ?? [],
+              }),
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(ThreadSearch.ThreadSearch)({
+            searchThreads: ({ hiddenBots }) =>
+              Effect.succeed({
+                matches: [secretThread, openThread, plainThread]
+                  .filter((id) => !isHiddenThread(hiddenBots ?? new Set(), tags[id]))
+                  .map((id) => ({
+                    threadId: id,
+                    projectId: ProjectId.make("project:mcp-test"),
+                    title: "Notes",
+                    source: "title" as const,
+                    snippet: "",
+                    messageCreatedAt: null,
+                  })),
+              }),
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+            list: () =>
+              Effect.succeed({
+                tasks: [
+                  { ...(scheduledTask("task-secret-owned", "auto") as object), botId: secret },
+                  {
+                    ...(scheduledTask("task-secret-bound", "auto") as object),
+                    threadId: secretThread,
+                  },
+                ] as never,
+              }),
+            runNow: () => Effect.die("must not run another bot's private task"),
+          }),
+        ),
+        Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
+        Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
+        Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
+      ),
+    ),
+  );
+});
 
 it.effect("a read-only client reads threads and is refused every write before it runs", () =>
   Effect.gen(function* () {
@@ -1201,6 +1327,7 @@ it.effect.each([
   }).pipe(
     Effect.provide(
       McpHttpServer.layerThreadToolkit.pipe(
+        Layer.provide(layerNoBots),
         Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
@@ -1241,6 +1368,7 @@ it.effect("run_scheduled_task_now reports why a started run failed to dispatch",
   }).pipe(
     Effect.provide(
       McpHttpServer.layerThreadToolkit.pipe(
+        Layer.provide(layerNoBots),
         Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
@@ -1570,6 +1698,7 @@ it.effect("only the caller that prepared a pending upload can discard it", () =>
   }).pipe(
     Effect.provide(
       McpHttpServer.layerAttachmentToolkit.pipe(
+        Layer.provide(layerNoBots),
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
         Layer.provide(AssetSigner.layer.pipe(Layer.provideMerge(ServerSecretStore.layer))),
@@ -1652,6 +1781,7 @@ it.effect.each([
   }).pipe(
     Effect.provide(
       McpHttpServer.layerAttachmentToolkit.pipe(
+        Layer.provide(layerNoBots),
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(
           Layer.mock(ThreadManagement.ThreadManagementService)({

@@ -24,6 +24,7 @@ import {
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
+import * as BotStore from "../../../bots/BotStore.ts";
 
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
@@ -60,6 +61,7 @@ const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
     McpInvocationContext.McpInvocationContext,
     ThreadManagementService.ThreadManagementService,
     SecureRandom.SecureRandom,
+    BotStore.BotStore,
   ],
 })
   .annotate(Tool.Title, "Organize a thread")
@@ -74,6 +76,7 @@ const commandTool = {
     McpInvocationContext.McpInvocationContext,
     ThreadManagementService.ThreadManagementService,
     SecureRandom.SecureRandom,
+    BotStore.BotStore,
   ],
 };
 const queueEntry = Schema.Struct({

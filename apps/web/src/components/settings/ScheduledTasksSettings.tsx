@@ -1,6 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
+import { botLabel } from "@t3tools/client-runtime/bots";
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import { AsyncResult } from "effect/reactivity";
 import {
@@ -17,6 +18,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import type {
+  BotId,
   EnvironmentId,
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
   ProjectId,
@@ -80,6 +82,8 @@ import { environmentAtomList, environmentIdsKey } from "../../state/environmentA
 import { usePaginatedBranches, useThreadSearch } from "../../state/queries";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
+import { useEnvironmentBots } from "../../state/bots";
+import { BotAvatar } from "../bots/BotAvatar";
 import { threadFamilies } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { WorktreeBaseBranchPicker } from "../WorktreeBaseBranchPicker";
@@ -95,8 +99,11 @@ import { EnvironmentRow, useEnvironmentTransportLabel } from "./EnvironmentRow";
 import { SettingsGroup } from "./SettingsGroup";
 import { settingsScopeEnvironmentLabel, settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import {
+  DEFAULT_CRON_EXPRESSION,
   WEBHOOK_SIGNATURE_DEFAULTS,
+  applyWebhookPreset,
   changeDraftProject,
+  cronPreviewRuns,
   moveDraftToThread,
   scheduleDraftErrors,
   scheduledTaskDestinationThreads,
@@ -195,6 +202,9 @@ const EMPTY_DRAFT: DraftState = {
   prompt: "",
   enabled: true,
   scheduleMode: "fixed",
+  cronExpression: DEFAULT_CRON_EXPRESSION,
+  cronTimeZone: "",
+  botId: "",
   intervalMinutes: "15",
   timeOfDay: "09:00",
   runAt: "",
@@ -822,6 +832,8 @@ function ScheduledTaskRow({
   const [busy, setBusy] = useState(false);
   const [deliveriesOpen, setDeliveriesOpen] = useState(false);
   const isWebhook = task.schedule.type === "webhook";
+  const bots = useEnvironmentBots(task.botId === undefined ? null : environmentId);
+  const bot = bots?.find((candidate) => candidate.id === task.botId);
   const toggle = useAtomCommand(serverEnvironment.setScheduledTaskEnabled, {
     label: "scheduled task enabled",
   });
@@ -864,6 +876,8 @@ function ScheduledTaskRow({
       description={<span className="line-clamp-2">{task.prompt}</span>}
       status={
         <div className="flex flex-wrap items-center gap-2">
+          {/* Every bot gets its own review and tidy tasks, which share a title. */}
+          {bot === undefined ? null : <Badge variant="outline">{botLabel(bot)}</Badge>}
           <span>
             {scheduleLabel(
               task.schedule,
@@ -1482,6 +1496,135 @@ function ScheduledTaskDestination({
   );
 }
 
+const NO_BOT = " none";
+
+function ScheduledTaskBotField({
+  environmentId,
+  botId,
+  onChange,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly botId: string;
+  readonly onChange: (botId: string) => void;
+}) {
+  const gt = useGT();
+  const bots = useEnvironmentBots(environmentId);
+  if (bots === null || (bots.length === 0 && botId === "")) return null;
+  const selected = bots.find((bot) => bot.id === botId);
+  return (
+    <Field label={gt`Bot`} htmlFor="scheduled-task-bot">
+      <Select
+        value={botId || NO_BOT}
+        onValueChange={(value) => onChange(value === NO_BOT || value === null ? "" : value)}
+      >
+        <SelectTrigger size="sm" id="scheduled-task-bot">
+          <SelectValue>
+            {selected ? (
+              <span className="flex min-w-0 items-center gap-2">
+                <BotAvatar
+                  avatar={selected.avatar}
+                  displayName={selected.displayName}
+                  source={{ environmentId, botId: selected.id }}
+                  size="xs"
+                />
+                <span className="truncate">{selected.displayName}</span>
+              </span>
+            ) : botId ? (
+              gt`Deleted bot`
+            ) : (
+              gt`No bot`
+            )}
+          </SelectValue>
+        </SelectTrigger>
+        <SelectPopup>
+          <SelectItem value={NO_BOT}>{gt`No bot`}</SelectItem>
+          {bots.map((bot) => (
+            <SelectItem key={bot.id} value={bot.id} label={bot.displayName}>
+              <span className="flex min-w-0 items-center gap-2">
+                <BotAvatar
+                  avatar={bot.avatar}
+                  displayName={bot.displayName}
+                  source={{ environmentId, botId: bot.id }}
+                  size="xs"
+                />
+                <span className="truncate">{bot.displayName}</span>
+              </span>
+            </SelectItem>
+          ))}
+        </SelectPopup>
+      </Select>
+      <p className="text-sm text-muted-foreground">
+        <T>
+          New threads carry the bot and use its model chain. A continuing task posts to the thread
+          you pick.
+        </T>
+      </p>
+    </Field>
+  );
+}
+
+function CronScheduleFields({
+  expression,
+  timeZone,
+  serverTimeZone,
+  onChange,
+}: {
+  readonly expression: string;
+  readonly timeZone: string;
+  readonly serverTimeZone: string | undefined;
+  readonly onChange: (patch: { cronExpression?: string; cronTimeZone?: string }) => void;
+}) {
+  const gt = useGT();
+  const locale = useLocale();
+  const nowMinute = useNowMinute();
+  const runs = cronPreviewRuns(
+    { cronExpression: expression, cronTimeZone: timeZone },
+    serverTimeZone,
+    Date.parse(`${nowMinute}:00.000Z`),
+  );
+  const zone = timeZone.trim() || serverTimeZone;
+  // A preview exists only for a zone the schema accepted, so the formatter can take it.
+  const formatter =
+    runs === null
+      ? null
+      : new Intl.DateTimeFormat(locale, {
+          dateStyle: "medium",
+          timeStyle: "short",
+          ...(zone ? { timeZone: zone } : {}),
+        });
+  return (
+    <div className="space-y-3">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field
+          label={gt`Expression`}
+          hint={gt`minute hour day month weekday`}
+          htmlFor="scheduled-task-cron"
+        >
+          <Input
+            id="scheduled-task-cron"
+            placeholder={DEFAULT_CRON_EXPRESSION}
+            value={expression}
+            onChange={(event) => onChange({ cronExpression: event.target.value })}
+          />
+        </Field>
+        <Field label={gt`Time zone`} hint={gt`optional`} htmlFor="scheduled-task-cron-zone">
+          <Input
+            id="scheduled-task-cron-zone"
+            placeholder={serverTimeZone}
+            value={timeZone}
+            onChange={(event) => onChange({ cronTimeZone: event.target.value })}
+          />
+        </Field>
+      </div>
+      <p className="text-sm text-muted-foreground" role="status">
+        {runs === null || formatter === null
+          ? gt`Enter five fields, such as 0 9 * * 1-5, and an IANA time zone, such as Europe/Berlin.`
+          : gt`Next runs: ${{ runs: runs.map((run) => formatter.format(run)).join(" · ") }}`}
+      </p>
+    </div>
+  );
+}
+
 function ScheduledTaskEditorForm({
   initialEnvironmentId,
   task,
@@ -1706,6 +1849,7 @@ function ScheduledTaskEditorForm({
         clampManagedRuntimeMode(environment?.serverConfig?.managedPolicy, draft.runtimeMode) ??
         draft.runtimeMode,
       interactionMode: draft.interactionMode,
+      botId: draft.botId === "" ? null : (draft.botId as BotId),
       creationSource: "web",
     };
     // Lock before React renders, and keep successful creates locked until the form closes.
@@ -1847,6 +1991,12 @@ function ScheduledTaskEditorForm({
                     }))
                 : undefined
             }
+          />
+
+          <ScheduledTaskBotField
+            environmentId={environmentId}
+            botId={draft.botId}
+            onChange={(botId) => setDraft((current) => ({ ...current, botId }))}
           />
 
           <div className="grid gap-3 sm:grid-cols-2">
@@ -2022,6 +2172,7 @@ function ScheduledTaskEditorForm({
                     mode === "fixed" ||
                     mode === "once" ||
                     mode === "interval" ||
+                    mode === "cron" ||
                     mode === "webhook"
                   )
                     setDraft((current) => {
@@ -2057,6 +2208,9 @@ function ScheduledTaskEditorForm({
                 ) : null}
                 <Toggle value="interval">
                   <T>Every interval</T>
+                </Toggle>
+                <Toggle value="cron">
+                  <T context="schedule type: a cron expression">Cron</T>
                 </Toggle>
                 <Toggle
                   value="webhook"
@@ -2174,6 +2328,24 @@ function ScheduledTaskEditorForm({
                     <p className="text-sm text-muted-foreground">
                       <T>Reject requests without a valid HMAC-SHA256 signature of the body.</T>
                     </p>
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        type="button"
+                        onClick={() => setDraft((current) => applyWebhookPreset(current, "github"))}
+                      >
+                        <T>GitHub preset</T>
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        type="button"
+                        onClick={() => setDraft((current) => applyWebhookPreset(current, "gitlab"))}
+                      >
+                        <T>GitLab preset</T>
+                      </Button>
+                    </div>
                   </div>
                   <Switch
                     id="scheduled-task-signature"
@@ -2216,7 +2388,8 @@ function ScheduledTaskEditorForm({
                         onValueChange={(value) =>
                           setDraft((current) => ({
                             ...current,
-                            signatureEncoding: value === "base64" ? "base64" : "hex",
+                            signatureEncoding:
+                              value === "base64" || value === "token" ? value : "hex",
                           }))
                         }
                       >
@@ -2226,6 +2399,7 @@ function ScheduledTaskEditorForm({
                         <SelectPopup>
                           <SelectItem value="hex">hex</SelectItem>
                           <SelectItem value="base64">base64</SelectItem>
+                          <SelectItem value="token">token</SelectItem>
                         </SelectPopup>
                       </Select>
                     </Field>
@@ -2322,6 +2496,13 @@ function ScheduledTaskEditorForm({
                   ))}
                 </ToggleGroup>
               </div>
+            ) : draft.scheduleMode === "cron" ? (
+              <CronScheduleFields
+                expression={draft.cronExpression}
+                timeZone={draft.cronTimeZone}
+                serverTimeZone={tasksQuery.data?.timeZone}
+                onChange={(patch) => setDraft((current) => ({ ...current, ...patch }))}
+              />
             ) : (
               <div className="flex items-center gap-2">
                 <Label htmlFor="scheduled-task-interval">

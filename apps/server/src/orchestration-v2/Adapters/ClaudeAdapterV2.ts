@@ -2636,6 +2636,9 @@ export function makeClaudeQueryOptions(input: {
   readonly supportedDialogKinds?: ClaudeQueryOptions["supportedDialogKinds"];
   readonly allowDangerouslySkipPermissions?: boolean;
   readonly appendSystemPromptFileText?: string;
+  readonly botIdentity?: string;
+  /** A bot's own skills, loaded as local plugins next to the launch arguments' ones. */
+  readonly botPluginDirectories?: ReadonlyArray<string>;
   // Flag settings, because a user's settings.json env beats the process env in Claude Code.
   readonly toolSearchOverride?: "true";
 }): ClaudeAgentSdkQueryOptions {
@@ -2668,8 +2671,12 @@ export function makeClaudeQueryOptions(input: {
   if (requestThinkingSummaries && extraArgs["thinking-display"] === undefined) {
     extraArgs["thinking-display"] = "summarized";
   }
-  const pluginDirectories =
-    input.settings === undefined ? [] : claudeLaunchArgPluginDirectories(input.settings.launchArgs);
+  const pluginDirectories = [
+    ...(input.settings === undefined
+      ? []
+      : claudeLaunchArgPluginDirectories(input.settings.launchArgs)),
+    ...(input.botPluginDirectories ?? []),
+  ];
   // A bare --plugin-dir still reaches Claude, which reports the missing path.
   if (launchArgPluginDir === null) extraArgs["plugin-dir"] = null;
   const threadIdentity: ClaudeAgentSdkThreadIdentity = input.resume
@@ -2793,6 +2800,7 @@ export function makeClaudeQueryOptions(input: {
               (deviceInstructions
                 ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
                 : "")),
+        ...(input.botIdentity === undefined ? [] : [input.botIdentity]),
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
@@ -2945,6 +2953,7 @@ export function claudeMcpQueryOverrides(input: {
   readonly allowedTools?: ReadonlyArray<string>;
   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
   readonly sdkSettings?: ClaudeSdkSettings;
+  readonly bot?: McpProviderSession.BotSessionTools;
 } {
   const session = input.mcpSession;
   if (session === undefined) {
@@ -2954,6 +2963,18 @@ export function claudeMcpQueryOverrides(input: {
   const mcpAllowedTools = input.readOnlySandbox
     ? CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS
     : [CLAUDE_T3_MCP_TOOL_WILDCARD];
+  // The flag-settings layer outranks the user's and project's settings files, so an "off" here
+  // hides the skill from both the model and the slash menu whatever those files say.
+  const sdkSettings: ClaudeSdkSettings = {
+    ...(tools.disabledSkills.length === 0
+      ? {}
+      : {
+          skillOverrides: Object.fromEntries(
+            tools.disabledSkills.map((name) => [name, "off" as const]),
+          ),
+        }),
+    ...(tools.bot === undefined ? {} : claudeBotPermissionSettings(tools.bot)),
+  };
   // The user's servers are not pre-approved: full access already skips the
   // prompt, so an allow rule would only bypass the modes that ask to approve.
   return {
@@ -2969,19 +2990,40 @@ export function claudeMcpQueryOverrides(input: {
         timeout: CLAUDE_T3_MCP_TOOL_TIMEOUT_MS,
       },
     },
-    ...(tools.disabledSkills.length === 0
-      ? {}
-      : {
-          // The flag-settings layer outranks the user's and project's
-          // settings files, so an "off" here hides the skill from both the
-          // model and the slash menu whatever those files say.
-          sdkSettings: {
-            skillOverrides: Object.fromEntries(
-              tools.disabledSkills.map((name) => [name, "off" as const]),
-            ),
-          },
-        }),
+    ...(Object.keys(sdkSettings).length === 0 ? {} : { sdkSettings }),
+    ...(tools.bot === undefined ? {} : { bot: tools.bot }),
   };
+}
+
+/**
+ * A bot's rules as permission rules in the same flag layer. Claude applies deny rules and
+ * forwards ask rules to canUseTool even under bypass, which a callback alone never sees.
+ */
+function claudeBotPermissionSettings(bot: McpProviderSession.BotSessionTools): ClaudeSdkSettings {
+  const rules = Object.entries(bot.toolRules);
+  const named = (rule: McpProviderSession.BotToolRule) =>
+    rules.filter(([, value]) => value === rule).map(([name]) => name);
+  const deny = named("deny");
+  const ask = named("ask");
+  if (deny.length === 0 && ask.length === 0) return {};
+  return {
+    permissions: {
+      ...(deny.length === 0 ? {} : { deny }),
+      ...(ask.length === 0 ? {} : { ask }),
+    },
+  };
+}
+
+/** The built-in tools a turn gets: a bot's allowlist narrows the policy's list, never widens it. */
+function claudeToolsWithBotAllowlist(
+  tools: ClaudeAgentSdkQueryTools,
+  bot: McpProviderSession.BotSessionTools | undefined,
+): ClaudeAgentSdkQueryTools {
+  const allowed = bot?.builtinToolAllow;
+  if (allowed === undefined) return tools;
+  return isClaudeAgentSdkQueryToolList(tools)
+    ? tools.filter((tool) => allowed.includes(tool))
+    : [...allowed];
 }
 
 function claudeUserMcpServers(
@@ -4081,10 +4123,22 @@ function withThreadSkillSettings(
   thread: ClaudeSdkSettings | undefined,
 ): ClaudeSdkSettings | undefined {
   if (launch === undefined || thread === undefined) return launch ?? thread;
+  const deny = [...(launch.permissions?.deny ?? []), ...(thread.permissions?.deny ?? [])];
+  const ask = [...(launch.permissions?.ask ?? []), ...(thread.permissions?.ask ?? [])];
   return {
     ...launch,
     ...thread,
     skillOverrides: { ...launch.skillOverrides, ...thread.skillOverrides },
+    ...(launch.permissions === undefined && thread.permissions === undefined
+      ? {}
+      : {
+          permissions: {
+            ...launch.permissions,
+            ...thread.permissions,
+            ...(deny.length === 0 ? {} : { deny }),
+            ...(ask.length === 0 ? {} : { ask }),
+          },
+        }),
   };
 }
 
@@ -4256,18 +4310,34 @@ export function claudeEffectiveQueryPolicyKey(
     readonly allowedTools?: ReadonlyArray<string>;
     readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
     readonly sdkSettings?: ClaudeSdkSettings;
+    readonly bot?: McpProviderSession.BotSessionTools;
   },
   // Folders are fixed when a query starts, so a changed list needs a new one.
   workspace?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["workspace"],
+  // The system prompt is fixed when a query starts too.
+  botIdentity?: string,
 ): string {
   return JSON.stringify({
     workspace,
+    botIdentity:
+      botIdentity === undefined
+        ? undefined
+        : NodeCrypto.createHash("sha256").update(botIdentity).digest("base64url"),
     runtimePolicy: claudeRuntimeQueryPolicyKey({
       ...queryPolicy,
       ...(mcpOverrides.allowedTools === undefined
         ? {}
         : { allowedTools: mcpOverrides.allowedTools }),
+      ...(mcpOverrides.bot?.builtinToolAllow === undefined
+        ? {}
+        : {
+            tools: claudeToolsWithBotAllowlist(
+              queryPolicy.tools ?? CLAUDE_CODE_PRESET_TOOLS,
+              mcpOverrides.bot,
+            ),
+          }),
     }),
+    botPlugins: mcpOverrides.bot?.skillPluginDirectories,
     mcpServers: mcpOverrides.mcpServers,
     // Skill switches load at process start, so a change reopens the query.
     sdkSettings: mcpOverrides.sdkSettings,
@@ -13861,6 +13931,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             } satisfies PermissionResult;
           }
 
+          const botRule = McpProviderSession.botToolRuleFor(
+            (yield* mcpSessions.read(context.input.threadId))?.tools?.bot,
+            { name: toolName, requestKind: providerRequestKindFromClaudeTool(toolName) },
+          );
+          if (botRule === "deny") {
+            return {
+              behavior: "deny",
+              message: McpProviderSession.botToolDeniedMessage(toolName),
+              toolUseID: callbackOptions.toolUseID,
+            } satisfies PermissionResult;
+          }
+
           if (
             context.input.runtimePolicy.interactionMode === "plan" &&
             context.input.runtimePolicy.approvalPolicy === "never"
@@ -13873,7 +13955,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             } satisfies PermissionResult;
           }
 
-          if (!requiresClaudeApproval(context)) {
+          if (botRule !== "ask" && !requiresClaudeApproval(context)) {
             return {
               behavior: "allow",
               updatedInput: toolInput,
@@ -14420,6 +14502,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             queryPolicy,
             mcpOverrides,
             turnInput.runtimePolicy.workspace,
+            turnInput.botIdentityKey ?? turnInput.botIdentity,
           );
           const resumeSessionAt = yield* getNativeConversationHeadId(turnInput.providerThread);
           const existing = yield* Ref.get(queryContext);
@@ -14646,7 +14729,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 : undefined,
               shouldResume,
             ),
-            tools: queryPolicy.tools ?? CLAUDE_CODE_PRESET_TOOLS,
+            tools: claudeToolsWithBotAllowlist(
+              queryPolicy.tools ?? CLAUDE_CODE_PRESET_TOOLS,
+              mcpOverrides.bot,
+            ),
+            ...(mcpOverrides.bot === undefined
+              ? {}
+              : { botPluginDirectories: mcpOverrides.bot.skillPluginDirectories }),
             ...(mcpOverrides.allowedTools === undefined
               ? {}
               : { allowedTools: mcpOverrides.allowedTools }),
@@ -14667,6 +14756,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
+            ...(turnInput.botIdentity === undefined ? {} : { botIdentity: turnInput.botIdentity }),
           });
           const resolvedTurnCwd = yield* fileSystem
             .realPath(turnInput.runtimePolicy.cwd ?? ".")

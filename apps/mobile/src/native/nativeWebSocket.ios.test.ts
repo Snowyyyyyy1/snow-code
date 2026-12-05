@@ -3,9 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Socket from "effect/socket/Socket";
 import { vi } from "vite-plus/test";
 
-vi.mock("expo", () => ({ requireOptionalNativeModule: () => null }));
-
-import * as NativeWebSocket from "./nativeWebSocket.ios";
+import * as NativeWebSocket from "./nativeWebSocketClient";
 
 function setup() {
   const listeners = new Map<string, (event: never) => void>();
@@ -32,7 +30,7 @@ function setup() {
 }
 
 describe("NativeWebSocket", () => {
-  it("opens, then delivers text and binary frames as string and ArrayBuffer", () => {
+  it("opens, then delivers text and binary frames as strings and bytes", () => {
     const { native, emit, socket, events, id } = setup();
     expect(native.connect).toHaveBeenCalledWith("ws://host/ws", ["t3"]);
     expect(socket.readyState).toBe(NativeWebSocket.Connection.CONNECTING);
@@ -44,11 +42,13 @@ describe("NativeWebSocket", () => {
     const bytes = new Uint8Array([1, 2, 3]);
     emit("message", { id, text: "hello" });
     emit("message", { id, data: bytes.subarray(1) });
+    emit("message", { id, dataBase64: "AP8=" });
     emit("message", { id: id + 1, text: "other socket" });
     expect(events).toEqual([
       { type: "open" },
       { type: "message", data: "hello" },
       { type: "message", data: new Uint8Array([2, 3]) },
+      { type: "message", data: new Uint8Array([0, 255]) },
     ]);
 
     socket.send("out");

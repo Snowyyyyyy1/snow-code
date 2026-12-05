@@ -2,7 +2,7 @@ import { useAtomMount, useAtomSubscribe, useAtomValue } from "@effect/atom-react
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import {
-  assetUrlStateFromResult,
+  assetUrlStateFromResult as sharedAssetUrlStateFromResult,
   blockedAssetUrlState,
   createAssetEnvironmentAtoms,
   createProjectFaviconUrlAtomFamily,
@@ -20,6 +20,7 @@ import { Atom, AsyncResult } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { pinnedHostUrl } from "../native/hostKeyTransport";
 import { projectFaviconDatabaseCache } from "../lib/projectFaviconDatabaseCache";
 import { type AssetUrlState, deriveAssetUrlState } from "./asset-url-state";
 import { appAtomRegistry } from "./atom-registry";
@@ -39,6 +40,11 @@ export const projectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({
   preparedConnection: environmentSession.preparedConnectionValueAtom,
   projectClones: environmentProjectCloneListAtom,
 });
+
+function assetUrlStateFromResult(...input: Parameters<typeof sharedAssetUrlStateFromResult>) {
+  const state = sharedAssetUrlStateFromResult(...input);
+  return state._tag === "Success" ? { ...state, url: pinnedHostUrl(state.url) } : state;
+}
 
 const revisionedAssetUrl = makeRevisionedAssetUrlFamily(assetEnvironment.createUrl);
 

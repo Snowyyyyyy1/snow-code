@@ -33,12 +33,62 @@ export interface McpProviderSessionTools {
   readonly servers: ReadonlyArray<ResolvedMcpServer>;
   /** Skill names hidden from the agent, sorted. */
   readonly disabledSkills: ReadonlyArray<string>;
+  /** The thread's bot's rules; absent on a thread without a bot. */
+  readonly bot?: BotSessionTools;
   /**
-   * Changes whenever `servers` or `disabledSkills` do, without exposing a
+   * Changes whenever any field above does, without exposing a
    * secret. Adapters compare it to decide when a live process is stale.
    */
   readonly fingerprint: string;
 }
+
+/**
+ * Tools are named as Claude Code names them (`Bash`, `Edit`, `mcp__server__tool`). A bot's
+ * `allow` never appears here: it only follows the thread's runtime mode, so it adds no rule.
+ */
+export interface BotSessionTools {
+  /** Folders laid out as a Claude plugin, `skills/<name>/SKILL.md`: the bot's own skills. */
+  readonly skillPluginDirectories: ReadonlyArray<string>;
+  readonly toolRules: Readonly<Record<string, BotToolRule>>;
+  /** Set in the bot's allowlist mode: the only built-in tools its agent gets. */
+  readonly builtinToolAllow?: ReadonlyArray<string>;
+}
+
+export type BotToolRule = "ask" | "deny";
+
+/** The Claude Code tools a provider-neutral approval kind stands for. */
+const TOOL_NAMES_BY_REQUEST_KIND: Readonly<Record<string, ReadonlyArray<string>>> = {
+  command: ["Bash"],
+  "file-change": ["Edit", "Write", "NotebookEdit"],
+  "file-read": ["Read"],
+};
+
+/**
+ * The strictest bot rule for a tool call, named natively or by approval kind. A built-in tool
+ * outside an allowlist is denied; MCP tools (`mcp__`) are limited by server instead.
+ */
+export function botToolRuleFor(
+  bot: BotSessionTools | undefined,
+  tool: { readonly name?: string; readonly requestKind?: string },
+): BotToolRule | undefined {
+  if (bot === undefined) return undefined;
+  const names = [
+    ...(tool.name === undefined ? [] : [tool.name]),
+    ...(tool.requestKind === undefined ? [] : (TOOL_NAMES_BY_REQUEST_KIND[tool.requestKind] ?? [])),
+  ];
+  if (names.length === 0) return undefined;
+  const rules = names.map((name) => bot.toolRules[name]);
+  if (rules.includes("deny")) return "deny";
+  const allowed = bot.builtinToolAllow;
+  const builtin = names.filter((name) => !name.startsWith("mcp__"));
+  if (allowed !== undefined && builtin.length > 0 && !builtin.some((n) => allowed.includes(n))) {
+    return "deny";
+  }
+  return rules.includes("ask") ? "ask" : undefined;
+}
+
+export const botToolDeniedMessage = (toolName: string): string =>
+  `This bot's tool permissions forbid ${toolName}; the call did not run. Do not retry it with another tool. Continue without it, or tell the user what you needed it for.`;
 
 export const EMPTY_MCP_PROVIDER_SESSION_TOOLS: McpProviderSessionTools = {
   servers: [],

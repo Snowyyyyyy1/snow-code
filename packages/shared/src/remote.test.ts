@@ -7,7 +7,13 @@ import {
   RemotePairingTokenMissingError,
   RemotePairingUrlInvalidError,
   resolveRemotePairingTarget,
+  setHostKeyPinOnUrl,
+  setPairingTokenOnUrl,
+  stripPairingTokenFromUrl,
 } from "./remote.ts";
+import type { HostKeyPin } from "@t3tools/contracts";
+
+const PIN = `sha256/${"A".repeat(43)}` as HostKeyPin;
 
 describe("remote", () => {
   it("derives backend urls and token from a pairing url", () => {
@@ -158,5 +164,40 @@ describe("remote", () => {
     expect(
       readPairingAppLink(`https://pair?pairingUrl=${encodeURIComponent(pairingUrl)}`),
     ).toBeNull();
+  });
+
+  describe("host key pin", () => {
+    const pairingUrl = setHostKeyPinOnUrl(
+      setPairingTokenOnUrl(new URL("https://mini.relay.example.com/pair"), "pairing-token"),
+      PIN,
+    );
+
+    it("carries the pin next to the token in the fragment and reads it back", () => {
+      expect(pairingUrl.search).toBe("");
+      expect(resolveRemotePairingTarget({ pairingUrl: pairingUrl.toString() })).toEqual({
+        credential: "pairing-token",
+        httpBaseUrl: "https://mini.relay.example.com/",
+        wsBaseUrl: "wss://mini.relay.example.com/",
+        hostKeyPin: PIN,
+      });
+    });
+
+    it("reads the pin from hosted pairing links too", () => {
+      const hosted = new URL("https://app.example.com/pair?host=https://mini.relay.example.com");
+      hosted.hash = pairingUrl.hash;
+      expect(resolveRemotePairingTarget({ pairingUrl: hosted.toString() }).hostKeyPin).toBe(PIN);
+    });
+
+    it("rejects a malformed pin instead of pairing without one", () => {
+      expect(() =>
+        resolveRemotePairingTarget({
+          pairingUrl: "https://mini.relay.example.com/pair#token=t&hostKey=sha256/short",
+        }),
+      ).toThrowError(expect.objectContaining({ _tag: "RemotePairingUrlInvalidError" }));
+    });
+
+    it("strips the pin with the token", () => {
+      expect(stripPairingTokenFromUrl(pairingUrl).hash).toBe("");
+    });
   });
 });

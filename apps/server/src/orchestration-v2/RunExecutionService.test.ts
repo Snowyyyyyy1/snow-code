@@ -1,5 +1,8 @@
 import { assert, it } from "@effect/vitest";
 import {
+  type Bot,
+  BotError,
+  BotId,
   CheckpointScopeId,
   ChatAttachmentId,
   ChatFileAttachment,
@@ -48,6 +51,8 @@ import * as TestClock from "effect/testing/TestClock";
 import { CodexAppServerRequestError } from "effect-codex-app-server/errors";
 import { SqlError, classifySqliteError } from "effect/sql/SqlError";
 
+import * as BotStore from "../bots/BotStore.ts";
+import { buildBotIdentity } from "../bots/identity.ts";
 import { toPersistenceSqlError } from "../persistence/Errors.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -1007,6 +1012,89 @@ it.effect("passes the thread's MCP app context to the provider under a safe key"
     ),
   ),
 );
+
+const startTurnCapturingInput = (appThread: OrchestrationV2AppThread) =>
+  Effect.gen(function* () {
+    const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
+    const started = yield* Deferred.make<ProviderAdapter.ProviderAdapterV2TurnInput>();
+    const providerInstanceId = ProviderInstanceId.make("codex");
+    const attemptId = RunAttemptId.make(`attempt:${appThread.id}`);
+    yield* runExecution.startRootRun({
+      commandId: CommandId.make(`command:${appThread.id}`),
+      appThread,
+      providerSessionId: ProviderSessionId.make(`session:${appThread.id}`),
+      session: {
+        events: Stream.never,
+        startTurn: (input: ProviderAdapter.ProviderAdapterV2TurnInput) =>
+          Deferred.succeed(started, input),
+      } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime,
+      run: {
+        id: RunId.make(`run:${appThread.id}`),
+        threadId: appThread.id,
+        ordinal: 1,
+        providerInstanceId,
+      } as OrchestrationV2Run,
+      rootNode: { id: NodeId.make(`node:${appThread.id}`) } as OrchestrationV2ExecutionNode,
+      checkpointScope: {
+        id: CheckpointScopeId.make(`checkpoint-scope:${appThread.id}`),
+      } as OrchestrationV2CheckpointScope,
+      providerThread: {
+        id: ProviderThreadId.make(`provider-thread:${appThread.id}`),
+        driver,
+      } as OrchestrationV2ProviderThread,
+      attempt: { id: attemptId, providerTurnId: null } as OrchestrationV2RunAttempt,
+      attemptId,
+      providerTurnOrdinal: 1,
+      message: {
+        messageId: MessageId.make(`message:${appThread.id}`),
+        text: "Who are you?",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+      },
+      modelSelection: { instanceId: providerInstanceId, model: "gpt-5.4" },
+      runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: process.cwd() },
+    });
+    return yield* Deferred.await(started);
+  });
+
+it.effect("gives a turn the identity of the bot its thread is tagged with", () => {
+  const bot = {
+    id: BotId.make("22222222-2222-4222-8222-222222222222"),
+    displayName: "Pip",
+    persona: "A night owl.",
+    rules: "",
+  } as Bot;
+  const goneBotId = BotId.make("33333333-3333-4333-8333-333333333333");
+  return Effect.gen(function* () {
+    const tagged = yield* startTurnCapturingInput({
+      ...rootAppThread(ThreadId.make("thread:bot-identity")),
+      tags: ["pinned", `bot:${bot.id}`],
+    });
+    assert.equal(tagged.botIdentity, buildBotIdentity(bot));
+
+    for (const tags of [undefined, [`bot:${goneBotId}`]]) {
+      const plain = yield* startTurnCapturingInput({
+        ...rootAppThread(ThreadId.make(`thread:no-bot-identity:${tags?.length ?? 0}`)),
+        ...(tags === undefined ? {} : { tags }),
+      });
+      assert.isFalse("botIdentity" in plain);
+    }
+  }).pipe(
+    Effect.provide(
+      layerRunExecutionTest.pipe(
+        Layer.provide(
+          Layer.mock(BotStore.BotStore)({
+            get: (id) =>
+              id === bot.id
+                ? Effect.succeed(bot)
+                : Effect.fail(new BotError({ message: "gone", botId: id })),
+          }),
+        ),
+      ),
+    ),
+  );
+});
 
 it.effect("fails the run when its ownership check cannot be read before calling the provider", () =>
   Effect.gen(function* () {

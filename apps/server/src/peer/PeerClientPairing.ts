@@ -16,6 +16,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpApi from "effect/http-api/HttpApi";
@@ -210,9 +211,14 @@ const make = Effect.gen(function* () {
     });
     // The linked environment refuses this too; asking would only spend a round trip.
     if (access !== "full-access") return unsupported("link_access");
-    const resolved = yield* links.resolve(input.environmentId).pipe(Effect.option);
-    if (Option.isNone(resolved)) return unsupported("unreachable");
-    const peer = resolved.value;
+    const resolved = yield* links.resolve(input.environmentId).pipe(Effect.result);
+    if (Result.isFailure(resolved)) {
+      if (resolved.failure.reason === "pairing_rejected") return yield* resolved.failure;
+      return unsupported("unreachable");
+    }
+    const peer = resolved.success;
+    // The recipient has not advertised that it can redeem a credential with a pin.
+    if (peer.hostKeyPin !== undefined) return unsupported("version", peer.link.label);
     const request = payload(yield* clientLabelOf(sessionId));
     if (
       peer.capabilities.linkClientPairing !== true ||

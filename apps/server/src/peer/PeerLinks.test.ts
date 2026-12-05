@@ -2,15 +2,20 @@
 import * as NodeFS from "node:fs";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - A peer with a certificate this machine does not trust.
 import * as NodeHttps from "node:https";
-import { NodeHttpServer } from "@effect/platform-node";
+// @effect-diagnostics-next-line nodeBuiltinImport:off - The fixture pin is computed from the served certificate.
+import * as NodeCrypto from "node:crypto";
+import { NodeHttpServer, NodeServices } from "@effect/platform-node";
 import { type ExecutionEnvironmentDescriptor, OrchestratorMcpFailure } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
+import { hostKeyPinFromSpkiDer } from "@t3tools/shared/hostKeyPin";
+import { setHostKeyPinOnUrl, setPairingTokenOnUrl } from "@t3tools/shared/remote";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -28,6 +33,8 @@ import {
   HttpServerResponse,
 } from "effect/http";
 
+import * as ServerConfig from "../config.ts";
+import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -946,6 +953,103 @@ it.effect("names an untrusted certificate instead of calling the peer something 
       expect((yield* a.links.list).map((link) => link.status)).toEqual(["reachable"]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.live("persists a pinned peer across restarts and removes its secret when unlinked", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-peer-pin-" });
+      const { dbPath, secretsDir } = yield* ServerConfig.deriveServerPaths(baseDir, undefined);
+      const makeLinker = () =>
+        Layer.build(
+          layerLinkingEnvironment(
+            laptop,
+            ServerSecretStore.layer,
+            Sqlite.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer)),
+            baseDir,
+          ),
+        );
+      const identity = (name: string) => ({
+        key: NodeFS.readFileSync(new URL(`./fixtures/${name}-key.pem`, import.meta.url)),
+        cert: NodeFS.readFileSync(new URL(`./fixtures/${name}-cert.pem`, import.meta.url)),
+      });
+      const original = identity("pinned-host");
+      const replacement = identity("other-host");
+      const server = NodeHttps.createServer(original);
+      let requests = 0;
+      server.on("request", () => {
+        requests++;
+      });
+      const tls = yield* Layer.build(
+        NodeHttpServer.layer(() => server, { port: 0, host: "127.0.0.1" }),
+      );
+      const peer = yield* serveB(box).pipe(Effect.provideContext(tls));
+      const url = new URL(peer.url);
+      url.protocol = "https:";
+      const pin = (cert: Buffer) =>
+        hostKeyPinFromSpkiDer(
+          new NodeCrypto.X509Certificate(cert).publicKey.export({ type: "spki", format: "der" }),
+        );
+      const pair = (links: PeerLinks.PeerLinks["Service"], hostKeyPin: ReturnType<typeof pin>) =>
+        Effect.gen(function* () {
+          const code = yield* peer.auth.issuePairingCredential();
+          const pairingCode = setHostKeyPinOnUrl(
+            setPairingTokenOnUrl(url, code.credential),
+            hostKeyPin,
+          ).href;
+          return yield* links.link({ url: url.origin, pairingCode, access: "auto" });
+        });
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const context = yield* makeLinker();
+          const links = Context.get(context, PeerLinks.PeerLinks);
+          expect((yield* pair(links, pin(original.cert))).environmentId).toBe(box.environmentId);
+          expect((yield* links.resolve(box.environmentId)).hostKeyPin).toBe(pin(original.cert));
+        }),
+      );
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const context = yield* makeLinker();
+          const links = Context.get(context, PeerLinks.PeerLinks);
+          expect((yield* links.resolve(box.environmentId)).hostKeyPin).toBe(pin(original.cert));
+          server.setSecureContext(replacement);
+          server.closeAllConnections();
+          const before = requests;
+          const mismatch = yield* links.resolve(box.environmentId).pipe(Effect.flip);
+          expect(mismatch.reason).toBe("pairing_rejected");
+          expect(mismatch.message).toContain("new pairing link");
+          const [listed] = yield* links.list;
+          expect(listed).toMatchObject({ status: "unreachable", lastError: mismatch.message });
+          expect(requests).toBe(before);
+
+          // A raw code cannot renew the link against a different key.
+          const raw = yield* peer.auth.issuePairingCredential();
+          const refused = yield* links
+            .link({ url: url.origin, pairingCode: raw.credential, access: "auto" })
+            .pipe(Effect.flip);
+          expect(refused.reason).toBe("pairing_rejected");
+          expect(requests).toBe(before);
+
+          yield* pair(links, pin(replacement.cert));
+          expect(
+            (yield* fs.readDirectory(secretsDir)).filter((name) => name.startsWith("peer-link-")),
+          ).toHaveLength(1);
+          expect((yield* links.resolve(box.environmentId)).hostKeyPin).toBe(pin(replacement.cert));
+          expect(yield* links.unlink(box.environmentId)).toEqual({
+            removed: true,
+            endedThere: true,
+          });
+          expect(yield* links.list).toEqual([]);
+          expect(
+            (yield* fs.readDirectory(secretsDir)).filter((name) => name.startsWith("peer-link-")),
+          ).toEqual([]);
+        }),
+      );
+    }),
+  ).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it("reads Node's TLS verification code from anywhere in a cause chain", () => {

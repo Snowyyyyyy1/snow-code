@@ -21,6 +21,7 @@ import {
   SshConnectionProfile,
 } from "./catalog.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
+import { trustHostKey } from "./hostKeyTrust.ts";
 import {
   credentialMissingError,
   environmentMismatchError,
@@ -143,6 +144,7 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
         actual: profile.environmentId,
       });
     }
+    yield* trustHostKey(profile.httpBaseUrl, profile.hostKeyPin);
     if (profile.authorization === "t3-connect") {
       const authorized = yield* remote.authorizeDpop({
         expectedEnvironmentId: target.environmentId,

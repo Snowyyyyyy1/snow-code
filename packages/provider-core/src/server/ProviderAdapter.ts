@@ -610,6 +610,16 @@ export interface ProviderAdapterV2TurnInput {
     /** ISO time the note was last set, so a resent note reads as earlier state, not news. */
     readonly updatedAt?: string;
   }>;
+  /**
+   * The thread's bot identity, placed where the adapter puts T3's own instructions. It changes
+   * when the user edits the bot or the bot writes a memory, so adapters may resend it by value.
+   */
+  readonly botIdentity?: string;
+  /**
+   * Changes only when the user edits the bot. Adapters that must restart a process to change
+   * its system prompt compare this instead, so a memory write never forces a restart.
+   */
+  readonly botIdentityKey?: string;
 }
 
 export type ProviderAdapterV2ResumeTurnInput = Omit<

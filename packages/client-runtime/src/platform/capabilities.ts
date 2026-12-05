@@ -3,6 +3,7 @@ import {
   type DesktopSshEnvironmentBootstrap,
   type DesktopSshEnvironmentTarget,
   EnvironmentId,
+  type HostKeyPin,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -84,3 +85,18 @@ export class SshEnvironmentGateway extends Context.Service<
     ) => Effect.Effect<void, ConnectionAttemptError>;
   }
 >()("@t3tools/client-runtime/platform/capabilities/SshEnvironmentGateway") {}
+
+/**
+ * Makes this device's transport accept `origin` only when its TLS key matches `hostKeyPin`,
+ * replacing any earlier pin for that origin. Absent on browsers, which can only check CA
+ * certificates; a pinned environment then refuses to connect rather than skip the check.
+ */
+export class HostKeyPinTrust extends Context.Service<
+  HostKeyPinTrust,
+  {
+    readonly trust: (input: {
+      readonly origin: string;
+      readonly hostKeyPin: HostKeyPin;
+    }) => Effect.Effect<void, ConnectionAttemptError>;
+  }
+>()("@t3tools/client-runtime/platform/capabilities/HostKeyPinTrust") {}

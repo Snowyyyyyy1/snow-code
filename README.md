@@ -15,8 +15,8 @@ Snow Code 在本机运行编码 agent（Claude Code、Codex、ACP 系等），�
 - 移除了全部遥测和上报。
 - 使用自己的名称和图标。部分界面文案和内部标识仍是上游的名字，改名正在进行。
 - 计划中的功能（尚未实现）：
-  - [个人 bot 设计](./docs/snow/bot-design.md)：有人格和记忆的 bot，身份跟着线程走，可在不同 harness 之间切换，可通过 Telegram 使用。
-  - [VPS 自建中转计划](./docs/snow/relay-and-outbox-plan.md)：可部署在自己 VPS 上的中转，断线时暂存第三方 webhook。
+  - [个人 bot 设计](./docs/snow/bot-design.md)：用户自己命名的 bot，有人格、记忆和自己的工具，能按定时和事件主动工作，身份跟着线程走，可随时切换模型和 harness。
+  - [VPS 自建中转计划](./docs/snow/relay-and-outbox-plan.md)：可部署在自己 VPS 上的中转。中转只转发密文（端到端加密，后量子混合密钥协商），并在断线时暂存第三方 webhook。
 
 ## 从源码运行
 

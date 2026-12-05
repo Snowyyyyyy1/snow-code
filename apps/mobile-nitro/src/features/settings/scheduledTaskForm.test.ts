@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: depends on the schedule helpers from ./scheduledTaskForm.ts
+ * [OUTPUT]: provides regression coverage for schedule draft conversion and labels
+ * [POS]: the unit test companion of settings/scheduledTaskForm.ts
+ * [PROTOCOL]: Update this header on change, then check CLAUDE.md
+ */
 import { describe, expect, it } from "@effect/vitest";
 import { mFallback } from "gt-i18n";
 
@@ -14,6 +20,11 @@ describe("scheduleDraftForTask", () => {
     const draft = scheduleDraftForTask({ schedule: { type: "interval", everyMs: 30_000 } });
     expect(draft.intervalMinutes).toBe("1");
     expect(scheduleFromDraft(draft)).toEqual({ type: "interval", everyMs: 60_000 });
+  });
+
+  it("keeps a cron schedule, such as a bot's memory review, when saved", () => {
+    const schedule = { type: "cron", expression: "23 * * * *", timeZone: "Europe/Berlin" } as const;
+    expect(scheduleFromDraft(scheduleDraftForTask({ schedule }))).toEqual(schedule);
   });
 
   it("round-trips dedupe settings and rejects invalid windows", () => {
@@ -75,6 +86,30 @@ describe("scheduleDraftForTask", () => {
     expect(
       scheduleFromDraft({ ...draft, filters: [{ id: "f1", path: "", op: "exists", value: "" }] }),
     ).toBeNull();
+  });
+});
+
+describe("cron schedules", () => {
+  it("opens a stored cron schedule as editable fields and saves edits", () => {
+    const draft = scheduleDraftForTask({
+      schedule: { type: "cron", expression: "30 8 * * 1", timeZone: "Europe/Berlin" },
+    });
+    expect(draft).toMatchObject({
+      mode: "cron",
+      cronExpression: "30 8 * * 1",
+      cronTimeZone: "Europe/Berlin",
+    });
+    expect(scheduleFromDraft({ ...draft, cronExpression: "0 9 * * *", cronTimeZone: "" })).toEqual({
+      type: "cron",
+      expression: "0 9 * * *",
+    });
+  });
+
+  it("refuses an invalid expression or zone instead of saving", () => {
+    const draft = { ...DEFAULT_SCHEDULE, mode: "cron" as const };
+    expect(scheduleFromDraft(draft)).toEqual({ type: "cron", expression: "0 9 * * 1-5" });
+    expect(scheduleFromDraft({ ...draft, cronExpression: "0 9 * *" })).toBeNull();
+    expect(scheduleFromDraft({ ...draft, cronTimeZone: "Mars/Olympus" })).toBeNull();
   });
 });
 

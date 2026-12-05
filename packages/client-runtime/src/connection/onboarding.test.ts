@@ -1,6 +1,7 @@
 import {
   AuthStandardClientScopes,
   EnvironmentId,
+  type HostKeyPin,
   type AuthEnvironmentScope,
   type DpopFailureReason,
   ORCHESTRATION_PROTOCOL_VERSION,
@@ -831,6 +832,113 @@ describe("connection onboarding", () => {
       });
     }),
   );
+
+  describe("host key pin", () => {
+    const PIN = `sha256/${"A".repeat(43)}` as HostKeyPin;
+    const PINNED_LINK = `https://mini.relay.example.test/pair#token=pairing-token&hostKey=${PIN}`;
+
+    const layerPinTrust = (
+      trusted: Array<{ origin: string; pin: string; requestsBefore: number }>,
+      calls: ReadonlyArray<unknown>,
+    ) =>
+      Layer.succeed(
+        ClientCapabilities.HostKeyPinTrust,
+        ClientCapabilities.HostKeyPinTrust.of({
+          trust: ({ origin, hostKeyPin }) =>
+            Effect.sync(() => {
+              trusted.push({ origin, pin: hostKeyPin, requestsBefore: calls.length });
+            }),
+        }),
+      );
+
+    const pinnedEntry = (httpBaseUrl: string) => {
+      const environmentId = EnvironmentId.make("environment-paired");
+      return Option.some({
+        target: new BearerConnectionTarget({
+          environmentId,
+          label: "Mini",
+          connectionId: "bearer:environment-paired",
+        }),
+        profile: Option.some(
+          new BearerConnectionProfile({
+            connectionId: "bearer:environment-paired",
+            environmentId,
+            label: "Mini",
+            httpBaseUrl,
+            wsBaseUrl: httpBaseUrl.replace(/^http/, "ws"),
+            hostKeyPin: PIN,
+          }),
+        ),
+        enabled: true,
+      });
+    };
+
+    it.effect("hands the pin to the transport before the first request and saves it", () =>
+      Effect.gen(function* () {
+        const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
+        const trusted: Array<{ origin: string; pin: string; requestsBefore: number }> = [];
+        const registration = yield* preparePairingRegistration({ pairingUrl: PINNED_LINK }).pipe(
+          Effect.provide(
+            Layer.merge(layerPinTrust(trusted, calls), layerPairingOnboarding(undefined, calls)),
+          ),
+        );
+
+        expect(trusted).toEqual([
+          { origin: "https://mini.relay.example.test", pin: PIN, requestsBefore: 0 },
+        ]);
+        expect(registration.profile).toMatchObject({ hostKeyPin: PIN });
+      }),
+    );
+
+    it.effect("saves no pin on a client that cannot check one", () =>
+      Effect.gen(function* () {
+        const registration = yield* preparePairingRegistration({ pairingUrl: PINNED_LINK }).pipe(
+          Effect.provide(layerPairingOnboarding()),
+        );
+
+        expect(registration.profile).not.toHaveProperty("hostKeyPin");
+      }),
+    );
+
+    it.effect("keeps the pin when the address is edited", () =>
+      Effect.gen(function* () {
+        const registration = yield* prepareBearerConnectionUpdate({
+          input: {
+            environmentId: EnvironmentId.make("environment-paired"),
+            label: "Mini",
+            httpBaseUrl: "https://mini2.relay.example.test",
+          },
+          entry: pinnedEntry("https://mini.relay.example.test/"),
+          credential: Option.some(new BearerConnectionCredential({ token: "bearer-token" })),
+        });
+
+        expect(registration.profile).toMatchObject({
+          httpBaseUrl: "https://mini2.relay.example.test/",
+          hostKeyPin: PIN,
+        });
+      }),
+    );
+
+    it.effect("refuses a plain http address for a pinned environment", () =>
+      Effect.gen(function* () {
+        const error = yield* prepareBearerConnectionUpdate({
+          input: {
+            environmentId: EnvironmentId.make("environment-paired"),
+            label: "Mini",
+            httpBaseUrl: "http://192.168.1.20:3773",
+          },
+          entry: pinnedEntry("https://mini.relay.example.test/"),
+          credential: Option.some(new BearerConnectionCredential({ token: "bearer-token" })),
+        }).pipe(Effect.flip);
+
+        expect(error).toMatchObject({
+          _tag: "ConnectionBlockedError",
+          reason: "configuration",
+          detail: "This environment checks its host key, so its address must start with https://.",
+        });
+      }),
+    );
+  });
 
   it.effect("prepares an SSH registration from the provisioned platform environment", () =>
     Effect.gen(function* () {

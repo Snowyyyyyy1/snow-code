@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
+import { DEFAULT_WEBHOOK_PROMPT } from "@t3tools/client-runtime/scheduled-task-webhook";
 import {
+  BotId,
   DEFAULT_SERVER_SETTINGS,
+  GITLAB_WEBHOOK_PRESET,
+  type ScheduledTaskWebhookSignature,
   type ServerConfig,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -9,7 +13,11 @@ import {
   type ScheduledTask,
 } from "@t3tools/contracts";
 import {
+  applyGitLabWebhookPreset,
   changeDraftProject,
+  hasScheduledTaskDraftChanges,
+  isGitLabWebhookSignature,
+  webhookSignatureEdited,
   createDraft,
   editDraft,
   scheduledTaskDefaultModel,
@@ -267,5 +275,111 @@ describe("scheduled task worktree base", () => {
       workspace: "existing_worktree",
       checkoutPath: "",
     });
+  });
+});
+
+describe("cron schedules", () => {
+  it("opens a stored cron schedule as editable fields and saves edits", () => {
+    const draft = scheduleDraftForTask({
+      schedule: { type: "cron", expression: "30 8 * * 1", timeZone: "Europe/Berlin" },
+    });
+    expect(draft).toMatchObject({
+      mode: "cron",
+      cronExpression: "30 8 * * 1",
+      cronTimeZone: "Europe/Berlin",
+    });
+    expect(scheduleFromDraft({ ...draft, cronExpression: "0 9 * * *", cronTimeZone: "" })).toEqual({
+      type: "cron",
+      expression: "0 9 * * *",
+    });
+  });
+
+  it("refuses an invalid expression or zone instead of saving", () => {
+    const draft = { ...DEFAULT_SCHEDULE, mode: "cron" as const };
+    expect(scheduleFromDraft(draft)).toEqual({ type: "cron", expression: "0 9 * * 1-5" });
+    expect(scheduleFromDraft({ ...draft, cronExpression: "0 9 * *" })).toBeNull();
+    expect(scheduleFromDraft({ ...draft, cronTimeZone: "Mars/Olympus" })).toBeNull();
+  });
+});
+
+describe("webhook signatures", () => {
+  const webhookTask = (signature: ScheduledTaskWebhookSignature | null): ScheduledTask => ({
+    id: ScheduledTaskId.make("hook"),
+    title: "Hook",
+    prompt: DEFAULT_WEBHOOK_PROMPT,
+    enabled: true,
+    schedule: { type: "webhook", signature },
+    projectId: ProjectId.make("project"),
+    threadId: null,
+    workspaceStrategy: { type: "root" },
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    createdBy: "user",
+    creationSource: "mobile",
+    createdAt: "2026-09-17T00:00:00.000Z",
+    updatedAt: "2026-09-17T00:00:00.000Z",
+    nextRunAt: null,
+    lastRunAt: null,
+    lastRunStatus: "never",
+    lastRunError: null,
+    runCount: 0,
+  });
+
+  it("applies GitLab's token header, filters and prompt, and sends a new secret", () => {
+    const draft = applyGitLabWebhookPreset(editDraft(webhookTask(null)));
+    expect(draft.prompt).toBe(GITLAB_WEBHOOK_PRESET.prompt);
+    expect(isGitLabWebhookSignature(draft.schedule.signature)).toBe(true);
+    expect(webhookSignatureEdited(draft)).toBe(true);
+    expect(scheduleFromDraft({ ...draft.schedule, signatureSecret: " token " })).toMatchObject({
+      signature: { header: "x-gitlab-token", encoding: "token", prefix: "", secret: "token" },
+      filters: [{ path: "body.object_kind", op: "in", value: ["merge_request", "issue"] }],
+    });
+  });
+
+  it("keeps a prompt the user wrote", () => {
+    const task = { ...webhookTask(null), prompt: "Triage {{body}}" };
+    expect(applyGitLabWebhookPreset(editDraft(task)).prompt).toBe("Triage {{body}}");
+  });
+
+  it("counts an untouched signature as unedited, so the live one is sent", () => {
+    const draft = editDraft(webhookTask(GITLAB_WEBHOOK_PRESET.signature));
+    expect(webhookSignatureEdited(draft)).toBe(false);
+    expect(
+      webhookSignatureEdited({ ...draft, schedule: { ...draft.schedule, signature: null } }),
+    ).toBe(true);
+  });
+});
+
+describe("bot owner", () => {
+  it("opens and compares the task's bot", () => {
+    const botId = BotId.make("00000000-0000-4000-8000-000000000001");
+    const task: ScheduledTask = {
+      id: ScheduledTaskId.make("task"),
+      title: "Daily",
+      prompt: "Plan",
+      enabled: true,
+      schedule: { type: "interval", everyMs: 60_000 },
+      projectId: ProjectId.make("project"),
+      threadId: null,
+      workspaceStrategy: { type: "root" },
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      createdBy: "user",
+      creationSource: "mobile",
+      createdAt: "2026-09-17T00:00:00.000Z",
+      updatedAt: "2026-09-17T00:00:00.000Z",
+      nextRunAt: null,
+      lastRunAt: null,
+      lastRunStatus: "never",
+      lastRunError: null,
+      runCount: 0,
+      botId,
+    };
+    const draft = editDraft(task);
+    expect(draft.botId).toBe(botId);
+    expect(hasScheduledTaskDraftChanges(draft, { ...draft, botId: null })).toBe(true);
+    expect(createDraft(null, null).botId).toBeNull();
   });
 });

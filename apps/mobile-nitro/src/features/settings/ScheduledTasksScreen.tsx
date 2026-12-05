@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: depends on scheduled-task atoms from ../../state/server.ts and cron helpers from @t3tools/client-runtime/scheduled-task-cron
+ * [OUTPUT]: exports the scheduled-task list and editor screens
+ * [POS]: the settings surface for scheduled tasks, using scheduledTaskDraft.ts for editor state and scheduledTaskForm.ts for schedule conversion
+ * [PROTOCOL]: Update this header on change, then check CLAUDE.md
+ */
 import { useAtomValue } from "@effect/atom-react";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import {
@@ -9,6 +15,10 @@ import {
   WEBHOOK_FILTER_OPS,
   type WebhookFilterDraft,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
+import {
+  cronPreviewRuns,
+  DEFAULT_CRON_EXPRESSION,
+} from "@t3tools/client-runtime/scheduled-task-cron";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
@@ -458,6 +468,8 @@ function ScheduledTaskEditor(props: {
   const activeSession = session !== null && session.key === sessionKey ? session : null;
   const environmentId = activeSession?.environmentId ?? props.initialEnvironmentId;
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const tasksResult = useAtomValue(tasksAtom(environmentId));
+  const serverTimeZone = AsyncResult.getOrElse(tasksResult, () => null)?.timeZone;
   const fallbackProject = defaultProjectForEnvironment(allProjects, environmentId);
   const draft: ScheduledTaskDraft =
     activeSession?.draft ??
@@ -614,6 +626,17 @@ function ScheduledTaskEditor(props: {
       );
       return;
     }
+    if (currentDraft.schedule.mode === "cron" && planned === null) {
+      void showAlert(
+        m(msg("Invalid cron schedule")),
+        m(
+          msg(
+            "Enter five fields, such as 0 9 * * 1-5, and an IANA time zone, such as Europe/Berlin.",
+          ),
+        ),
+      );
+      return;
+    }
     if (
       !currentDraft.title.trim() ||
       !currentDraft.prompt.trim() ||
@@ -694,6 +717,10 @@ function ScheduledTaskEditor(props: {
         ]
       : []),
     { value: "interval" as const, label: m(msg("Interval")) },
+    {
+      value: "cron" as const,
+      label: m(msg({ context: "schedule type: a cron expression" })`Cron`),
+    },
     ...(webhookDenial === undefined || draft.schedule.mode === "webhook"
       ? [{ value: "webhook" as const, label: m(msg("On webhook")) }]
       : []),
@@ -1100,6 +1127,15 @@ function ScheduledTaskEditor(props: {
               });
             }}
           />
+        ) : draft.schedule.mode === "cron" ? (
+          <CronScheduleFields
+            key="cron"
+            expression={draft.schedule.cronExpression}
+            timeZone={draft.schedule.cronTimeZone}
+            serverTimeZone={serverTimeZone}
+            disabled={disabled}
+            onChange={updateSchedule}
+          />
         ) : draft.schedule.mode === "interval" ? (
           <>
             <FormField
@@ -1234,6 +1270,61 @@ function ScheduledTaskEditor(props: {
         />
       </GroupedSection>
     </SettingsPage>
+  );
+}
+
+function CronScheduleFields(props: {
+  readonly expression: string;
+  readonly timeZone: string;
+  readonly serverTimeZone: string | undefined;
+  readonly disabled: boolean;
+  readonly onChange: (patch: { cronExpression?: string; cronTimeZone?: string }) => void;
+}) {
+  const m = useMessages();
+  const locale = useLocale();
+  const [openedAt] = useState(Date.now);
+  const runs = cronPreviewRuns(
+    { expression: props.expression, timeZone: props.timeZone },
+    props.serverTimeZone,
+    openedAt,
+  );
+  const zone = props.timeZone.trim() || props.serverTimeZone;
+  // A preview exists only for a zone the schema accepted, so the formatter can take it.
+  const formatter =
+    runs === null
+      ? null
+      : new Intl.DateTimeFormat(locale, {
+          dateStyle: "medium",
+          timeStyle: "short",
+          ...(zone ? { timeZone: zone } : {}),
+        });
+  return (
+    <>
+      <FormField
+        label={m(msg("Expression (minute hour day month weekday)"))}
+        defaultValue={props.expression}
+        placeholder={DEFAULT_CRON_EXPRESSION}
+        disabled={props.disabled}
+        onChange={(cronExpression) => props.onChange({ cronExpression })}
+      />
+      <Hairline />
+      <FormField
+        label={m(msg("Time zone (optional)"))}
+        defaultValue={props.timeZone}
+        placeholder={props.serverTimeZone}
+        disabled={props.disabled}
+        onChange={(cronTimeZone) => props.onChange({ cronTimeZone })}
+      />
+      <Caption {...(runs === null ? { tone: "danger" as const } : {})}>
+        {runs === null || formatter === null
+          ? m(
+              msg(
+                "Enter five fields, such as 0 9 * * 1-5, and an IANA time zone, such as Europe/Berlin.",
+              ),
+            )
+          : m(msg`Next runs: ${{ runs: runs.map((run) => formatter.format(run)).join(" · ") }}`)}
+      </Caption>
+    </>
   );
 }
 

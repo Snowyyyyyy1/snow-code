@@ -84,6 +84,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           });
         const startupPhone = yield* startup("192.168.1.20");
         const startupBrowser = yield* startup("127.0.0.1");
+        const relayStartup = yield* environmentAuth.issueStartupPairingCredential();
+        const relay = yield* environmentAuth.createBrowserSession(relayStartup.credential, {
+          deviceType: "desktop",
+          route: "relay",
+        });
         yield* environmentAuth.createPairingLink({ subject: "one-time-token" });
         yield* environmentAuth.issuePairingCredential({ access: "auto" });
 
@@ -96,6 +101,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         const remaining = (yield* sessions.listActive()).map((session) => session.sessionId);
         assert.notInclude(remaining, phone.sessionId);
         assert.notInclude(remaining, startupPhone.sessionId);
+        const revoked = yield* sessions.verify(relay.sessionToken).pipe(Effect.flip);
+        assert.equal(revoked._tag, "SessionTokenRevokedError");
         assert.include(remaining, startupBrowser.sessionId);
         assert.include(remaining, bot.sessionId);
         assert.lengthOf(yield* pairingLinks.listActive(), 0);

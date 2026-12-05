@@ -10,6 +10,7 @@ import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListSection } from "../../components/ui/ListSection";
 import { collectMobileAssistantTextSelectors } from "../../lib/assistantCitationSelection";
 import { Button } from "../../components/ui/Button";
+import { ThreadBotRowSeat } from "../bots/ThreadBotSeats";
 import * as Dialog from "../../components/ui/Dialog";
 import { ASSISTANT_CITATION_MAX_TEXT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
@@ -105,7 +106,6 @@ import { ComposerContextSheet } from "../../components/ComposerContextSheet";
 import { writeComposerContextClipboard } from "../../lib/composerContextClipboard";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { codexArtifactTemplatePresentationLabel } from "@t3tools/shared/codexArtifactTemplatesCopy";
-import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import {
@@ -293,6 +293,7 @@ import { resolveThreadFeedFixedItemSize } from "./thread-feed-item-size";
 import { htmlRenderFrameHeight } from "@t3tools/shared/htmlRender";
 import { htmlRenderRowHeight, ThreadHtmlRender } from "./HtmlRenderWebView";
 import { ThreadMcpApp } from "./McpAppWebView";
+import { pinnedHostUrl, resolveMobileAssetUrl } from "../../native/hostKeyTransport";
 import { assetEnvironment, useAssetUrl, useRefreshAssetUrl } from "../../state/assets";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import {
@@ -844,7 +845,7 @@ function MessageAttachmentFile(props: {
         const error = squashAtomCommandFailure(result);
         return finish(errorDisplayMessage(error, m) ?? gt`The attachment is unavailable.`);
       }
-      const url = resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
+      const url = resolveMobileAssetUrl(httpBaseUrl, result.value.relativeUrl);
       if (url === null) return finish(gt`The attachment could not be opened.`);
       const shared = await settlePromise(() =>
         downloadAndShareAttachment({
@@ -1909,6 +1910,7 @@ function compactionLabel(
 
 function RunFoldWorking(props: {
   environmentId: EnvironmentId;
+  threadId: ThreadId;
   startedAt: string;
   rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
 }) {
@@ -1918,9 +1920,10 @@ function RunFoldWorking(props: {
   const messages = useMessages();
   return (
     <View
-      className="min-h-11 min-w-0 flex-1 flex-row items-center"
+      className="min-h-11 min-w-0 flex-1 flex-row items-center gap-2"
       style={{ minHeight: Math.max(TURN_FOLD_HEIGHT - 3.5, props.rowSizing.estimatedRowHeight) }}
     >
+      <ThreadBotRowSeat threadRef={scopeThreadRef(props.environmentId, props.threadId)} />
       <Text
         key={props.rowSizing.textSizeKey}
         numberOfLines={1}
@@ -2129,6 +2132,7 @@ function renderFeedEntry(
         {entry.workingSince ? (
           <RunFoldWorking
             environmentId={props.environmentId}
+            threadId={props.threadId}
             startedAt={entry.workingSince}
             rowSizing={props.workRowSizing}
           />
@@ -3563,7 +3567,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     if (presentation.href) {
       if (/^https?:\/\//i.test(presentation.href) && isPdfFile({ name: presentation.href })) {
         openPreview(markdownLinkScope, {
-          file: { kind: "pdf", uri: presentation.href, name: "Document.pdf" },
+          file: { kind: "pdf", uri: pinnedHostUrl(presentation.href), name: "Document.pdf" },
         });
         return;
       }

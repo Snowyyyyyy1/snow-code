@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { HostKeyPin } from "./vpsRelay.ts";
 
 export const AdvertisedEndpointProviderKind = Schema.Literals([
   "core",
@@ -64,5 +65,7 @@ export const AdvertisedEndpoint = Schema.Struct({
   status: AdvertisedEndpointStatus,
   isDefault: Schema.optional(Schema.Boolean),
   description: Schema.optional(TrimmedNonEmptyString),
+  /** Pairing links for this endpoint carry it, and apps accept only this host key there. */
+  hostKeyPin: Schema.optional(HostKeyPin),
 });
 export type AdvertisedEndpoint = typeof AdvertisedEndpoint.Type;

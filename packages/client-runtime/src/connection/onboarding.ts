@@ -46,6 +46,7 @@ import * as Persistence from "../platform/persistence.ts";
 import * as EnvironmentRegistry from "./registry.ts";
 import { orchestrationProtocolCompatibilityError } from "./compatibility.ts";
 import { connectionRoutes, routeEntry, sshTargetKey } from "./routes.ts";
+import { trustHostKey } from "./hostKeyTrust.ts";
 
 export interface PairingConnectionInput {
   readonly pairingUrl?: string;
@@ -124,6 +125,10 @@ export const preparePairingRegistration = Effect.fn(
   "clientRuntime.connection.onboarding.preparePairingRegistration",
 )(function* (input: PairingConnectionInput) {
   const target = yield* resolvePairingTarget(input);
+  // A browser cannot check the pin; it checks the host's CA certificate instead.
+  const pinTrust = yield* Effect.serviceOption(ClientCapabilities.HostKeyPinTrust);
+  const hostKeyPin = Option.isSome(pinTrust) ? target.hostKeyPin : undefined;
+  yield* trustHostKey(target.httpBaseUrl, hostKeyPin);
   const presentation = yield* ClientCapabilities.ClientPresentation;
   const descriptor = yield* fetchRemoteEnvironmentDescriptor({
     httpBaseUrl: target.httpBaseUrl,
@@ -148,6 +153,7 @@ export const preparePairingRegistration = Effect.fn(
       label: descriptor.label,
       httpBaseUrl: target.httpBaseUrl,
       wsBaseUrl: target.wsBaseUrl,
+      ...(hostKeyPin !== undefined ? { hostKeyPin } : {}),
     }),
   };
   // The registry checks again under its lease; this early check keeps a refused code unspent.
@@ -318,6 +324,15 @@ export const prepareBearerConnectionUpdate = Effect.fn(
           : translatableDetail(msg("The environment URL is invalid."))),
       }),
   });
+  const hostKeyPin = entry.profile.value.hostKeyPin;
+  if (hostKeyPin !== undefined && new URL(httpBaseUrl).protocol !== "https:") {
+    return yield* new ConnectionBlockedError({
+      reason: "configuration",
+      ...translatableDetail(
+        msg("This environment checks its host key, so its address must start with https://."),
+      ),
+    });
+  }
   const connectionId = entry.target.connectionId;
   return new BearerConnectionRegistration({
     target: new BearerConnectionTarget({
@@ -331,6 +346,7 @@ export const prepareBearerConnectionUpdate = Effect.fn(
       label,
       httpBaseUrl,
       wsBaseUrl: deriveWsBaseUrl(httpBaseUrl),
+      ...(hostKeyPin !== undefined ? { hostKeyPin } : {}),
     }),
     credential: credential.value,
   });
