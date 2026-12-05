@@ -293,7 +293,7 @@ it.effect("starts the hub requiring a session token and reports the one it print
         const state = NodePath.join(home, ".snw/device/hosts/owner");
         const install = NodePath.join(
           home,
-          ".t3/device/tools",
+          ".snw/device/tools",
           `expo-device-hub@${DEVICE_HUB_VERSION}`,
         );
         const entry = NodePath.join(install, "node_modules/expo-device-hub/dist/server/cli.mjs");
