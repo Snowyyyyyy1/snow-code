@@ -84,6 +84,17 @@ const runImportT3 = Effect.fn("cli.import.t3")(function* (input: {
       `Snow Code's previous data is in ${path.join(input.stateDir, result.backupDir)}.`,
     );
   }
+  const scheduledTasks = result.paused?.scheduledTasks ?? 0;
+  if (scheduledTasks > 0) {
+    yield* Console.log(
+      `Paused ${scheduledTasks} scheduled ${scheduledTasks === 1 ? "task" : "tasks"} from T3 Code so nothing runs on its own. Resume them in Settings → Scheduled tasks.`,
+    );
+  }
+  if (result.paused?.restartContinuation === true) {
+    yield* Console.log(
+      "Turned off Continue threads after restarts so interrupted threads do not resume on their own. Turn it back on in Settings → Maintenance.",
+    );
+  }
 });
 
 const importT3Command = Command.make("t3", {
