@@ -59,8 +59,8 @@ export const installCli = Effect.fn("cli.install.install")(function* () {
   const windows = platform === "win32";
   if (Option.isNone(runtime)) {
     const script = windows
-      ? "irm https://snw.codes/install.ps1 | iex"
-      : "curl -fsSL https://snw.codes/install.sh | sh";
+      ? "irm https://code.snw.moe/install.ps1 | iex"
+      : "curl -fsSL https://code.snw.moe/install.sh | sh";
     return yield* new CliInstallError({
       reason: `Only the standalone t3 can install itself. Use \`${script}\`, or Settings in the desktop app.`,
     });
