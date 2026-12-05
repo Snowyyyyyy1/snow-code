@@ -6,6 +6,7 @@ import * as NodeURL from "node:url";
 
 import {
   T3_IMPORT_DEFAULT_SOURCE_SEGMENTS,
+  T3_IMPORT_READY_DIR,
   T3_IMPORT_REQUEST_FILE,
   T3ImportError,
   T3ImportRequest,
@@ -129,7 +130,7 @@ const importFiles = (path: Path.Path, stateDir: string) => ({
   request: path.join(stateDir, T3_IMPORT_REQUEST_FILE),
   result: path.join(stateDir, "t3-import-result.json"),
   /** A complete staged copy. Its existence means publishing started or is about to. */
-  ready: path.join(stateDir, ".t3-import-ready"),
+  ready: path.join(stateDir, T3_IMPORT_READY_DIR),
 });
 
 export const defaultSourceDir = Effect.gen(function* () {

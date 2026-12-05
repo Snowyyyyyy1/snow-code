@@ -9,6 +9,9 @@ export const T3_IMPORT_DEFAULT_SOURCE_SEGMENTS = [".t3", "userdata"] as const;
 /** In the state directory: the server imports from this source at its next start. */
 export const T3_IMPORT_REQUEST_FILE = "t3-import-requested.json";
 
+/** In the state directory: a staged import the server publishes at its next start. */
+export const T3_IMPORT_READY_DIR = ".t3-import-ready";
+
 export const T3ImportRequest = Schema.Struct({ sourceDir: Schema.String });
 export type T3ImportRequest = typeof T3ImportRequest.Type;
 
