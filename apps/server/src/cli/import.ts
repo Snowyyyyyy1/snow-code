@@ -19,6 +19,15 @@ export class CliImportError extends Schema.TaggedError<CliImportError>()("CliImp
   }
 }
 
+const printRefusal = (error: { readonly message: string }) =>
+  Console.error(error.message).pipe(
+    Effect.andThen(
+      Effect.sync(() => {
+        process.exitCode = 1;
+      }),
+    ),
+  );
+
 const runImportT3 = Effect.fn("cli.import.t3")(function* (input: {
   readonly sourceDir: string;
   readonly stateDir: string;
@@ -108,7 +117,13 @@ const importT3Command = Command.make("t3", {
         serverRuntimeStatePath: config.serverRuntimeStatePath,
         assumeYes: flags.yes,
       });
-    }),
+    }).pipe(
+      Effect.catchTags({
+        CliImportError: printRefusal,
+        T3ImportError: printRefusal,
+        T3ImportFileError: printRefusal,
+      }),
+    ),
   ),
 );
 
