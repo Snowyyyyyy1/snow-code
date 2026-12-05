@@ -3289,6 +3289,13 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.equal(settings.defaultRuntimeMode, "approval-required");
       assert.deepEqual(settings.projectSettingsOverrides, {});
 
+      const strictRead = yield* serverSettings
+        .withSettingsSnapshot(() => Effect.die("Invalid settings must not drive revocation."), {
+          requireValidFile: true,
+        })
+        .pipe(Effect.flip);
+      assert.equal(strictRead.operation, "read-file");
+
       assert.equal(yield* fileSystem.readFileString(serverConfig.settingsPath), broken);
     }).pipe(Effect.provide(layerServerSettings())),
   );
