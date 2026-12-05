@@ -494,7 +494,7 @@ describe("DesktopShellEnvironment", () => {
           platform: "darwin",
           handler: (command) =>
             fallbackAnswered && command._tag === "StandardCommand" && command.command === "/bin/zsh"
-              ? envOutput({ PATH: "/fallback/bin", DO_NOT_TRACK: "1" })
+              ? envOutput({ PATH: "/fallback/bin", T3CODE_FEATURE_FLAGS: "1" })
               : { output: "", exitCode: 7 },
           use: (service) =>
             Effect.gen(function* () {
@@ -509,12 +509,12 @@ describe("DesktopShellEnvironment", () => {
             }),
         });
         assert.equal(prepared, fallbackAnswered);
-        // A fallback adds its folders and an opt-out the cache lacks, without hiding the cache.
+        // A fallback adds its folders and a variable the cache lacks, without hiding the cache.
         assert.equal(
           env.PATH,
           fallbackAnswered ? "/cached/bin:/usr/bin:/fallback/bin" : "/cached/bin:/usr/bin",
         );
-        assert.equal(env.DO_NOT_TRACK, fallbackAnswered ? "1" : undefined);
+        assert.equal(env.T3CODE_FEATURE_FLAGS, fallbackAnswered ? "1" : undefined);
         assert.equal(env.__MISE_DIFF, "cached-mise");
         assert.equal(env.JAVA_HOME, "/launcher/java");
         assert.equal(env.PNPM_HOME, "/cached/pnpm");
@@ -563,7 +563,7 @@ describe("DesktopShellEnvironment", () => {
             encodeCache({
               version: 1,
               key: `["${platform}","/test-home","/usr/bin/fish",""]`,
-              environment: { PATH: "/fallback/bin:/usr/bin", DO_NOT_TRACK: "1" },
+              environment: { PATH: "/fallback/bin:/usr/bin", T3CODE_FEATURE_FLAGS: "1" },
             }),
           );
         } else {
@@ -572,7 +572,7 @@ describe("DesktopShellEnvironment", () => {
         assert.equal(yield* cachedPath, "/fallback/bin:/usr/bin");
         const env = yield* launch("/fallback2/bin");
         assert.equal(env.PATH, "/fallback2/bin:/usr/bin");
-        assert.equal(env.DO_NOT_TRACK, cacheAge === "pre-upgrade" ? "1" : undefined);
+        assert.equal(env.T3CODE_FEATURE_FLAGS, cacheAge === "pre-upgrade" ? "1" : undefined);
         assert.equal(yield* cachedPath, "/fallback2/bin:/usr/bin");
       }).pipe(Effect.provide(NodeServices.layer)),
   );
