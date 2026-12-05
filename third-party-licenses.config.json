@@ -810,6 +810,24 @@
       "name": "iobuffer",
       "license": "MIT",
       "sourceUrl": "https://github.com/image-js/iobuffer"
+    },
+    {
+      "name": "opus-decoder",
+      "version": "0.7.12",
+      "sourceUrl": "https://github.com/eshaz/wasm-audio-decoders",
+      "generatedNotice": {
+        "licenseId": "MIT",
+        "copyrights": ["Copyright (c) Ethan Halsall"]
+      }
+    },
+    {
+      "name": "@wasm-audio-decoders/common",
+      "version": "9.0.7",
+      "sourceUrl": "https://github.com/eshaz/wasm-audio-decoders",
+      "generatedNotice": {
+        "licenseId": "MIT",
+        "copyrights": ["Copyright (c) Ethan Halsall"]
+      }
     }
   ]
 }
