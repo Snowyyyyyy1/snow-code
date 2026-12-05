@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: depends on cron helpers from @t3tools/client-runtime/scheduled-task-cron; depends on webhook draft helpers from @t3tools/client-runtime/scheduled-task-webhook
+ * [OUTPUT]: provides schedule draft defaults, schedule conversion, labels, and schedule descriptions
+ * [POS]: the pure form model for settings/ScheduledTasksScreen.tsx, beside scheduledTaskDraft.ts which owns task-level draft state
+ * [PROTOCOL]: Update this header on change, then check CLAUDE.md
+ */
 import {
   parseMaxDeliveryAge,
   parseWebhookFilterDrafts,

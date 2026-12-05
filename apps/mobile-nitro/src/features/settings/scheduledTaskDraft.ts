@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: depends on schedule conversion from ./scheduledTaskForm.ts and project model defaults from ../modelPicker/modelOptions.ts
+ * [OUTPUT]: provides scheduled-task editor sessions, draft creation, draft updates, and change detection
+ * [POS]: the task-level draft store for settings/ScheduledTasksScreen.tsx, above the pure schedule model in scheduledTaskForm.ts
+ * [PROTOCOL]: Update this header on change, then check CLAUDE.md
+ */
 import {
   DEFAULT_SERVER_SETTINGS,
   scheduledTaskThreadMode,
@@ -144,6 +150,8 @@ function draftSignature(draft: ScheduledTaskDraft): string {
     draft.schedule.runAt,
     [...draft.schedule.weekdays].sort((a, b) => a - b),
     draft.schedule.intervalMinutes,
+    draft.schedule.cronExpression,
+    draft.schedule.cronTimeZone,
     draft.schedule.maxDeliveryAgeMinutes,
     draft.schedule.replayKey,
     draft.schedule.coalesceKey,
