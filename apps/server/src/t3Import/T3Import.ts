@@ -2,13 +2,16 @@
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
 import * as NodeURL from "node:url";
 
 import {
   T3_IMPORT_DEFAULT_SOURCE_SEGMENTS,
   T3_IMPORT_READY_DIR,
   T3_IMPORT_REQUEST_FILE,
+  T3_IMPORT_RESULT_FILE,
   T3ImportError,
+  T3ImportPaused,
   T3ImportRequest,
   T3ImportResult,
   type T3ImportRequestOutcome,
@@ -16,6 +19,7 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJson";
 import { T3_IMPORT_FINISHED_MESSAGE, T3_IMPORT_STARTED_MESSAGE } from "@t3tools/shared/t3ImportLog";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -25,6 +29,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
@@ -94,6 +99,7 @@ export const NOT_IMPORTED = [
 ] as const;
 
 const DATABASE = "statev2.sqlite";
+const SETTINGS = "settings.json";
 const DATABASE_COMPANIONS = ["-wal", "-shm", "-journal"] as const;
 const STAGING_PREFIX = ".t3-import-staging-";
 // Room for SQLite's own temporary files while it writes the copy.
@@ -118,6 +124,7 @@ const ReadyManifest = Schema.Struct({
   sourceDir: Schema.String,
   backupDir: Schema.String,
   items: Schema.Array(Schema.Struct({ path: Schema.String, kind: Schema.String })),
+  paused: Schema.optionalKey(T3ImportPaused),
 });
 const decodeManifest = Schema.decodeUnknownEffect(Schema.fromJsonString(ReadyManifest));
 const encodeManifest = Schema.encodeEffect(Schema.fromJsonString(ReadyManifest));
@@ -125,10 +132,12 @@ const decodeRequest = Schema.decodeUnknownEffect(Schema.fromJsonString(T3ImportR
 const encodeRequest = Schema.encodeEffect(Schema.fromJsonString(T3ImportRequest));
 const decodeResult = Schema.decodeUnknownEffect(Schema.fromJsonString(T3ImportResult));
 const encodeResult = Schema.encodeEffect(Schema.fromJsonString(T3ImportResult));
+const decodeSettings = Schema.decodeUnknownOption(fromLenientJson(Schema.Unknown));
+const encodeSettings = Schema.encodeEffect(fromJsonStringPretty(Schema.Unknown));
 
 const importFiles = (path: Path.Path, stateDir: string) => ({
   request: path.join(stateDir, T3_IMPORT_REQUEST_FILE),
-  result: path.join(stateDir, "t3-import-result.json"),
+  result: path.join(stateDir, T3_IMPORT_RESULT_FILE),
   /** A complete staged copy. Its existence means publishing started or is about to. */
   ready: path.join(stateDir, T3_IMPORT_READY_DIR),
 });
@@ -309,6 +318,81 @@ const copyDatabase = Effect.fnUntraced(function* (source: string, target: string
   return yield* refuse("T3 Code changed its database during the copy. Import again.");
 });
 
+/** Pauses every scheduled task the way pausing one in Settings does. Returns how many were running. */
+const pauseScheduledTasks = (databaseFile: string, updatedAt: string) => {
+  const db = new NodeSqlite.DatabaseSync(databaseFile);
+  try {
+    const hasTable = db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'scheduled_tasks'")
+      .get();
+    if (hasTable === undefined) return 0;
+    const paused = db
+      .prepare(
+        "UPDATE scheduled_tasks SET enabled = 0, next_run_at = NULL, updated_at = ? WHERE enabled <> 0",
+      )
+      .run(updatedAt);
+    return Number(paused.changes);
+  } finally {
+    db.close();
+  }
+};
+
+/** Turns Continue threads after restarts off globally, where it defaults to on, and drops project
+ * overrides that turn it on. Returns whether it was on anywhere. */
+const withoutRestartContinuation = (settings: Record<string, unknown>) => {
+  let wasOn = settings.continueThreadsAfterServerUpdate !== false;
+  const overrides = settings.projectSettingsOverrides;
+  const projectSettingsOverrides = Predicate.isObject(overrides)
+    ? Object.fromEntries(
+        Object.entries(overrides).map(([projectId, override]) => {
+          if (!Predicate.isObject(override) || override.continueThreadsAfterServerUpdate !== true) {
+            return [projectId, override];
+          }
+          wasOn = true;
+          const { continueThreadsAfterServerUpdate: _, ...rest } = override;
+          return [projectId, rest];
+        }),
+      )
+    : overrides;
+  return {
+    wasOn,
+    settings: {
+      ...settings,
+      continueThreadsAfterServerUpdate: false,
+      ...(projectSettingsOverrides === undefined ? {} : { projectSettingsOverrides }),
+    },
+  };
+};
+
+/**
+ * Leaves nothing from T3 Code to run on its own at Snow Code's first start. Edits only the staged
+ * copy, so a published import is never live. Without staged settings it edits a copy of this
+ * machine's, which then replace them. Returns what it turned off and whether it staged settings.
+ */
+const pauseAutomation = Effect.fnUntraced(function* (stateDir: string, stagedFiles: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const updatedAt = DateTime.formatIso(yield* DateTime.now);
+  const scheduledTasks = yield* Effect.try({
+    try: () => pauseScheduledTasks(path.join(stagedFiles, DATABASE), updatedAt),
+    catch: (cause) => new T3ImportFileError({ operation: "stage", path: DATABASE, cause }),
+  });
+  const staged = path.join(stagedFiles, SETTINGS);
+  const settingsStaged = yield* fs.exists(staged);
+  const current = settingsStaged ? staged : path.join(stateDir, SETTINGS);
+  const raw = (yield* fs.exists(current)) ? yield* fs.readFileString(current) : "{}";
+  const parsed = Option.filter(decodeSettings(raw), Predicate.isObject);
+  // The server reads unreadable settings with continuing threads off, so they stay as they are.
+  if (Option.isNone(parsed)) {
+    const paused: T3ImportPaused = { scheduledTasks, restartContinuation: false };
+    return { paused, addedSettings: false };
+  }
+  const { wasOn, settings } = withoutRestartContinuation(parsed.value);
+  yield* fs.writeFileString(staged, `${yield* encodeSettings(settings).pipe(Effect.orDie)}\n`);
+  const paused: T3ImportPaused = { scheduledTasks, restartContinuation: wasOn };
+  return { paused, addedSettings: !settingsStaged };
+});
+
 /** Copies every item into a temporary directory, then renames it to the ready directory. */
 const stage = Effect.fn("T3Import.stage")(function* (plan: ImportPlan) {
   const fs = yield* FileSystem.FileSystem;
@@ -360,11 +444,18 @@ const stage = Effect.fn("T3Import.stage")(function* (plan: ImportPlan) {
         catch: fail,
       });
     }
+    const { paused, addedSettings } = yield* pauseAutomation(
+      plan.stateDir,
+      path.join(staging, "files"),
+    );
+    const items = plan.items.map(({ path: itemPath, kind }) => ({ path: itemPath, kind }));
+    if (addedSettings) items.push({ path: SETTINGS, kind: "file" });
     const startedAt = DateTime.formatIso(yield* DateTime.now).replace(/[:.]/g, "-");
     const manifest = yield* encodeManifest({
       sourceDir: plan.sourceDir,
       backupDir: path.join("backups", `t3-import-${startedAt}`),
-      items: plan.items.map(({ path: itemPath, kind }) => ({ path: itemPath, kind })),
+      items,
+      paused,
     }).pipe(Effect.orDie);
     yield* fs.writeFileString(path.join(staging, "manifest.json"), manifest);
     yield* fs.rename(staging, files.ready);
@@ -394,7 +485,12 @@ type PublishOutcome =
   | { readonly _tag: "Nothing" }
   /** A ready directory without a readable manifest, now discarded. */
   | { readonly _tag: "Abandoned" }
-  | { readonly _tag: "Published"; readonly sourceDir: string; readonly backupDir?: string };
+  | {
+      readonly _tag: "Published";
+      readonly sourceDir: string;
+      readonly backupDir?: string;
+      readonly paused?: T3ImportPaused;
+    };
 
 /**
  * Moves each staged item into place, after moving what it replaces into the backup directory.
@@ -471,6 +567,7 @@ const publishReady = Effect.fn("T3Import.publishReady")(function* (stateDir: str
     _tag: "Published",
     sourceDir: manifest.value.sourceDir,
     ...(backedUp || backupExists ? { backupDir: manifest.value.backupDir } : {}),
+    ...(manifest.value.paused === undefined ? {} : { paused: manifest.value.paused }),
   });
 });
 
@@ -489,7 +586,9 @@ export const runImport = Effect.fn("T3Import.runImport")(function* (input: {
   const plan = yield* planImport(input);
   yield* stage(plan);
   const published = yield* publishReady(input.stateDir);
-  return { plan, backupDir: published._tag === "Published" ? published.backupDir : undefined };
+  return published._tag === "Published"
+    ? { plan, backupDir: published.backupDir, paused: published.paused }
+    : { plan, backupDir: undefined, paused: undefined };
 });
 
 const writeResult = Effect.fn("T3Import.writeResult")(function* (
@@ -507,8 +606,19 @@ const writeResult = Effect.fn("T3Import.writeResult")(function* (
   });
 });
 
-const recordSuccess = (stateDir: string, sourceDir: string, backupDir: string | undefined) =>
-  writeResult(stateDir, { sourceDir, ...(backupDir === undefined ? {} : { backupDir }) });
+const recordSuccess = (
+  stateDir: string,
+  done: {
+    readonly sourceDir: string;
+    readonly backupDir?: string | undefined;
+    readonly paused?: T3ImportPaused | undefined;
+  },
+) =>
+  writeResult(stateDir, {
+    sourceDir: done.sourceDir,
+    ...(done.backupDir === undefined ? {} : { backupDir: done.backupDir }),
+    ...(done.paused === undefined ? {} : { paused: done.paused }),
+  });
 
 const recordFailure = (stateDir: string, sourceDir: string, error: { readonly message: string }) =>
   writeResult(stateDir, { sourceDir, failure: error.message }).pipe(Effect.ignore({ log: true }));
@@ -521,7 +631,7 @@ export const runAndRecordImport = Effect.fn("T3Import.runAndRecordImport")(funct
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   return yield* runImport(input).pipe(
-    Effect.tap(({ backupDir }) => recordSuccess(input.stateDir, input.sourceDir, backupDir)),
+    Effect.tap((done) => recordSuccess(input.stateDir, { ...done, sourceDir: input.sourceDir })),
     // A request made before this run would import again at the next start.
     Effect.tap(() => fs.remove(importFiles(path, input.stateDir).request, { force: true })),
     Effect.tapError((error) => recordFailure(input.stateDir, input.sourceDir, error)),
@@ -552,8 +662,8 @@ export const applyPendingImport = Effect.fn("T3Import.applyPendingImport")(funct
     const published = yield* publishReady(stateDir);
     if (published._tag === "Published") return published;
     if (Option.isSome(request)) {
-      const { backupDir } = yield* runImport({ sourceDir, stateDir });
-      return { sourceDir, backupDir };
+      const { backupDir, paused } = yield* runImport({ sourceDir, stateDir });
+      return { sourceDir, backupDir, paused };
     }
     if (published._tag === "Abandoned") {
       return yield* refuse(
@@ -565,7 +675,7 @@ export const applyPendingImport = Effect.fn("T3Import.applyPendingImport")(funct
     Effect.tap((done) =>
       done === undefined
         ? Effect.void
-        : recordSuccess(stateDir, done.sourceDir, done.backupDir).pipe(
+        : recordSuccess(stateDir, done).pipe(
             Effect.andThen(Effect.logInfo("Imported T3 Code data")),
           ),
     ),

@@ -11,7 +11,7 @@ import { T3_IMPORT_REQUEST_FILE } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import { BUILD_MIGRATION_HEAD } from "../persistence/databaseMigrationHead.ts";
-import { applyPendingImport, runImport } from "./T3Import.ts";
+import { applyPendingImport, runAndRecordImport, runImport } from "./T3Import.ts";
 
 const write = (root: string, relative: string, content: string) => {
   const target = NodePath.join(root, relative);
@@ -46,6 +46,40 @@ const readLabel = (path: string) => {
     db.close();
   }
 };
+
+/** The columns of T3 Code's scheduled_tasks that pausing a task touches. */
+const addScheduledTasks = (path: string, tasks: Record<string, boolean>) => {
+  const db = new NodeSqlite.DatabaseSync(path);
+  try {
+    db.exec(
+      "CREATE TABLE scheduled_tasks (task_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL, next_run_at TEXT, updated_at TEXT NOT NULL)",
+    );
+    for (const [id, enabled] of Object.entries(tasks)) {
+      db.prepare("INSERT INTO scheduled_tasks VALUES (?, ?, ?, ?)").run(
+        id,
+        enabled ? 1 : 0,
+        enabled ? "2030-01-01T00:00:00.000Z" : null,
+        "2026-01-01T00:00:00.000Z",
+      );
+    }
+  } finally {
+    db.close();
+  }
+};
+
+const readScheduledTasks = (path: string) => {
+  const db = new NodeSqlite.DatabaseSync(path, { readOnly: true });
+  try {
+    return db
+      .prepare("SELECT task_id, enabled, next_run_at FROM scheduled_tasks ORDER BY task_id")
+      .all()
+      .map((row) => ({ id: row.task_id, enabled: row.enabled, nextRunAt: row.next_run_at }));
+  } finally {
+    db.close();
+  }
+};
+
+const readJson = (path: string) => JSON.parse(NodeFS.readFileSync(path, "utf8"));
 
 /** Secrets settings.json and the stores refer to, which the import must bring along. */
 const IMPORTED_SECRETS = [
@@ -306,10 +340,82 @@ describe("T3 Code import", () => {
         // Without a request, a later start changes nothing.
         write(sourceDir, "settings.json", '{"source":"t3, later"}');
         yield* applyPendingImport(stateDir);
-        assert.equal(
-          NodeFS.readFileSync(NodePath.join(stateDir, "settings.json"), "utf8"),
-          '{"source":"t3"}',
+        assert.deepEqual(readJson(NodePath.join(stateDir, "settings.json")), {
+          source: "t3",
+          continueThreadsAfterServerUpdate: false,
+        });
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("pauses scheduled tasks and continuing threads in the copy, never in the source", () =>
+    withDirectories(({ sourceDir, stateDir }) =>
+      Effect.gen(function* () {
+        makeSource(sourceDir);
+        addScheduledTasks(NodePath.join(sourceDir, "statev2.sqlite"), {
+          daily: true,
+          hourly: true,
+          paused: false,
+        });
+        write(
+          sourceDir,
+          "settings.json",
+          JSON.stringify({
+            source: "t3",
+            continueThreadsAfterServerUpdate: true,
+            projectSettingsOverrides: {
+              on: { continueThreadsAfterServerUpdate: true, defaultAutoPull: true },
+              off: { continueThreadsAfterServerUpdate: false },
+            },
+          }),
         );
+        write(stateDir, T3_IMPORT_REQUEST_FILE, JSON.stringify({ sourceDir }));
+        const before = fingerprint(sourceDir);
+
+        yield* applyPendingImport(stateDir);
+
+        assert.deepEqual(fingerprint(sourceDir), before);
+        assert.deepEqual(readScheduledTasks(NodePath.join(stateDir, "statev2.sqlite")), [
+          { id: "daily", enabled: 0, nextRunAt: null },
+          { id: "hourly", enabled: 0, nextRunAt: null },
+          { id: "paused", enabled: 0, nextRunAt: null },
+        ]);
+        assert.deepEqual(readJson(NodePath.join(stateDir, "settings.json")), {
+          source: "t3",
+          continueThreadsAfterServerUpdate: false,
+          projectSettingsOverrides: {
+            on: { defaultAutoPull: true },
+            off: { continueThreadsAfterServerUpdate: false },
+          },
+        });
+        assert.deepEqual(readResult(stateDir).paused, {
+          scheduledTasks: 2,
+          restartContinuation: true,
+        });
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("turns continuing threads off when T3 Code never saved settings", () =>
+    withDirectories(({ sourceDir, stateDir }) =>
+      Effect.gen(function* () {
+        makeSource(sourceDir);
+        NodeFS.rmSync(NodePath.join(sourceDir, "settings.json"));
+        write(stateDir, "settings.json", '{"source":"snw"}');
+
+        const result = yield* runAndRecordImport({ sourceDir, stateDir });
+
+        // Continuing threads is on by default, so a missing setting is on.
+        assert.deepEqual(readJson(NodePath.join(stateDir, "settings.json")), {
+          source: "snw",
+          continueThreadsAfterServerUpdate: false,
+        });
+        assert.equal(
+          NodeFS.readFileSync(NodePath.join(stateDir, result.backupDir!, "settings.json"), "utf8"),
+          '{"source":"snw"}',
+        );
+        assert.deepEqual(result.paused, { scheduledTasks: 0, restartContinuation: true });
+        assert.deepEqual(readResult(stateDir).paused, result.paused);
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
   );
