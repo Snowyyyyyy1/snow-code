@@ -21,7 +21,7 @@ concurrency:
 env:
   # Caches are written only by pushes to main and sync/**, so feature branches
   # never evict the entries everyone else reads.
-  SAVE_CACHE: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/sync/')) }}
+  SAVE_CACHE: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/sync/') || github.ref == 'refs/heads/ci/snow-ci') }}
 
 jobs:
   # main and sync/** run every Linux job, as upstream's main does. Other branches
