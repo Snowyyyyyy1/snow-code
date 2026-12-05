@@ -55,11 +55,12 @@ describe("navigation tab order", () => {
       "threads",
       "pullRequests",
     );
-    expect(visibleNavigationTabs(undefined, hidden)).toEqual(["threads", "issues"]);
+    expect(visibleNavigationTabs(undefined, hidden)).toEqual(["threads", "issues", "todos"]);
     const activeHidden = effectiveHiddenNavigationTabs(["issues"], "issues", "issues");
     expect(visibleNavigationTabs(undefined, activeHidden)).toEqual([
       "threads",
       "pullRequests",
+      "todos",
       "usage",
     ]);
     expect(
@@ -67,10 +68,10 @@ describe("navigation tab order", () => {
         undefined,
         effectiveHiddenNavigationTabs(["issues", "pullRequests"], "threads", "issues"),
       ),
-    ).toEqual(["threads", "usage"]);
+    ).toEqual(["threads", "todos", "usage"]);
     expect(
       visibleNavigationTabs(undefined, effectiveHiddenNavigationTabs([], "threads", "issues")),
-    ).toEqual(["threads", "issues", "usage"]);
+    ).toEqual(["threads", "issues", "todos", "usage"]);
   });
 
   it("shows every real section without overflow and keeps Settings selected during editing", () => {
