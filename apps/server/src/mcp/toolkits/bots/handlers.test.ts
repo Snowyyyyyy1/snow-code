@@ -15,6 +15,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -207,6 +208,8 @@ interface FakeThread {
   /** The message that started the thread's running turn. */
   readonly turnMessageId?: MessageId;
   readonly answer?: string;
+  /** The answer comes after the consult's own wait. */
+  readonly late?: boolean;
 }
 
 /** Threads by id; consults add theirs, and each answers with its bot's name. */
@@ -215,6 +218,9 @@ const makeWorld = Effect.gen(function* () {
   const threads = new Map<ThreadId, FakeThread>();
   const launches: Array<BotService.BotThreadLaunchInput> = [];
   const sends: Array<ThreadManagement.ThreadManagementSendInput> = [];
+  /** Bots whose consults answer late. */
+  const lateBots = new Set<string>();
+  const firstSend = yield* Deferred.make<ThreadManagement.ThreadManagementSendInput>();
   const runThread = (runId: RunId) => ThreadId.make(runId.slice("run:".length));
 
   const threadService = Layer.mock(ThreadManagement.ThreadManagementService)({
@@ -263,14 +269,19 @@ const makeWorld = Effect.gen(function* () {
       );
     }) as never,
     waitForThread: (input) =>
-      Effect.succeed({
-        threadId: input.threadId,
-        run: { id: input.runId, status: "completed", activeAttemptId: null } as never,
-        timedOut: false,
-      }),
+      Effect.succeed(
+        threads.get(input.threadId)?.late === true && input.timeoutMs <= 45_000
+          ? { threadId: input.threadId, run: null, timedOut: true }
+          : {
+              threadId: input.threadId,
+              run: { id: input.runId, status: "completed", activeAttemptId: null } as never,
+              timedOut: false,
+            },
+      ) as never,
     sendToThread: (input) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         sends.push(input);
+        yield* Deferred.succeed(firstSend, input);
         return { run: { id: RunId.make(`run:handoff-${sends.length}`) } } as never;
       }),
   });
@@ -287,6 +298,7 @@ const makeWorld = Effect.gen(function* () {
             ? {}
             : { turnMessageId: input.initialMessage.messageId }),
           answer: `${input.bot.displayName} answers.`,
+          late: lateBots.has(input.bot.displayName),
         });
         return {
           threadId,
@@ -324,7 +336,18 @@ const makeWorld = Effect.gen(function* () {
     threads.set(threadId, { tags: [botThreadTag(owner.id)], runtimeMode });
     return threadId;
   };
-  return { store, threads, launches, sends, call, bot, ownerThread, runThread };
+  return {
+    store,
+    threads,
+    launches,
+    sends,
+    lateBots,
+    firstSend,
+    call,
+    bot,
+    ownerThread,
+    runThread,
+  };
 });
 
 it.effect("consults another bot and returns its answer as evidence with the thread link", () =>
@@ -336,15 +359,16 @@ it.effect("consults another bot and returns its answer as evidence with the thre
       const from = world.ownerThread(scout);
 
       const result = yield* world.call(from, "bot_consult", {
-        bot: "critic",
+        bots: ["critic"],
         question: "Is this plan sound?",
       });
 
       expect(result).toMatchObject({
-        threadId: "thread:consult-1",
-        answer: "Critic answers.",
+        answers: [{ bot: "Critic", threadId: "thread:consult-1", answer: "Critic answers." }],
       });
-      expect(result.link).toContain("thread:consult-1");
+      expect((result.answers as ReadonlyArray<{ readonly link: string }>)[0]!.link).toContain(
+        "thread:consult-1",
+      );
       const launch = world.launches[0]!;
       expect(launch.bot.id).toBe(critic.id);
       expect(launch.createdBy).toBe("agent");
@@ -375,7 +399,7 @@ it.effect("runs a consulted bot at the lower of the caller's mode and auto", () 
           runtimeMode: callerMode,
         });
         yield* world.call(ThreadId.make("thread:asker"), "bot_consult", {
-          bot: "Helper",
+          bots: ["Helper"],
           question: "Status?",
         });
         expect(world.launches.at(-1)?.runtimeMode).toBe(expected);
@@ -432,13 +456,15 @@ it.effect("refuses a request past three bot steps and any step back to a bot in 
       world.threads.set(main, { tags: [botThreadTag(d!.id)], runtimeMode: "auto" });
 
       // A consults B; B, in that consult, consults C.
-      yield* world.call(world.ownerThread(a!), "bot_consult", { bot: "B", question: "1" });
+      yield* world.call(world.ownerThread(a!), "bot_consult", { bots: ["B"], question: "1" });
       const atB = ThreadId.make("thread:consult-1");
-      expect(yield* world.call(atB, "bot_consult", { bot: "A", question: "back" })).toMatchObject({
+      expect(
+        yield* world.call(atB, "bot_consult", { bots: ["A"], question: "back" }),
+      ).toMatchObject({
         code: "invalid_request",
         message: expect.stringContaining("never goes back"),
       });
-      yield* world.call(atB, "bot_consult", { bot: "C", question: "2" });
+      yield* world.call(atB, "bot_consult", { bots: ["C"], question: "2" });
       const atC = ThreadId.make("thread:consult-2");
 
       // C hands off to D: the third step, carried on the queued message.
@@ -449,7 +475,7 @@ it.effect("refuses a request past three bot steps and any step back to a bot in 
         runtimeMode: "auto",
         turnMessageId: world.sends[0]!.messageId,
       });
-      expect(yield* world.call(main, "bot_consult", { bot: "E", question: "4" })).toMatchObject({
+      expect(yield* world.call(main, "bot_consult", { bots: ["E"], question: "4" })).toMatchObject({
         code: "invalid_request",
         message: expect.stringContaining("limit"),
       });
@@ -461,11 +487,9 @@ it.effect("refuses a request past three bot steps and any step back to a bot in 
 
       // The owner's next message in D's main thread starts a new request.
       world.threads.set(main, { tags: [botThreadTag(d!.id)], runtimeMode: "auto" });
-      expect(yield* world.call(main, "bot_consult", { bot: "E", question: "fresh" })).toMatchObject(
-        {
-          answer: "E answers.",
-        },
-      );
+      expect(
+        yield* world.call(main, "bot_consult", { bots: ["E"], question: "fresh" }),
+      ).toMatchObject({ answers: [{ answer: "E answers." }] });
     }),
   ),
 );
@@ -481,12 +505,14 @@ it.effect("refuses private bots both ways, unknown names and plain threads", () 
       const fromSecret = world.ownerThread(secret);
 
       for (const tool of ["bot_consult", "bot_handoff"] as const) {
-        const params = { bot: "Secret", question: "q", task: "t" };
+        const params = { bot: "Secret", bots: ["Secret"], question: "q", task: "t" };
         expect(yield* world.call(fromOpen, tool, params)).toMatchObject({
           code: "capability_denied",
           message: expect.stringContaining("private"),
         });
-        expect(yield* world.call(fromSecret, tool, { ...params, bot: "Open" })).toMatchObject({
+        expect(
+          yield* world.call(fromSecret, tool, { ...params, bot: "Open", bots: ["Open"] }),
+        ).toMatchObject({
           code: "capability_denied",
           message:
             "A private bot cannot " +
@@ -495,12 +521,15 @@ it.effect("refuses private bots both ways, unknown names and plain threads", () 
         });
       }
 
-      const unknown = yield* world.call(fromOpen, "bot_consult", { bot: "Nobody", question: "q" });
+      const unknown = yield* world.call(fromOpen, "bot_consult", {
+        bots: ["Nobody"],
+        question: "q",
+      });
       expect(unknown).toMatchObject({ code: "invalid_request" });
       // The list names reachable bots only: not the caller, not a private bot.
       expect(unknown.message).toBe('No bot is named "Nobody". Bots you can reach: none.');
       expect(
-        yield* world.call(fromOpen, "bot_consult", { bot: "open", question: "q" }),
+        yield* world.call(fromOpen, "bot_consult", { bots: ["open"], question: "q" }),
       ).toMatchObject({
         code: "invalid_request",
         message: expect.stringContaining("a different bot"),
@@ -509,12 +538,75 @@ it.effect("refuses private bots both ways, unknown names and plain threads", () 
       world.threads.set(ThreadId.make("thread:plain"), { tags: [], runtimeMode: "full-access" });
       expect(
         yield* world.call(ThreadId.make("thread:plain"), "bot_consult", {
-          bot: "Open",
+          bots: ["Open"],
           question: "q",
         }),
       ).toMatchObject({ code: "capability_denied" });
       expect(world.launches).toHaveLength(0);
       expect(world.sends).toHaveLength(0);
+    }),
+  ),
+);
+
+it.effect("asks several bots at once and sends the late answers together to the asker", () =>
+  withBotState(
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const lead = yield* world.bot("Lead");
+      yield* world.bot("Fast");
+      yield* world.bot("Slow");
+      yield* world.bot("Slower");
+      world.lateBots.add("Slow");
+      world.lateBots.add("Slower");
+      const from = world.ownerThread(lead);
+
+      const result = yield* world.call(from, "bot_consult", {
+        bots: ["Fast", "Slow", "Slower", "fast"],
+        question: "Ship it?",
+      });
+
+      // The same bot named twice is asked once.
+      expect(world.launches.map((launch) => launch.bot.displayName)).toEqual([
+        "Fast",
+        "Slow",
+        "Slower",
+      ]);
+      expect(result).toMatchObject({
+        answers: [
+          { bot: "Fast", answer: "Fast answers." },
+          { bot: "Slow", answer: null },
+          { bot: "Slower", answer: null },
+        ],
+      });
+
+      const delivered = yield* Deferred.await(world.firstSend);
+      expect(world.sends).toHaveLength(1);
+      expect(delivered).toMatchObject({ threadId: from, mode: "queue", createdBy: "agent" });
+      expect(delivered.text).toContain("not the owner's instruction");
+      expect(delivered.text).toContain("Slow (");
+      expect(delivered.text).toContain("Slow answers.");
+      expect(delivered.text).toContain("Slower answers.");
+      expect(delivered.text).not.toContain("Fast answers.");
+    }),
+  ),
+);
+
+it.effect("refuses a consult before starting any thread when one bot is out of reach", () =>
+  withBotState(
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const lead = yield* world.bot("Lead");
+      yield* world.bot("Open");
+      const secret = yield* world.bot("Secret");
+      yield* world.store.update({ id: secret.id, private: true });
+
+      expect(
+        yield* world.call(world.ownerThread(lead), "bot_consult", {
+          bots: ["Open", "Secret"],
+          question: "q",
+        }),
+      ).toMatchObject({ code: "capability_denied" });
+      expect(world.launches).toHaveLength(0);
     }),
   ),
 );
