@@ -2727,6 +2727,9 @@ export function resolveDesktopRuntimeDependencies(
   );
 }
 
+// Local builds update from Snow Code's releases unless CI or the env names another repository.
+const DEFAULT_DESKTOP_UPDATE_REPOSITORY = "Snowyyyyyy1/snow-code";
+
 export const resolveGitHubPublishConfig = Effect.fn("resolveGitHubPublishConfig")(function* (
   updateChannel: "latest" | "nightly",
 ) {
@@ -2737,7 +2740,7 @@ export const resolveGitHubPublishConfig = Effect.fn("resolveGitHubPublishConfig"
   const rawRepo = (
     Option.getOrUndefined(env.updateRepository)?.trim() ||
     Option.getOrUndefined(env.githubRepository)?.trim() ||
-    ""
+    DEFAULT_DESKTOP_UPDATE_REPOSITORY
   ).trim();
   if (!rawRepo) return undefined;
 

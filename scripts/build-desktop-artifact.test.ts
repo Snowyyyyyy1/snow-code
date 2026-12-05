@@ -43,6 +43,7 @@ import {
   resolveMacWebAuthnEntitlements,
   resolveMacPasskeySigningConfiguration,
   resolveMergedStageDependencies,
+  resolveGitHubPublishConfig,
   resolveBuildOptions,
   stageWslRuntimeArchive,
   ancestorNodeModulesPaths,
@@ -1933,6 +1934,18 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }),
   );
 });
+
+it.effect("publishes local desktop builds' update feed to Snow Code's releases", () =>
+  Effect.gen(function* () {
+    const publish = yield* resolveGitHubPublishConfig("latest");
+    assert.deepStrictEqual(publish, {
+      provider: "github",
+      owner: "Snowyyyyyy1",
+      repo: "snow-code",
+      releaseType: "release",
+    });
+  }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })))),
+);
 
 it("keeps the prefix of a UNC path instead of going relative", () => {
   const paths = ancestorNodeModulesPaths("\\\\server\\share\\tmp\\app", "\\");
