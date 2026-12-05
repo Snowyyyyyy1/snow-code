@@ -79,6 +79,39 @@ const readScheduledTasks = (path: string) => {
   }
 };
 
+/** Threads that failed at a usage limit, with auto-resume armed or not. */
+const addLimitRecoveries = (path: string, threads: Record<string, boolean>) => {
+  const db = new NodeSqlite.DatabaseSync(path);
+  try {
+    db.exec("CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT, payload_json TEXT)");
+    for (const [id, autoResume] of Object.entries(threads)) {
+      db.prepare("INSERT INTO orchestration_v2_projection_threads VALUES (?, ?)").run(
+        id,
+        JSON.stringify({ id, limitRecovery: { runId: `run:${id}`, autoResume } }),
+      );
+    }
+  } finally {
+    db.close();
+  }
+};
+
+const readLimitRecoveries = (path: string) => {
+  const db = new NodeSqlite.DatabaseSync(path, { readOnly: true });
+  try {
+    return Object.fromEntries(
+      db
+        .prepare("SELECT thread_id, payload_json FROM orchestration_v2_projection_threads")
+        .all()
+        .map((row) => [
+          row.thread_id,
+          JSON.parse(String(row.payload_json)).limitRecovery.autoResume,
+        ]),
+    );
+  } finally {
+    db.close();
+  }
+};
+
 const readJson = (path: string) => JSON.parse(NodeFS.readFileSync(path, "utf8"));
 
 /** Secrets settings.json and the stores refer to, which the import must bring along. */
@@ -391,6 +424,7 @@ describe("T3 Code import", () => {
         assert.deepEqual(readResult(stateDir).paused, {
           scheduledTasks: 2,
           restartContinuation: true,
+          threadWakes: 0,
         });
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
@@ -414,8 +448,35 @@ describe("T3 Code import", () => {
           NodeFS.readFileSync(NodePath.join(stateDir, result.backupDir!, "settings.json"), "utf8"),
           '{"source":"snw"}',
         );
-        assert.deepEqual(result.paused, { scheduledTasks: 0, restartContinuation: true });
+        assert.deepEqual(result.paused, {
+          scheduledTasks: 0,
+          restartContinuation: true,
+          threadWakes: 0,
+        });
         assert.deepEqual(readResult(stateDir).paused, result.paused);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  // T3Import.wakes.test.ts starts a server on an imported copy for the other wakes.
+  it.effect("disarms usage-limit auto-resumes in the copy, never in the source", () =>
+    withDirectories(({ sourceDir, stateDir }) =>
+      Effect.gen(function* () {
+        makeSource(sourceDir);
+        addLimitRecoveries(NodePath.join(sourceDir, "statev2.sqlite"), {
+          armed: true,
+          manual: false,
+        });
+        const before = fingerprint(sourceDir);
+
+        const result = yield* runImport({ sourceDir, stateDir });
+
+        assert.deepEqual(fingerprint(sourceDir), before);
+        assert.deepEqual(readLimitRecoveries(NodePath.join(stateDir, "statev2.sqlite")), {
+          armed: false,
+          manual: false,
+        });
+        assert.equal(result.paused?.threadWakes, 1);
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
   );

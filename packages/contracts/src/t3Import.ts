@@ -24,6 +24,11 @@ export const T3ImportPaused = Schema.Struct({
   scheduledTasks: Schema.Number,
   /** Whether Continue threads after restarts was on, globally or for a project, and is now off. */
   restartContinuation: Schema.Boolean,
+  /**
+   * Delegated task results, pending completion wakes, unread steers and usage-limit auto-resumes
+   * that no longer start a turn. Their threads stay as they were; the user continues them.
+   */
+  threadWakes: Schema.optionalKey(Schema.Number),
 });
 export type T3ImportPaused = typeof T3ImportPaused.Type;
 

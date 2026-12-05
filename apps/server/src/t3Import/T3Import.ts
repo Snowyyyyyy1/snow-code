@@ -337,6 +337,86 @@ const pauseScheduledTasks = (databaseFile: string, updatedAt: string) => {
   }
 };
 
+const SETTLED_DELIVERY_STATES = "('acknowledged', 'delivered', 'disposed')";
+
+/**
+ * Removes every wake that would start a turn at Snow Code's first start. Startup reads projection
+ * rows, not the event log, and its recovery ends unfinished runs without starting any once nothing
+ * is left to wake. Delegated results are disposed as the server's own dispose does. Returns how
+ * many wakes it removed.
+ */
+const settleThreadWakes = (databaseFile: string, updatedAt: string) => {
+  const db = new NodeSqlite.DatabaseSync(databaseFile);
+  const hasTable = (name: string) =>
+    db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !==
+    undefined;
+  const run = (statement: string, ...values: Array<string>) =>
+    Number(db.prepare(statement).run(...values).changes);
+  try {
+    db.exec("BEGIN");
+    let wakes = 0;
+    if (hasTable("orchestration_v2_projection_subagents")) {
+      wakes += run(
+        `UPDATE orchestration_v2_projection_subagents
+         SET completion_delivery_state = 'disposed', updated_at = ?1,
+           payload_json = json_set(payload_json,
+             '$.completionDelivery', json('{"state":"disposed","observedByRunId":null}'),
+             '$.updatedAt', ?1)
+         WHERE origin = 'app_owned'
+           AND COALESCE(completion_delivery_state, '') NOT IN ${SETTLED_DELIVERY_STATES}`,
+        updatedAt,
+      );
+    }
+    if (hasTable("orchestration_v2_projection_runs")) {
+      wakes += Number(
+        db
+          .prepare(
+            `SELECT COUNT(*) AS count FROM orchestration_v2_projection_runs
+             WHERE json_valid(payload_json)
+               AND json_type(payload_json, '$.delegatedCompletion.delivery') = 'object'`,
+          )
+          .get()?.count ?? 0,
+      );
+      run(
+        `UPDATE orchestration_v2_projection_runs
+         SET payload_json = json_set(payload_json,
+           '$.delegatedCompletion.disposition', 'disposed',
+           '$.delegatedCompletion.delivery', json('null'))
+         WHERE json_valid(payload_json)
+           AND (json_extract(payload_json, '$.delegatedCompletion.disposition') = 'open'
+             OR json_type(payload_json, '$.delegatedCompletion.delivery') = 'object')`,
+      );
+    }
+    // Startup requeues a steer the agent had not read, which starts a turn.
+    if (hasTable("orchestration_v2_projection_turn_items")) {
+      wakes += run(
+        `UPDATE orchestration_v2_projection_turn_items
+         SET status = 'cancelled', updated_at = ?1,
+           payload_json = json_set(payload_json,
+             '$.status', 'cancelled', '$.completedAt', ?1, '$.updatedAt', ?1)
+         WHERE type = 'user_message' AND status = 'pending' AND json_valid(payload_json)
+           AND json_extract(payload_json, '$.inputIntent') IN ('steer', 'promoted_queued_to_steer')`,
+        updatedAt,
+      );
+    }
+    if (hasTable("orchestration_v2_projection_threads")) {
+      wakes += run(
+        `UPDATE orchestration_v2_projection_threads
+         SET payload_json = json_set(payload_json, '$.limitRecovery.autoResume', json('false'))
+         WHERE json_valid(payload_json)
+           AND json_extract(payload_json, '$.limitRecovery.autoResume') = 1`,
+      );
+    }
+    db.exec("COMMIT");
+    return wakes;
+  } catch (cause) {
+    if (db.isTransaction) db.exec("ROLLBACK");
+    throw cause;
+  } finally {
+    db.close();
+  }
+};
+
 /** Turns Continue threads after restarts off globally, where it defaults to on, and drops project
  * overrides that turn it on. Returns whether it was on anywhere. */
 const withoutRestartContinuation = (settings: Record<string, unknown>) => {
@@ -373,8 +453,14 @@ const pauseAutomation = Effect.fnUntraced(function* (stateDir: string, stagedFil
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const updatedAt = DateTime.formatIso(yield* DateTime.now);
-  const scheduledTasks = yield* Effect.try({
-    try: () => pauseScheduledTasks(path.join(stagedFiles, DATABASE), updatedAt),
+  const { scheduledTasks, threadWakes } = yield* Effect.try({
+    try: () => {
+      const databaseFile = path.join(stagedFiles, DATABASE);
+      return {
+        scheduledTasks: pauseScheduledTasks(databaseFile, updatedAt),
+        threadWakes: settleThreadWakes(databaseFile, updatedAt),
+      };
+    },
     catch: (cause) => new T3ImportFileError({ operation: "stage", path: DATABASE, cause }),
   });
   const staged = path.join(stagedFiles, SETTINGS);
@@ -384,12 +470,12 @@ const pauseAutomation = Effect.fnUntraced(function* (stateDir: string, stagedFil
   const parsed = Option.filter(decodeSettings(raw), Predicate.isObject);
   // The server reads unreadable settings with continuing threads off, so they stay as they are.
   if (Option.isNone(parsed)) {
-    const paused: T3ImportPaused = { scheduledTasks, restartContinuation: false };
+    const paused: T3ImportPaused = { scheduledTasks, restartContinuation: false, threadWakes };
     return { paused, addedSettings: false };
   }
   const { wasOn, settings } = withoutRestartContinuation(parsed.value);
   yield* fs.writeFileString(staged, `${yield* encodeSettings(settings).pipe(Effect.orDie)}\n`);
-  const paused: T3ImportPaused = { scheduledTasks, restartContinuation: wasOn };
+  const paused: T3ImportPaused = { scheduledTasks, restartContinuation: wasOn, threadWakes };
   return { paused, addedSettings: !settingsStaged };
 });
 
