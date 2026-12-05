@@ -74,6 +74,32 @@ describe("resolveOutlineKey", () => {
     expect(resolveOutlineKey({ ...base, key: "ArrowUp", mod: true, shift: true })).toBe("moveUp");
     expect(resolveOutlineKey({ ...base, key: "Backspace", mod: true, shift: true })).toBe("delete");
     expect(resolveOutlineKey({ ...base, key: "Enter", alt: true })).toBeNull();
+    expect(resolveOutlineKey({ ...base, key: "Delete", caretAtEnd: true })).toBe("mergeDown");
+    expect(resolveOutlineKey({ ...base, key: "Delete" })).toBeNull();
+    expect(resolveOutlineKey({ ...base, key: "ArrowRight", alt: true, caretAtEnd: true })).toBe(
+      "zoomIn",
+    );
+    expect(resolveOutlineKey({ ...base, key: "ArrowRight", alt: true })).toBeNull();
+    expect(resolveOutlineKey({ ...base, key: "Escape" })).toBe("selectBlock");
+  });
+});
+
+describe("mergeDown", () => {
+  it("joins the next line onto the end of this one", () => {
+    const todos = [
+      scoped("a", { text: "ab", orderKey: "b" }),
+      scoped("z", { text: "cd", orderKey: "u" }),
+    ];
+    const plan = planOutlineCommand(
+      "mergeDown",
+      "home|a",
+      commandOptions(outline(todos), todos, "ab"),
+    );
+    expect(plan.changes).toEqual([
+      { environmentId, upsert: { id: "a", text: "abcd" } },
+      { environmentId, deleteId: "z" },
+    ]);
+    expect(plan.focus).toEqual({ key: "home|a", caret: 2 });
   });
 });
 

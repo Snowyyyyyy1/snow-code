@@ -130,6 +130,12 @@ export function Calendar({
     showOutsideDays,
     timeZone,
     ...props,
+    // Days in a `marked` modifier have something on them, such as a written Today page.
+    modifiersClassNames: {
+      marked:
+        "*:font-semibold *:underline *:decoration-primary/70 *:decoration-2 *:underline-offset-4",
+      ...props.modifiersClassNames,
+    },
   };
 
   return <DayPicker {...(dayPickerProps as React.ComponentProps<typeof DayPicker>)} />;

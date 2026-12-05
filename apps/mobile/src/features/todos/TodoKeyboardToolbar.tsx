@@ -43,6 +43,8 @@ export function TodoKeyboardToolbar(
     readonly row: OutlineRow;
     readonly projects: ReadonlyArray<{ readonly id: ProjectId; readonly title: string }>;
     readonly onCommand: (command: OutlineCommand) => void;
+    readonly canRedo: boolean;
+    readonly onHistory: (mode: "undo" | "redo") => void;
   } & TodoMenuHandlers,
 ) {
   const gt = useGT();
@@ -51,7 +53,6 @@ export function TodoKeyboardToolbar(
     props.projects,
     useLinkedThread(props.row) !== null,
   );
-  const { collapsed } = props.row;
   return (
     <KeyboardStickyView
       style={{ position: "absolute", bottom: 0, left: 0, right: 0 }}
@@ -84,10 +85,15 @@ export function TodoKeyboardToolbar(
           onPress={() => props.onCommand("moveDown")}
         />
         <ToolbarIcon
-          icon={collapsed ? "chevron.right" : "chevron.down"}
-          label={collapsed ? gt`Expand children` : gt`Collapse children`}
-          disabled={props.row.visibleChildCount === 0}
-          onPress={() => props.onCommand(collapsed ? "expand" : "collapse")}
+          icon="arrow.uturn.backward"
+          label={gt`Undo`}
+          onPress={() => props.onHistory("undo")}
+        />
+        <ToolbarIcon
+          icon="arrow.uturn.forward"
+          label={gt`Redo`}
+          disabled={!props.canRedo}
+          onPress={() => props.onHistory("redo")}
         />
         <Menu
           title={props.row.todo.text}

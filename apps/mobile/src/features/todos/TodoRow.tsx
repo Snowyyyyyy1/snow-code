@@ -5,6 +5,7 @@ import {
   type OutlineCommand,
   type OutlineRow,
 } from "@t3tools/client-runtime/state/todoOutline";
+import { parsePastedLines, type PastedLine } from "@t3tools/client-runtime/state/todoOutlineEdit";
 import {
   dayFromPreset,
   remindAtFromPreset,
@@ -26,6 +27,8 @@ import { useQuietThreadShell } from "../../state/entities";
 import { TodoThreadChip } from "./TodoThreadChip";
 
 const INDENT_PER_LEVEL = 18;
+/** Centres a guide line under the fold chevron of the level it belongs to. */
+const GUIDE_OFFSET = 10;
 const SWIPE_FAIL_OFFSET_Y: [number, number] = [-12, 12];
 const CONVERT_PREFIX = "convert:";
 const DAY_PREFIX = "day:";
@@ -146,6 +149,8 @@ export function useTodoMenuActions(
           : [{ id: `${REMIND_PREFIX}clear`, title: gt`No reminder` }]),
       ],
     },
+    { id: "zoom", title: gt`Zoom in`, image: "arrow.up.left.and.arrow.down.right" },
+    { id: "select", title: gt`Select lines`, image: "checkmark.circle" },
     { id: "delete", title: gt`Delete`, image: "trash", attributes: { destructive: true } },
   ];
 }
@@ -155,6 +160,10 @@ export interface TodoMenuHandlers {
   readonly onToggleTodo: () => void;
   readonly onConvert: (projectId: ProjectId) => void;
   readonly onSchedule: (patch: TodoSchedulePatch) => void;
+  /** Shows the line as its own page. */
+  readonly onZoom: () => void;
+  /** Starts selecting lines, with this one selected. */
+  readonly onSelect: () => void;
 }
 
 export function runTodoMenuAction(
@@ -183,6 +192,8 @@ export function runTodoMenuAction(
     return;
   }
   if (event === "toggleTodo") handlers.onToggleTodo();
+  if (event === "zoom") handlers.onZoom();
+  if (event === "select") handlers.onSelect();
   if (event === "delete") handlers.onDelete();
 }
 
@@ -206,6 +217,14 @@ export function TodoRow(
     /** The field lost focus holding this text. */
     readonly onBlurred: (text: string) => void;
     readonly onCommand: (command: OutlineCommand, input: TodoRowInput) => void;
+    /** Several lines pasted into the field; `input` is the field without the pasted text. */
+    readonly onPaste: (input: TodoRowInput, lines: ReadonlyArray<PastedLine>) => void;
+    /** Lines are being selected: a tap selects instead of editing. */
+    readonly selecting: boolean;
+    readonly selected: boolean;
+    readonly onToggleSelected: () => void;
+    /** Changes when the page undoes the field's unsaved typing. */
+    readonly draftEpoch: number;
     readonly onToggleComplete: () => void;
     readonly onToggleCollapsed: () => void;
     readonly onOpenThread: () => void;
@@ -216,6 +235,11 @@ export function TodoRow(
   const { todo } = row;
   const completed = todo.completedAt !== null;
   const [draft, setDraft] = useState<string | null>(null);
+  const [seenEpoch, setSeenEpoch] = useState(props.draftEpoch);
+  if (seenEpoch !== props.draftEpoch) {
+    setSeenEpoch(props.draftEpoch);
+    if (draft !== null) setDraft(todo.text);
+  }
   const text = draft ?? todo.text;
   const caret = useRef(0);
   const input = useRef<TextInputInstance>(null);
@@ -239,9 +263,29 @@ export function TodoRow(
 
   const line = (
     <View
-      className="min-h-9 flex-row items-start bg-screen pe-4"
+      className={cn(
+        "min-h-9 flex-row items-start pe-4",
+        props.selected ? "bg-subtle-strong" : "bg-screen",
+      )}
       style={{ paddingStart: 8 + row.depth * INDENT_PER_LEVEL }}
+      pointerEvents={props.selecting ? "none" : "auto"}
     >
+      {Array.from({ length: row.depth }, (_, level) => (
+        <View
+          key={level}
+          className="absolute inset-y-0 w-px bg-border-subtle"
+          style={{ start: 8 + level * INDENT_PER_LEVEL + GUIDE_OFFSET }}
+        />
+      ))}
+      {props.selecting ? (
+        <View className="h-9 w-7 items-center justify-center">
+          <SymbolView
+            name={props.selected ? "checkmark.circle.fill" : "circle"}
+            size={18}
+            tintColorClassName={props.selected ? "accent-primary" : "accent-icon-muted"}
+          />
+        </View>
+      ) : null}
       {row.visibleChildCount > 0 ? (
         <Pressable
           accessibilityRole="button"
@@ -281,9 +325,21 @@ export function TodoRow(
           </View>
         </Pressable>
       ) : (
-        <View className="h-9 w-7 items-center justify-center">
-          <View className="size-1.5 rounded-full bg-foreground-muted" />
-        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`Zoom in`}
+          hitSlop={6}
+          onPress={props.onZoom}
+          className="h-9 w-7 items-center justify-center"
+        >
+          <View
+            className={cn(
+              "size-1.5 rounded-full bg-foreground-muted",
+              // An empty line shows its bullet only while it is being written.
+              text === "" && draft === null && "opacity-0",
+            )}
+          />
+        </Pressable>
       )}
       <AppTextInput
         ref={input}
@@ -305,6 +361,28 @@ export function TodoRow(
           else props.onBlurred(text);
         }}
         onChangeText={(next) => {
+          // Return splits the line, so a newline in the field can only come from a paste.
+          if (next.includes("\n")) {
+            let start = 0;
+            while (start < text.length && text[start] === next[start]) start++;
+            let tail = 0;
+            while (
+              tail < text.length - start &&
+              text[text.length - 1 - tail] === next[next.length - 1 - tail]
+            ) {
+              tail++;
+            }
+            const lines = parsePastedLines(next.slice(start, next.length - tail));
+            if (lines !== null) {
+              skipBlurSave.current = true;
+              setDraft(todo.text);
+              props.onPaste(
+                { text: text.slice(0, start) + text.slice(text.length - tail), caret: start },
+                lines,
+              );
+              return;
+            }
+          }
           setDraft(next);
           props.onInput({ text: next, caret: caret.current });
         }}
@@ -360,6 +438,18 @@ export function TodoRow(
     </View>
   );
 
+  if (props.selecting) {
+    return (
+      <Pressable
+        accessibilityRole="checkbox"
+        accessibilityState={{ checked: props.selected }}
+        accessibilityLabel={todo.text === "" ? gt`Untitled` : todo.text}
+        onPress={props.onToggleSelected}
+      >
+        {line}
+      </Pressable>
+    );
+  }
   if (!props.canEdit) return line;
   return (
     <ReanimatedSwipeable

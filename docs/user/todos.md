@@ -2,25 +2,33 @@
 
 **Today** is a page per day for notes and to-dos. Each environment keeps its pages on its server, so every device connected to it sees the same pages. Open **Today** from the sidebar or the command palette on desktop and web, or the **Today** tab on mobile.
 
-Use the arrows to go to the day before or after, or pick a date. **Back to today** returns to today's page. On mobile, the days stack in one scroll: today on top, then each earlier day that has lines. Pick a date with the calendar button to start the scroll at that day.
+Use the arrows to go to the day before or after, or pick a date; the calendar underlines the days you wrote on. **Back to today** returns to today's page. On mobile, the days stack in one scroll: today on top, then each earlier day that has lines. Pick a date with the calendar button to start the scroll at that day.
 
 A line is a note until you make it a to-do. On today's page, **Left over from earlier days** lists the to-dos you did not finish on earlier days. They stay on their own day until you click **Move to today**.
 
 ## Write from the keyboard
 
-| Key                          | Action                                  |
-| ---------------------------- | --------------------------------------- |
-| Enter                        | New line below                          |
-| Tab / Shift+Tab              | Indent / outdent                        |
-| Cmd+Enter (Ctrl+Enter)       | Note → to-do → done → note              |
-| Backspace at the line start  | Join the line to the one above          |
-| Cmd+Shift+↑↓ (Ctrl+Shift+↑↓) | Move up or down                         |
-| Cmd+↑↓ (Ctrl+↑↓)             | Collapse or expand the lines under it   |
-| Cmd+Shift+Backspace          | Delete the line and everything under it |
+| Key                           | Action                                  |
+| ----------------------------- | --------------------------------------- |
+| Enter                         | New line below                          |
+| Tab / Shift+Tab               | Indent / outdent                        |
+| Cmd+Enter (Ctrl+Enter)        | Note → to-do → done → note              |
+| Backspace at the line start   | Join the line to the one above          |
+| Cmd+Shift+↑↓ (Ctrl+Shift+↑↓)  | Move up or down                         |
+| Cmd+↑↓ (Ctrl+↑↓)              | Collapse or expand the lines under it   |
+| Cmd+Shift+Backspace           | Delete the line and everything under it |
+| Delete at the line end        | Join the next line to this one          |
+| Option+→ / Option+← at an end | Zoom in to the line / back out          |
+| Esc                           | Select the line (see below)             |
+| Cmd+Z / Cmd+Shift+Z           | Undo / redo                             |
 
-Checking off a parent does not check off the to-dos under it; the parent shows how many are done. Deleting shows an **Undo** button for a few seconds.
+Checking off a parent does not check off the to-dos under it; the parent shows how many are done. Undo reaches back over every change you made on the page, including deletes from the last hour.
 
-On mobile, tap a line to edit it. The bar above the keyboard does what the keys above do: indent, outdent, note → to-do → done, move up or down, and collapse. Its **…** button, or a long-press on a line, moves the line to another day, sets a reminder, or turns it into a thread. Tap the box to check a to-do off, and swipe left to delete.
+Pasting several lines makes one line each. Indentation nests them, list bullets are dropped, and `[ ]` or `[x]` makes a to-do. **Copy as Markdown** in the **…** menu copies the day the same way.
+
+**Zoom in** (the bullet of a note, or the button on a hovered line) shows a line as its own page, with the path back above it. Press Esc to select a line, then Shift+↑↓ to select more. A selection takes the same keys as a line (Tab, Cmd+Enter, Cmd+Shift+↑↓, Backspace) and Cmd+C copies it as Markdown.
+
+On mobile, tap a line to edit it. The bar above the keyboard does what the keys above do: indent, outdent, note → to-do → done, move up or down, undo, and redo. Its **…** button, or a long-press on a line, moves the line to another day, sets a reminder, turns it into a thread, zooms in, or starts **Select lines**; selected lines share one bar of commands. Tap the box to check a to-do off, tap a fold arrow to collapse, and swipe left to delete. Tap a day's heading to open that day on its own.
 
 ## Move a line to another day and set reminders
 

@@ -14,14 +14,24 @@ import { shiftDay } from "@t3tools/client-runtime/state/todoReminders";
 import { EnvironmentId, type IsoDate, ProjectId, TodoId } from "@t3tools/contracts";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
 import { T, useGT } from "gt-react";
-import { ChevronLeftIcon, ChevronRightIcon, ListTodoIcon, PlusIcon } from "lucide-react";
+import {
+  CalendarIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  EllipsisIcon,
+  ListTodoIcon,
+  PlusIcon,
+} from "lucide-react";
 import { useContext, useEffect, useRef, useState, type KeyboardEvent } from "react";
 
 import { isElectron } from "~/env";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
+import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { m } from "~/i18n/messages";
-import { randomUUID } from "~/lib/utils";
+import { cn, isMacPlatform, randomUUID } from "~/lib/utils";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import {
   useConnectedEnvironmentIds,
@@ -31,9 +41,14 @@ import {
 import { useProjects } from "~/state/entities";
 import { todoEnvironment } from "~/state/todos";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "~/components/WorkspaceBreadcrumb";
+import {
+  WorkspaceBreadcrumb,
+  WorkspaceBreadcrumbItem,
+  WorkspaceBreadcrumbSeparator,
+} from "~/components/WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
 import { Button } from "~/components/ui/button";
+import { Calendar } from "~/components/ui/calendar";
 import {
   Empty,
   EmptyContent,
@@ -42,6 +57,15 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "~/components/ui/empty";
+import {
+  Menu,
+  MenuCheckboxItem,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+} from "~/components/ui/menu";
+import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import {
   Select,
   SelectItem,
@@ -52,7 +76,6 @@ import {
 import { SidebarInset } from "~/components/ui/sidebar";
 import { toastManager } from "~/components/ui/toast";
 import { stackedThreadToast } from "~/components/ui/toastHelpers";
-import { Input } from "~/components/ui/input";
 
 import { ConvertTodoDialog, type ConvertTodoTarget } from "./ConvertTodoDialog";
 import {
@@ -71,7 +94,10 @@ import {
   planMoveToDay,
   planOutlineCommand,
   type OutlineChange,
+  type OutlineCommand,
   type OutlineRow,
+  type OutlineViewAction,
+  type OutlineZoom,
   type PendingTodo,
   type TodoProjectFilter,
   mergeOutlineChanges,
@@ -79,8 +105,25 @@ import {
   startPending,
   todoKey,
 } from "@t3tools/client-runtime/state/todoOutline";
+import {
+  EMPTY_OUTLINE_HISTORY,
+  invertChanges,
+  outlineAncestors,
+  outlineMarkdown,
+  planBatch,
+  planBatchMoveToDay,
+  planPaste,
+  recordOutlineStep,
+  takeOutlineStep,
+  topSelectedRows,
+  type OutlineBatchCommand,
+  type OutlineHistory,
+  type OutlineHistoryMode,
+  type PastedLine,
+} from "@t3tools/client-runtime/state/todoOutlineEdit";
 
 const EVERY_PROJECT = "every-project";
+const FULL_WIDTH_KEY = "t3code:todos-full-width";
 const projectChoice = (environmentId: EnvironmentId, projectId: ProjectId) =>
   JSON.stringify([environmentId, projectId]);
 const readProjectChoice = (value: string): TodoProjectFilter | null => {
@@ -96,6 +139,26 @@ const readProjectChoice = (value: string): TodoProjectFilter | null => {
     return null;
   }
 };
+
+/** A `todoKey` back into the line it names. */
+const readZoom = (key: string | undefined): OutlineZoom | null => {
+  if (key === undefined) return null;
+  const split = key.indexOf("|");
+  if (split <= 0 || split === key.length - 1) return null;
+  return {
+    environmentId: EnvironmentId.make(key.slice(0, split)),
+    id: TodoId.make(key.slice(split + 1)),
+  };
+};
+
+const localDate = (day: IsoDate) => new Date(`${day}T12:00:00`);
+const isoDay = (date: Date): IsoDate =>
+  `${String(date.getFullYear()).padStart(4, "0")}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+
+interface BlockSelection {
+  readonly anchor: string;
+  readonly head: string;
+}
 
 export function TodosPage() {
   const gt = useGT();
@@ -114,11 +177,14 @@ export function TodosPage() {
   const [pending, setPending] = useState<ReadonlyMap<string, PendingTodo>>(new Map());
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [focusRequest, setFocusRequest] = useState<TodoFocusRequest | null>(null);
-  const [newText, setNewText] = useState("");
+  const [history, setHistory] = useState<OutlineHistory>(EMPTY_OUTLINE_HISTORY);
+  const [selection, setSelection] = useState<BlockSelection | null>(null);
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const [fullWidth, setFullWidth] = useLocalStorage(FULL_WIDTH_KEY, false, Schema.Boolean);
   const [converting, setConverting] = useState<ConvertTodoTarget | null>(null);
+  const [, setMidnightTick] = useState(0);
   const openNewThread = useNewThreadHandler();
-  const composerRef = useRef<HTMLInputElement>(null);
-  const initialComposerFocusPending = useRef(true);
+  const outlineRef = useRef<HTMLOListElement>(null);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
 
   const serverTodos = todosView.todos;
@@ -126,20 +192,44 @@ export function TodosPage() {
   const now = DateTime.setZone(DateTime.nowUnsafe(), DateTime.zoneMakeLocal());
   const today = DateTime.formatIsoDate(now);
   const nowIso = DateTime.formatIso(now);
-  const day = search.day ?? today;
+  const zoom = readZoom(search.focus);
+  const zoomChain = zoom === null ? [] : outlineAncestors(shownTodos, zoom);
+  const zoomGone = zoom !== null && zoomChain.length === 0 && !todosView.waiting;
+  const day = zoomChain[0]?.day ?? search.day ?? today;
   const projectFilter: TodoProjectFilter | null =
     search.environmentId === undefined || search.projectId === undefined
       ? null
       : { environmentId: search.environmentId, projectId: search.projectId };
-  const rows = buildOutline(shownTodos, { day, project: projectFilter, collapsed });
+  const outlineOptions = {
+    day,
+    project: zoom === null ? projectFilter : null,
+    collapsed,
+    zoom: zoomGone ? null : zoom,
+  };
+  const rows = zoomGone ? [] : buildOutline(shownTodos, outlineOptions);
   const leftovers =
-    day === today ? leftoverTodos(shownTodos, { today, project: projectFilter }) : [];
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the composer's DOM input once the first subscription result says the list is empty
+    day === today && zoom === null
+      ? leftoverTodos(shownTodos, { today, project: projectFilter })
+      : [];
+  const daysWithLines = [
+    ...new Set(shownTodos.filter((scoped) => scoped.todo.parentId === null).map((s) => s.todo.day)),
+  ].map(localDate);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-renders at local midnight so an open page moves to the new day
   useEffect(() => {
-    if (!initialComposerFocusPending.current || todosView.waiting) return;
-    initialComposerFocusPending.current = false;
-    if (rows.length === 0) composerRef.current?.focus();
-  }, [rows.length, todosView.waiting]);
+    let timer: ReturnType<typeof setTimeout>;
+    const scheduleMidnight = () => {
+      const midnight = new Date();
+      midnight.setHours(24, 0, 1, 0);
+      timer = setTimeout(() => {
+        setMidnightTick((tick) => tick + 1);
+        scheduleMidnight();
+      }, +midnight - Date.now());
+    };
+    scheduleMidnight();
+    return () => clearTimeout(timer);
+  }, []);
+
   const projectByChoice = new Map(
     projects
       .filter((project) => connectedIds.includes(project.environmentId))
@@ -161,7 +251,17 @@ export function TodosPage() {
   const linkedFocus: TodoFocusRequest | null =
     search.todo === undefined ? null : { key: search.todo, caret: "end" };
 
+  const selectedKeys: ReadonlySet<string> = (() => {
+    if (selection === null) return new Set();
+    const anchor = rows.findIndex((row) => row.key === selection.anchor);
+    const head = rows.findIndex((row) => row.key === selection.head);
+    if (anchor === -1 || head === -1) return new Set();
+    const [from, to] = anchor < head ? [anchor, head] : [head, anchor];
+    return new Set(rows.slice(from, to + 1).map((row) => row.key));
+  })();
+
   const selectSearch = (nextDay: IsoDate, project: TodoProjectFilter | null) => {
+    setSelection(null);
     void navigate({
       to: "/todos",
       search: {
@@ -174,12 +274,27 @@ export function TodosPage() {
     });
   };
 
+  const zoomTo = (key: string | null) => {
+    setSelection(null);
+    void navigate({
+      to: "/todos",
+      search: {
+        ...(search.day === undefined ? {} : { day: search.day }),
+        ...(projectFilter === null
+          ? {}
+          : { environmentId: projectFilter.environmentId, projectId: projectFilter.projectId }),
+        ...(key === null ? {} : { focus: key }),
+      },
+    });
+  };
+
   const commitChanges = (
     changesInput: ReadonlyArray<OutlineChange>,
     options: {
       readonly focus?: TodoFocusRequest | null;
       readonly collapsed?: { readonly key: string; readonly value: boolean };
       readonly undoable?: boolean;
+      readonly history?: OutlineHistoryMode;
     } = {},
   ) => {
     const changes = mergeOutlineChanges(changesInput);
@@ -195,6 +310,8 @@ export function TodosPage() {
     }
     if (changes.length === 0) return;
 
+    const inverse = invertChanges(changes, shownTodos);
+    setHistory((current) => recordOutlineStep(current, options.history ?? "edit", inverse));
     const entriesByChange = changes.map(
       (change) => [change, pendingFor(change, shownTodos, nowIso)] as const,
     );
@@ -207,10 +324,13 @@ export function TodosPage() {
 
     for (const [change, entries] of entriesByChange) {
       const keys = entries.map(([key]) => key);
+      const { environmentId } = change;
       const run =
-        change.deleteId !== undefined
-          ? deleteTodo({ environmentId: change.environmentId, input: { id: change.deleteId } })
-          : upsert({ environmentId: change.environmentId, input: change.upsert! });
+        change.restore !== undefined
+          ? restoreTodos({ environmentId, input: { ids: change.restore.map((todo) => todo.id) } })
+          : change.deleteId !== undefined
+            ? deleteTodo({ environmentId, input: { id: change.deleteId } })
+            : upsert({ environmentId, input: change.upsert! });
       void run.then((result) => {
         setPending((current) =>
           settlePending(current, keys, result._tag === "Success", registry.get(todosAtom).todos),
@@ -220,7 +340,6 @@ export function TodosPage() {
         if (!("deletedIds" in result.value)) return;
         const deletedIds = result.value.deletedIds;
         if (deletedIds.length === 0) return;
-        const environmentId = change.environmentId;
         let toastId: Parameters<typeof toastManager.close>[0];
         toastId = toastManager.add(
           stackedThreadToast({
@@ -247,7 +366,15 @@ export function TodosPage() {
     }
   };
 
+  const runHistory = (mode: "undo" | "redo") => {
+    const taken = takeOutlineStep(history, mode);
+    if (taken === null) return;
+    setHistory(taken.history);
+    commitChanges(taken.step, { history: mode });
+  };
+
   const defaultEnvironmentId = () => {
+    if (zoom !== null) return zoom.environmentId;
     if (projectFilter !== null) return projectFilter.environmentId;
     if (primaryEnvironmentId !== null && connectedIds.includes(primaryEnvironmentId))
       return primaryEnvironmentId;
@@ -255,9 +382,9 @@ export function TodosPage() {
   };
   const canCreate = useAtomValue(todoEnvironment.upsert.permissionAtom(defaultEnvironmentId()));
 
-  const createTodo = (text: string) => {
+  const appendLine = () => {
     const environmentId = defaultEnvironmentId();
-    if (environmentId === null || !canCreate) return;
+    if (environmentId === null || !canCreate || zoomGone) return;
     const id = TodoId.make(randomUUID());
     commitChanges(
       [
@@ -265,8 +392,8 @@ export function TodosPage() {
           environmentId,
           upsert: {
             id,
-            text,
-            parentId: null,
+            text: "",
+            parentId: zoom?.id ?? null,
             projectId: projectFilter?.projectId ?? null,
             day,
           },
@@ -274,16 +401,34 @@ export function TodosPage() {
       ],
       { focus: { key: todoKey(environmentId, id), caret: "end" } },
     );
-    setNewText("");
+  };
+
+  const selectBlock = (key: string) => {
+    setSelection({ anchor: key, head: key });
+    outlineRef.current?.focus();
   };
 
   const handleCommand = (
-    command: Parameters<typeof planOutlineCommand>[0],
+    command: OutlineCommand | OutlineViewAction,
     key: string,
     input: TodoRowKeyInput,
   ) => {
     const row = rows.find((candidate) => candidate.key === key);
     if (row === undefined) return;
+    if (command === "zoomIn" || command === "zoomOut" || command === "selectBlock") {
+      if (input.text !== row.todo.text) {
+        commitChanges([
+          { environmentId: row.environmentId, upsert: { id: row.todo.id, text: input.text } },
+        ]);
+      }
+      if (command === "selectBlock") selectBlock(key);
+      else if (command === "zoomIn") zoomTo(key);
+      else if (zoom !== null) {
+        const parent = zoomChain.at(-2);
+        zoomTo(parent === undefined ? null : todoKey(zoom.environmentId, parent.id));
+      }
+      return;
+    }
     const planned = planOutlineCommand(command, key, {
       rows,
       todos: shownTodos,
@@ -301,6 +446,127 @@ export function TodosPage() {
       ...(withText.collapsed === undefined ? {} : { collapsed: withText.collapsed }),
       undoable: command === "delete",
     });
+  };
+
+  const handlePaste = (
+    row: OutlineRow,
+    input: TodoRowKeyInput,
+    lines: ReadonlyArray<PastedLine>,
+  ) => {
+    const plan = planPaste(
+      row.key,
+      {
+        rows,
+        todos: shownTodos,
+        newId: () => TodoId.make(randomUUID()),
+        text: input.text,
+        caret: input.caret,
+        day,
+      },
+      lines,
+    );
+    if (plan !== null) commitChanges(plan.changes, { focus: plan.focus });
+  };
+
+  const runBatch = (command: OutlineBatchCommand) => {
+    commitChanges(
+      planBatch(command, selectedKeys, {
+        rows,
+        todos: shownTodos,
+        newId: () => TodoId.make(randomUUID()),
+        day,
+        now: nowIso,
+        rebuild: (todos) => buildOutline(todos, outlineOptions),
+      }),
+    );
+    if (command === "delete") setSelection(null);
+  };
+
+  const copyMarkdown = (roots: ReadonlyArray<OutlineRow>) => {
+    const markdown = outlineMarkdown(shownTodos, roots);
+    void writeTextToClipboard(markdown).then(
+      () =>
+        toastManager.add(stackedThreadToast({ type: "success", title: gt`Copied as Markdown` })),
+      () =>
+        toastManager.add(
+          stackedThreadToast({ type: "error", title: gt`Could not copy the lines` }),
+        ),
+    );
+  };
+
+  const copyDayLink = () => {
+    const url = new URL("/todos", window.location.origin);
+    url.searchParams.set("day", day);
+    void writeTextToClipboard(url.toString()).then(
+      () => toastManager.add(stackedThreadToast({ type: "success", title: gt`Link copied` })),
+      () =>
+        toastManager.add(stackedThreadToast({ type: "error", title: gt`Could not copy the link` })),
+    );
+  };
+
+  const onSelectionKeyDown = (event: KeyboardEvent<HTMLOListElement>) => {
+    if (selection === null || event.target !== event.currentTarget) return;
+    const mac = isMacPlatform(navigator.platform);
+    const mod = mac ? event.metaKey : event.ctrlKey;
+    const letter = event.key.toLowerCase();
+    const headIndex = rows.findIndex((row) => row.key === selection.head);
+    const handled = (() => {
+      switch (event.key) {
+        case "Escape":
+          setSelection(null);
+          return true;
+        case "Enter":
+          if (mod) runBatch("cycleTodo");
+          else {
+            setSelection(null);
+            setFocusRequest({ key: selection.head, caret: "end" });
+          }
+          return true;
+        case "Backspace":
+        case "Delete":
+          runBatch("delete");
+          return true;
+        case "Tab":
+          runBatch(event.shiftKey ? "outdent" : "indent");
+          return true;
+        case "ArrowUp":
+        case "ArrowDown": {
+          if (mod && event.shiftKey) {
+            runBatch(event.key === "ArrowUp" ? "moveUp" : "moveDown");
+            return true;
+          }
+          const next = rows[headIndex + (event.key === "ArrowUp" ? -1 : 1)];
+          if (next !== undefined) {
+            setSelection(
+              event.shiftKey
+                ? { ...selection, head: next.key }
+                : { anchor: next.key, head: next.key },
+            );
+          }
+          return true;
+        }
+      }
+      if (!mod) return false;
+      if (letter === "a") {
+        const first = rows[0];
+        const last = rows.at(-1);
+        if (first !== undefined && last !== undefined) {
+          setSelection({ anchor: first.key, head: last.key });
+        }
+        return true;
+      }
+      if (letter === "c" || letter === "x") {
+        copyMarkdown(topSelectedRows(rows, selectedKeys));
+        if (letter === "x") runBatch("delete");
+        return true;
+      }
+      if (letter === "z" || (letter === "y" && !mac)) {
+        runHistory(letter === "y" || event.shiftKey ? "redo" : "undo");
+        return true;
+      }
+      return false;
+    })();
+    if (handled) event.preventDefault();
   };
 
   const handleDragEnd = (event: DragEndEvent) => {
@@ -331,11 +597,8 @@ export function TodosPage() {
     });
   };
 
-  const onComposerKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
-    event.preventDefault();
-    createTodo(event.currentTarget.value.trim());
-  };
+  const dayTitle = day === today ? gt`Today` : formatDay(day, today);
+  const selectedCount = selectedKeys.size;
 
   return (
     <SidebarInset
@@ -345,9 +608,39 @@ export function TodosPage() {
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         <WorkspacePageHeader electron={isElectron} className="border-b">
           <WorkspaceBreadcrumb ariaLabel={gt`Today breadcrumb`} className="flex-1">
-            <WorkspaceBreadcrumbItem current>
-              <h1 className="truncate">{day === today ? <T>Today</T> : formatDay(day, today)}</h1>
+            <WorkspaceBreadcrumbItem current={zoom === null}>
+              {zoom === null ? (
+                <h1 className="truncate">{dayTitle}</h1>
+              ) : (
+                <button
+                  type="button"
+                  className="truncate hover:text-foreground"
+                  onClick={() => zoomTo(null)}
+                >
+                  {dayTitle}
+                </button>
+              )}
             </WorkspaceBreadcrumbItem>
+            {zoomChain.map((todo, at) => {
+              const current = at === zoomChain.length - 1;
+              const label = todo.text === "" ? gt`Untitled` : todo.text;
+              return [
+                <WorkspaceBreadcrumbSeparator key={`separator-${todo.id}`} />,
+                <WorkspaceBreadcrumbItem key={todo.id} current={current} className="max-w-48">
+                  {current ? (
+                    <h1 className="truncate">{label}</h1>
+                  ) : (
+                    <button
+                      type="button"
+                      className="truncate hover:text-foreground"
+                      onClick={() => zoom !== null && zoomTo(todoKey(zoom.environmentId, todo.id))}
+                    >
+                      {label}
+                    </button>
+                  )}
+                </WorkspaceBreadcrumbItem>,
+              ];
+            })}
           </WorkspaceBreadcrumb>
           <div className="ms-auto flex shrink-0 items-center gap-2">
             <div role="group" aria-label={gt`Day`} className="flex items-center gap-1">
@@ -359,17 +652,27 @@ export function TodosPage() {
               >
                 <ChevronLeftIcon />
               </Button>
-              <Input
-                type="date"
-                size="sm"
-                aria-label={gt`Pick a day`}
-                className="w-36"
-                value={day}
-                onChange={(event) => {
-                  const value = event.currentTarget.value;
-                  if (value.slice(0, 4) >= "1970") selectSearch(value, projectFilter);
-                }}
-              />
+              <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
+                <PopoverTrigger
+                  render={<Button size="sm" variant="outline" aria-label={gt`Pick a day`} />}
+                >
+                  <CalendarIcon />
+                  {formatDay(day, today)}
+                </PopoverTrigger>
+                <PopoverPopup align="end" aria-label={gt`Pick a day`}>
+                  <Calendar
+                    mode="single"
+                    required
+                    selected={localDate(day)}
+                    defaultMonth={localDate(day)}
+                    modifiers={{ marked: daysWithLines }}
+                    onSelect={(selected) => {
+                      setCalendarOpen(false);
+                      selectSearch(isoDay(selected), projectFilter);
+                    }}
+                  />
+                </PopoverPopup>
+              </Popover>
               <Button
                 size="icon-sm"
                 variant="ghost"
@@ -378,7 +681,7 @@ export function TodosPage() {
               >
                 <ChevronRightIcon />
               </Button>
-              {day === today ? null : (
+              {day === today && zoom === null ? null : (
                 <Button
                   size="sm"
                   variant="outline"
@@ -421,14 +724,48 @@ export function TodosPage() {
                 ))}
               </SelectPopup>
             </Select>
-            <Button size="sm" disabled={!canCreate} onClick={() => createTodo("")}>
+            <Button size="sm" disabled={!canCreate || zoomGone} onClick={appendLine}>
               <PlusIcon />
               <T>New line</T>
             </Button>
+            <Menu>
+              <MenuTrigger
+                render={<Button size="icon-sm" variant="ghost" aria-label={gt`More actions`} />}
+              >
+                <EllipsisIcon />
+              </MenuTrigger>
+              <MenuPopup align="end">
+                <MenuItem
+                  disabled={rows.length === 0}
+                  onClick={() => copyMarkdown(rows.filter((row) => row.depth === 0))}
+                >
+                  <T>Copy as Markdown</T>
+                </MenuItem>
+                <MenuItem onClick={copyDayLink}>
+                  <T>Copy link</T>
+                </MenuItem>
+                <MenuSeparator />
+                <MenuItem disabled={history.undo.length === 0} onClick={() => runHistory("undo")}>
+                  <T>Undo</T>
+                </MenuItem>
+                <MenuItem disabled={history.redo.length === 0} onClick={() => runHistory("redo")}>
+                  <T>Redo</T>
+                </MenuItem>
+                <MenuSeparator />
+                <MenuCheckboxItem checked={fullWidth} onCheckedChange={setFullWidth}>
+                  <T>Full width</T>
+                </MenuCheckboxItem>
+              </MenuPopup>
+            </Menu>
           </div>
         </WorkspacePageHeader>
         <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
-          <div className="mx-auto flex min-h-full w-full max-w-4xl flex-col px-3 py-3">
+          <div
+            className={cn(
+              "mx-auto flex min-h-full w-full flex-col px-3 py-3",
+              !fullWidth && "max-w-4xl",
+            )}
+          >
             {todosView.failedEnvironmentIds.length > 0 ? (
               <div className="mb-2 rounded-md border border-destructive/30 bg-destructive/8 px-3 py-2 text-sm text-destructive">
                 <T>Some servers could not send their to-dos.</T>
@@ -468,7 +805,20 @@ export function TodosPage() {
                 </ul>
               </section>
             )}
-            {rows.length === 0 ? (
+            {zoomGone ? (
+              <Empty className="my-auto">
+                <EmptyHeader>
+                  <EmptyTitle>
+                    <T>This line was deleted.</T>
+                  </EmptyTitle>
+                </EmptyHeader>
+                <EmptyContent>
+                  <Button variant="outline" onClick={() => zoomTo(null)}>
+                    <T>Back to the day</T>
+                  </Button>
+                </EmptyContent>
+              </Empty>
+            ) : rows.length === 0 && zoom === null ? (
               <Empty className="my-auto">
                 <EmptyHeader>
                   <EmptyMedia variant="icon">
@@ -497,13 +847,24 @@ export function TodosPage() {
                   items={rows.map((row) => row.key)}
                   strategy={verticalListSortingStrategy}
                 >
-                  <ol aria-label={gt`Day outline`} className="m-0 list-none p-0">
+                  <ol
+                    ref={outlineRef}
+                    tabIndex={-1}
+                    aria-label={gt`Day outline`}
+                    aria-multiselectable
+                    className="m-0 list-none p-0 outline-none"
+                    onKeyDown={onSelectionKeyDown}
+                    onFocus={(event) => {
+                      if (event.target !== event.currentTarget) setSelection(null);
+                    }}
+                  >
                     {rows.map((row) => (
                       <TodoOutlineRow
                         key={row.key}
                         row={row}
                         today={today}
                         now={nowIso}
+                        selected={selectedKeys.has(row.key)}
                         projectLabel={
                           row.todo.projectId === null
                             ? null
@@ -518,6 +879,20 @@ export function TodosPage() {
                         focus={focusRequest ?? linkedFocus}
                         autoFocus={false}
                         onCommand={handleCommand}
+                        onPaste={handlePaste}
+                        onHistory={runHistory}
+                        onZoom={(target) => zoomTo(target.key)}
+                        onSelectTo={(target) => {
+                          const focused =
+                            document.activeElement instanceof HTMLElement
+                              ? document.activeElement.dataset.todoInputKey
+                              : undefined;
+                          setSelection((current) => ({
+                            anchor: current?.anchor ?? focused ?? target.key,
+                            head: target.key,
+                          }));
+                          outlineRef.current?.focus();
+                        }}
                         onTextCommit={(target: OutlineRow, text) =>
                           commitChanges([
                             {
@@ -567,20 +942,72 @@ export function TodosPage() {
                 </SortableContext>
               </DndContext>
             )}
-            <div className="mt-auto pt-3">
-              <input
+            {zoomGone ? null : (
+              <button
+                type="button"
                 aria-label={gt`Add a line`}
-                className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none placeholder:text-placeholder focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/30"
-                placeholder={gt`Write a to-do and press Enter`}
-                value={newText}
                 disabled={!canCreate}
-                ref={composerRef}
-                onChange={(event) => setNewText(event.currentTarget.value)}
-                onKeyDown={onComposerKeyDown}
-              />
-            </div>
+                onClick={appendLine}
+                className="mt-1 mb-auto flex min-h-9 cursor-text items-center rounded-md px-1.5 text-left text-sm text-placeholder hover:bg-accent/30 disabled:cursor-default"
+              >
+                <span className="ps-18">
+                  {zoom === null ? <T>Write something</T> : <T>Add a child</T>}
+                </span>
+              </button>
+            )}
           </div>
         </div>
+        {selectedCount === 0 ? null : (
+          <div
+            role="toolbar"
+            aria-label={gt`Selected lines`}
+            className="pointer-events-auto absolute inset-x-0 bottom-4 z-30 mx-auto flex w-fit items-center gap-1 rounded-xl border bg-popover p-1 text-sm shadow-lg"
+          >
+            <span className="px-2 text-muted-foreground tabular-nums">
+              {gt`${{ count: selectedCount }} selected`}
+            </span>
+            <Button size="xs" variant="ghost" onClick={() => runBatch("cycleTodo")}>
+              <T>To-do</T>
+            </Button>
+            <Button size="xs" variant="ghost" onClick={() => runBatch("indent")}>
+              <T>Indent</T>
+            </Button>
+            <Button size="xs" variant="ghost" onClick={() => runBatch("outdent")}>
+              <T>Outdent</T>
+            </Button>
+            <Button size="xs" variant="ghost" onClick={() => runBatch("moveUp")}>
+              <T>Move up</T>
+            </Button>
+            <Button size="xs" variant="ghost" onClick={() => runBatch("moveDown")}>
+              <T>Move down</T>
+            </Button>
+            {day === today ? null : (
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => {
+                  commitChanges(planBatchMoveToDay(rows, selectedKeys, today));
+                  setSelection(null);
+                }}
+              >
+                <T>Move to today</T>
+              </Button>
+            )}
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => copyMarkdown(topSelectedRows(rows, selectedKeys))}
+            >
+              <T>Copy</T>
+            </Button>
+            <Button size="xs" variant="destructive-outline" onClick={() => runBatch("delete")}>
+              <T>Delete</T>
+            </Button>
+            <Button size="xs" variant="outline" onClick={() => setSelection(null)}>
+              <T>Done</T>
+            </Button>
+          </div>
+        )}
       </div>
       <ConvertTodoDialog
         target={converting}

@@ -343,6 +343,10 @@
       "types": "./src/state/todoOutline.ts",
       "default": "./src/state/todoOutline.ts"
     },
+    "./state/todoOutlineEdit": {
+      "types": "./src/state/todoOutlineEdit.ts",
+      "default": "./src/state/todoOutlineEdit.ts"
+    },
     "./state/todoReminders": {
       "types": "./src/state/todoReminders.ts",
       "default": "./src/state/todoReminders.ts"

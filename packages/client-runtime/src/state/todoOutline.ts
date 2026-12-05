@@ -63,6 +63,28 @@ function groupByEnvironment(
   return byEnvironment;
 }
 
+/** A line shown as its own page: the outline lists only what is under it. */
+export interface OutlineZoom {
+  readonly environmentId: EnvironmentId;
+  readonly id: TodoId;
+}
+
+function descendantIds(todos: ReadonlyArray<Todo>, rootId: TodoId): ReadonlySet<TodoId> {
+  const found = new Set<TodoId>();
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const todo of todos) {
+      if (found.has(todo.id) || todo.parentId === null) continue;
+      if (todo.parentId === rootId || found.has(todo.parentId)) {
+        found.add(todo.id);
+        grew = true;
+      }
+    }
+  }
+  return found;
+}
+
 /** The rows of one day page, environment by environment in the order given. */
 export function buildOutline(
   todos: ReadonlyArray<ScopedTodo>,
@@ -70,18 +92,24 @@ export function buildOutline(
     readonly day: IsoDate;
     readonly project: TodoProjectFilter | null;
     readonly collapsed: ReadonlySet<string>;
+    readonly zoom?: OutlineZoom | null;
   },
 ): ReadonlyArray<OutlineRow> {
   const rows: OutlineRow[] = [];
+  const zoom = options.zoom ?? null;
   for (const [environmentId, all] of groupByEnvironment(todos)) {
     const { project } = options;
     if (project !== null && project.environmentId !== environmentId) continue;
+    if (zoom !== null && zoom.environmentId !== environmentId) continue;
     const counts = new Map(flattenTodoTree(all).map((row) => [row.todo.id, row]));
     const days = rootDays(all);
-    const shown = all.filter(
-      (todo) =>
-        days.get(todo.id) === options.day &&
-        (project === null || todo.projectId === project.projectId),
+    // Under a zoomed line its children are the top level, whatever the day or project filter.
+    const zoomed = zoom === null ? null : descendantIds(all, zoom.id);
+    const shown = all.filter((todo) =>
+      zoomed !== null
+        ? zoomed.has(todo.id)
+        : days.get(todo.id) === options.day &&
+          (project === null || todo.projectId === project.projectId),
     );
     const visibleChildren = new Map(flattenTodoTree(shown).map((row) => [row.todo.id, row]));
     const collapsedIds = new Set(
@@ -156,6 +184,7 @@ export type OutlineCommand =
   | "split"
   | "removeEmpty"
   | "mergeUp"
+  | "mergeDown"
   | "cycleTodo"
   | "indent"
   | "outdent"
@@ -174,13 +203,26 @@ export interface OutlineKey {
   readonly alt: boolean;
   /** The caret sits at the start of the text with nothing selected. */
   readonly caretAtStart: boolean;
+  /** The caret sits at the end of the text with nothing selected. */
+  readonly caretAtEnd?: boolean;
   readonly empty: boolean;
 }
 
+/** Keys the page handles itself rather than as an edit of the row. */
+export type OutlineViewAction = "zoomIn" | "zoomOut" | "selectBlock";
+
 /** The outline command a key press in a row's text field runs, or null to let the field have it. */
-export function resolveOutlineKey(input: OutlineKey): OutlineCommand | null {
+export function resolveOutlineKey(input: OutlineKey): OutlineCommand | OutlineViewAction | null {
   const { key, mod, shift, alt } = input;
-  if (alt) return null;
+  if (alt) {
+    if (mod || shift) return null;
+    // Only at the text's edge, so Option-arrow still moves the caret by word inside the text.
+    if (key === "ArrowRight" && input.caretAtEnd === true) return "zoomIn";
+    if (key === "ArrowLeft" && input.caretAtStart) return "zoomOut";
+    return null;
+  }
+  if (key === "Escape" && !mod && !shift) return "selectBlock";
+  if (key === "Delete" && !mod && !shift && input.caretAtEnd === true) return "mergeDown";
   if (key === "Enter") return mod ? (shift ? null : "cycleTodo") : shift ? null : "split";
   if (key === "Tab" && !mod) return shift ? "outdent" : "indent";
   if (key === "ArrowUp")
@@ -198,6 +240,8 @@ export interface OutlineChange {
   readonly environmentId: EnvironmentId;
   readonly upsert?: TodoUpsertInput;
   readonly deleteId?: TodoId;
+  /** Deleted to-dos to bring back, as they were; undoing a delete sends this. */
+  readonly restore?: ReadonlyArray<Todo>;
 }
 
 export interface OutlinePlan {
@@ -229,7 +273,7 @@ const compareSiblings = (left: Todo, right: Todo) =>
         : 1;
 
 /** A line's siblings; top-level lines are siblings only of the others on the same day. */
-function realSiblings(
+export function realSiblings(
   todos: ReadonlyArray<ScopedTodo>,
   environmentId: EnvironmentId,
   parentId: TodoId | null,
@@ -251,7 +295,7 @@ function keyBetween(before: Todo | undefined, after: Todo | undefined): string |
   return pinOrderKeyBetween(before?.orderKey ?? null, after?.orderKey ?? null);
 }
 
-function withOrderKey(orderKey: string | null): { orderKey?: string } {
+export function withOrderKey(orderKey: string | null): { orderKey?: string } {
   return orderKey === null ? {} : { orderKey };
 }
 
@@ -395,6 +439,24 @@ export function planOutlineCommand(
           { environmentId, deleteId: todo.id },
         ],
         focus: { key: previous.key, caret: previous.todo.text.length },
+      };
+    }
+    case "mergeDown": {
+      const next = rows[index + 1];
+      if (
+        next === undefined ||
+        next.environmentId !== environmentId ||
+        next.childCount > 0 ||
+        context.caret !== context.text.length
+      ) {
+        return NOTHING;
+      }
+      return {
+        changes: [
+          { environmentId, upsert: { id: todo.id, text: context.text + next.todo.text } },
+          { environmentId, deleteId: next.todo.id },
+        ],
+        focus: { key: row.key, caret: context.text.length },
       };
     }
     case "cycleTodo":
@@ -574,7 +636,11 @@ export function mergeOutlineChanges(
   changes: ReadonlyArray<OutlineChange>,
 ): ReadonlyArray<OutlineChange> {
   const merged = new Map<string, OutlineChange>();
-  for (const change of changes) {
+  for (const [at, change] of changes.entries()) {
+    if (change.restore !== undefined) {
+      merged.set(`restore:${at}`, change);
+      continue;
+    }
     const id = change.upsert?.id ?? change.deleteId;
     if (id === undefined) continue;
     const key = todoKey(change.environmentId, id);
@@ -643,6 +709,15 @@ export function pendingFor(
   shown: ReadonlyArray<ScopedTodo>,
   now: string,
 ): ReadonlyArray<readonly [string, ScopedTodo | null]> {
+  if (change.restore !== undefined) {
+    return change.restore.map(
+      (todo) =>
+        [
+          todoKey(change.environmentId, todo.id),
+          { environmentId: change.environmentId, todo },
+        ] as const,
+    );
+  }
   if (change.deleteId !== undefined) {
     const descendants = new Set<TodoId>([change.deleteId]);
     let grew = true;

@@ -25,8 +25,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 
-/** How long `restore` can undo a delete. Older deleted rows are purged on the next delete. */
-const TODO_RESTORE_WINDOW = Duration.minutes(1);
+/** How long `restore` can undo a delete, which bounds the outline's undo history. Older deleted rows are purged on the next delete. */
+const TODO_RESTORE_WINDOW = Duration.hours(1);
 
 export type TodoThreadChange = "settled" | "unsettled" | "deleted";
 

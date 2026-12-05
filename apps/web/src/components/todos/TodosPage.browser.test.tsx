@@ -7,6 +7,7 @@ import {
   type TodoRestoreInput,
   type TodoUpsertInput,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -199,15 +200,51 @@ const inputs = (container: HTMLElement) => [
   ...container.querySelectorAll<HTMLInputElement>("[data-todo-input-key]"),
 ];
 
-async function writeOutline(screen: { getByRole: (...args: never[]) => unknown }, keys: string) {
-  await userEvent.type(
-    (screen.getByRole as (role: string, options: { name: string }) => HTMLElement)("textbox", {
+async function addLine(
+  screen: { getByRole: (...args: never[]) => unknown; container: HTMLElement },
+  text: string,
+) {
+  const count = inputs(screen.container).length;
+  await userEvent.click(
+    (screen.getByRole as (role: string, options: { name: string }) => HTMLElement)("button", {
       name: "Add a line",
     }),
-    "Plan",
   );
-  await userEvent.keyboard(`{Enter}${keys}`);
+  await vi.waitFor(() => expect(inputs(screen.container)).toHaveLength(count + 1));
+  await vi.waitFor(() => expect(document.activeElement).toBe(inputs(screen.container).at(-1)));
+  await userEvent.keyboard(text);
 }
+
+async function writeOutline(
+  screen: { getByRole: (...args: never[]) => unknown; container: HTMLElement },
+  keys: string,
+) {
+  await addLine(screen, "Plan");
+  await userEvent.keyboard(keys);
+}
+
+const seedTodo = (id: string, overrides: Partial<Todo>): ScopedTodo => ({
+  environmentId: EnvironmentId.make("home"),
+  todo: {
+    id: TodoId.make(id),
+    parentId: null,
+    orderKey: "n",
+    text: id,
+    notes: null,
+    projectId: null,
+    day: "2020-01-01",
+    isTodo: true,
+    remindAt: null,
+    reminderFiredAt: null,
+    completedAt: null,
+    completedBy: null,
+    threadId: null,
+    autoComplete: true,
+    createdAt: "2020-01-01T09:00:00.000Z",
+    updatedAt: "2020-01-01T09:00:00.000Z",
+    ...overrides,
+  },
+});
 
 const textsAndParents = () => {
   const byId = new Map(testState.todos.map(({ todo }) => [todo.id, todo]));
@@ -223,9 +260,7 @@ describe("TodosPage outline editing", () => {
     refreshView();
     await using screen = await render(<TodosPage />, { router: "/todos" });
 
-    await userEvent.type(screen.getByRole("textbox", { name: "Add a line" }), "Plan");
-    await userEvent.keyboard("{Enter}");
-    await vi.waitFor(() => expect(inputs(screen.container)).toHaveLength(1));
+    await addLine(screen as never, "Plan");
     expect(inputs(screen.container)[0]).toHaveValue("Plan");
     expect(document.activeElement).toBe(inputs(screen.container)[0]);
 
@@ -293,31 +328,13 @@ describe("TodosPage outline editing", () => {
   });
 
   it("lists open to-dos from earlier days on today's page and moves one to today", async () => {
-    const environmentId = EnvironmentId.make("home");
-    const earlier = (id: string, text: string, completedAt: string | null): ScopedTodo => ({
-      environmentId,
-      todo: {
-        id: TodoId.make(id),
-        parentId: null,
-        orderKey: "n",
-        text,
-        notes: null,
-        projectId: null,
-        day: "2020-01-01",
-        isTodo: true,
-        remindAt: null,
-        reminderFiredAt: null,
-        completedAt,
-        completedBy: completedAt === null ? null : "user",
-        threadId: null,
-        autoComplete: true,
-        createdAt: "2020-01-01T09:00:00.000Z",
-        updatedAt: "2020-01-01T09:00:00.000Z",
-      },
-    });
     testState.todos = [
-      earlier("open", "Call the bank", null),
-      earlier("done", "Pay rent", "2020-01-01T10:00:00.000Z"),
+      seedTodo("open", { text: "Call the bank" }),
+      seedTodo("done", {
+        text: "Pay rent",
+        completedAt: "2020-01-01T10:00:00.000Z",
+        completedBy: "user",
+      }),
     ];
     refreshView();
     await using screen = await render(<TodosPage />, { router: "/todos" });
@@ -335,18 +352,14 @@ describe("TodosPage outline editing", () => {
   });
 
   it("shows a reminder set in a year before 1000 instead of crashing the page", async () => {
-    testState.todos = [];
+    const today = DateTime.formatIsoDate(
+      DateTime.setZone(DateTime.nowUnsafe(), DateTime.zoneMakeLocal()),
+    );
+    testState.todos = [
+      seedTodo("old", { text: "Old reminder", day: today, remindAt: "0005-12-07T12:02:00.000Z" }),
+    ];
     refreshView();
     await using screen = await render(<TodosPage />, { router: "/todos" });
-    await userEvent.type(screen.getByRole("textbox", { name: "Add a line" }), "Old reminder");
-    await userEvent.keyboard("{Enter}");
-    await vi.waitFor(() => expect(inputs(screen.container)).toHaveLength(1));
-    testState.todos = testState.todos.map((scoped) => ({
-      ...scoped,
-      todo: { ...scoped.todo, remindAt: "0005-12-07T12:02:00.000Z" },
-    }));
-    refreshView();
-    await screen.rerender(<TodosPage />);
 
     await expect.element(screen.getByText(/Dec 7, 5/)).toBeVisible();
   });
