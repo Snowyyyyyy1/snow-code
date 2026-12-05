@@ -10,6 +10,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import { expect } from "vite-plus/test";
 import { matchAgentAnswer, pickAgent } from "./triage.ts";
+import * as NodeFS from "node:fs";
 
 const cliPath = NodeURL.fileURLToPath(new URL("../bin.ts", import.meta.url));
 

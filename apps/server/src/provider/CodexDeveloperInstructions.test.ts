@@ -6,6 +6,7 @@ import {
   buildCodexBotIdentityContext,
   CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES,
 } from "./CodexDeveloperInstructions.ts";
+import { T3_CODE_DEVICE_TOOL_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
 
 describe("buildCodexAdditionalContext", () => {
   describe.each([

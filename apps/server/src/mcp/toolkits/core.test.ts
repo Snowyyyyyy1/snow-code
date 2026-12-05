@@ -20,6 +20,10 @@ import {
   TurnItemId,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ThreadShell,
+  type OrchestrationV2ServerCommand,
+  ProjectId,
+  ScheduledTask,
+  ScheduledTaskError,
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
@@ -78,6 +82,14 @@ const declaredFailure = (result: McpSchema.CallToolResult) => {
   return result.isError === true && text?.type === "text" ? JSON.parse(text.text) : undefined;
 };
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
+import * as DateTime from "effect/DateTime";
+import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import { pinOrderKeyBetween } from "@t3tools/shared/pinOrderKey";
+import { ThreadToolkit } from "./thread/tools.ts";
+
+const decodeThreadSearchResult = Schema.decodeUnknownEffect(
+  ThreadToolkit.tools.t3_thread_search.successSchema,
+);
 
 const decodeMcpAttachmentInput = Schema.decodeUnknownEffect(McpAttachmentInput);
 const decodeThreadReadResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadReadResult);

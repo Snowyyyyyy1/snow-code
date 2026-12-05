@@ -6,6 +6,8 @@ import {
   GITLAB_WEBHOOK_PRESET,
   ScheduledTaskId,
   type ScheduledTask,
+  DEFAULT_SERVER_SETTINGS,
+  type ServerConfig,
 } from "@t3tools/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -22,7 +24,9 @@ import {
   matchesScheduledTaskScope,
   scheduleFromDraft,
   taskToDraft,
+  scheduleLabel,
 } from "./scheduledTasksSettings.logic";
+import { deriveProviderInstanceEntries } from "../../providerInstances";
 
 const laptopId = EnvironmentId.make("laptop");
 const serverId = EnvironmentId.make("server");

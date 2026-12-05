@@ -801,7 +801,7 @@ export const make = Effect.gen(function* () {
     // found again by its messages would push out a better one.
     const shown = new Set(titleRanked.map(({ item }) => item.thread.id));
     // Hidden threads would use up the message slots too.
-    for (const row of rows) if (!subjectById.has(row.thread.id)) shown.add(row.thread.id);
+    for (const row of rows) if (!titleById.has(row.thread.id)) shown.add(row.thread.id);
     const { matches } = yield* searchMessages({
       query: input.query,
       limit: 50,

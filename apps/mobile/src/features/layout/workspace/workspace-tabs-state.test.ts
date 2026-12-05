@@ -7,6 +7,8 @@ import {
   workspaceTabsReducer,
   type WorkspaceTab,
   type WorkspaceTabsState,
+  resolveWorkspaceTabOrder,
+  workspaceUsesColumns,
 } from "./workspace-tabs-state";
 
 describe("workspace root navigation", () => {

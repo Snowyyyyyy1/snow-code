@@ -24,8 +24,10 @@ import {
   prepareDesktopSshEnvironment,
   provisionDesktopSshEnvironment,
   secondaryRegistrationsToRetainAfterTopologyRead,
+  layer,
 } from "./platform.ts";
 import { APP_VERSION } from "../branding.ts";
+import { ClientCapabilities } from "@t3tools/client-runtime/platform";
 
 const TARGET: DesktopSshEnvironmentTarget = {
   alias: "devbox",

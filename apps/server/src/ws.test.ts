@@ -45,6 +45,7 @@ import {
   type OrchestrationProjectShell,
   type ServerConfigStreamEvent,
   type ServerProvider,
+  SourceControlRepositoryError,
 } from "@t3tools/contracts";
 import { SOCKET_FRAME_PARTS_QUERY_PARAM } from "@t3tools/shared/socketFrameParts";
 import * as Deferred from "effect/Deferred";

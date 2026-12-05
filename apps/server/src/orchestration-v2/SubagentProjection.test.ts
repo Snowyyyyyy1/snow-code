@@ -13,6 +13,8 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   ThreadId,
+  CommandId,
+  EnvironmentId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
@@ -20,8 +22,24 @@ import {
   delegatedTaskProgress,
   subagentResultForRun,
   makeSubagentConversationArtifacts,
+  makeSubagentChildThread,
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { resolveAutoSettlementAt } from "./ThreadSettlementService.ts";
+
+const childThreadId = ThreadId.make("thread:subagent-awake-child");
+
+const childProviderInstanceId = ProviderInstanceId.make("claude");
+
+const childModelSelection = {
+  instanceId: childProviderInstanceId,
+  model: "claude-opus-4-1",
+} satisfies ModelSelection;
 
 const parentThreadId = ThreadId.make("thread:subagent-snoozed-parent");
 const parentProviderInstanceId = ProviderInstanceId.make("codex");
