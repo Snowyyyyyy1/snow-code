@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
-import { isSameSchedule, nextScheduledRunAt } from "./Schedule.ts";
+import { currentWallClockSlot, isSameSchedule, nextScheduledRunAt } from "./Schedule.ts";
 
 describe("scheduled task schedule calculation", () => {
   it("skips to the next matching fixed-time weekday", () => {
@@ -164,5 +164,16 @@ describe("scheduled task schedule calculation", () => {
         { type: "fixed_time", timeOfDay: "09:00" },
       ),
     ).toBe(false);
+  });
+
+  it.each([
+    { now: "2026-12-05T09:05:00.000Z", expected: "2026-12-05T09:00:00.000Z" },
+    { now: "2026-12-05T09:20:00.000Z", expected: null },
+  ])("finds the cron slot a server back at $now is still on time for", ({ now, expected }) => {
+    const slot = currentWallClockSlot(
+      { type: "cron", expression: "0 * * * *" },
+      DateTime.makeZonedUnsafe(now, { timeZone: "UTC" }),
+    );
+    expect(slot ? DateTime.formatIso(slot) : null).toBe(expected);
   });
 });

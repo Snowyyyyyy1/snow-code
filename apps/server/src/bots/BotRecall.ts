@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import {
-  foldedMessageSearchText,
+  unaccentedMessageSearchText,
   messageSearchText,
   nonPlaceholderMessageCondition,
   shownMessageCondition,
@@ -285,7 +285,7 @@ export const layer = Layer.effect(
             AND ${timeRange("messages.created_at", input)}
             AND NOT EXISTS (
               -- The text read once, not once per token.
-              SELECT 1 FROM (SELECT ${foldedMessageSearchText(sql)} AS text) AS message,
+              SELECT 1 FROM (SELECT ${unaccentedMessageSearchText(sql)} AS text) AS message,
                 json_each(${encodeTokens(tokens)}) AS token
               WHERE message.text IS NULL OR instr(lower(message.text), token.value) = 0
             )

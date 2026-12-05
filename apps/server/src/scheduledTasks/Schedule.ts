@@ -144,3 +144,20 @@ export function isMissedWallClockRun(
   if (schedule.type !== "fixed_time" && schedule.type !== "cron") return false;
   return DateTime.toEpochMillis(now) - DateTime.toEpochMillis(dueAt) > MISSED_FIXED_TIME_GRACE_MS;
 }
+
+/**
+ * The fixed-time or cron slot that `now` is no more than the grace period past, if any. A server
+ * back after missing one slot can still be on time for a later one.
+ */
+export function currentWallClockSlot(
+  schedule: ScheduledTaskSchedule,
+  now: DateTime.DateTime,
+): DateTime.DateTime | null {
+  if (schedule.type !== "fixed_time" && schedule.type !== "cron") return null;
+  // The search starts after `from`, so start just before the earliest slot still on time.
+  const slot = nextScheduledRunAt(
+    schedule,
+    DateTime.subtract(now, { milliseconds: MISSED_FIXED_TIME_GRACE_MS + 1 }),
+  );
+  return slot !== null && DateTime.toEpochMillis(slot) <= DateTime.toEpochMillis(now) ? slot : null;
+}
