@@ -32,8 +32,14 @@ const oid = (dotted: string): Uint8Array => {
   return tlv(0x06, Buffer.from(bytes));
 };
 
-const positiveInteger = (bytes: Uint8Array): Uint8Array =>
-  tlv(0x02, (bytes[0] ?? 0) & 0x80 ? Buffer.concat([Buffer.from([0]), bytes]) : bytes);
+// DER wants the minimal two's-complement form: OpenSSL rejects a leading 0x00 the next byte does
+// not need ("illegal padding"), and a random serial starts with one about once in 512 issues.
+const positiveInteger = (bytes: Uint8Array): Uint8Array => {
+  let start = 0;
+  while (start < bytes.length - 1 && bytes[start] === 0) start++;
+  const minimal = bytes.subarray(start);
+  return tlv(0x02, (minimal[0] ?? 0) & 0x80 ? Buffer.concat([Buffer.from([0]), minimal]) : minimal);
+};
 
 const utcTime = (epochMillis: number): Uint8Array =>
   tlv(

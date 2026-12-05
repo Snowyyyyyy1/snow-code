@@ -155,3 +155,25 @@ describe("terminateRelayTls", () => {
     }),
   );
 });
+
+describe("issueSelfSignedCertificate", () => {
+  // About one random serial in 512 starts with a 0x00 byte DER must drop, and OpenSSL rejects the
+  // padded INTEGER ("illegal padding"), failing relay startup. 5000 issues all but guarantee one.
+  it("encodes every random serial as a minimal DER INTEGER", () => {
+    const rejected: Array<string> = [];
+    for (let issue = 0; issue < 5000; issue++) {
+      const pem = issueSelfSignedCertificate({
+        privateKey,
+        hostName: "mini.relay.example.com",
+        notBefore: 1_767_225_600_000,
+        notAfter: 2_082_758_400_000,
+      });
+      try {
+        expect(new NodeCrypto.X509Certificate(pem).serialNumber).not.toMatch(/^00/);
+      } catch (error) {
+        rejected.push(String(error));
+      }
+    }
+    expect(rejected.slice(0, 3)).toEqual([]);
+  });
+});
