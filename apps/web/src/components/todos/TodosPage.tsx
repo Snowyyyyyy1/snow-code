@@ -11,6 +11,7 @@ import { restrictToParentElement, restrictToVerticalAxis } from "@dnd-kit/modifi
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { shiftDay } from "@t3tools/client-runtime/state/todoReminders";
+import { addTodoMention, removeTodoMention } from "@t3tools/client-runtime/state/todoMention";
 import { EnvironmentId, type IsoDate, ProjectId, TodoId } from "@t3tools/contracts";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
@@ -898,6 +899,38 @@ export function TodosPage() {
                             {
                               environmentId: target.environmentId,
                               upsert: { id: target.todo.id, text },
+                            },
+                          ])
+                        }
+                        onMentionPick={(target, next, threadId) =>
+                          commitChanges(
+                            [
+                              {
+                                environmentId: target.environmentId,
+                                upsert: {
+                                  id: target.todo.id,
+                                  text: next.text,
+                                  mentionThreadIds: addTodoMention(
+                                    target.todo.mentionThreadIds,
+                                    threadId,
+                                  ),
+                                },
+                              },
+                            ],
+                            { focus: { key: target.key, caret: next.caret } },
+                          )
+                        }
+                        onMentionRemove={(target, threadId) =>
+                          commitChanges([
+                            {
+                              environmentId: target.environmentId,
+                              upsert: {
+                                id: target.todo.id,
+                                mentionThreadIds: removeTodoMention(
+                                  target.todo.mentionThreadIds,
+                                  threadId,
+                                ),
+                              },
                             },
                           ])
                         }

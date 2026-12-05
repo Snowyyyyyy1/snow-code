@@ -38,6 +38,7 @@ const todo = (id: string, text = id): Todo => ({
   completedAt: null,
   completedBy: null,
   threadId: null,
+  mentionThreadIds: [],
   autoComplete: true,
   createdAt: "2026-12-04T00:00:00.000Z",
   updatedAt: "2026-12-04T00:00:00.000Z",

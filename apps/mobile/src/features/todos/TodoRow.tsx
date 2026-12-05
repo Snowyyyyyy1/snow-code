@@ -7,12 +7,17 @@ import {
 } from "@t3tools/client-runtime/state/todoOutline";
 import { parsePastedLines, type PastedLine } from "@t3tools/client-runtime/state/todoOutlineEdit";
 import {
+  findTodoMentionQuery,
+  removeTodoMentionQuery,
+  type TodoMentionQuery,
+} from "@t3tools/client-runtime/state/todoMention";
+import {
   dayFromPreset,
   remindAtFromPreset,
   type DayPreset,
   type RemindAtPreset,
 } from "@t3tools/client-runtime/state/todoReminders";
-import type { IsoDate, ProjectId } from "@t3tools/contracts";
+import type { IsoDate, ProjectId, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
@@ -24,6 +29,7 @@ import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
 import { cn } from "../../lib/cn";
 import { useQuietThreadShell } from "../../state/entities";
+import { TodoMentionChip, TodoMentionPicker } from "./TodoMention";
 import { TodoThreadChip } from "./TodoThreadChip";
 
 const INDENT_PER_LEVEL = 18;
@@ -228,6 +234,10 @@ export function TodoRow(
     readonly onToggleComplete: () => void;
     readonly onToggleCollapsed: () => void;
     readonly onOpenThread: () => void;
+    /** The picked thread joins the line's mentions; `next` is the text without the `@query`. */
+    readonly onMentionPick: (next: TodoRowInput, threadId: ThreadId) => void;
+    readonly onMentionRemove: (threadId: ThreadId) => void;
+    readonly onOpenMention: (threadId: ThreadId) => void;
   } & TodoMenuHandlers,
 ) {
   const gt = useGT();
@@ -242,6 +252,9 @@ export function TodoRow(
   }
   const text = draft ?? todo.text;
   const caret = useRef(0);
+  // The text as the field last reported it; a selection change reads it to find an open `@query`.
+  const latestText = useRef(text);
+  const [mention, setMention] = useState<TodoMentionQuery | null>(null);
   const input = useRef<TextInputInstance>(null);
   const linkedThread = useLinkedThread(row);
   // A command already sent the typed text; the blur it causes must not send it again.
@@ -261,7 +274,14 @@ export function TodoRow(
     props.onCommand(command, { text, caret: caret.current });
   };
 
-  const line = (
+  const pickMention = (threadId: ThreadId) => {
+    if (mention === null) return;
+    setMention(null);
+    setDraft(null);
+    props.onMentionPick(removeTodoMentionQuery(latestText.current, mention), threadId);
+  };
+
+  const lineRow = (
     <View
       className={cn(
         "min-h-9 flex-row items-start pe-4",
@@ -352,15 +372,18 @@ export function TodoRow(
         placeholder={draft === null ? undefined : gt`Write something`}
         onFocus={() => {
           skipBlurSave.current = false;
+          latestText.current = todo.text;
           setDraft(todo.text);
           props.onFocused({ text: todo.text, caret: caret.current });
         }}
         onBlur={() => {
           setDraft(null);
+          setMention(null);
           if (skipBlurSave.current) skipBlurSave.current = false;
           else props.onBlurred(text);
         }}
         onChangeText={(next) => {
+          latestText.current = next;
           // Return splits the line, so a newline in the field can only come from a paste.
           if (next.includes("\n")) {
             let start = 0;
@@ -388,9 +411,13 @@ export function TodoRow(
         }}
         onSelectionChange={(event) => {
           caret.current = event.nativeEvent.selection.start;
+          setMention(findTodoMentionQuery(latestText.current, caret.current));
           props.onInput({ text, caret: caret.current });
         }}
-        onSubmitEditing={() => run("split")}
+        onSubmitEditing={() => {
+          setMention(null);
+          run("split");
+        }}
         onKeyPress={(event) => {
           const command = resolveOutlineKey({
             key: event.nativeEvent.key,
@@ -407,6 +434,17 @@ export function TodoRow(
           completed ? "text-foreground-muted line-through" : "text-foreground",
         )}
       />
+      {todo.mentionThreadIds.map((threadId) => (
+        <TodoMentionChip
+          key={threadId}
+          environmentId={row.environmentId}
+          threadId={threadId}
+          now={props.now}
+          disabled={!props.canEdit}
+          onOpen={() => props.onOpenMention(threadId)}
+          onRemove={() => props.onMentionRemove(threadId)}
+        />
+      ))}
       <View className="h-9 flex-row items-center gap-1.5">
         {row.todoChildCount > 0 ? (
           <Text className="text-xs tabular-nums text-foreground-muted">
@@ -435,6 +473,21 @@ export function TodoRow(
           </Text>
         )}
       </View>
+    </View>
+  );
+
+  const line = (
+    <View>
+      {lineRow}
+      {mention === null ? null : (
+        <TodoMentionPicker
+          environmentId={row.environmentId}
+          query={mention.query}
+          mentionThreadIds={todo.mentionThreadIds}
+          now={props.now}
+          onPick={pickMention}
+        />
+      )}
     </View>
   );
 

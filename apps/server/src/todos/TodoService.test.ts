@@ -255,6 +255,92 @@ it.effect("keeps to-dos when the server restarts", () =>
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect("keeps each line's mentions through a restart and drops a deleted thread's", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-todos-" });
+    const layer = layerAt(`${dir}/state.sqlite`);
+    const first = ThreadId.make("thread-first");
+    const second = ThreadId.make("thread-second");
+    yield* Effect.gen(function* () {
+      const todos = yield* TodoService.TodoService;
+      yield* todos.upsert({ id: a, day, text: "research" });
+      yield* todos.upsert({ id: b, parentId: a, text: "compare", mentionThreadIds: [first] });
+      yield* todos.upsert({ id: c, parentId: a, text: "tidy", mentionThreadIds: [first] });
+      yield* todos.upsert({
+        id: d,
+        day,
+        text: "write up",
+        mentionThreadIds: [first, second, first],
+      });
+      yield* todos.upsert({ id: c, mentionThreadIds: [second] });
+    }).pipe(Effect.provide(layer));
+
+    const reread = yield* TodoService.TodoService.pipe(
+      Effect.flatMap((todos) => todos.list),
+      Effect.provide(layer),
+    );
+    const byId = new Map(reread.map((todo) => [todo.id, todo]));
+    assert.deepStrictEqual(byId.get(a)?.mentionThreadIds, []);
+    assert.deepStrictEqual(byId.get(b)?.mentionThreadIds, [first]);
+    assert.deepStrictEqual(byId.get(c)?.mentionThreadIds, [second]);
+    assert.deepStrictEqual(byId.get(d)?.mentionThreadIds, [first, second]);
+    assert.strictEqual(byId.get(d)?.threadId, null);
+
+    const changed = yield* TodoService.TodoService.pipe(
+      Effect.flatMap((todos) => todos.followThread("deleted", first)),
+      Effect.provide(layer),
+    );
+    assert.deepStrictEqual(
+      changed.map((todo) => [todo.id, todo.mentionThreadIds]),
+      [
+        [b, []],
+        [d, [second]],
+      ],
+    );
+    const after = new Map(
+      (yield* TodoService.TodoService.pipe(
+        Effect.flatMap((todos) => todos.list),
+        Effect.provide(layer),
+      )).map((todo) => [todo.id, todo.mentionThreadIds]),
+    );
+    assert.deepStrictEqual(after.get(c), [second]);
+    assert.deepStrictEqual(after.get(d), [second]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("gives a list written before mentions an empty mention list", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-todos-" });
+    const filename = `${dir}/state.sqlite`;
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        CREATE TABLE snow_todos (
+          todo_id TEXT PRIMARY KEY, parent_id TEXT, order_key TEXT NOT NULL, text TEXT NOT NULL,
+          notes TEXT, project_id TEXT, day TEXT NOT NULL, is_todo INTEGER NOT NULL DEFAULT 1,
+          remind_at TEXT, reminder_fired_at TEXT, completed_at TEXT, completed_by TEXT,
+          thread_id TEXT, auto_complete INTEGER NOT NULL, created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL, deleted_at TEXT
+        )
+      `;
+      yield* sql`
+        INSERT INTO snow_todos (todo_id, order_key, text, day, auto_complete, created_at, updated_at)
+        VALUES ('old', 'b', 'old line', ${day}, 1, '2026-12-04T09:00:00.000Z', '2026-12-04T09:00:00.000Z')
+      `;
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename })));
+    const list = yield* TodoService.TodoService.pipe(
+      Effect.flatMap((todos) => todos.list),
+      Effect.provide(layerAt(filename)),
+    );
+    assert.deepStrictEqual(
+      list.map((todo) => [todo.id, todo.mentionThreadIds]),
+      [[TodoId.make("old"), []]],
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect("sends the list first, then each change", () =>
   Effect.gen(function* () {
     const todos = yield* seedTree;
