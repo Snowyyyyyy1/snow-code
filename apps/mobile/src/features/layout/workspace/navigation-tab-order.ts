@@ -1,9 +1,21 @@
 import { msg, type Msg } from "gt-react-native";
 
-export const NAVIGATION_TAB_ORDER = ["threads", "pullRequests", "issues", "usage"] as const;
+export const NAVIGATION_TAB_ORDER = [
+  "threads",
+  "pullRequests",
+  "issues",
+  "todos",
+  "usage",
+] as const;
 /** Built, but left out of the tab bar while workflows are a soft launch on web. */
 type UnlistedTab = "workflows";
 export type NavigationTab = (typeof NAVIGATION_TAB_ORDER)[number] | UnlistedTab;
+
+/** Tabs that are one page, with no list beside a detail column and no search of their own. */
+export type SinglePageTab = Extract<NavigationTab, "todos" | "usage" | "workflows">;
+export function isSinglePageTab(tab: NavigationTab): tab is SinglePageTab {
+  return tab === "todos" || tab === "usage" || tab === "workflows";
+}
 
 const SHARED_SLOT_TABS = ["pullRequests", "issues"] as const;
 export type SharedSlotTab = (typeof SHARED_SLOT_TABS)[number];
@@ -32,6 +44,7 @@ export const NAVIGATION_TAB_LABELS: Readonly<Record<NavigationTab, string | Msg>
   pullRequests: msg({ context: "navigation tab, pull requests" })`Pulls`,
   issues: msg({ context: "navigation tab, issues from an issue tracker" })`Issues`,
   workflows: msg({ context: "navigation tab, durable workflow runs" })`Workflows`,
+  todos: msg({ context: "navigation tab, the user's to-do list" })`To-dos`,
   usage: msg({ context: "navigation tab, provider usage limits" })`Usage`,
 };
 

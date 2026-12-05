@@ -2929,8 +2929,8 @@
   "e64a058cde21bcdc": "Uppdatera klienten och servern till kompatibla versioner.",
   "2682ac8c9cb59733": "Uppladdningen misslyckades. Tryck för att försöka igen.",
   "e8e07f50232cd188": "0 byte",
-  "afdd4f7405c2b82b": [["size"], " MB"],
   "355422b3b11276a5": [["size"], " kB"],
+  "afdd4f7405c2b82b": [["size"], " MB"],
   "de748d475a22455f": [["count"], " MB"],
   "6cb5e268412dbce5": [["count"], " kB"],
   "8393d630bdc22274": [
@@ -7190,11 +7190,6 @@
   "4999654db9f660b2": "Tillbaka till dokumentet",
   "5957c075ecbc3906": "Förhandsvisningen misslyckades",
   "c93f1b3dfbe58a92": "För stor för att bläddra i här",
-  "c1d2d725cc63205d": [
-    "Bläddring fungerar upp till ",
-    ["size"],
-    ". Spara ZIP-filen för att öppna den i en annan app."
-  ],
   "ea130b171ebcb8cd": "Nedladdningen avbröts",
   "bde787813659d239": "ZIP-filen laddades inte ned. Försök igen för att lista dess filer.",
   "b401dc3c2f7e61bb": "Kunde inte ladda ned ZIP-filen",
@@ -7214,6 +7209,11 @@
     " med den här anslutningen."
   ],
   "38c6c6f018794713": "Laddar ned ZIP-filen så att dess filer kan listas.",
+  "c1d2d725cc63205d": [
+    "Bläddring fungerar upp till ",
+    ["size"],
+    ". Spara ZIP-filen för att öppna den i en annan app."
+  ],
   "d54c1e5dcbd19298": "Filtrera filer i ZIP",
   "1b3dad9b33723237": [
     [
@@ -11667,6 +11667,25 @@
   "dccefaab6417df17": "Utdata från konfigurationsskriptet",
   "b90e87f4b7125237": "Detaljer",
   "6f4b0e797341e214": "Konfiguration i bakgrunden",
+  "d0a18106d71255ef": "Öka indrag",
+  "9608d99256215d54": "Minska indrag",
+  "e202c5a00be8a667": "Expandera underuppgifter",
+  "b7d41a538c6dfe13": "Komprimera underuppgifter",
+  "546fd24dadd4500b": "Öppna uppgift igen",
+  "29f8a5c86044c748": "Slutför uppgift",
+  "86809009996a2074": "Ny uppgift",
+  "75ec39a50e9215ae": "Redigerar uppgiften",
+  "bf2e8a310c1dd499": [["date"], " · försenad"],
+  "6b3d4937bd201f1a": "Ingen miljö ansluten",
+  "5d357955c9746b86": "Anslut en miljö för att se dess uppgifter.",
+  "50e742bd4a8eabe2": "I dag",
+  "4fe2b43ccbe2e572": "Alla",
+  "50667adfa2f5a715": "Lägg till uppgift",
+  "7d75f12d522f2d87": "Vissa servrar kunde inte skicka sina uppgifter.",
+  "63b8b20482c82502": "Inget förfaller i dag",
+  "90291b3d636b3b16": "Inga uppgifter ännu",
+  "721459224e90d0ac": "Håll in en uppgift för att dra in eller flytta den. Svep åt vänster för att ta bort.",
+  "150fcb1f4605f143": "Uppgift borttagen",
   "5d3ec9d6b326fe06": "Kunde inte starta felsökningen",
   "38f9abb166d8185b": [
     ["message"],
@@ -12074,7 +12093,6 @@
   "343254bd9478dcea": "Inga frågor av den här typen väntar på dig.",
   "63b544ca065ab8d5": "Dölj överhoppade",
   "8ee0c7ef7b01eb58": ["Visa överhoppade (", ["count"], ")"],
-  "6b3d4937bd201f1a": "Ingen miljö ansluten",
   "1f4cbbe2dbf718ea": "Anslut en miljö för att se dess arbetsflödeskörningar.",
   "fe37795066feca8e": "Inga arbetsflödeskörningar än",
   "ae256243ff39801c": "Ett arbetsflöde knyter ihop agenter, kod, scheman och frågor till dig i en enda körning som överlever omstarter. Skriv ett på din dator, under Arbetsflöden och sedan Definitioner.",
@@ -12157,6 +12175,7 @@
   "266afba0a5935799": "PR",
   "307416b42698c471": "Ärenden",
   "7fff1526d95995cd": "Arbetsflöden",
+  "5189a915a4b67579": "Att göra",
   "3230b4dad06dff84": "Användning",
   "d203713c8ff65b1e": "PR",
   "3abbdc3094b1008f": "Granskningsguide",

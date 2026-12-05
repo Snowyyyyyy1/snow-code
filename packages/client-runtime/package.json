@@ -339,6 +339,10 @@
       "types": "./src/state/peerLinks.ts",
       "default": "./src/state/peerLinks.ts"
     },
+    "./state/todoOutline": {
+      "types": "./src/state/todoOutline.ts",
+      "default": "./src/state/todoOutline.ts"
+    },
     "./state/todos": {
       "types": "./src/state/todos.ts",
       "default": "./src/state/todos.ts"

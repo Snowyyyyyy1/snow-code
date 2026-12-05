@@ -1,4 +1,4 @@
-import type { ScopedTodo } from "@t3tools/client-runtime/state/todos";
+import type { ScopedTodo } from "./todos.ts";
 import {
   type EnvironmentId,
   flattenTodoTree,
@@ -169,7 +169,7 @@ function realSiblings(
   return todos
     .filter((scoped) => scoped.environmentId === environmentId && scoped.todo.parentId === parentId)
     .map((scoped) => scoped.todo)
-    .toSorted(compareSiblings);
+    .sort(compareSiblings);
 }
 
 /** An order key between two siblings; null when the keys leave no room, so the server places it. */
@@ -458,6 +458,57 @@ export interface PendingTodo {
   readonly todo: ScopedTodo | null;
   /** The server answered; the entry lasts until the server's list next changes. */
   readonly settledAgainst: ReadonlyArray<ScopedTodo> | null;
+}
+
+/** One request per to-do: upserts of the same to-do in one plan are sent as one. */
+export function mergeOutlineChanges(
+  changes: ReadonlyArray<OutlineChange>,
+): ReadonlyArray<OutlineChange> {
+  const merged = new Map<string, OutlineChange>();
+  for (const change of changes) {
+    const id = change.upsert?.id ?? change.deleteId;
+    if (id === undefined) continue;
+    const key = todoKey(change.environmentId, id);
+    const existing = merged.get(key);
+    merged.set(
+      key,
+      existing?.upsert !== undefined && change.upsert !== undefined
+        ? { environmentId: change.environmentId, upsert: { ...existing.upsert, ...change.upsert } }
+        : change,
+    );
+  }
+  return [...merged.values()];
+}
+
+/** `current` with the entries of changes just sent, shown until the server answers. */
+export function startPending(
+  current: ReadonlyMap<string, PendingTodo>,
+  entries: ReadonlyArray<readonly [string, ScopedTodo | null]>,
+): ReadonlyMap<string, PendingTodo> {
+  const next = new Map(current);
+  for (const [key, todo] of entries) next.set(key, { todo, settledAgainst: null });
+  return next;
+}
+
+/**
+ * `current` once the server answered for `keys`: a failure drops them, a success keeps them until
+ * the server's list moves on from `server`, so the row does not flicker before the change arrives.
+ */
+export function settlePending(
+  current: ReadonlyMap<string, PendingTodo>,
+  keys: ReadonlyArray<string>,
+  succeeded: boolean,
+  server: ReadonlyArray<ScopedTodo>,
+): ReadonlyMap<string, PendingTodo> {
+  if (!keys.some((key) => current.has(key))) return current;
+  const next = new Map(current);
+  for (const key of keys) {
+    const entry = next.get(key);
+    if (entry === undefined) continue;
+    if (succeeded) next.set(key, { ...entry, settledAgainst: server });
+    else next.delete(key);
+  }
+  return next;
 }
 
 /** The server's list with pending local changes on top. */

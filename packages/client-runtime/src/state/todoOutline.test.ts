@@ -1,4 +1,4 @@
-import type { ScopedTodo } from "@t3tools/client-runtime/state/todos";
+import type { ScopedTodo } from "./todos.ts";
 import { EnvironmentId, type Todo, TodoId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
@@ -11,7 +11,7 @@ import {
   planDrop,
   planOutlineCommand,
   resolveOutlineKey,
-} from "./todoOutline.logic";
+} from "./todoOutline.ts";
 
 const environmentId = EnvironmentId.make("home");
 const otherEnvironmentId = EnvironmentId.make("vps");

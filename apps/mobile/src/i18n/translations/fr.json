@@ -2975,8 +2975,8 @@
   "e64a058cde21bcdc": "Mettez à jour le client et le serveur vers des versions compatibles.",
   "2682ac8c9cb59733": "Échec de l’envoi. Touchez pour réessayer.",
   "e8e07f50232cd188": "0 octet",
-  "afdd4f7405c2b82b": [["size"], " Mo"],
   "355422b3b11276a5": [["size"], " Ko"],
+  "afdd4f7405c2b82b": [["size"], " Mo"],
   "de748d475a22455f": [["count"], " Mo"],
   "6cb5e268412dbce5": [["count"], " Ko"],
   "8393d630bdc22274": [
@@ -7288,11 +7288,6 @@
   "4999654db9f660b2": "Retour au document",
   "5957c075ecbc3906": "Échec de l’aperçu",
   "c93f1b3dfbe58a92": "Trop volumineux pour être parcouru ici",
-  "c1d2d725cc63205d": [
-    "Le parcours fonctionne jusqu’à ",
-    ["size"],
-    ". Enregistrez le ZIP pour l’ouvrir dans une autre app."
-  ],
   "ea130b171ebcb8cd": "Téléchargement annulé",
   "bde787813659d239": "Le ZIP n’a pas été téléchargé. Réessayez pour lister ses fichiers.",
   "b401dc3c2f7e61bb": "Impossible de télécharger ce ZIP",
@@ -7312,6 +7307,11 @@
     " avec cette connexion."
   ],
   "38c6c6f018794713": "Téléchargement du ZIP pour lister ses fichiers.",
+  "c1d2d725cc63205d": [
+    "Le parcours fonctionne jusqu’à ",
+    ["size"],
+    ". Enregistrez le ZIP pour l’ouvrir dans une autre app."
+  ],
   "d54c1e5dcbd19298": "Filtrer les fichiers du ZIP",
   "1b3dad9b33723237": [
     [
@@ -11814,6 +11814,25 @@
   "dccefaab6417df17": "Sortie du script de configuration",
   "b90e87f4b7125237": "Détails",
   "6f4b0e797341e214": "Configuration en arrière-plan",
+  "d0a18106d71255ef": "Indenter",
+  "9608d99256215d54": "Désindenter",
+  "e202c5a00be8a667": "Développer les sous-tâches",
+  "b7d41a538c6dfe13": "Réduire les sous-tâches",
+  "546fd24dadd4500b": "Rouvrir la tâche",
+  "29f8a5c86044c748": "Terminer la tâche",
+  "86809009996a2074": "Nouvelle tâche",
+  "75ec39a50e9215ae": "Modifie la tâche",
+  "bf2e8a310c1dd499": [["date"], " · en retard"],
+  "6b3d4937bd201f1a": "Aucun environnement connecté",
+  "5d357955c9746b86": "Connectez un environnement pour voir ses tâches.",
+  "50e742bd4a8eabe2": "Aujourd’hui",
+  "4fe2b43ccbe2e572": "Tous",
+  "50667adfa2f5a715": "Ajouter une tâche",
+  "7d75f12d522f2d87": "Certains serveurs n’ont pas pu envoyer leurs tâches.",
+  "63b8b20482c82502": "Rien n’est dû aujourd’hui",
+  "90291b3d636b3b16": "Aucune tâche pour le moment",
+  "721459224e90d0ac": "Appuyez longuement sur une tâche pour l’indenter ou la déplacer. Balayez vers la gauche pour la supprimer.",
+  "150fcb1f4605f143": "Tâche supprimée",
   "5d3ec9d6b326fe06": "Impossible de lancer le tri",
   "38f9abb166d8185b": [
     ["message"],
@@ -12246,7 +12265,6 @@
   "343254bd9478dcea": "Aucune question de ce type ne vous attend.",
   "63b544ca065ab8d5": "Masquer les éléments ignorés",
   "8ee0c7ef7b01eb58": ["Afficher ", ["count"], " ignorés"],
-  "6b3d4937bd201f1a": "Aucun environnement connecté",
   "1f4cbbe2dbf718ea": "Connectez un environnement pour voir ses exécutions de workflow.",
   "fe37795066feca8e": "Aucune exécution de workflow pour l’instant",
   "ae256243ff39801c": "Un workflow réunit agents, code, planifications et questions qui vous sont posées en une seule exécution qui survit aux redémarrages. Écrivez-en un sur votre ordinateur, dans Workflows, puis Définitions.",
@@ -12329,6 +12347,7 @@
   "266afba0a5935799": "PR",
   "307416b42698c471": "Tickets",
   "7fff1526d95995cd": "Workflows",
+  "5189a915a4b67579": "Tâches",
   "3230b4dad06dff84": "Utilisation",
   "d203713c8ff65b1e": "PR",
   "3abbdc3094b1008f": "Guide de revue",

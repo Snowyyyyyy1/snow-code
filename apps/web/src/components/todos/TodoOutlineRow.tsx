@@ -10,7 +10,11 @@ import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
 import { todoEnvironment } from "~/state/todos";
 
-import { resolveOutlineKey, type OutlineCommand, type OutlineRow } from "./todoOutline.logic";
+import {
+  resolveOutlineKey,
+  type OutlineCommand,
+  type OutlineRow,
+} from "@t3tools/client-runtime/state/todoOutline";
 
 export interface TodoFocusRequest {
   readonly key: string;

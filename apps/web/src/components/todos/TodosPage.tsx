@@ -64,8 +64,11 @@ import {
   type PendingTodo,
   type TodoProjectFilter,
   type TodoView,
+  mergeOutlineChanges,
+  settlePending,
+  startPending,
   todoKey,
-} from "./todoOutline.logic";
+} from "@t3tools/client-runtime/state/todoOutline";
 
 const EVERY_PROJECT = "every-project";
 const projectChoice = (environmentId: EnvironmentId, projectId: ProjectId) =>
@@ -83,25 +86,6 @@ const readProjectChoice = (value: string): TodoProjectFilter | null => {
     return null;
   }
 };
-
-function mergeOutlineChanges(changes: ReadonlyArray<OutlineChange>): ReadonlyArray<OutlineChange> {
-  const merged = new Map<string, OutlineChange>();
-  const order: string[] = [];
-  for (const change of changes) {
-    const key = `${change.environmentId}|${change.upsert?.id ?? change.deleteId ?? ""}`;
-    const existing = merged.get(key);
-    if (existing?.upsert !== undefined && change.upsert !== undefined) {
-      merged.set(key, {
-        environmentId: change.environmentId,
-        upsert: { ...existing.upsert, ...change.upsert },
-      });
-    } else {
-      merged.set(key, change);
-      order.push(key);
-    }
-  }
-  return order.map((key) => merged.get(key)!);
-}
 
 export function TodosPage() {
   const gt = useGT();
@@ -196,12 +180,12 @@ export function TodosPage() {
     const entriesByChange = changes.map(
       (change) => [change, pendingFor(change, shownTodos, nowIso)] as const,
     );
-    setPending((current) => {
-      const next = new Map(current);
-      for (const [, entries] of entriesByChange)
-        for (const [key, todo] of entries) next.set(key, { todo, settledAgainst: null });
-      return next;
-    });
+    setPending((current) =>
+      startPending(
+        current,
+        entriesByChange.flatMap(([, entries]) => entries),
+      ),
+    );
 
     for (const [change, entries] of entriesByChange) {
       const keys = entries.map(([key]) => key);
@@ -210,18 +194,9 @@ export function TodosPage() {
           ? deleteTodo({ environmentId: change.environmentId, input: { id: change.deleteId } })
           : upsert({ environmentId: change.environmentId, input: change.upsert! });
       void run.then((result) => {
-        setPending((current) => {
-          let next: Map<string, PendingTodo> | undefined;
-          for (const key of keys) {
-            const entry = (next ?? current).get(key);
-            if (entry === undefined) continue;
-            if (next === undefined) next = new Map(current);
-            if (result._tag === "Success")
-              next.set(key, { ...entry, settledAgainst: registry.get(todosAtom).todos });
-            else next.delete(key);
-          }
-          return next ?? current;
-        });
+        setPending((current) =>
+          settlePending(current, keys, result._tag === "Success", registry.get(todosAtom).todos),
+        );
         if (result._tag !== "Success" || change.deleteId === undefined || options.undoable !== true)
           return;
         if (!("deletedIds" in result.value)) return;
