@@ -26,6 +26,8 @@ env:
   APP_VARIANT: production
   EXPO_NO_GIT_STATUS: "1"
   T3CODE_DESKTOP_SIGNED: "false"
+  # Compiler and Gradle caches are written only by main and release tags; other refs read main's.
+  SAVE_CACHES: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/snw-v') || startsWith(github.ref, 'refs/heads/ci/release-speed') }}
 
 jobs:
   # Snow Code numbers its releases apart from upstream: tag snw-vX.Y.Z builds version X.Y.Z.
@@ -285,8 +287,33 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      # Holds the Gradle build cache too, so unchanged modules and R8 replay.
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+        with:
+          cache-read-only: ${{ env.SAVE_CACHES != 'true' }}
+
+      # CMake reads these variables as its compiler launchers; Gradle cannot cache native builds.
+      - name: Setup ccache
+        run: |
+          command -v ccache || { sudo apt-get update -qq && sudo apt-get install -y -qq ccache; }
+          {
+            echo "CCACHE_DIR=$RUNNER_TEMP/ccache"
+            echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
+            echo "CCACHE_MAXSIZE=1G"
+            echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
+            echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
+          } >> "$GITHUB_ENV"
+
+      - name: Restore ccache
+        id: ccache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-android-v1-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-android-v1-${{ hashFiles('pnpm-lock.yaml') }}-
+            ccache-android-v1-
 
       - name: Align package versions
         run: node scripts/update-release-package-versions.ts "$VERSION"
@@ -322,7 +349,17 @@ jobs:
       # arm64-v8a covers current Android phones and halves the native build.
       - name: Build APK
         working-directory: apps/mobile/android
-        run: ./gradlew :app:assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
+        run: |
+          ccache -z
+          ./gradlew :app:assembleRelease --no-daemon --build-cache -PreactNativeArchitectures=arm64-v8a
+          ccache -s
+
+      - name: Save ccache
+        if: env.SAVE_CACHES == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
 
       - name: Verify APK signature
         run: |
@@ -385,11 +422,35 @@ jobs:
       - name: Align package versions
         run: node scripts/update-release-package-versions.ts "$VERSION"
 
+      # React Native's Podfile hook points the Pods' CC and CXX at ccache when USE_CCACHE=1.
+      - name: Setup ccache
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: |
+          command -v ccache || brew install ccache
+          {
+            echo "CCACHE_DIR=$RUNNER_TEMP/ccache"
+            echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
+            echo "CCACHE_MAXSIZE=1500M"
+            echo "USE_CCACHE=1"
+          } >> "$GITHUB_ENV"
+
       - name: Generate the iOS project
         working-directory: apps/mobile
         run: |
           command -v pod || sudo gem install cocoapods --no-document
           node_modules/.bin/expo prebuild --clean --platform ios
+
+      - name: Restore ccache
+        id: ccache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-ios-v1-${{ hashFiles('apps/mobile/ios/Podfile.lock') }}-${{ github.sha }}
+          restore-keys: |
+            ccache-ios-v1-${{ hashFiles('apps/mobile/ios/Podfile.lock') }}-
+            ccache-ios-v1-
 
       - name: Resolve workspace and scheme
         id: xcode
@@ -412,16 +473,38 @@ jobs:
         run: |
           set -o pipefail
           archive="$RUNNER_TEMP/SnowCode.xcarchive"
+          command -v xcbeautify || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcbeautify
+          ccache -z
+          # The IPA ships no dSYM, so the archive skips dsymutil.
           xcodebuild archive \
             -workspace "$WORKSPACE" -scheme "$SCHEME" -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' \
-            -archivePath "$archive" \
-            CODE_SIGNING_ALLOWED=NO | tail -n 200
+            -archivePath "$archive" -showBuildTimingSummary \
+            CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO DEBUG_INFORMATION_FORMAT=dwarf \
+            2>&1 | tee >(perl -MPOSIX -pe '$|=1; print strftime("%H:%M:%S ", localtime)' > "$RUNNER_TEMP/xcodebuild.log") \
+            | xcbeautify --renderer github-actions
+          ccache -s
           app="$(ls -d "$archive"/Products/Applications/*.app | head -1)"
           stage="$RUNNER_TEMP/ipa"
           mkdir -p "$stage/Payload" "$GITHUB_WORKSPACE/out"
           cp -R "$app" "$stage/Payload/"
           (cd "$stage" && zip -qry "$GITHUB_WORKSPACE/out/snow-code-$VERSION-ios-unsigned.ipa" Payload)
+
+      - name: Save ccache
+        if: env.SAVE_CACHES == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
+
+      - name: Upload xcodebuild log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: xcodebuild-log
+          path: ${{ runner.temp }}/xcodebuild.log
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Upload iOS package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
