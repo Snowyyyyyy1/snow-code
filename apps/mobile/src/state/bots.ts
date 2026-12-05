@@ -14,9 +14,12 @@ import {
   type BotId,
   type EnvironmentId,
   type ScopedThreadRef,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { useMemo } from "react";
 
+import { scopedThreadKey } from "../lib/scopedEntities";
 import { useEnvironmentQuery } from "./query";
 import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import { environmentThreadDetails, environmentThreadShells } from "./threads";
@@ -39,6 +42,32 @@ const environmentBotsAtom = Atom.make((get): ReadonlyArray<EnvironmentBot> => {
 
 export function useAllEnvironmentBots(): ReadonlyArray<EnvironmentBot> {
   return useAtomValue(environmentBotsAtom);
+}
+
+/** Keys of the bots' main threads, which the Bots group lists instead of the thread list. */
+const botMainThreadKeysAtom = Atom.make(
+  (get): ReadonlySet<string> =>
+    new Set(
+      get(environmentBotsAtom).flatMap(({ environmentId, bot }) =>
+        bot.mainThreadId === null ? [] : [scopedThreadKey(environmentId, bot.mainThreadId)],
+      ),
+    ),
+).pipe(Atom.withLabel("mobile:bots:main-thread-keys"));
+
+/** The thread list's threads without the bots' main threads, which the Bots group lists. */
+export function useWithoutBotMainThreads<
+  T extends { readonly environmentId: EnvironmentId; readonly id: ThreadId },
+>(threads: ReadonlyArray<T>): ReadonlyArray<T> {
+  const botThreadKeys = useAtomValue(botMainThreadKeysAtom);
+  return useMemo(
+    () =>
+      botThreadKeys.size === 0
+        ? threads
+        : threads.filter(
+            (thread) => !botThreadKeys.has(scopedThreadKey(thread.environmentId, thread.id)),
+          ),
+    [threads, botThreadKeys],
+  );
 }
 
 /** The environment's bots, primary first, or null until they load. */

@@ -28,13 +28,7 @@ type SidebarBotRow =
   | { readonly kind: "bot"; readonly environmentId: EnvironmentId; readonly bot: Bot }
   | { readonly kind: "group"; readonly environmentId: EnvironmentId; readonly group: BotGroup };
 
-/**
- * Each bot opens its main thread, and each group chat its thread. Hidden while no connected
- * environment has either.
- */
-export function SidebarBotsGroup({ activeThreadKey }: { readonly activeThreadKey: string | null }) {
-  const gt = useGT();
-  const [expanded, setExpanded] = useState(true);
+function useSidebarBotRows(): ReadonlyArray<SidebarBotRow> {
   const { environments } = useEnvironments();
   const connectedIds = environments.flatMap((environment) =>
     environment.connection.phase === "connected" && environment.serverConfig !== null
@@ -43,7 +37,6 @@ export function SidebarBotsGroup({ activeThreadKey }: { readonly activeThreadKey
   );
   const results = useAtomValue(sidebarBotsAtom(environmentIdsKey(connectedIds)));
   const groupResults = useAtomValue(sidebarBotGroupsAtom(environmentIdsKey(connectedIds)));
-  const activities = useBotActivities();
   const rows: Array<SidebarBotRow> = [];
   results.forEach((result, index) => {
     const bots = AsyncResult.getOrElse(result, () => null)?.bots ?? [];
@@ -57,6 +50,33 @@ export function SidebarBotsGroup({ activeThreadKey }: { readonly activeThreadKey
       rows.push({ kind: "group", environmentId: connectedIds[index]!, group });
     }
   });
+  return rows;
+}
+
+const rowThreadId = (row: SidebarBotRow) =>
+  row.kind === "bot" ? row.bot.mainThreadId : row.group.threadId;
+
+/** Keys of the threads the Bots group lists, so the thread list does not list them again. */
+export function useSidebarBotThreadKeys(): ReadonlySet<string> {
+  return new Set(
+    useSidebarBotRows().flatMap((row) => {
+      const threadId = rowThreadId(row);
+      return threadId === null
+        ? []
+        : [scopedThreadKey(scopeThreadRef(row.environmentId, threadId))];
+    }),
+  );
+}
+
+/**
+ * Each bot opens its main thread, and each group chat its thread. Hidden while no connected
+ * environment has either.
+ */
+export function SidebarBotsGroup({ activeThreadKey }: { readonly activeThreadKey: string | null }) {
+  const gt = useGT();
+  const [expanded, setExpanded] = useState(true);
+  const activities = useBotActivities();
+  const rows = useSidebarBotRows();
   if (rows.length === 0) return null;
   return (
     <div role="group" aria-label={gt`Bots`} className="mb-1">
@@ -67,7 +87,7 @@ export function SidebarBotsGroup({ activeThreadKey }: { readonly activeThreadKey
         <ul className="flex flex-col gap-px">
           {rows.map((row) => {
             const { environmentId } = row;
-            const threadId = row.kind === "bot" ? row.bot.mainThreadId : row.group.threadId;
+            const threadId = rowThreadId(row);
             const threadRef = threadId === null ? null : scopeThreadRef(environmentId, threadId);
             const active = threadRef !== null && scopedThreadKey(threadRef) === activeThreadKey;
             const content: ReactNode =

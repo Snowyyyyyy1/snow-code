@@ -265,7 +265,7 @@ import {
   useComboboxFilter,
 } from "./ui/combobox";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
-import { SidebarBotsGroup } from "./sidebar/SidebarBotsGroup";
+import { SidebarBotsGroup, useSidebarBotThreadKeys } from "./sidebar/SidebarBotsGroup";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
@@ -1164,10 +1164,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
   const threads = useQuietThreadShells();
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
+  const botThreadKeys = useSidebarBotThreadKeys();
+  const unlistedThreads =
+    botThreadKeys.size === 0
+      ? threads
+      : threads.filter((thread) => !botThreadKeys.has(threadShellKey(thread)));
   const listedThreads =
     promotingDraftThreadKeys.length === 0
-      ? threads
-      : threads.map((thread) =>
+      ? unlistedThreads
+      : unlistedThreads.map((thread) =>
           promotingDraftThreadKeys.includes(threadShellKey(thread))
             ? asLaunchingThread(thread)
             : thread,
