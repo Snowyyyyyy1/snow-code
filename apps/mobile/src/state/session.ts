@@ -114,3 +114,11 @@ export function usePreparedConnection(environmentId: EnvironmentId | null) {
       : environmentSession.preparedConnectionValueAtom(environmentId),
   );
 }
+
+/** The web UI origin a copy action can link to, or null before that environment is connected. */
+export function readPreparedConnectionHttpBaseUrl(environmentId: EnvironmentId): string | null {
+  const connection = appAtomRegistry.get(
+    environmentSession.preparedConnectionValueAtom(environmentId),
+  );
+  return Option.isSome(connection) ? connection.value.httpBaseUrl : null;
+}
