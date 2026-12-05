@@ -676,7 +676,7 @@ describe("WorkflowRunsView", () => {
             kind: "ask",
             endedAt: at(1),
             detail: "withdrawn by t3 CLI: settled elsewhere",
-            result: { withdrawn: { by: "t3 CLI", reason: "settled elsewhere" } },
+            result: { withdrawn: { by: "snw CLI", reason: "settled elsewhere" } },
           }),
         ],
       },
