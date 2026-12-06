@@ -11,7 +11,7 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
-import { pinnedHostUrl } from "../platform/hostKeyTransport.ts";
+import { pinnedHostUrlOrNull } from "../platform/hostKeyTransport.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentSession } from "./server.ts";
 
@@ -23,11 +23,8 @@ export type { AssetUrlState };
  */
 function throughPinnedForwarder(state: AssetUrlState): AssetUrlState {
   if (state._tag !== "Success") return state;
-  try {
-    return { ...state, url: pinnedHostUrl(state.url) };
-  } catch {
-    return { _tag: "Failure" };
-  }
+  const url = pinnedHostUrlOrNull(state.url);
+  return url === null ? { _tag: "Failure" } : { ...state, url };
 }
 
 const IDLE_RESULT_ATOM = Atom.make(AsyncResult.initial());

@@ -886,14 +886,14 @@
   "c64ab020a8d1c210": "Modèle",
   "aaefb2f83f151149": "Par défaut",
   "0487e070e5500e83": "Ancien",
-  "7c8d8879807f87f4": "Afficher moins",
-  "31339673e5f0d894": "Afficher plus",
   "9102cb0042528fe0": "Exécution",
   "7ea4418c69b344ce": "Options",
   "3affeaee1763fbcb": "Favoris",
   "64f1aeaf473ec492": "Aucun modèle correspondant",
   "7aad45683a1c4096": "Aucun modèle favori",
   "d6fc8b1c41dc890e": "Aucun modèle disponible",
+  "056a7d2d40da10d3": "Favoris uniquement",
+  "3810eda57e4cf9bb": "Afficher les anciens modèles",
   "c5d0d5f1f2266b17": "Trouver un modèle",
   "8c56b3d0091c0616": "actuelle",
   "7b40332712128cb9": "worktree",
@@ -1484,6 +1484,8 @@
   "aab252b6f21fd9e3": "Modifier",
   "a23adc330fb9a3a3": "Afficher moins",
   "c269e209043238c5": "Afficher plus",
+  "7c8d8879807f87f4": "Afficher moins",
+  "31339673e5f0d894": "Afficher plus",
   "9ff8fea51677383d": "Vérifications terminées",
   "157fff4c984665e4": "Vérifications en échec",
   "e4069c27c3532b77": "Vérifications en cours",
@@ -2608,8 +2610,6 @@
   "a401b88ac0ef40f3": "Filtre non valide",
   "29b296900c01419b": "Paramètres du webhook non valides",
   "01df4954e6f6ed98": "Chaque clé de déduplication doit contenir un espace réservé de requête valide. La fenêtre de regroupement doit être un nombre entier de secondes entre 10 et 3600, ou vide.",
-  "d5b8847e6eb4b9c0": "Planification cron invalide",
-  "a6339c4838bf59cb": "Saisissez cinq champs, comme 0 9 * * 1-5, et un fuseau horaire IANA, comme Europe/Berlin.",
   "cc96c451cbd93a5f": "Tâche incomplète",
   "6b02d0bb48326582": "Ajoutez un nom, un prompt, un projet, un modèle, une planification valide et un chemin de checkout si nécessaire.",
   "8291edd601f8134e": "Projet indisponible",
@@ -2618,7 +2618,6 @@
   "39ca41c35271387c": "À une heure",
   "c762ca23f1fbabe1": "Une fois",
   "6fc1033f8bf7f4ed": "Intervalle",
-  "5495dd749e45034a": "Cron",
   "34eb59d0956c8bd9": "Sur webhook",
   "2103f4975328c00d": "Chaque exécution démarre un nouveau fil.",
   "afe23b12c7029da3": "Les exécutions poursuivent une même conversation. La première exécution démarre le fil. Supprimer le fil supprime aussi cette tâche.",
@@ -2665,9 +2664,6 @@
   "c1f15438a2629bc7": "Activée",
   "732147fca729ea83": "Créer la tâche",
   "bfea440b9c1f4c9d": "Enregistrer les modifications",
-  "d85b28653586bf15": "Expression (minute heure jour mois jour de la semaine)",
-  "b51fc9b2f76e84b9": "Fuseau horaire (facultatif)",
-  "99b4cbbd3d78e9c1": ["Prochaines exécutions : ", ["runs"]],
   "9356ebdd147d1485": "Renouveler l’URL ?",
   "5711fad64864f5bd": "L’URL actuelle cesse immédiatement de fonctionner.",
   "0e518931a3263996": "Renouveler",
@@ -7007,9 +7003,6 @@
   "bc1e9f13486ec3a5": [["host"], " attend que quelqu’un approuve cet appareil"],
   "48914c27b7c236c1": [["host"], " utilise une ancienne version de T3 Code"],
   "1264a8595d7f54c0": "L’horloge de cet appareil est décalée",
-  "1ebddb1155fe81a8": [["host"], " a présenté une clé d'hôte différente"],
-  "a06d26b8d8d90039": ["Redémarrez cette app avant d'appairer ", ["host"], " à nouveau"],
-  "028a47a705b0920f": ["Un proxy sur cet appareil occupe l’adresse enregistrée de ", ["host"]],
   "7f1fbbeca06af652": [["host"], " n’est pas associé à votre compte T3 Connect"],
   "a74cb03733de05dd": "T3 Connect a renvoyé une erreur",
   "9cb566bb725d2984": ["Le tunnel de ", ["host"], " est encore en cours de configuration"],
@@ -7028,7 +7021,6 @@
   "5ec39810fe974f5c": ["T3 Connect n’a pas pu joindre le tunnel de ", ["host"]],
   "51ae508ed80acee6": ["T3 Code sur ", ["host"], " n’a pas accepté cet appareil"],
   "0bdc021cb93821d7": ["T3 Code sur ", ["host"], " n’a pas répondu"],
-  "25097d352c02cd85": "Si cet appareil exécute Clash ou Surge en mode fake-IP, ajoutez le nom de l’hôte à fake-ip-filter et envoyez les réseaux privés en DIRECT.",
   "510be81a5c460e8e": [
     "On ",
     ["host"],
@@ -7061,26 +7053,6 @@
     "Activez la date et l’heure automatiques sur cet appareil et sur ",
     ["host"],
     ", puis réessayez."
-  ],
-  "065eab8e3f770ff9": [
-    "N'utilisez pas la connexion enregistrée. Quelqu'un l'intercepte peut-être, ou ",
-    ["host"],
-    " a été réinstallé."
-  ],
-  "fb592a27e4917348": [
-    "Appairez à nouveau cet environnement avec un nouveau lien d'appairage de ",
-    ["host"],
-    "."
-  ],
-  "c5870ba3065a2fb0": [
-    "Quittez puis rouvrez cette app, puis appariez ",
-    ["host"],
-    " à nouveau avec un nouveau lien d'appairage."
-  ],
-  "a7fff3d1f7d3fc7b": [
-    "L’adresse se trouve dans 198.18.0.0/15, où Clash et Surge attribuent de fausses IP. Appairez à nouveau ",
-    ["host"],
-    " avec un lien qui utilise son adresse LAN ou Tailscale."
   ],
   "959db46811a67482": "Vérifiez que cet appareil est connecté au même compte T3 Connect que l’hôte.",
   "08623649139481e8": [
@@ -7167,7 +7139,6 @@
     ")."
   ],
   "c8b5aa11f271a13f": ["T3 Code sur ", ["host"], " était trop occupé pour répondre."],
-  "fe99db12ad41d031": "Cet environnement n’accepte que les appareils qui vérifient sa clé d’hôte. Ouvrez-le dans l’app.",
   "8abbb805af80b2a5": "Les informations d’appairage ne sont pas valides.",
   "f0d1a3ad1f6a872f": [
     "Cette adresse mène à ",
@@ -7178,7 +7149,6 @@
   "78b74c9039fcde9a": "Seuls les environnements bearer enregistrés peuvent être modifiés.",
   "3aebd53b885b54da": "Les identifiants bearer enregistrés ne sont pas disponibles.",
   "91944040850cf263": "Le libellé de l’environnement ne peut pas être vide.",
-  "8a277a94e08176d9": "Cet environnement vérifie sa clé d’hôte : son adresse doit commencer par https://.",
   "b621c5f18bf15dbe": [
     "Mettez à jour T3 Code sur ",
     ["host"],
@@ -10374,8 +10344,6 @@
   "7cbaaa60f257a398": "Réessayez. Si le problème persiste, copiez les détails pour un rapport de bug.",
   "aa068f21963581f9": ["Impossible de supprimer le catalogue local des connexions : ", ["cause"]],
   "8bac05ba4a2e72e0": ["Impossible de migrer le catalogue local des connexions : ", ["cause"]],
-  "a1511217e06dbbc8": "La clé d’hôte a changé. Appairez à nouveau cet environnement avec un nouveau lien.",
-  "6d02323181b62c96": "Cette app n’a pas pu lancer la vérification de la clé d’hôte.",
   "fae7a198c6fa085d": ["Impossible de charger l’identité de l’appareil mobile : ", ["cause"]],
   "4a7775ae5fe46d1b": [
     "Les environnements ",
@@ -11228,7 +11196,6 @@
   "1ab7e046a358fe79": "Environnement",
   "8ee720af9d54a762": "Aperçu indisponible",
   "39b2599ab56ad7c3": "Ce fichier est peut-être manquant, non pris en charge ou indisponible dans cet environnement.",
-  "b62571dc6bebe7d0": "La connexion épinglée vers cet environnement n'est pas encore prête. Rouvrez l'environnement pour réessayer.",
   "0db4c2630cd8e7d9": "Préparation de l’aperçu...",
   "4999654db9f660b2": "Retour au document",
   "5957c075ecbc3906": "Échec de l’aperçu",
@@ -11872,7 +11839,6 @@
   "25f9f18dceae075d": [["scope"], " : non accordé"],
   "b7839c9072cf0aa7": "Ajouter une route",
   "9baafd679777cbfd": "L’hôte a refusé la connexion de cet appareil. Appairez à nouveau cette adresse avec Ajouter une route.",
-  "8b87b5f36edc013c": "Échange de clés classique, non post-quantique",
   "7b7075fbefa09a51": ["Supprimer la route ", ["route"]],
   "8b2c656056276495": "Trouvée automatiquement",
   "3d4be11b053efa4a": ["Route ", ["position"], " sur ", ["count"]],
@@ -12186,6 +12152,9 @@
   "6736b8861264ef69": "Aucun environnement ne correspond aux filtres actuels. Modifiez les filtres pour créer une tâche.",
   "5c92598d982d33a4": "Jeton secret requis",
   "08151dcfc94cf7a2": "Saisissez le jeton que l’expéditeur place dans ses requêtes.",
+  "d5b8847e6eb4b9c0": "Planification cron invalide",
+  "a6339c4838bf59cb": "Saisissez cinq champs, comme 0 9 * * 1-5, et un fuseau horaire IANA, comme Europe/Berlin.",
+  "5495dd749e45034a": "Cron",
   "88371b74f569f3ce": ["Heure, ", ["time"], " ", ["zone"]],
   "a274f39c481a4760": ["Heure, ", ["time"]],
   "350a8c37a8518226": "Répétition",
@@ -12193,6 +12162,9 @@
   "6fd2a4b4beb6fdc4": "Tâche activée",
   "78da83a29696629a": "Bot supprimé",
   "f60b3ccfb68bb815": "Aucun bot",
+  "d85b28653586bf15": "Expression (minute heure jour mois jour de la semaine)",
+  "b51fc9b2f76e84b9": "Fuseau horaire (facultatif)",
+  "99b4cbbd3d78e9c1": ["Prochaines exécutions : ", ["runs"]],
   "b5cbd63437263d8f": "Vérification de signature",
   "24939a166d8dc08d": "Désactivée. Toute requête vers l’URL exécute la tâche.",
   "b52b7dd97f07387f": "Jeton GitLab : les requêtes doivent envoyer le jeton secret dans l’en-tête X-Gitlab-Token.",
@@ -12952,9 +12924,7 @@
   "fd0e3dabf28f6c06": "Paramètres du fil",
   "92482884b20a2264": "Annuler les paramètres du fil",
   "686ff5c5493e3e5b": "Filtres de modèles",
-  "056a7d2d40da10d3": "Favoris uniquement",
   "c1899370994a56c8": "Fournisseur",
-  "3810eda57e4cf9bb": "Afficher les anciens modèles",
   "6981a79a41fb2188": "Enregistrer",
   "58ca2fa0558f5710": "Terminé",
   "44e006e05711cd76": "Option",
@@ -13248,7 +13218,6 @@
   "a6ee14c9d945ae9a": "Aller au jour",
   "d0a18106d71255ef": "Indenter",
   "9608d99256215d54": "Désindenter",
-  "640ef61ba6165793": ["Réordonner ", ["item"]],
   "997d5cb207ae779f": "En faire une tâche, la cocher ou en faire une note",
   "beb5e887d05e6b3a": "Rétablir",
   "f24ab4eb68d8124a": "Type a thread name",
@@ -13640,6 +13609,7 @@
   "4bc26e3e2f357d11": [["size"], " Gio"],
   "288deff2475e5b17": ["Gestionnaires de tickets · ", ["environment"]],
   "3c6e7b02cb4c62de": "Prompt",
+  "640ef61ba6165793": ["Réordonner ", ["item"]],
   "cad1b4daa85f3b10": "Filtrer les environnements et projets des paramètres",
   "2cc08647bf57a097": [
     [
@@ -13756,5 +13726,35 @@
   "1ab119761e56e578": "Définit les apparences claire et sombre",
   "24acaf6376f08666": ["Thème ", ["theme"]],
   "fc81bc22e1922b68": ["Apparence ", ["mode"]],
-  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours."
+  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
+  "1ebddb1155fe81a8": [["host"], " a présenté une clé d'hôte différente"],
+  "a06d26b8d8d90039": ["Redémarrez cette app avant d'appairer ", ["host"], " à nouveau"],
+  "065eab8e3f770ff9": [
+    "N'utilisez pas la connexion enregistrée. Quelqu'un l'intercepte peut-être, ou ",
+    ["host"],
+    " a été réinstallé."
+  ],
+  "fb592a27e4917348": [
+    "Appairez à nouveau cet environnement avec un nouveau lien d'appairage de ",
+    ["host"],
+    "."
+  ],
+  "c5870ba3065a2fb0": [
+    "Quittez puis rouvrez cette app, puis appariez ",
+    ["host"],
+    " à nouveau avec un nouveau lien d'appairage."
+  ],
+  "fe99db12ad41d031": "Cet environnement n’accepte que les appareils qui vérifient sa clé d’hôte. Ouvrez-le dans l’app.",
+  "8a277a94e08176d9": "Cet environnement vérifie sa clé d’hôte : son adresse doit commencer par https://.",
+  "a1511217e06dbbc8": "La clé d’hôte a changé. Appairez à nouveau cet environnement avec un nouveau lien.",
+  "6d02323181b62c96": "Cette app n’a pas pu lancer la vérification de la clé d’hôte.",
+  "b62571dc6bebe7d0": "La connexion épinglée vers cet environnement n'est pas encore prête. Rouvrez l'environnement pour réessayer.",
+  "8b87b5f36edc013c": "Échange de clés classique, non post-quantique",
+  "028a47a705b0920f": ["Un proxy sur cet appareil occupe l’adresse enregistrée de ", ["host"]],
+  "25097d352c02cd85": "Si cet appareil exécute Clash ou Surge en mode fake-IP, ajoutez le nom de l’hôte à fake-ip-filter et envoyez les réseaux privés en DIRECT.",
+  "a7fff3d1f7d3fc7b": [
+    "L’adresse se trouve dans 198.18.0.0/15, où Clash et Surge attribuent de fausses IP. Appairez à nouveau ",
+    ["host"],
+    " avec un lien qui utilise son adresse LAN ou Tailscale."
+  ]
 }

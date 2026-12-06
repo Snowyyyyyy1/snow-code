@@ -1,4 +1,10 @@
-import { EnvironmentId, type ServerConfig, ThreadId, TurnItemId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type HostKeyPin,
+  type ServerConfig,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts";
 import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
@@ -180,6 +186,54 @@ describe("linkableMachines", () => {
         linked: true,
         urls: [],
       },
+    ]);
+  });
+
+  it("never offers a pinned LAN address, which a linking server cannot verify", () => {
+    const hostKeyPin = `sha256/${"A".repeat(43)}` as HostKeyPin;
+    const pinnedLan = "https://192.168.1.10:3774/";
+    const mini = presentation("environment-mini", "Mini", {
+      saved: ["https://mini.relay.example.com/"],
+    });
+    const learned = {
+      target: new BearerConnectionTarget({
+        environmentId: mini.environmentId,
+        label: "Mini",
+        connectionId: "learned-lan",
+      }),
+      profile: Option.some(
+        new BearerConnectionProfile({
+          connectionId: "learned-lan",
+          environmentId: mini.environmentId,
+          label: "Mini",
+          httpBaseUrl: pinnedLan,
+          wsBaseUrl: "wss://192.168.1.10:3774/",
+          learned: true,
+          hostKeyPin,
+        }),
+      ),
+    };
+    const [machine] = linkableMachines({
+      environments: [
+        {
+          ...mini,
+          entry: { ...mini.entry, alternateRoutes: [learned] },
+          serverConfig: {
+            environment: { platform: { machine: "server" } },
+            directEndpoints: [
+              { kind: "lan", httpBaseUrl: pinnedLan, hostKeyPin },
+              { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" },
+            ],
+          } as unknown as ServerConfig,
+        },
+      ],
+      threadEnvironmentId: null,
+      links: [],
+      connect: new Map(),
+    });
+    expect(machine?.urls).toEqual([
+      "http://100.101.102.103:3773/",
+      "https://mini.relay.example.com/",
     ]);
   });
 

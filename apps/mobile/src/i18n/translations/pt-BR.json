@@ -879,14 +879,14 @@
   "c64ab020a8d1c210": "Modelo",
   "aaefb2f83f151149": "Padrão",
   "0487e070e5500e83": "Legado",
-  "7c8d8879807f87f4": "Mostrar menos",
-  "31339673e5f0d894": "Mostrar mais",
   "9102cb0042528fe0": "Runtime",
   "7ea4418c69b344ce": "Opções",
   "3affeaee1763fbcb": "Favoritos",
   "64f1aeaf473ec492": "Nenhum modelo correspondente",
   "7aad45683a1c4096": "Nenhum modelo favorito",
   "d6fc8b1c41dc890e": "Nenhum modelo disponível",
+  "056a7d2d40da10d3": "Somente favoritos",
+  "3810eda57e4cf9bb": "Mostrar modelos legados",
   "c5d0d5f1f2266b17": "Encontrar um modelo",
   "8c56b3d0091c0616": "atual",
   "7b40332712128cb9": "worktree",
@@ -1467,6 +1467,8 @@
   "aab252b6f21fd9e3": "Editar",
   "a23adc330fb9a3a3": "Mostrar menos",
   "c269e209043238c5": "Mostrar mais",
+  "7c8d8879807f87f4": "Mostrar menos",
+  "31339673e5f0d894": "Mostrar mais",
   "9ff8fea51677383d": "Verificações concluídas",
   "157fff4c984665e4": "Verificações falhando",
   "e4069c27c3532b77": "Verificações em execução",
@@ -2591,8 +2593,6 @@
   "a401b88ac0ef40f3": "Filtro inválido",
   "29b296900c01419b": "Configurações de webhook inválidas",
   "01df4954e6f6ed98": "Cada chave de deduplicação deve conter um placeholder de requisição válido. A janela de agrupamento deve ter segundos inteiros de 10 a 3600 ou ficar em branco.",
-  "d5b8847e6eb4b9c0": "Agendamento cron inválido",
-  "a6339c4838bf59cb": "Digite cinco campos, como 0 9 * * 1-5, e um fuso horário IANA, como Europe/Berlin.",
   "cc96c451cbd93a5f": "Tarefa incompleta",
   "6b02d0bb48326582": "Adicione um nome, um prompt, um projeto, um modelo, um agendamento válido e o caminho do checkout, se necessário.",
   "8291edd601f8134e": "Projeto indisponível",
@@ -2601,7 +2601,6 @@
   "39ca41c35271387c": "Em um horário",
   "c762ca23f1fbabe1": "Uma vez",
   "6fc1033f8bf7f4ed": "Intervalo",
-  "5495dd749e45034a": "Cron",
   "34eb59d0956c8bd9": "Por webhook",
   "2103f4975328c00d": "Cada execução inicia uma nova thread.",
   "afe23b12c7029da3": "As execuções continuam uma única conversa. A primeira execução inicia a thread. Excluí-la também exclui esta tarefa.",
@@ -2645,9 +2644,6 @@
   "c1f15438a2629bc7": "Ativada",
   "732147fca729ea83": "Criar tarefa",
   "bfea440b9c1f4c9d": "Salvar alterações",
-  "d85b28653586bf15": "Expressão (minuto hora dia mês dia da semana)",
-  "b51fc9b2f76e84b9": "Fuso horário (opcional)",
-  "99b4cbbd3d78e9c1": ["Próximas execuções: ", ["runs"]],
   "9356ebdd147d1485": "Trocar a URL?",
   "5711fad64864f5bd": "A URL atual deixa de funcionar imediatamente.",
   "0e518931a3263996": "Trocar",
@@ -6964,9 +6960,6 @@
   "bc1e9f13486ec3a5": [["host"], " está aguardando alguém aprovar este dispositivo"],
   "48914c27b7c236c1": [["host"], " usa uma versão antiga do T3 Code"],
   "1264a8595d7f54c0": "O relógio deste dispositivo está errado",
-  "1ebddb1155fe81a8": [["host"], " apresentou uma chave de host diferente"],
-  "a06d26b8d8d90039": ["Reinicie este app antes de parear ", ["host"], " novamente"],
-  "028a47a705b0920f": ["Um proxy neste dispositivo ocupa o endereço salvo de ", ["host"]],
   "7f1fbbeca06af652": [["host"], " não está vinculado à sua conta do T3 Connect"],
   "a74cb03733de05dd": "O T3 Connect retornou um erro",
   "9cb566bb725d2984": ["O túnel de ", ["host"], " ainda está sendo configurado"],
@@ -6985,7 +6978,6 @@
   "5ec39810fe974f5c": ["O T3 Connect não conseguiu acessar o túnel de ", ["host"]],
   "51ae508ed80acee6": ["O T3 Code em ", ["host"], " não aceitou este dispositivo"],
   "0bdc021cb93821d7": ["O T3 Code em ", ["host"], " não respondeu"],
-  "25097d352c02cd85": "Se este dispositivo usa Clash ou Surge no modo fake-IP, adicione o nome do host ao fake-ip-filter e envie as redes privadas por DIRECT.",
   "510be81a5c460e8e": [
     "On ",
     ["host"],
@@ -7018,26 +7010,6 @@
     "Ative data e hora automáticas neste dispositivo e em ",
     ["host"],
     " e tente novamente."
-  ],
-  "065eab8e3f770ff9": [
-    "Não use a conexão salva. Alguém pode estar interceptando-a, ou ",
-    ["host"],
-    " foi reinstalado."
-  ],
-  "fb592a27e4917348": [
-    "Pareie este ambiente novamente com um novo link de pareamento de ",
-    ["host"],
-    "."
-  ],
-  "c5870ba3065a2fb0": [
-    "Feche e reabra este app, depois pareie ",
-    ["host"],
-    " novamente com um novo link de pareamento."
-  ],
-  "a7fff3d1f7d3fc7b": [
-    "O endereço está em 198.18.0.0/15, onde Clash e Surge distribuem IPs falsos. Pareie ",
-    ["host"],
-    " novamente com um link que use o endereço de LAN ou do Tailscale."
   ],
   "959db46811a67482": "Verifique se este dispositivo está conectado à mesma conta do T3 Connect que o host.",
   "08623649139481e8": [
@@ -7120,7 +7092,6 @@
     ")."
   ],
   "c8b5aa11f271a13f": ["O T3 Code em ", ["host"], " estava ocupado demais para responder."],
-  "fe99db12ad41d031": "Este ambiente só aceita dispositivos que verificam a chave do host. Abra-o no app.",
   "8abbb805af80b2a5": "Os detalhes de pareamento são inválidos.",
   "f0d1a3ad1f6a872f": [
     "Esse endereço leva a ",
@@ -7131,7 +7102,6 @@
   "78b74c9039fcde9a": "Só é possível editar ambientes bearer salvos.",
   "3aebd53b885b54da": "A credencial bearer salva não está disponível.",
   "91944040850cf263": "O rótulo do ambiente não pode ficar vazio.",
-  "8a277a94e08176d9": "Este ambiente verifica a chave do host, então o endereço precisa começar com https://.",
   "b621c5f18bf15dbe": [
     "Atualize o T3 Code em ",
     ["host"],
@@ -10319,8 +10289,6 @@
   "7cbaaa60f257a398": "Tente novamente. Se continuar acontecendo, copie os detalhes para um relatório de bug.",
   "aa068f21963581f9": ["Não foi possível excluir o catálogo local de conexões: ", ["cause"]],
   "8bac05ba4a2e72e0": ["Não foi possível migrar o catálogo local de conexões: ", ["cause"]],
-  "a1511217e06dbbc8": "A chave do host mudou. Pareie este ambiente novamente com um novo link.",
-  "6d02323181b62c96": "Este app não conseguiu iniciar a verificação da chave do host.",
   "fae7a198c6fa085d": ["Não foi possível carregar a identidade do dispositivo móvel: ", ["cause"]],
   "4a7775ae5fe46d1b": ["Ambientes ", ["feature"], " só estão disponíveis no app desktop."],
   "8d312dd412580772": "Reconecte-se a este ambiente e tente novamente.",
@@ -11161,7 +11129,6 @@
   "1ab7e046a358fe79": "Ambiente",
   "8ee720af9d54a762": "Pré-visualização indisponível",
   "39b2599ab56ad7c3": "Este arquivo pode estar ausente, sem suporte ou indisponível neste ambiente.",
-  "b62571dc6bebe7d0": "A conexão fixada com este ambiente ainda não está pronta. Abra o ambiente novamente para tentar de novo.",
   "0db4c2630cd8e7d9": "Preparando pré-visualização...",
   "4999654db9f660b2": "Voltar ao documento",
   "5957c075ecbc3906": "A pré-visualização falhou",
@@ -11805,7 +11772,6 @@
   "25f9f18dceae075d": [["scope"], ": não concedido"],
   "b7839c9072cf0aa7": "Adicionar rota",
   "9baafd679777cbfd": "O host recusou o login deste dispositivo. Pareie este endereço novamente com Adicionar rota.",
-  "8b87b5f36edc013c": "Troca de chaves clássica, não pós-quântica",
   "7b7075fbefa09a51": ["Remover a rota ", ["route"]],
   "8b2c656056276495": "Encontrada automaticamente",
   "3d4be11b053efa4a": ["Rota ", ["position"], " de ", ["count"]],
@@ -12115,6 +12081,9 @@
   "6736b8861264ef69": "Nenhum ambiente corresponde aos filtros atuais. Altere os filtros para criar uma tarefa.",
   "5c92598d982d33a4": "Token secreto obrigatório",
   "08151dcfc94cf7a2": "Digite o token que o remetente coloca nas requisições.",
+  "d5b8847e6eb4b9c0": "Agendamento cron inválido",
+  "a6339c4838bf59cb": "Digite cinco campos, como 0 9 * * 1-5, e um fuso horário IANA, como Europe/Berlin.",
+  "5495dd749e45034a": "Cron",
   "88371b74f569f3ce": ["Horário, ", ["time"], " ", ["zone"]],
   "a274f39c481a4760": ["Horário, ", ["time"]],
   "350a8c37a8518226": "Repetição",
@@ -12122,6 +12091,9 @@
   "6fd2a4b4beb6fdc4": "Tarefa ativada",
   "78da83a29696629a": "Bot excluído",
   "f60b3ccfb68bb815": "Sem bot",
+  "d85b28653586bf15": "Expressão (minuto hora dia mês dia da semana)",
+  "b51fc9b2f76e84b9": "Fuso horário (opcional)",
+  "99b4cbbd3d78e9c1": ["Próximas execuções: ", ["runs"]],
   "b5cbd63437263d8f": "Verificação de assinatura",
   "24939a166d8dc08d": "Desativada. Qualquer requisição para a URL executa a tarefa.",
   "b52b7dd97f07387f": "Token do GitLab: as requisições devem enviar o token secreto no cabeçalho X-Gitlab-Token.",
@@ -12896,9 +12868,7 @@
   "fd0e3dabf28f6c06": "Configurações da thread",
   "92482884b20a2264": "Cancelar configurações da thread",
   "686ff5c5493e3e5b": "Filtros de modelos",
-  "056a7d2d40da10d3": "Somente favoritos",
   "c1899370994a56c8": "Provedor",
-  "3810eda57e4cf9bb": "Mostrar modelos legados",
   "6981a79a41fb2188": "Salvar",
   "58ca2fa0558f5710": "Concluído",
   "44e006e05711cd76": "Opção",
@@ -13187,7 +13157,6 @@
   "a6ee14c9d945ae9a": "Ir para o dia",
   "d0a18106d71255ef": "Recuar",
   "9608d99256215d54": "Avançar",
-  "640ef61ba6165793": ["Reordenar ", ["item"]],
   "997d5cb207ae779f": "Transformar em tarefa, marcar ou transformar em nota",
   "beb5e887d05e6b3a": "Refazer",
   "f24ab4eb68d8124a": "Type a thread name",
@@ -13587,6 +13556,7 @@
   "4bc26e3e2f357d11": [["size"], " GiB"],
   "288deff2475e5b17": ["Rastreadores de issues · ", ["environment"]],
   "3c6e7b02cb4c62de": "Prompt",
+  "640ef61ba6165793": ["Reordenar ", ["item"]],
   "cad1b4daa85f3b10": "Filtrar ambientes e projetos das configurações",
   "2cc08647bf57a097": [
     [
@@ -13699,5 +13669,35 @@
   "1ab119761e56e578": "Define as aparências clara e escura",
   "24acaf6376f08666": ["Tema ", ["theme"]],
   "fc81bc22e1922b68": ["Aparência ", ["mode"]],
-  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem."
+  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
+  "1ebddb1155fe81a8": [["host"], " apresentou uma chave de host diferente"],
+  "a06d26b8d8d90039": ["Reinicie este app antes de parear ", ["host"], " novamente"],
+  "065eab8e3f770ff9": [
+    "Não use a conexão salva. Alguém pode estar interceptando-a, ou ",
+    ["host"],
+    " foi reinstalado."
+  ],
+  "fb592a27e4917348": [
+    "Pareie este ambiente novamente com um novo link de pareamento de ",
+    ["host"],
+    "."
+  ],
+  "c5870ba3065a2fb0": [
+    "Feche e reabra este app, depois pareie ",
+    ["host"],
+    " novamente com um novo link de pareamento."
+  ],
+  "fe99db12ad41d031": "Este ambiente só aceita dispositivos que verificam a chave do host. Abra-o no app.",
+  "8a277a94e08176d9": "Este ambiente verifica a chave do host, então o endereço precisa começar com https://.",
+  "a1511217e06dbbc8": "A chave do host mudou. Pareie este ambiente novamente com um novo link.",
+  "6d02323181b62c96": "Este app não conseguiu iniciar a verificação da chave do host.",
+  "b62571dc6bebe7d0": "A conexão fixada com este ambiente ainda não está pronta. Abra o ambiente novamente para tentar de novo.",
+  "8b87b5f36edc013c": "Troca de chaves clássica, não pós-quântica",
+  "028a47a705b0920f": ["Um proxy neste dispositivo ocupa o endereço salvo de ", ["host"]],
+  "25097d352c02cd85": "Se este dispositivo usa Clash ou Surge no modo fake-IP, adicione o nome do host ao fake-ip-filter e envie as redes privadas por DIRECT.",
+  "a7fff3d1f7d3fc7b": [
+    "O endereço está em 198.18.0.0/15, onde Clash e Surge distribuem IPs falsos. Pareie ",
+    ["host"],
+    " novamente com um link que use o endereço de LAN ou do Tailscale."
+  ]
 }

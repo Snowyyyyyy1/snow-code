@@ -1,6 +1,7 @@
 import {
   type DesktopSshEnvironmentTarget,
   EnvironmentId,
+  HostKeyPin,
   type OrchestrationV2ShellSnapshot,
   ORCHESTRATION_PROTOCOL_VERSION,
   type ServerConfig,
@@ -1840,6 +1841,58 @@ describe("EnvironmentRegistry routes", () => {
           RELAY_TARGET,
         );
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
+
+  it.effect.each([
+    ["checks each host and port", true],
+    ["pins a whole hostname", false],
+  ] as const)("learns a pinned LAN route only on a device that %s", ([, pinsEachPort]) =>
+    Effect.gen(function* () {
+      const tailnet = "http://100.101.102.103:3773/";
+      const pinned = "https://192.168.1.10:3774/";
+      const harness = yield* makeHarness(
+        [LAN_TARGET],
+        [LAN_PROFILE],
+        [[LAN_TARGET.connectionId, BEARER_CREDENTIAL]],
+        {
+          directEndpoints: [
+            {
+              kind: "lan",
+              httpBaseUrl: pinned,
+              hostKeyPin: HostKeyPin.make(`sha256/${"a".repeat(43)}`),
+            },
+            { kind: "tailnet", httpBaseUrl: tailnet },
+          ],
+        },
+      );
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        yield* registry.start;
+        // The tailnet address is always learned, so once it is, the pinned one was decided too.
+        const entry = yield* SubscriptionRef.changes(registry.entries).pipe(
+          Stream.map((entries) => entries.get(LAN_TARGET.environmentId)),
+          Stream.filter((entry) =>
+            (entry?.alternateRoutes ?? []).some(
+              (route) => connectionRouteKind(route) === "tailnet",
+            ),
+          ),
+          Stream.runHead,
+          Effect.map(Option.getOrUndefined),
+        );
+        const learnedUrls = (entry?.alternateRoutes ?? []).flatMap((route) => {
+          const profile = Option.getOrNull(route.profile);
+          return profile?._tag === "BearerConnectionProfile" ? [profile.httpBaseUrl] : [];
+        });
+        expect(learnedUrls.includes(pinned)).toBe(pinsEachPort);
+      }).pipe(
+        Effect.provideService(
+          ClientCapabilities.HostKeyPinTrust,
+          ClientCapabilities.HostKeyPinTrust.of({ pinsEachPort, trust: () => Effect.void }),
+        ),
+        Effect.provide(harness.layer),
+        Effect.scoped,
+      );
     }),
   );
 

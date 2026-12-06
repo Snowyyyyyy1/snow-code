@@ -136,7 +136,7 @@ const make = Effect.gen(function* () {
     const lan = relay.lanDirect
       ? yield* listenPinnedLan({
           host: isLoopbackHost(config.host) ? "0.0.0.0" : (config.host ?? "0.0.0.0"),
-          preferredPort: config.port === 0 || config.port >= 65_535 ? 0 : config.port + 1,
+          preferredPort: config.port === 0 ? 0 : config.port + 1,
           secureContext,
           onClient,
         }).pipe(

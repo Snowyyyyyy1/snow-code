@@ -18,7 +18,8 @@ import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { chooseOption, prompt, promptSecrets, shareUrl, showAlert } from "../../ui/uikit.ts";
+import { chooseOption, prompt, promptSecrets, showAlert } from "../../ui/uikit.ts";
+import { shareFileAt } from "../files/FilePreviews.tsx";
 import { type RunScript, WebView } from "../../ui/WebView.tsx";
 import previewStreamScript from "./previewStream.generated.ts";
 import {
@@ -90,7 +91,7 @@ async function offerDownload(download: PreviewStreamDownload) {
     { title: m(msg("Not now")), style: "cancel" },
     { title: m(msg("Save or share")) },
   ]);
-  if (index === 1) shareUrl(download.url);
+  if (index === 1) shareFileAt(download.url, download.fileName, m);
 }
 
 export function PreviewStream(props: StreamProps) {

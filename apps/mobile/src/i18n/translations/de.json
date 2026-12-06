@@ -893,14 +893,14 @@
   "c64ab020a8d1c210": "Modell",
   "aaefb2f83f151149": "Standard",
   "0487e070e5500e83": "Veraltet",
-  "7c8d8879807f87f4": "Weniger anzeigen",
-  "31339673e5f0d894": "Mehr anzeigen",
   "9102cb0042528fe0": "Laufzeit",
   "7ea4418c69b344ce": "Optionen",
   "3affeaee1763fbcb": "Favoriten",
   "64f1aeaf473ec492": "Keine passenden Modelle",
   "7aad45683a1c4096": "Keine Lieblingsmodelle",
   "d6fc8b1c41dc890e": "Keine verfügbaren Modelle",
+  "056a7d2d40da10d3": "Nur Favoriten",
+  "3810eda57e4cf9bb": "Veraltete Modelle anzeigen",
   "c5d0d5f1f2266b17": "Modell suchen",
   "8c56b3d0091c0616": "aktuell",
   "7b40332712128cb9": "Worktree",
@@ -1472,6 +1472,8 @@
   "aab252b6f21fd9e3": "Bearbeiten",
   "a23adc330fb9a3a3": "Weniger anzeigen",
   "c269e209043238c5": "Mehr anzeigen",
+  "7c8d8879807f87f4": "Weniger anzeigen",
+  "31339673e5f0d894": "Mehr anzeigen",
   "9ff8fea51677383d": "Checks abgeschlossen",
   "157fff4c984665e4": "Checks fehlgeschlagen",
   "e4069c27c3532b77": "Checks laufen",
@@ -2560,8 +2562,6 @@
   "a401b88ac0ef40f3": "Ungültiger Filter",
   "29b296900c01419b": "Ungültige Webhook-Einstellungen",
   "01df4954e6f6ed98": "Jeder Deduplizierungsschlüssel muss einen gültigen Anfrage-Platzhalter enthalten. Das Zusammenfassungsfenster muss in ganzen Sekunden von 10 bis 3600 angegeben werden oder leer sein.",
-  "d5b8847e6eb4b9c0": "Ungültiger Cron-Zeitplan",
-  "a6339c4838bf59cb": "Gib fünf Felder ein, etwa 0 9 * * 1-5, und eine IANA-Zeitzone, etwa Europe/Berlin.",
   "cc96c451cbd93a5f": "Unvollständige Aufgabe",
   "6b02d0bb48326582": "Füge einen Namen, einen Prompt, ein Projekt, ein Modell, einen gültigen Zeitplan und bei Bedarf einen Checkout-Pfad hinzu.",
   "8291edd601f8134e": "Projekt nicht verfügbar",
@@ -2570,7 +2570,6 @@
   "39ca41c35271387c": "Zu einer Uhrzeit",
   "c762ca23f1fbabe1": "Einmal",
   "6fc1033f8bf7f4ed": "Intervall",
-  "5495dd749e45034a": "Cron",
   "34eb59d0956c8bd9": "Per Webhook",
   "2103f4975328c00d": "Jede Ausführung startet einen neuen Thread.",
   "afe23b12c7029da3": "Ausführungen setzen eine Unterhaltung fort. Die erste Ausführung startet den Thread. Beim Löschen des Threads wird auch diese Aufgabe gelöscht.",
@@ -2617,9 +2616,6 @@
   "c1f15438a2629bc7": "Aktiviert",
   "732147fca729ea83": "Aufgabe erstellen",
   "bfea440b9c1f4c9d": "Änderungen speichern",
-  "d85b28653586bf15": "Ausdruck (Minute Stunde Tag Monat Wochentag)",
-  "b51fc9b2f76e84b9": "Zeitzone (optional)",
-  "99b4cbbd3d78e9c1": ["Nächste Ausführungen: ", ["runs"]],
   "9356ebdd147d1485": "URL rotieren?",
   "5711fad64864f5bd": "Die aktuelle URL funktioniert sofort nicht mehr.",
   "0e518931a3263996": "Rotieren",
@@ -6968,9 +6964,6 @@
   "bc1e9f13486ec3a5": [["host"], " wartet darauf, dass jemand dieses Gerät genehmigt"],
   "48914c27b7c236c1": [["host"], " verwendet eine ältere T3-Code-Version"],
   "1264a8595d7f54c0": "Die Uhr dieses Geräts geht falsch",
-  "1ebddb1155fe81a8": [["host"], " hat einen anderen Host-Schlüssel vorgelegt"],
-  "a06d26b8d8d90039": ["Starte diese App neu, bevor du ", ["host"], " erneut koppelst"],
-  "028a47a705b0920f": ["Ein Proxy auf diesem Gerät belegt die gespeicherte Adresse von ", ["host"]],
   "7f1fbbeca06af652": [["host"], " ist nicht mit deinem T3-Connect-Konto verknüpft"],
   "a74cb03733de05dd": "T3 Connect hat einen Fehler zurückgegeben",
   "9cb566bb725d2984": ["Der Tunnel von ", ["host"], " wird noch eingerichtet"],
@@ -6993,7 +6986,6 @@
   "5ec39810fe974f5c": ["T3 Connect konnte den Tunnel von ", ["host"], " nicht erreichen"],
   "51ae508ed80acee6": ["T3 Code auf ", ["host"], " hat dieses Gerät nicht akzeptiert"],
   "0bdc021cb93821d7": ["T3 Code auf ", ["host"], " hat nicht geantwortet"],
-  "25097d352c02cd85": "Wenn auf diesem Gerät Clash oder Surge im Fake-IP-Modus läuft, trage den Namen des Hosts in fake-ip-filter ein und leite private Netze über DIRECT.",
   "510be81a5c460e8e": [
     "On ",
     ["host"],
@@ -7026,26 +7018,6 @@
     "Aktiviere automatisches Datum und Uhrzeit auf diesem Gerät und auf ",
     ["host"],
     " und versuche es dann erneut."
-  ],
-  "065eab8e3f770ff9": [
-    "Nutze die gespeicherte Verbindung nicht. Jemand könnte sie abfangen, oder ",
-    ["host"],
-    " wurde neu installiert."
-  ],
-  "fb592a27e4917348": [
-    "Kopple diese Umgebung erneut mit einem neuen Kopplungslink von ",
-    ["host"],
-    "."
-  ],
-  "c5870ba3065a2fb0": [
-    "Beende die App, öffne sie erneut und kopple ",
-    ["host"],
-    " dann mit einem neuen Kopplungslink."
-  ],
-  "a7fff3d1f7d3fc7b": [
-    "Die Adresse liegt in 198.18.0.0/15, wo Clash und Surge Fake-IPs vergeben. Kopple ",
-    ["host"],
-    " erneut mit einem Link, der seine LAN- oder Tailscale-Adresse nutzt."
   ],
   "959db46811a67482": "Prüfe, ob dieses Gerät beim selben T3-Connect-Konto angemeldet ist wie der Host.",
   "08623649139481e8": [
@@ -7128,7 +7100,6 @@
     ")."
   ],
   "c8b5aa11f271a13f": ["T3 Code auf ", ["host"], " war zu beschäftigt, um zu antworten."],
-  "fe99db12ad41d031": "Diese Umgebung akzeptiert nur Geräte, die ihren Host-Schlüssel prüfen. Öffne sie in der App.",
   "8abbb805af80b2a5": "Die Kopplungsdaten sind ungültig.",
   "f0d1a3ad1f6a872f": [
     "Diese Adresse führt zu ",
@@ -7139,7 +7110,6 @@
   "78b74c9039fcde9a": "Nur gespeicherte Bearer-Umgebungen können bearbeitet werden.",
   "3aebd53b885b54da": "Die gespeicherten Bearer-Zugangsdaten sind nicht verfügbar.",
   "91944040850cf263": "Die Bezeichnung der Umgebung darf nicht leer sein.",
-  "8a277a94e08176d9": "Diese Umgebung prüft ihren Host-Schlüssel, daher muss ihre Adresse mit https:// beginnen.",
   "b621c5f18bf15dbe": [
     "Aktualisiere T3 Code auf ",
     ["host"],
@@ -10357,8 +10327,6 @@
   "7cbaaa60f257a398": "Versuch es erneut. Wenn es weiterhin passiert, kopiere die Details für einen Fehlerbericht.",
   "aa068f21963581f9": ["Der lokale Verbindungskatalog konnte nicht gelöscht werden: ", ["cause"]],
   "8bac05ba4a2e72e0": ["Der lokale Verbindungskatalog konnte nicht migriert werden: ", ["cause"]],
-  "a1511217e06dbbc8": "Der Host-Schlüssel hat sich geändert. Kopple diese Umgebung erneut mit einem neuen Link.",
-  "6d02323181b62c96": "Diese App konnte die Prüfung des Host-Schlüssels nicht starten.",
   "fae7a198c6fa085d": ["Die Identität des Mobilgeräts konnte nicht geladen werden: ", ["cause"]],
   "4a7775ae5fe46d1b": [["feature"], "-Umgebungen sind nur in der Desktop-App verfügbar."],
   "8d312dd412580772": "Verbinde dich erneut mit dieser Umgebung und versuche es noch einmal.",
@@ -11204,7 +11172,6 @@
   "1ab7e046a358fe79": "Umgebung",
   "8ee720af9d54a762": "Vorschau nicht verfügbar",
   "39b2599ab56ad7c3": "Diese Datei fehlt möglicherweise, wird nicht unterstützt oder ist in dieser Umgebung nicht verfügbar.",
-  "b62571dc6bebe7d0": "Die gesicherte Verbindung zu dieser Umgebung ist noch nicht bereit. Öffne die Umgebung erneut, um es erneut zu versuchen.",
   "0db4c2630cd8e7d9": "Vorschau wird vorbereitet...",
   "4999654db9f660b2": "Zurück zum Dokument",
   "5957c075ecbc3906": "Vorschau fehlgeschlagen",
@@ -11846,7 +11813,6 @@
   "25f9f18dceae075d": [["scope"], ": Nicht gewährt"],
   "b7839c9072cf0aa7": "Route hinzufügen",
   "9baafd679777cbfd": "Der Host hat die Anmeldung dieses Geräts abgelehnt. Kopple diese Adresse erneut über „Route hinzufügen“.",
-  "8b87b5f36edc013c": "Klassischer Schlüsselaustausch, nicht Post-Quanten",
   "7b7075fbefa09a51": ["Route ", ["route"], " entfernen"],
   "8b2c656056276495": "Automatisch gefunden",
   "3d4be11b053efa4a": ["Route ", ["position"], " von ", ["count"]],
@@ -12157,6 +12123,9 @@
   "6736b8861264ef69": "Keine Umgebungen entsprechen den aktuellen Filtern. Ändere die Filter, um eine Aufgabe zu erstellen.",
   "5c92598d982d33a4": "Geheimer Token erforderlich",
   "08151dcfc94cf7a2": "Gib den Token ein, den der Absender in seine Anfragen setzt.",
+  "d5b8847e6eb4b9c0": "Ungültiger Cron-Zeitplan",
+  "a6339c4838bf59cb": "Gib fünf Felder ein, etwa 0 9 * * 1-5, und eine IANA-Zeitzone, etwa Europe/Berlin.",
+  "5495dd749e45034a": "Cron",
   "88371b74f569f3ce": ["Uhrzeit, ", ["time"], " ", ["zone"]],
   "a274f39c481a4760": ["Uhrzeit, ", ["time"]],
   "350a8c37a8518226": "Wiederholung",
@@ -12164,6 +12133,9 @@
   "6fd2a4b4beb6fdc4": "Aufgabe aktiviert",
   "78da83a29696629a": "Gelöschter Bot",
   "f60b3ccfb68bb815": "Kein Bot",
+  "d85b28653586bf15": "Ausdruck (Minute Stunde Tag Monat Wochentag)",
+  "b51fc9b2f76e84b9": "Zeitzone (optional)",
+  "99b4cbbd3d78e9c1": ["Nächste Ausführungen: ", ["runs"]],
   "b5cbd63437263d8f": "Signaturprüfung",
   "24939a166d8dc08d": "Aus. Jede Anfrage an die URL führt die Aufgabe aus.",
   "b52b7dd97f07387f": "GitLab-Token: Anfragen müssen den geheimen Token im Header X-Gitlab-Token senden.",
@@ -12946,9 +12918,7 @@
   "fd0e3dabf28f6c06": "Thread-Einstellungen",
   "92482884b20a2264": "Thread-Einstellungen abbrechen",
   "686ff5c5493e3e5b": "Modellfilter",
-  "056a7d2d40da10d3": "Nur Favoriten",
   "c1899370994a56c8": "Anbieter",
-  "3810eda57e4cf9bb": "Veraltete Modelle anzeigen",
   "6981a79a41fb2188": "Speichern",
   "58ca2fa0558f5710": "Fertig",
   "44e006e05711cd76": "Option",
@@ -13242,7 +13212,6 @@
   "a6ee14c9d945ae9a": "Zu Tag springen",
   "d0a18106d71255ef": "Einrücken",
   "9608d99256215d54": "Ausrücken",
-  "640ef61ba6165793": [["item"], " neu anordnen"],
   "997d5cb207ae779f": "Zur Aufgabe machen, abhaken oder zur Notiz machen",
   "beb5e887d05e6b3a": "Wiederholen",
   "f24ab4eb68d8124a": "Type a thread name",
@@ -13634,6 +13603,7 @@
   "4bc26e3e2f357d11": [["size"], " GiB"],
   "288deff2475e5b17": ["Issue-Tracker · ", ["environment"]],
   "3c6e7b02cb4c62de": "Prompt",
+  "640ef61ba6165793": [["item"], " neu anordnen"],
   "cad1b4daa85f3b10": "Umgebungen und Projekte der Einstellungen filtern",
   "2cc08647bf57a097": [
     [
@@ -13749,5 +13719,35 @@
   "1ab119761e56e578": "Legt helle und dunkle Darstellung fest",
   "24acaf6376f08666": ["Design ", ["theme"]],
   "fc81bc22e1922b68": ["Darstellung ", ["mode"]],
-  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt."
+  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
+  "1ebddb1155fe81a8": [["host"], " hat einen anderen Host-Schlüssel vorgelegt"],
+  "a06d26b8d8d90039": ["Starte diese App neu, bevor du ", ["host"], " erneut koppelst"],
+  "065eab8e3f770ff9": [
+    "Nutze die gespeicherte Verbindung nicht. Jemand könnte sie abfangen, oder ",
+    ["host"],
+    " wurde neu installiert."
+  ],
+  "fb592a27e4917348": [
+    "Kopple diese Umgebung erneut mit einem neuen Kopplungslink von ",
+    ["host"],
+    "."
+  ],
+  "c5870ba3065a2fb0": [
+    "Beende die App, öffne sie erneut und kopple ",
+    ["host"],
+    " dann mit einem neuen Kopplungslink."
+  ],
+  "fe99db12ad41d031": "Diese Umgebung akzeptiert nur Geräte, die ihren Host-Schlüssel prüfen. Öffne sie in der App.",
+  "8a277a94e08176d9": "Diese Umgebung prüft ihren Host-Schlüssel, daher muss ihre Adresse mit https:// beginnen.",
+  "a1511217e06dbbc8": "Der Host-Schlüssel hat sich geändert. Kopple diese Umgebung erneut mit einem neuen Link.",
+  "6d02323181b62c96": "Diese App konnte die Prüfung des Host-Schlüssels nicht starten.",
+  "b62571dc6bebe7d0": "Die gesicherte Verbindung zu dieser Umgebung ist noch nicht bereit. Öffne die Umgebung erneut, um es erneut zu versuchen.",
+  "8b87b5f36edc013c": "Klassischer Schlüsselaustausch, nicht Post-Quanten",
+  "028a47a705b0920f": ["Ein Proxy auf diesem Gerät belegt die gespeicherte Adresse von ", ["host"]],
+  "25097d352c02cd85": "Wenn auf diesem Gerät Clash oder Surge im Fake-IP-Modus läuft, trage den Namen des Hosts in fake-ip-filter ein und leite private Netze über DIRECT.",
+  "a7fff3d1f7d3fc7b": [
+    "Die Adresse liegt in 198.18.0.0/15, wo Clash und Surge Fake-IPs vergeben. Kopple ",
+    ["host"],
+    " erneut mit einem Link, der seine LAN- oder Tailscale-Adresse nutzt."
+  ]
 }

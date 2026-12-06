@@ -19,6 +19,7 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
+import { pinnedHostUrlOrNull, pinnedHubAccess } from "../platform/hostKeyTransport.ts";
 import { useMessages } from "../i18n/messages.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentSession, serverEnvironment } from "./server.ts";
@@ -220,7 +221,10 @@ const previewStreamAccessAtom = Atom.family((environmentId: EnvironmentId) =>
       );
       const notBefore = get(previewStreamNotBeforeAtom(environmentId));
       if (prepared === null) return Effect.never;
-      const resolve = resolveDeviceHubAccess({ prepared, hubBasePath: PREVIEW_STREAM_BASE_PATH });
+      const resolve = resolveDeviceHubAccess({
+        prepared,
+        hubBasePath: PREVIEW_STREAM_BASE_PATH,
+      }).pipe(Effect.map(pinnedHubAccess));
       // A recompute interrupts the wait, so only the newest retry resolves.
       const wait = notBefore - Date.now();
       return wait > 0 ? Effect.andThen(Effect.sleep(wait), resolve) : resolve;
@@ -253,9 +257,17 @@ export function usePreviewStreamAccess(environmentId: EnvironmentId) {
   };
 }
 
-/** The environment's tunnel WebSocket URL with a live media ticket, or null when unreachable. */
-export const readPreviewTunnelUrl = createPreviewTunnelUrlReader({
+const readPreviewTunnelUrlDirect = createPreviewTunnelUrlReader({
   runtime: connectionAtomRuntime,
   registry: appAtomRegistry,
   preparedConnectionAtom: environmentSession.preparedConnectionValueAtom,
 });
+
+/**
+ * The environment's tunnel WebSocket URL with a live media ticket, or null when unreachable. The
+ * native SOCKS tunnel checks only the system CA, so a pinned host goes through its forwarder.
+ */
+export async function readPreviewTunnelUrl(environmentId: EnvironmentId): Promise<string | null> {
+  const url = await readPreviewTunnelUrlDirect(environmentId);
+  return url === null ? null : pinnedHostUrlOrNull(url);
+}

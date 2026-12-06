@@ -303,7 +303,12 @@ export function mergeLearnedRoutes(input: {
     authorization === undefined && active._tag === "BearerConnectionTarget"
       ? credentialConnectionId(active.connectionId)
       : undefined;
-  const activePin = routeHostKeyPin(input.activeRoute);
+  // Pins the user paired, plus the session's own; a learned route's pin vouches for nothing.
+  const vouchedPins = new Set(
+    [input.activeRoute, ...saved.filter((route) => !isLearned(route))].flatMap(
+      (route) => routeHostKeyPin(route) ?? [],
+    ),
+  );
   const reported = new Map<string, URL>();
   const tailscaleOrigins = new Set<string>();
   const pins = new Map<string, HostKeyPin>();
@@ -321,7 +326,7 @@ export function mergeLearnedRoutes(input: {
     if (endpoint.hostKeyPin !== undefined) {
       if (url.protocol !== "https:" || !input.canPinHostKeys) continue;
       // One environment has one host key; a different one is not this host's to vouch for.
-      if (activePin !== undefined && endpoint.hostKeyPin !== activePin) continue;
+      if (vouchedPins.size > 0 && !vouchedPins.has(endpoint.hostKeyPin)) continue;
       pins.set(url.origin, endpoint.hostKeyPin);
     }
     reported.set(url.origin, url);

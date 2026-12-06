@@ -34,6 +34,7 @@ import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
+import { pinnedHostUrlOrNull } from "../platform/hostKeyTransport.ts";
 import { type MessageResolver, m as mNow } from "../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../platform/native.ts";
 import { showAlert } from "../ui/uikit.ts";
@@ -205,9 +206,12 @@ const uploadAttachment = Effect.fn("ComposerAttachments.upload")(function* (
       const connection = appAtomRegistry.get(
         environmentSession.preparedConnectionValueAtom(environmentId),
       );
-      return Option.isNone(connection)
+      const url = Option.isNone(connection)
         ? null
         : resolveAssetUrl(connection.value.httpBaseUrl, relativeUrl);
+      // The native upload checks only the system CA; a pinned host goes through its forwarder,
+      // and without a live one the upload fails like a lost connection.
+      return url === null ? null : pinnedHostUrlOrNull(url);
     },
     transport: (url) =>
       Effect.tryPromise({

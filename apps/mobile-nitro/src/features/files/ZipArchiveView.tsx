@@ -30,7 +30,8 @@ import { ImageGalleryView } from "../../ui/ImageGalleryView.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { shareFile, shareUrl } from "../../ui/uikit.ts";
+import { shareFile } from "../../ui/uikit.ts";
+import { shareFileAt } from "./FilePreviews.tsx";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { Markdown } from "../markdown/Markdown.tsx";
 import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
@@ -378,7 +379,7 @@ function ZipArchiveSession(props: {
             <Button
               label={m(msg("Save ZIP"))}
               tone={state.retry ? "secondary" : "primary"}
-              onPress={() => shareUrl(props.url!)}
+              onPress={() => shareFileAt(props.url!, props.name, m)}
             />
           ) : null}
         </View>
