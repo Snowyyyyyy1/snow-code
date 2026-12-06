@@ -92,6 +92,15 @@ jobs:
       - name: Align package versions
         run: node scripts/update-release-package-versions.ts "$VERSION"
 
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: aarch64-apple-darwin
+          workspaces: |
+            native/resource-monitor
+            native/iroh-direct
+          save-if: ${{ env.SAVE_CACHES == 'true' }}
+
       - name: Build DMG
         run: vp run dist:desktop:dmg:arm64
 
@@ -215,14 +224,26 @@ jobs:
           vp run --filter t3 build
           node scripts/apply-web-brand-assets.ts production apps/server/dist/client
 
-      - name: Build resource monitor
+      # iroh is about 300 crates; a cold build adds minutes per archive, a cached one seconds.
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.rust_target }}
+          workspaces: |
+            native/resource-monitor
+            native/iroh-direct
+          save-if: ${{ env.SAVE_CACHES == 'true' }}
+
+      - name: Build native sidecars
         env:
           RUST_TARGET: ${{ matrix.rust_target }}
           KEY: ${{ matrix.key }}
         run: |
           cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target "$RUST_TARGET"
-          mkdir -p "$RUNNER_TEMP/cli-resource-monitor/$KEY"
+          cargo build --locked --release --manifest-path native/iroh-direct/Cargo.toml --target "$RUST_TARGET"
+          mkdir -p "$RUNNER_TEMP/cli-resource-monitor/$KEY" "$RUNNER_TEMP/cli-iroh/$KEY"
           cp "native/resource-monitor/target/$RUST_TARGET/release/t3-resource-monitor" "$RUNNER_TEMP/cli-resource-monitor/$KEY/"
+          cp "native/iroh-direct/target/$RUST_TARGET/release/t3-iroh" "$RUNNER_TEMP/cli-iroh/$KEY/"
 
       - name: Build CLI single-executable
         run: node apps/server/scripts/cli.ts build-exe --verbose
@@ -234,7 +255,8 @@ jobs:
         run: |
           version="$VERSION"
           node scripts/build-cli-archive.ts --platform "$PLATFORM" --arch "$ARCH" --version "$version" \
-            --resource-monitor-dir "$RUNNER_TEMP/cli-resource-monitor" --output-dir release-cli
+            --resource-monitor-dir "$RUNNER_TEMP/cli-resource-monitor" --iroh-dir "$RUNNER_TEMP/cli-iroh" \
+            --output-dir release-cli
           ls -l release-cli
 
       - name: Smoke-test CLI archive

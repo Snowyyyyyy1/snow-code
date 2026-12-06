@@ -1,9 +1,13 @@
 import { EnvironmentId, type IrohDirectStatus, IrohNodeId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import * as TestClock from "effect/testing/TestClock";
 
 import { BearerConnectionProfile, type ConnectionRoute } from "./catalog.ts";
-import { mergeIrohRoute } from "./iroh.ts";
+import { irohRouteBaseUrl, mergeIrohRoute } from "./iroh.ts";
+import * as ClientCapabilities from "../platform/capabilities.ts";
 import { BearerConnectionTarget, RelayConnectionTarget } from "./model.ts";
 import { connectionRouteId, connectionRouteKind, routesAfterRemoving } from "./routes.ts";
 
@@ -99,4 +103,36 @@ describe("mergeIrohRoute", () => {
       ).toBeNull();
     }
   });
+});
+
+describe("irohRouteBaseUrl", () => {
+  const route = () => {
+    const merged = mergeIrohRoute({
+      routes: [bearerRoute("public", "https://host.example.com")],
+      activeRoute: bearerRoute("public", "https://host.example.com"),
+      status: online("a"),
+    });
+    const iroh = merged?.find((candidate) => connectionRouteKind(candidate) === "p2p");
+    if (iroh === undefined) throw new Error("expected a p2p route");
+    return iroh;
+  };
+
+  it.effect("treats a transport that never answers as no route once the warm timeout passes", () =>
+    Effect.gen(function* () {
+      const fiber = yield* irohRouteBaseUrl(route()).pipe(
+        Effect.provideService(ClientCapabilities.IrohTransport, { open: () => Effect.never }),
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("799 millis");
+      expect(fiber.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust("1 millis");
+      expect(yield* Fiber.join(fiber)).toEqual(Option.none());
+    }),
+  );
+
+  it.effect("has no route without a transport, as in browsers", () =>
+    Effect.gen(function* () {
+      expect(yield* irohRouteBaseUrl(route())).toEqual(Option.none());
+    }),
+  );
 });

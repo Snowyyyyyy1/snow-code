@@ -10,8 +10,11 @@
 use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     path::PathBuf,
-    sync::Arc,
-    time::Duration,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::{Duration, Instant},
 };
 
 use iroh::{
@@ -26,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use tokio::{
     io::{AsyncRead, AsyncWrite, AsyncWriteExt},
     net::TcpListener,
-    sync::{Mutex, mpsc},
+    sync::{Mutex, Notify, mpsc},
 };
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -72,8 +75,10 @@ pub enum Event {
     Listening { port: u16 },
     /// A client's QUIC connection to the host is up, or moved to another path.
     Path { direct: bool, rtt_ms: u64 },
-    /// A client's QUIC connection closed; the next loopback connection dials again.
+    /// A client's QUIC connection closed; the next loopback connection or warm dials again.
     Disconnected { reason: String },
+    /// A client stopped because no loopback connection was open for its idle period.
+    Idle,
 }
 
 pub type EventSink = mpsc::UnboundedSender<Event>;
@@ -291,6 +296,18 @@ impl Link {
         *current = Some(connection.clone());
         Ok(connection)
     }
+
+    async fn warm(self: &Arc<Self>) {
+        if let Err(error) = self.connection().await {
+            self.disconnected(error);
+        }
+    }
+
+    fn disconnected(&self, error: impl std::fmt::Display) {
+        let _ = self.events.send(Event::Disconnected {
+            reason: error.to_string(),
+        });
+    }
 }
 
 async fn report_paths(connection: Connection, events: EventSink) {
@@ -326,10 +343,35 @@ pub struct ClientOptions {
     pub direct_addrs: Vec<SocketAddr>,
     pub network: NetworkOptions,
     pub listen: SocketAddr,
+    /// Stops the forwarder once no loopback connection was open for this long, so an unused
+    /// forwarder neither holds a relay connection nor keeps a QUIC connection alive.
+    pub idle_stop: Option<Duration>,
+}
+
+/// A running loopback forwarder to one pinned host.
+pub struct Client {
+    pub port: u16,
+    link: Arc<Link>,
+    touched: Arc<std::sync::Mutex<Instant>>,
+    stop: Arc<Notify>,
+}
+
+impl Client {
+    /// Dials the host in the background unless the QUIC connection is already up.
+    pub fn warm(&self) {
+        *self.touched.lock().expect("touched lock") = Instant::now();
+        let link = self.link.clone();
+        tokio::spawn(async move { link.warm().await });
+    }
+
+    /// Closes the listener and the endpoint. Open loopback connections end with it.
+    pub fn stop(&self) {
+        self.stop.notify_one();
+    }
 }
 
 /// Starts a loopback forwarder and warms the QUIC connection in the background.
-pub async fn start_client(options: ClientOptions, events: EventSink) -> Result<u16> {
+pub async fn start_client(options: ClientOptions, events: EventSink) -> Result<Client> {
     start_client_with(options, events, None).await
 }
 
@@ -337,7 +379,7 @@ async fn start_client_with(
     options: ClientOptions,
     events: EventSink,
     relay_tls: Option<iroh::tls::CaTlsConfig>,
-) -> Result<u16> {
+) -> Result<Client> {
     let relays = parse_relays(&options.network.relays)?;
     let endpoint = bind_with(
         SecretKey::generate(),
@@ -367,43 +409,78 @@ async fn start_client_with(
         connection: Mutex::new(None),
         events: events.clone(),
     });
+    let client = Client {
+        port,
+        link: link.clone(),
+        touched: Arc::new(std::sync::Mutex::new(Instant::now())),
+        stop: Arc::new(Notify::new()),
+    };
     let _ = events.send(Event::Listening { port });
-    {
-        let link = link.clone();
-        tokio::spawn(async move {
-            if let Err(error) = link.connection().await {
-                let _ = link.events.send(Event::Disconnected {
-                    reason: error.to_string(),
+    client.warm();
+    tokio::spawn(forward(
+        listener,
+        link,
+        client.touched.clone(),
+        client.stop.clone(),
+        options.idle_stop,
+    ));
+    Ok(client)
+}
+
+async fn forward(
+    listener: TcpListener,
+    link: Arc<Link>,
+    touched: Arc<std::sync::Mutex<Instant>>,
+    stop: Arc<Notify>,
+    idle_stop: Option<Duration>,
+) {
+    let open = Arc::new(AtomicUsize::new(0));
+    let touch = {
+        let touched = touched.clone();
+        move || *touched.lock().expect("touched lock") = Instant::now()
+    };
+    loop {
+        let idle_at = idle_stop.map(|idle| *touched.lock().expect("touched lock") + idle);
+        tokio::select! {
+            accepted = listener.accept() => {
+                let Ok((socket, _)) = accepted else { break };
+                touch();
+                let _ = socket.set_nodelay(true);
+                let link = link.clone();
+                let open = open.clone();
+                let touch = touch.clone();
+                open.fetch_add(1, Ordering::SeqCst);
+                tokio::spawn(async move {
+                    match link.connection().await {
+                        Ok(connection) => match connection.open_bi().await {
+                            Ok((send, recv)) => splice(socket, send, recv).await,
+                            Err(error) => link.disconnected(error),
+                        },
+                        Err(error) => link.disconnected(error),
+                    }
+                    open.fetch_sub(1, Ordering::SeqCst);
+                    touch();
                 });
             }
-        });
-    }
-    tokio::spawn(async move {
-        while let Ok((socket, _)) = listener.accept().await {
-            let _ = socket.set_nodelay(true);
-            let link = link.clone();
-            tokio::spawn(async move {
-                let connection = match link.connection().await {
-                    Ok(connection) => connection,
-                    Err(error) => {
-                        let _ = link.events.send(Event::Disconnected {
-                            reason: error.to_string(),
-                        });
-                        return;
-                    }
-                };
-                match connection.open_bi().await {
-                    Ok((send, recv)) => splice(socket, send, recv).await,
-                    Err(error) => {
-                        let _ = link.events.send(Event::Disconnected {
-                            reason: error.to_string(),
-                        });
-                    }
+            () = stop.notified() => break,
+            () = sleep_until(idle_at) => {
+                if open.load(Ordering::SeqCst) == 0 {
+                    let _ = link.events.send(Event::Idle);
+                    break;
                 }
-            });
+                touch();
+            }
         }
-    });
-    Ok(port)
+    }
+    drop(listener);
+    link.endpoint.close().await;
+}
+
+async fn sleep_until(deadline: Option<Instant>) {
+    match deadline {
+        Some(deadline) => tokio::time::sleep_until(deadline.into()).await,
+        None => std::future::pending().await,
+    }
 }
 
 /// Clash and Surge answer every name from 198.18.0.0/15 in Fake-IP mode and proxy the TCP
@@ -578,9 +655,10 @@ mod tests {
     async fn start_forwarder(
         relay: &RelaySpec,
         node_id: EndpointId,
-    ) -> (u16, mpsc::UnboundedReceiver<Event>) {
+        idle_stop: Option<Duration>,
+    ) -> (Client, mpsc::UnboundedReceiver<Event>) {
         let (events, received) = mpsc::unbounded_channel();
-        let port = start_client_with(
+        let client = start_client_with(
             ClientOptions {
                 node_id,
                 direct_addrs: Vec::new(),
@@ -589,13 +667,14 @@ mod tests {
                     proxy_url: None,
                 },
                 listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+                idle_stop,
             },
             events,
             Some(iroh::tls::CaTlsConfig::insecure_skip_verify()),
         )
         .await
         .unwrap();
-        (port, received)
+        (client, received)
     }
 
     async fn round_trip(port: u16, message: &[u8]) -> Vec<u8> {
@@ -614,7 +693,8 @@ mod tests {
         let dir = tempdir();
         let (relay, _server) = relay().await;
         let (_host, node_id) = start_host(&relay, echo_upstream(dir.path())).await;
-        let (port, _events) = start_forwarder(&relay, node_id).await;
+        let (client, _events) = start_forwarder(&relay, node_id, None).await;
+        let port = client.port;
 
         let large = vec![7u8; 1 << 20];
         let (first, second) = tokio::join!(
@@ -645,7 +725,8 @@ mod tests {
         .unwrap();
         let (events, _received) = mpsc::unbounded_channel();
         tokio::spawn(serve_host(host.clone(), upstream.clone(), events));
-        let (port, mut client_events) = start_forwarder(&relay, secret_key.public()).await;
+        let (client, mut client_events) = start_forwarder(&relay, secret_key.public(), None).await;
+        let port = client.port;
         assert_eq!(round_trip(port, b"one").await, b"one");
 
         host.close().await;
@@ -665,6 +746,44 @@ mod tests {
         let (events, _received) = mpsc::unbounded_channel();
         tokio::spawn(serve_host(restarted, upstream, events));
         assert_eq!(round_trip(port, b"two").await, b"two");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_unused_forwarder_stops_after_its_idle_period_but_not_while_a_connection_is_open() {
+        let dir = tempdir();
+        let (relay, _server) = relay().await;
+        let (_host, node_id) = start_host(&relay, echo_upstream(dir.path())).await;
+        let idle = Duration::from_millis(600);
+        let (client, mut events) = start_forwarder(&relay, node_id, Some(idle)).await;
+
+        let mut held = tokio::net::TcpStream::connect(("127.0.0.1", client.port))
+            .await
+            .unwrap();
+        held.write_all(b"held").await.unwrap();
+        let mut echoed = [0u8; 4];
+        held.read_exact(&mut echoed).await.unwrap();
+        tokio::time::sleep(idle * 3).await;
+        assert!(
+            std::iter::from_fn(|| events.try_recv().ok()).all(|event| event != Event::Idle),
+            "stopped while a loopback connection was open"
+        );
+
+        drop(held);
+        let stopped = tokio::time::timeout(idle * 4, async {
+            while let Some(event) = events.recv().await {
+                if event == Event::Idle {
+                    return true;
+                }
+            }
+            false
+        })
+        .await;
+        assert_eq!(stopped, Ok(true));
+        assert!(
+            tokio::net::TcpStream::connect(("127.0.0.1", client.port))
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]

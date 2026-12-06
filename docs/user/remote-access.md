@@ -36,6 +36,14 @@ Join both devices to a tailnet with [MagicDNS and HTTPS certificates](https://ta
 - **Desktop**: Enable **Settings → Sharing & access → Tailscale HTTPS**.
 - **CLI**: Run `snw serve --tailscale-serve` or `snw pair --tailscale` (use `--tailscale-serve-port` if 443 is taken; remove with `tailscale serve --https=443 --set-path=/ off`).
 
+### Direct connections (P2P)
+
+The desktop app can reach a host over a direct encrypted connection that crosses home routers and NAT without a VPN or an open port. It needs your own [iroh relay](../../infra/iroh-relay/README.md) to introduce the two ends.
+
+- **Host**: In **Settings → Access → Direct connections**, enter the relay URL and access token and turn it on. It is off by default: while on, the host keeps a connection to your relay and opens a UDP port.
+- **Apps**: Nothing to set up. Apps already paired with the host learn the direct route the next time they connect and prefer it over public addresses and relays. The route shows as **P2P** in **Settings → Environments**.
+- Browsers keep their current route. When the direct connection is not up within a second, the app connects another way and switches later.
+
 ### Balance new threads across machines
 
 On web and desktop with 2+ connected machines, enable **Settings → Environments → Load balancing** (per client) to auto-select a host for new threads in shared projects. Set each machine to **Prefer**, **Normal**, **Less often**, or **Manual only**.

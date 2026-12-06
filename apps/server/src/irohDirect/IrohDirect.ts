@@ -130,6 +130,12 @@ const make = Effect.gen(function* () {
   const executableName = platform === "win32" ? "t3-iroh.exe" : "t3-iroh";
   const binaryCandidates = [
     environment.T3CODE_IROH_PATH,
+    path.resolve(
+      import.meta.dirname,
+      "iroh",
+      `${platform}-${yield* HostProcess.Architecture}`,
+      executableName,
+    ),
     path.resolve(import.meta.dirname, "iroh", executableName),
     path.resolve(import.meta.dirname, "../iroh", executableName),
     ...["../../../../native/iroh-direct", "../../../native/iroh-direct"].flatMap((crate) =>
@@ -199,7 +205,9 @@ const make = Effect.gen(function* () {
         switch (event.value.type) {
           case "ready":
             nodeId = event.value.nodeId;
-            return publish();
+            return Effect.logInfo("Direct connections online", { nodeId }).pipe(
+              Effect.andThen(publish()),
+            );
           case "relay":
             if (event.value.connected) relayConnected.add(event.value.url);
             else relayConnected.delete(event.value.url);

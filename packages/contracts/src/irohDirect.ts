@@ -14,9 +14,13 @@ export type IrohNodeId = typeof IrohNodeId.Type;
 
 export const IROH_RELAY_TOKEN_PATTERN = /^[!-~]{1,1024}$/;
 
+/** An https origin, or plain http on loopback for a local `iroh-relay --dev`. */
+export const IROH_RELAY_URL_PATTERN =
+  /^(?:https:\/\/[^/?#\\\s@]+|http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?)\/?$/i;
+
 /** A self-hosted iroh relay. Its `access.shared_token`, when set, admits only this host's clients. */
 export const IrohRelay = Schema.Struct({
-  url: Schema.String.check(Schema.isPattern(/^https:\/\/[^/?#\\\s@]+\/?$/i)),
+  url: Schema.String.check(Schema.isMaxLength(2048), Schema.isPattern(IROH_RELAY_URL_PATTERN)),
   token: Schema.optionalKey(Schema.String.check(Schema.isPattern(IROH_RELAY_TOKEN_PATTERN))),
 });
 export type IrohRelay = typeof IrohRelay.Type;
@@ -28,7 +32,7 @@ export const IrohDirectEndpoint = Schema.Struct({
 });
 export type IrohDirectEndpoint = typeof IrohDirectEndpoint.Type;
 
-export const IrohDirectProblem = Schema.Literals(["binary-missing", "start-failed", "relay"]);
+export const IrohDirectProblem = Schema.Literals(["binary-missing", "start-failed"]);
 export type IrohDirectProblem = typeof IrohDirectProblem.Type;
 
 /** What keeps enabled direct connections off on this server. */

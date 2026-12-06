@@ -388,6 +388,21 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
   },
 );
 
+/** Direct (iroh) routes need the desktop app's sidecar; browsers never get this capability. */
+const desktopIrohTransport = (bridge: DesktopBridge | undefined) => {
+  const openIrohForwarder = bridge?.openIrohForwarder;
+  if (openIrohForwarder === undefined) return null;
+  return ClientCapabilities.IrohTransport.of({
+    open: Effect.fn("web.connectionPlatform.irohTransport.open")(function* (input) {
+      const url = yield* Effect.tryPromise({
+        try: () => openIrohForwarder(input),
+        catch: () => null,
+      }).pipe(Effect.orElseSucceed(() => null));
+      return Option.fromNullishOr(url);
+    }),
+  });
+};
+
 /** Only the desktop app's own transport can check a host key; browsers have no such service. */
 const desktopHostKeyPinTrust = (bridge: DesktopBridge | undefined) => {
   const trustHostKeyPin = bridge?.trustHostKeyPin;
@@ -532,9 +547,14 @@ const layerCapabilities = Layer.effectContext(
       Context.add(ClientCapabilities.SshEnvironmentGateway, ssh),
     );
     const hostKeyPinTrust = desktopHostKeyPinTrust(window.desktopBridge);
-    return hostKeyPinTrust === null
-      ? capabilities
-      : Context.add(capabilities, ClientCapabilities.HostKeyPinTrust, hostKeyPinTrust);
+    const irohTransport = desktopIrohTransport(window.desktopBridge);
+    const withHostKeyPins =
+      hostKeyPinTrust === null
+        ? capabilities
+        : Context.add(capabilities, ClientCapabilities.HostKeyPinTrust, hostKeyPinTrust);
+    return irohTransport === null
+      ? withHostKeyPins
+      : Context.add(withHostKeyPins, ClientCapabilities.IrohTransport, irohTransport);
   }),
 );
 

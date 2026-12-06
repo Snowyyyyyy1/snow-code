@@ -539,7 +539,7 @@ jobs:
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: stable
-          components: rustfmt
+          components: rustfmt, clippy
 
       - name: Cache Rust builds
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -548,17 +548,21 @@ jobs:
             native/resource-monitor
             native/kde-snap-shot
             native/hyprland-snap-shot
+            native/iroh-direct
           save-if: ${{ env.SAVE_CACHE == 'true' }}
 
       - name: Check Rust formatting
         run: |
-          for crate in resource-monitor kde-snap-shot hyprland-snap-shot; do
+          for crate in resource-monitor kde-snap-shot hyprland-snap-shot iroh-direct; do
             cargo fmt --manifest-path "native/$crate/Cargo.toml" -- --check
           done
 
+      - name: Lint iroh-direct
+        run: cargo clippy --locked --all-targets --manifest-path native/iroh-direct/Cargo.toml -- -D warnings
+
       - name: Test Rust crates
         run: |
-          for crate in resource-monitor kde-snap-shot hyprland-snap-shot; do
+          for crate in resource-monitor kde-snap-shot hyprland-snap-shot iroh-direct; do
             cargo test --locked --manifest-path "native/$crate/Cargo.toml"
           done
 

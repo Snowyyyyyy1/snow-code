@@ -169,33 +169,28 @@ const logBackendObservabilitySettingsReadFailure = (
   );
 };
 
-function resourceMonitorBinaryName(platform: NodeJS.Platform): string {
-  return platform === "win32" ? "t3-resource-monitor.exe" : "t3-resource-monitor";
-}
-
-const resolveResourceMonitorPath = Effect.fn(
-  "desktop.backendConfiguration.resolveResourceMonitorPath",
-)(function* () {
+/** Finds a native sidecar: the crate's build output in development, the bundled copy otherwise. */
+export const resolveNativeBinaryPath = Effect.fn(
+  "desktop.backendConfiguration.resolveNativeBinaryPath",
+)(function* (binary: { readonly crate: string; readonly resource: string; readonly name: string }) {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
-  const binaryName = resourceMonitorBinaryName(environment.platform);
+  const binaryName = environment.platform === "win32" ? `${binary.name}.exe` : binary.name;
   const candidates = environment.isDevelopment
-    ? [
+    ? ["release", "debug"].map((profile) =>
         environment.path.join(
           environment.rootDir,
-          "native/resource-monitor/target/release",
+          "native",
+          binary.crate,
+          "target",
+          profile,
           binaryName,
         ),
-        environment.path.join(
-          environment.rootDir,
-          "native/resource-monitor/target/debug",
-          binaryName,
-        ),
-      ]
+      )
     : environment.isPackaged
-      ? [environment.path.join(environment.resourcesPath, "resource-monitor", binaryName)]
+      ? [environment.path.join(environment.resourcesPath, binary.resource, binaryName)]
       : environment.resolveResourcePathCandidates(
-          environment.path.join("resource-monitor", binaryName),
+          environment.path.join(binary.resource, binaryName),
         );
 
   for (const candidate of candidates) {
@@ -206,6 +201,8 @@ const resolveResourceMonitorPath = Effect.fn(
 
   return Option.none<string>();
 });
+
+export const IROH_BINARY = { crate: "iroh-direct", resource: "iroh", name: "t3-iroh" } as const;
 
 const readPersistedBackendObservabilitySettings = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -526,6 +523,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
   function* (
     input: SharedBootstrapInput & {
       readonly resourceMonitorPath: Option.Option<string>;
+      readonly irohPath: Option.Option<string>;
       readonly cliPath: Option.Option<string>;
       readonly shellEnvironmentPrepared: boolean;
       readonly desktopAppUpdate: boolean;
@@ -577,6 +575,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
         ...backendChildEnvPatch(),
         ELECTRON_RUN_AS_NODE: "1",
         T3CODE_CLI_PATH: Option.getOrUndefined(input.cliPath),
+        T3CODE_IROH_PATH: Option.getOrUndefined(input.irohPath),
         [DESKTOP_HOST_SCOPE_ENV]: input.hostScope,
       },
       extendEnv: true,
@@ -862,10 +861,17 @@ export const make = Effect.gen(function* () {
 
   const buildWindowsPrimaryConfig = Effect.gen(function* () {
     const shared = yield* sharedInputs;
-    const resourceMonitorPath = yield* resolveResourceMonitorPath().pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
-    );
+    const resolveBinary = (binary: Parameters<typeof resolveNativeBinaryPath>[0]) =>
+      resolveNativeBinaryPath(binary).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
+      );
+    const resourceMonitorPath = yield* resolveBinary({
+      crate: "resource-monitor",
+      resource: "resource-monitor",
+      name: "t3-resource-monitor",
+    });
+    const irohPath = yield* resolveBinary(IROH_BINARY);
     const cliPath = yield* DesktopCliShim.install.pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
@@ -874,6 +880,7 @@ export const make = Effect.gen(function* () {
     return yield* resolvePrimaryStartConfig({
       ...shared,
       resourceMonitorPath,
+      irohPath,
       cliPath,
       shellEnvironmentPrepared,
       desktopAppUpdate: yield* Ref.get(desktopState.canInstallUpdates),

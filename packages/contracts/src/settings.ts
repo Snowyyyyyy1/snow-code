@@ -24,7 +24,7 @@ import {
   TrimmedString,
 } from "./baseSchemas.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
-import { IROH_RELAY_TOKEN_PATTERN } from "./irohDirect.ts";
+import { IROH_RELAY_TOKEN_PATTERN, IROH_RELAY_URL_PATTERN } from "./irohDirect.ts";
 import { UsageModelFilter } from "./usage.ts";
 import { SecretProviderId, SecretProviderSlug } from "./secretReference.ts";
 import { containsSecretReference, SettingsSecretValue } from "./settingsSecretValue.ts";
@@ -1082,6 +1082,13 @@ const VpsRelayOrigin = TrimmedString.check(
   }),
 );
 
+const IrohRelayOrigin = TrimmedString.check(
+  Schema.isMaxLength(2048),
+  Schema.makeFilter((value) => value === "" || IROH_RELAY_URL_PATTERN.test(value), {
+    expected: "an https origin such as https://iroh-relay.example.com",
+  }),
+);
+
 export const VpsRelaySettings = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** The relay's own https origin, where this host dials out. */
@@ -1117,7 +1124,7 @@ const IrohRelayToken = TrimmedString.check(
 export const IrohDirectSettings = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** The self-hosted iroh relay's https origin. iroh's public relays are never used. */
-  relayUrl: VpsRelayOrigin.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  relayUrl: IrohRelayOrigin.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** The relay's `access.shared_token`. Kept in the secret store. */
   relayToken: IrohRelayToken.pipe(secretSetting, Schema.withDecodingDefault(Effect.succeed(""))),
 }).check(
@@ -2189,7 +2196,7 @@ export const ServerSettingsPatch = Schema.Struct({
   irohDirect: Schema.optionalKey(
     Schema.Struct({
       enabled: Schema.optionalKey(Schema.Boolean),
-      relayUrl: Schema.optionalKey(VpsRelayOrigin),
+      relayUrl: Schema.optionalKey(IrohRelayOrigin),
       relayToken: Schema.optionalKey(IrohRelayToken),
     }),
   ),

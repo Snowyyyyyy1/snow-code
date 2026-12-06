@@ -1496,6 +1496,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("self-hosted remote access host name endpoint secret pin")],
   },
   {
+    id: "iroh-direct",
+    title: msg("Direct connections"),
+    to: "/settings/access",
+    searchTerms: [msg("p2p peer-to-peer iroh quic hole punching relay node id")],
+  },
+  {
     id: "tailscale-https",
     title: msg("Tailscale HTTPS"),
     to: "/settings/access",

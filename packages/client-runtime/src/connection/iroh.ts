@@ -1,4 +1,5 @@
 import type { IrohDirectEndpoint, IrohDirectStatus } from "@t3tools/contracts";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
@@ -102,7 +103,10 @@ export const irohRouteBaseUrl = Effect.fn("clientRuntime.connection.irohRouteBas
   if (profile?._tag !== "IrohConnectionProfile") return Option.none<string>();
   const transport = yield* Effect.serviceOption(ClientCapabilities.IrohTransport);
   if (Option.isNone(transport)) return Option.none<string>();
-  return yield* transport.value.open({ endpoint: profile.endpoint, timeoutMs });
+  // The transport crosses a process boundary; one that hangs must still leave the route silent.
+  return yield* transport.value
+    .open({ endpoint: profile.endpoint, timeoutMs })
+    .pipe(Effect.timeoutOption(Duration.millis(timeoutMs)), Effect.map(Option.flatten));
 });
 
 export const socketBaseUrl = (httpBaseUrl: string) => httpBaseUrl.replace(/^http:/, "ws:");

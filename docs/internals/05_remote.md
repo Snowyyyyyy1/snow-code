@@ -76,3 +76,34 @@ through `/api/preview/tunnel` on the environment's own origin:
 - Remote servers outlive client releases. Clients negotiate features via advertised capabilities
   rather than assuming version parity. Process replacement uses the
   [update protocol](./07_server-updates.md).
+
+## Direct (P2P) connections
+
+A host can offer a `p2p` route over [iroh](https://github.com/n0-computer/iroh): QUIC between the
+app and the host, hole punched through a self-hosted relay
+([infra/iroh-relay](../../infra/iroh-relay/README.md)), relayed until a direct path works. It ranks
+after LAN, Tailscale and VPN and before public addresses and relays. Web clients never get it.
+
+- **Off by default, and a server setting.** Turning it on binds UDP sockets and holds a relay
+  connection, so a host does neither until its owner enables it in Settings → Access. Private-network
+  mode and a managed policy that bars remote clients keep it off. No n0 relay, DNS discovery or
+  port mapping is ever contacted: the relay comes from settings, and the crate builds without
+  `portmapper`.
+- **A sidecar, not a native addon.** [`native/iroh-direct`](../../native/iroh-direct) builds
+  `t3-iroh`, which the server and the desktop main process run as a child over stdio JSON lines,
+  like the resource monitor. A crash or a leaked socket stays in that process, and Electron and Node
+  ABI changes never rebuild it. Mobile links the same crate as a library.
+- **Streams arrive tagged, never on loopback.** The host sidecar bridges each QUIC stream to a
+  private socket (0600) the server listens on, and the server tags those connections
+  (`RelayRoute` kind `p2p`) before HTTP sees them. A forwarded request therefore cannot pass
+  loopback or `X-Forwarded-For` trust; it authenticates with the client's bearer like any remote
+  request.
+- **The node id is the pin.** Apps learn the host's node id and relays from the server config over
+  an authenticated session, never over T3 Connect or the VPS relay, and dial only that node id.
+  QUIC's TLS proves the key, so the relay is untrusted transport. The route borrows the credential
+  of the route it was learned over and goes away with it, or when the host turns direct
+  connections off.
+- **Warm in the background, fall back fast.** The desktop runs one forwarder per host on loopback.
+  A route check gives it 800 ms to have a QUIC connection up; otherwise the route counts as silent
+  and the driver moves on after its usual head start. The forwarder keeps dialing, so a later
+  better-route check can switch to it, and it exits after two idle minutes.
