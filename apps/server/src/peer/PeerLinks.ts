@@ -6,6 +6,8 @@ import {
   EnvironmentId,
   type ExecutionEnvironmentCapabilities,
   HostKeyPin,
+  isManagedSettingPath,
+  managedPolicyDeniedMessage,
   MCP_PEER_LINK_SOFTWARE_ID,
   type PeerLink,
   type PeerLinkCreateInput,
@@ -338,6 +340,16 @@ const make = Effect.gen(function* () {
     Effect.map((settings) => settings.linkedEnvironmentsEnabled),
     Effect.orElseSucceed(() => false),
   );
+
+  const policy = serverSettings.managedPolicy;
+  const policyDenial =
+    policy !== undefined && isManagedSettingPath(policy, "linkedEnvironmentsEnabled")
+      ? enabled.pipe(
+          Effect.map((on) =>
+            on ? undefined : managedPolicyDeniedMessage(policy.organization, "linked environments"),
+          ),
+        )
+      : Effect.undefined;
 
   /** A fresh name for one link's token; the row records it. */
   const newSecretName = (pin: HostKeyPin | undefined) =>
@@ -858,8 +870,18 @@ const make = Effect.gen(function* () {
   });
 
   const list: PeerLinks["Service"]["list"] = Effect.gen(function* () {
+    const rows = yield* readRows;
     const now = yield* DateTime.now;
-    return yield* Effect.forEach(yield* readRows, (row) => statusOf(row, now), {
+    const denial = yield* policyDenial;
+    if (denial !== undefined) {
+      const links = yield* Effect.forEach(rows, toLink);
+      return links.map((link) => ({
+        ...link,
+        status: DateTime.isLessThanOrEqualTo(link.expiresAt, now) ? "expired" : "unreachable",
+        lastError: denial,
+      }));
+    }
+    return yield* Effect.forEach(rows, (row) => statusOf(row, now), {
       concurrency: "unbounded",
     });
   });
@@ -941,6 +963,10 @@ const make = Effect.gen(function* () {
 
   const resolve: PeerLinks["Service"]["resolve"] = Effect.fn("PeerLinks.resolve")(
     function* (environmentId) {
+      const denial = yield* policyDenial;
+      if (denial !== undefined) {
+        return yield* new PeerLinkError({ reason: "disabled", message: denial });
+      }
       const notLinked = new PeerLinkError({
         reason: "unknown_link",
         message: `This environment is not linked to ${environmentId}. t3_environment_links lists the linked ones.`,

@@ -12,7 +12,7 @@ See [Install Snow Code](./install.md#command-line) for installation (`curl -fsSL
 | `snw serve`               | Start the server without opening a browser (`--lan`, `--tailscale-serve`, `--host`, `--port`, `--base-dir`).                     |
 | `snw app [path]`          | Open a directory as a project/thread in the running desktop app.                                                                 |
 | `snw up`                  | Interactive setup for remote access (T3 Connect and/or LAN) plus background service (`--connect`, `--lan`, `--no-lan`, `--yes`). |
-| `snw connect`             | Manage T3 Connect (`snw connect`, `status`, `login`, `logout`, `link`, `unlink`).                                                |
+| `snw connect`             | Manage T3 Connect (`snw connect`, `--for <email>`, `request`, `status`, `login`, `logout`, `link`, `unlink`).                    |
 | `snw status`              | Show how other devices can reach this host (`--json`).                                                                           |
 | `snw pair`                | Generate a one-time pairing URL / QR code (`--tailscale`, `--scope <scope>`).                                                    |
 

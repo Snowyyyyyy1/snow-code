@@ -562,6 +562,7 @@ it.live("persists a pinned peer across restarts and removes its secret when unli
             laptop,
             ServerSecretStore.layer,
             Sqlite.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer)),
+            undefined,
             baseDir,
           ),
         );
