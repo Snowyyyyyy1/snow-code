@@ -3,7 +3,7 @@ import {
   createAtomCommandScheduler,
   createRuntimeCommand,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, HostKeyPin } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import { connectionAtomRuntime } from "./runtime";
@@ -47,7 +47,11 @@ export const updateBearerConnection = createRuntimeCommand(connectionAtomRuntime
 
 export const reachesEnvironment = createRuntimeCommand(connectionAtomRuntime, {
   label: "mobile:connection:reaches-environment",
-  execute: (input: { readonly host: string; readonly environmentId: EnvironmentId }) =>
+  execute: (input: {
+    readonly host: string;
+    readonly environmentId: EnvironmentId;
+    readonly hostKeyPin?: HostKeyPin;
+  }) =>
     ConnectionOnboarding.ConnectionOnboarding.pipe(
       Effect.flatMap((onboarding) => onboarding.reaches(input)),
     ),

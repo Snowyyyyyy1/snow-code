@@ -1,6 +1,6 @@
 import { msg } from "gt-i18n";
 import { detailFromError, translatableDetail } from "../errors/translatable.ts";
-import type { DesktopSshEnvironmentTarget, EnvironmentId } from "@t3tools/contracts";
+import type { DesktopSshEnvironmentTarget, EnvironmentId, HostKeyPin } from "@t3tools/contracts";
 import { resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -89,6 +89,7 @@ export class ConnectionOnboarding extends Context.Service<
     readonly reaches: (input: {
       readonly host: string;
       readonly environmentId: EnvironmentId;
+      readonly hostKeyPin?: HostKeyPin;
     }) => Effect.Effect<boolean>;
   }
 >()("@t3tools/client-runtime/connection/onboarding/ConnectionOnboarding") {}
@@ -233,7 +234,11 @@ const registerPairingConnection = Effect.fn(
 const REACHABILITY_TIMEOUT_MS = 6_000;
 
 const reachesEnvironment = Effect.fn("clientRuntime.connection.onboarding.reachesEnvironment")(
-  function* (input: { readonly host: string; readonly environmentId: EnvironmentId }) {
+  function* (input: {
+    readonly host: string;
+    readonly environmentId: EnvironmentId;
+    readonly hostKeyPin?: HostKeyPin;
+  }) {
     const httpBaseUrl = yield* Effect.try({
       try: () => normalizeHttpBaseUrl(input.host),
       catch: () =>
@@ -242,6 +247,10 @@ const reachesEnvironment = Effect.fn("clientRuntime.connection.onboarding.reache
           ...translatableDetail(msg("The environment URL is invalid.")),
         }),
     });
+    if (input.hostKeyPin !== undefined && new URL(httpBaseUrl).protocol !== "https:") {
+      return false;
+    }
+    yield* trustHostKey(httpBaseUrl, input.hostKeyPin);
     const descriptor = yield* fetchRemoteEnvironmentDescriptor({
       httpBaseUrl,
       timeoutMs: REACHABILITY_TIMEOUT_MS,
@@ -426,6 +435,11 @@ export const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
+  const pinTrust = yield* Effect.serviceOption(ClientCapabilities.HostKeyPinTrust);
+  const withPinTrust = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Option.isSome(pinTrust)
+      ? Effect.provideService(effect, ClientCapabilities.HostKeyPinTrust, pinTrust.value)
+      : effect;
 
   // Provisioning retains the delegated onboarding operation spans.
   return ConnectionOnboarding.of({
@@ -433,6 +447,7 @@ export const make = Effect.gen(function* () {
       function* (input) {
         return yield* registerPairingConnection(input);
       },
+      withPinTrust,
       Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
       Effect.provideService(ClientCapabilities.ClientPresentation, presentation),
       Effect.provideService(HttpClient.HttpClient, httpClient),
@@ -455,6 +470,7 @@ export const make = Effect.gen(function* () {
       function* (input) {
         return yield* reachesEnvironment(input);
       },
+      withPinTrust,
       Effect.provideService(HttpClient.HttpClient, httpClient),
     ),
   });

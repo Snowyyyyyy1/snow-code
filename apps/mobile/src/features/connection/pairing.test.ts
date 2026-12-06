@@ -1,3 +1,4 @@
+import { HostKeyPin } from "@t3tools/contracts";
 import { resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -29,6 +30,18 @@ describe("buildPairingUrl", () => {
       wsBaseUrl: "wss://remote.example.com/",
     });
   });
+
+  it("preserves hostKeyPin in the pairing URL fragment", () => {
+    const hostKeyPin = HostKeyPin.make(`sha256/${"A".repeat(43)}`);
+    const pairingUrl = buildPairingUrl("https://mini.relay.snw.moe", "pairing-token", hostKeyPin);
+
+    expect(resolveRemotePairingTarget({ pairingUrl })).toEqual({
+      credential: "pairing-token",
+      httpBaseUrl: "https://mini.relay.snw.moe/",
+      wsBaseUrl: "wss://mini.relay.snw.moe/",
+      hostKeyPin,
+    });
+  });
 });
 
 describe("extractPairingUrlFromQrPayload", () => {
@@ -50,6 +63,19 @@ describe("parsePairingUrl", () => {
     ).toEqual({
       host: "https://desktop.tailnet.ts.net",
       code: "pairing-token",
+    });
+  });
+
+  it("reads hostKey from the pairing URL fragment when present", () => {
+    const hostKey = HostKeyPin.make(`sha256/${"B".repeat(43)}`);
+    expect(
+      parsePairingUrl(
+        `https://mini.relay.snw.moe/pair#token=pairing-token&hostKey=${encodeURIComponent(hostKey)}`,
+      ),
+    ).toEqual({
+      host: "https://mini.relay.snw.moe",
+      code: "pairing-token",
+      hostKey,
     });
   });
 });

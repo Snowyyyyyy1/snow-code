@@ -1,3 +1,4 @@
+import { HostKeyPin } from "@t3tools/contracts";
 import { readHostedPairingRequest } from "@t3tools/shared/remote";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react-native";
@@ -5,6 +6,7 @@ import { msg } from "gt-react-native";
 import { m } from "../../i18n/messages";
 
 const MOBILE_PAIRING_URL_PARAM = "pairingUrl";
+const isHostKeyPin = Schema.is(HostKeyPin);
 
 function isIpLiteral(host: string): boolean {
   try {
@@ -30,38 +32,51 @@ export class PairingQrPayloadEmptyError extends Schema.TaggedError<PairingQrPayl
   }
 }
 
-export function buildPairingUrl(host: string, code: string): string {
+export function buildPairingUrl(host: string, code: string, hostKeyPin?: HostKeyPin): string {
   const h = host.trim();
   const c = code.trim();
   if (!h) return "";
   if (!c) return h;
 
+  const hashParams = new URLSearchParams([["token", c]]);
+  if (hostKeyPin !== undefined) {
+    hashParams.set("hostKey", hostKeyPin);
+  }
+  const hash = hashParams.toString();
+
   try {
     const url = new URL(h.includes("://") ? h : `${isIpLiteral(h) ? "http" : "https"}://${h}`);
     // The code goes to the address shown, so a query cannot name another destination.
     url.search = "";
-    url.hash = new URLSearchParams([["token", c]]).toString();
+    url.hash = hash;
     return url.toString();
   } catch {
-    return `${h}#token=${c}`;
+    return `${h}#${hash}`;
   }
 }
 
-export function parsePairingUrl(url: string): { host: string; code: string } {
+export function parsePairingUrl(url: string): {
+  readonly host: string;
+  readonly code: string;
+  readonly hostKey?: HostKeyPin;
+} {
   const trimmed = url.trim();
   if (!trimmed) return { host: "", code: "" };
 
   try {
     const parsed = new URL(trimmed);
+    const hashParams = new URLSearchParams(parsed.hash.slice(1));
+    const rawHostKey = hashParams.get("hostKey")?.trim();
+    const hostKey = rawHostKey !== undefined && isHostKeyPin(rawHostKey) ? rawHostKey : undefined;
     const hostedPairingRequest = readHostedPairingRequest(parsed);
     if (hostedPairingRequest) {
       return {
         host: hostedPairingRequest.host.replace(/\/$/, ""),
         code: hostedPairingRequest.token,
+        ...(hostKey === undefined ? {} : { hostKey }),
       };
     }
 
-    const hashParams = new URLSearchParams(parsed.hash.slice(1));
     const hashToken = hashParams.get("token");
     const queryToken = parsed.searchParams.get("token");
     const code = hashToken || queryToken || "";
@@ -69,7 +84,11 @@ export function parsePairingUrl(url: string): { host: string; code: string } {
     parsed.hash = "";
     parsed.search = "";
     parsed.pathname = "/";
-    return { host: parsed.toString().replace(/\/$/, ""), code };
+    return {
+      host: parsed.toString().replace(/\/$/, ""),
+      code,
+      ...(hostKey === undefined ? {} : { hostKey }),
+    };
   } catch {
     return { host: trimmed, code: "" };
   }

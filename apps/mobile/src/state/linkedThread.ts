@@ -42,12 +42,19 @@ export type LinkedEnvironmentConnectState =
   | { readonly phase: "idle" | "connecting" }
   | { readonly phase: "unreachable"; readonly label: string };
 
+export type LinkedEnvironmentConnectTarget = Pick<
+  LinkedThreadTarget,
+  "viaEnvironmentId" | "environmentId" | "label"
+>;
+
 /**
- * Connects this app to the environment `target` lives in. One step when the linking environment
+ * Connects this app to the environment `target` names. One step when the linking environment
  * can get a pairing for this app; otherwise the caller opens the add-environment screen, which
  * reads what was learned about the machine.
  */
-export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
+export function useConnectLinkedEnvironment(
+  target: LinkedEnvironmentConnectTarget | LinkedThreadTarget,
+) {
   const setPrefill = useAtomSet(linkedEnvironmentPrefillAtom);
   const mayPair = useAtomValue(
     peerLinkEnvironment.pairClient.permissionAtom(target.viaEnvironmentId),
@@ -66,17 +73,21 @@ export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
         if (!mayPair) return null;
         const result = await requestPairing({
           environmentId: target.viaEnvironmentId,
-          input: { environmentId: target.environmentId },
+          input: { environmentId: target.environmentId, acceptsHostKeyPin: true },
         });
         return result._tag === "Success" ? result.value : null;
       },
-      reaches: async (host) => {
-        const result = await reaches({ host, environmentId: target.environmentId });
+      reaches: async (host, hostKeyPin) => {
+        const result = await reaches({
+          host,
+          environmentId: target.environmentId,
+          ...(hostKeyPin === undefined ? {} : { hostKeyPin }),
+        });
         return result._tag === "Success" && result.value;
       },
-      pair: async ({ host, pairingCode }) => {
+      pair: async ({ host, pairingCode, hostKeyPin }) => {
         const result = await pair({
-          pairingUrl: buildPairingUrl(host, pairingCode),
+          pairingUrl: buildPairingUrl(host, pairingCode, hostKeyPin),
           expectedEnvironmentId: target.environmentId,
         });
         return result._tag === "Success";
@@ -88,7 +99,12 @@ export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
         : { phase: "idle" },
     );
     if (outcome.type === "manual") {
-      setPrefill({ environmentId: target.environmentId, label: outcome.label, host: outcome.host });
+      setPrefill({
+        environmentId: target.environmentId,
+        label: outcome.label,
+        host: outcome.host,
+        ...(outcome.hostKeyPin === undefined ? {} : { hostKeyPin: outcome.hostKeyPin }),
+      });
     }
     return outcome;
   };

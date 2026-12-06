@@ -100,27 +100,31 @@ export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
           peerLinkEnvironment.pairClient,
           {
             environmentId: target.viaEnvironmentId,
-            input: { environmentId: target.environmentId },
+            input: { environmentId: target.environmentId, acceptsHostKeyPin: true },
           },
           quiet,
         );
         return result._tag === "Success" ? result.value : null;
       },
-      reaches: async (host) => {
+      reaches: async (host, hostKeyPin) => {
         const result = await runAtomCommand(
           appAtomRegistry,
           reachesEnvironment,
-          { host, environmentId: target.environmentId },
+          {
+            host,
+            environmentId: target.environmentId,
+            ...(hostKeyPin === undefined ? {} : { hostKeyPin }),
+          },
           quiet,
         );
         return result._tag === "Success" && result.value;
       },
-      pair: async ({ host, pairingCode }) => {
+      pair: async ({ host, pairingCode, hostKeyPin }) => {
         const result = await runAtomCommand(
           appAtomRegistry,
           connectExpectedPairingUrl,
           {
-            pairingUrl: buildPairingUrl(host, pairingCode),
+            pairingUrl: buildPairingUrl(host, pairingCode, hostKeyPin),
             expectedEnvironmentId: target.environmentId,
           },
           quiet,

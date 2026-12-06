@@ -105,6 +105,7 @@ vi.mock("../layout/workspace/workspace-selection-store", () => ({
 }));
 vi.mock("../cloud/publicConfig", () => ({ hasCloudPublicConfig: () => false }));
 vi.mock("./CloudEnvironmentRows", () => ({ CloudEnvironmentRows: () => null }));
+vi.mock("./LinkedEnvironmentsSection", () => ({ LinkedEnvironmentsSection: () => null }));
 vi.mock("./environmentSections", () => ({
   splitEnvironmentSections: () => ({ connectedCloudEnvironments: [] }),
 }));
@@ -162,6 +163,42 @@ it("splits a pasted pairing link and preserves the code during address edits", (
       expect(address.value).toBe(value);
       expect(code.value).toBe("replacement-code");
     }
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it("preserves hostKey when pasting and submitting a pinned pairing link", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.stubGlobal("__DEV__", false);
+  harness.pendingConnectionError = null;
+  harness.connectPress.mockReset();
+  harness.connectPress.mockResolvedValue({ ok: true, error: null });
+  const hostKey = `sha256/${"A".repeat(43)}`;
+  const container = document.createElement("div");
+  const root = createRoot(container);
+
+  try {
+    act(() => root.render(<ConnectionsNewRouteScreen route={{ params: undefined }} />));
+    const address = container.querySelector<HTMLInputElement>('input[aria-label="Address"]')!;
+    const submit = container.querySelector<HTMLButtonElement>('button[aria-label="submit"]')!;
+
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+        address,
+        `https://mini.relay.snw.moe/pair#token=test-code&hostKey=${encodeURIComponent(hostKey)}`,
+      );
+      address.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    await act(async () => {
+      submit.click();
+    });
+
+    expect(harness.connectPress).toHaveBeenCalledWith(
+      `https://mini.relay.snw.moe/#token=test-code&hostKey=${encodeURIComponent(hostKey)}`,
+      undefined,
+    );
   } finally {
     act(() => root.unmount());
   }

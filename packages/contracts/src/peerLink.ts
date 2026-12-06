@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 
 import { AuthEnvironmentScope, AuthMcpClientAccess } from "./auth.ts";
 import { EnvironmentId, ThreadId, TrimmedNonEmptyString, TurnItemId } from "./baseSchemas.ts";
+import { HostKeyPin } from "./vpsRelay.ts";
 
 /**
  * A link from this environment to another one (the peer). This environment
@@ -161,7 +162,11 @@ export class PeerLinkThreadReadError extends Schema.TaggedError<PeerLinkThreadRe
 ) {}
 
 /** A client of this environment asks to pair with one it links to, without typing a code. */
-export const PeerLinkClientPairingInput = Schema.Struct({ environmentId: EnvironmentId });
+export const PeerLinkClientPairingInput = Schema.Struct({
+  environmentId: EnvironmentId,
+  /** True when the client checks host key pins and can redeem a pinned peer's credential safely. */
+  acceptsHostKeyPin: Schema.optionalKey(Schema.Boolean),
+});
 export type PeerLinkClientPairingInput = typeof PeerLinkClientPairingInput.Type;
 
 /**
@@ -180,6 +185,8 @@ const peerLinkClientPairingTarget = {
   label: Schema.String,
   /** The addresses this environment reaches the linked one at; the client tries them itself. */
   urls: Schema.Array(TrimmedNonEmptyString),
+  /** Present when the linked peer requires TLS host-key pinning on the client. */
+  hostKeyPin: Schema.optionalKey(HostKeyPin),
 };
 
 /**

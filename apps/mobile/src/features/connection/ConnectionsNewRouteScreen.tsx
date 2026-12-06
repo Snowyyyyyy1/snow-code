@@ -10,9 +10,10 @@ import {
   StackActions,
   useIsFocused,
   useNavigation,
+  useRoute,
   type StaticScreenProps,
 } from "@react-navigation/native";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, HostKeyPin } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useRef, useState } from "react";
 import { Linking, Pressable, StyleSheet, View } from "react-native";
@@ -29,6 +30,7 @@ import { useRemoteConnections } from "../../state/use-remote-environment-registr
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { CloudEnvironmentRows } from "./CloudEnvironmentRows";
+import { LinkedEnvironmentsSection } from "./LinkedEnvironmentsSection";
 import {
   autoConnectReport,
   devAutoConnectAttemptAtom,
@@ -75,16 +77,28 @@ function PairingForm({
 }: {
   readonly routePairingUrl: string;
   readonly routeFor: EnvironmentId | undefined;
-  readonly linked: { readonly label: string; readonly host: string | null } | null;
+  readonly linked: {
+    readonly label: string;
+    readonly host: string | null;
+    readonly hostKeyPin?: HostKeyPin;
+  } | null;
 }) {
   const gt = useGT();
-  const { connectionPairingUrl, onChangeConnectionPairingUrl, onConnectPress } =
-    useRemoteConnections();
+  const {
+    connectedEnvironments,
+    connectionPairingUrl,
+    onChangeConnectionPairingUrl,
+    onConnectPress,
+  } = useRemoteConnections();
   const navigation = useNavigation();
+  const route = useRoute();
   const insets = useSafeAreaInsets();
   const [initialPairing] = useState(() => parsePairingUrl(routePairingUrl || connectionPairingUrl));
   const [hostInput, setHostInput] = useState(linked?.host ?? initialPairing.host);
   const [codeInput, setCodeInput] = useState(initialPairing.code);
+  const [hostKeyPin, setHostKeyPin] = useState<HostKeyPin | undefined>(
+    linked?.hostKeyPin ?? initialPairing.hostKey,
+  );
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   // The user's own edit or submit dismisses the dev auto-connect report.
@@ -124,8 +138,12 @@ function PairingForm({
     if (pairing.code) {
       setHostInput(pairing.host);
       setCodeInput(pairing.code);
+      setHostKeyPin(pairing.hostKey);
     } else {
       setHostInput(value);
+      if (value.trim() !== (linked?.host ?? "")) {
+        setHostKeyPin(undefined);
+      }
     }
     clearError();
   };
@@ -161,9 +179,10 @@ function PairingForm({
 
     try {
       const pairingUrl = extractPairingUrlFromQrPayload(data);
-      const { host, code } = parsePairingUrl(pairingUrl);
+      const { host, code, hostKey } = parsePairingUrl(pairingUrl);
       setHostInput(host);
       setCodeInput(code);
+      setHostKeyPin(hostKey);
       onChangeConnectionPairingUrl(pairingUrl);
       setScanComplete(true);
       setScannerLocked(false);
@@ -181,8 +200,19 @@ function PairingForm({
     }
   };
 
+  const finishAdded = () => {
+    if (!navigation.isFocused()) return;
+    // Replacing with Home would nest it inside any sheet below; return to the opener.
+    if (!navigation.canGoBack()) {
+      navigation.dispatch(StackActions.replace("Home"));
+    } else {
+      // Added from the Settings list, the new environment shows on Environments.
+      leaveSettingsPage(navigation, workspaceHasColumns(), "SettingsEnvironments");
+    }
+  };
+
   const handleSubmit = async () => {
-    const pairingUrl = buildPairingUrl(hostInput, codeInput);
+    const pairingUrl = buildPairingUrl(hostInput, codeInput, hostKeyPin);
     setOwnAttempt(true);
     setSubmitError(null);
     setIsSubmitting(true);
@@ -198,15 +228,15 @@ function PairingForm({
         : Haptics.NotificationFeedbackType.Error,
     );
     if (outcome.ok) {
-      // Replacing with Home would nest it inside any sheet below; return to the opener.
-      if (!navigation.canGoBack()) {
-        navigation.dispatch(StackActions.replace("Home"));
-      } else {
-        // Added from the Settings list, the new environment shows on Environments.
-        leaveSettingsPage(navigation, workspaceHasColumns(), "SettingsEnvironments");
-      }
+      finishAdded();
     }
   };
+
+  const manualRoute =
+    route.name === "SettingsEnvironmentNew" ? "SettingsEnvironmentNew" : "ConnectionsNew";
+  const onlineEnvironments = linked
+    ? []
+    : connectedEnvironments.filter((environment) => environment.connectionState === "connected");
 
   return (
     <SettingsScreen
@@ -291,6 +321,17 @@ function PairingForm({
                   : gt`For machines on your local network or tailnet. The machine keeps its own provider credentials.`)}
             </Text>
           </View>
+
+          {onlineEnvironments.map((environment) => (
+            <LinkedEnvironmentsSection
+              key={environment.environmentId}
+              environmentId={environment.environmentId}
+              environmentLabel={environment.environmentLabel}
+              unaddedOnly
+              manualRoute={manualRoute}
+              onConnected={finishAdded}
+            />
+          ))}
 
           {hasCloudPublicConfig() ? <T3ConnectSection /> : null}
         </View>

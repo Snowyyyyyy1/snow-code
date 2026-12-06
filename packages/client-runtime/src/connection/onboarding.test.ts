@@ -770,5 +770,41 @@ describe("connection onboarding", () => {
         });
       }),
     );
+
+    it.effect(
+      "trusts hostKeyPin before probing reaches and rejects plain http for a pinned host",
+      () =>
+        Effect.gen(function* () {
+          const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
+          const trusted: Array<{ origin: string; pin: string; requestsBefore: number }> = [];
+          const testLayer = Layer.fresh(Onboarding.layer).pipe(
+            Layer.provide(
+              Layer.merge(layerPinTrust(trusted, calls), layerPairingOnboarding(undefined, calls)),
+            ),
+          );
+
+          const [httpOk, httpsOk] = yield* Effect.gen(function* () {
+            const onboarding = yield* Onboarding.ConnectionOnboarding;
+            const http = yield* onboarding.reaches({
+              host: "http://192.168.1.20:3773",
+              environmentId: EnvironmentId.make("environment-paired"),
+              hostKeyPin: PIN,
+            });
+            expect(calls).toHaveLength(0);
+            const https = yield* onboarding.reaches({
+              host: "https://mini.relay.example.test",
+              environmentId: EnvironmentId.make("environment-paired"),
+              hostKeyPin: PIN,
+            });
+            return [http, https] as const;
+          }).pipe(Effect.provide(testLayer));
+
+          expect(httpOk).toBe(false);
+          expect(httpsOk).toBe(true);
+          expect(trusted).toEqual([
+            { origin: "https://mini.relay.example.test", pin: PIN, requestsBefore: 0 },
+          ]);
+        }),
+    );
   });
 });

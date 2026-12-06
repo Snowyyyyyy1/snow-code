@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   EventId,
+  HostKeyPin,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadStreamItem,
   type PeerLinkClientPairingResult,
@@ -144,32 +145,58 @@ describe("connectLinkedEnvironment", () => {
   };
   const connect = (
     pairing: PeerLinkClientPairingResult | null,
-    reachable: ReadonlyArray<string> | ((host: string) => Promise<boolean>),
+    reachable:
+      | ReadonlyArray<string>
+      | ((host: string, hostKeyPin?: HostKeyPin) => Promise<boolean>),
     paired = true,
   ) => {
-    const pairs: Array<{ host: string; pairingCode: string }> = [];
+    const pairs: Array<{ host: string; pairingCode: string; hostKeyPin?: HostKeyPin }> = [];
+    const reachedPins: Array<HostKeyPin | undefined> = [];
     return connectLinkedEnvironment({
       label: "vm (saved name)",
       requestPairing: async () => pairing,
-      reaches:
-        typeof reachable === "function" ? reachable : async (host) => reachable.includes(host),
+      reaches: async (host, hostKeyPin) => {
+        reachedPins.push(hostKeyPin);
+        return typeof reachable === "function"
+          ? reachable(host, hostKeyPin)
+          : reachable.includes(host);
+      },
       pair: async (input) => {
         pairs.push(input);
         return paired;
       },
-    }).then((outcome) => ({ outcome, pairs }));
+    }).then((outcome) => ({ outcome, pairs, reachedPins }));
   };
 
   it("redeems the pairing at the first address this device reaches", async () => {
-    expect(await connect(credential, [tailnet])).toEqual({
+    const first = await connect(credential, [tailnet]);
+    expect({ outcome: first.outcome, pairs: first.pairs }).toEqual({
       outcome: { type: "connected" },
       pairs: [{ host: tailnet, pairingCode: "ONE-TIME" }],
     });
     expect((await connect(credential, [tailnet, lan])).pairs[0]?.host).toBe(lan);
   });
 
+  it("passes hostKeyPin to reaches and pair for a pinned peer", async () => {
+    const hostKeyPin = HostKeyPin.make(`sha256/${"B".repeat(43)}`);
+    const pinned: PeerLinkClientPairingResult = { ...credential, hostKeyPin };
+    const result = await connect(pinned, [tailnet]);
+    expect(result.outcome).toEqual({ type: "connected" });
+    expect(result.reachedPins).toEqual([hostKeyPin, hostKeyPin]);
+    expect(result.pairs).toEqual([{ host: tailnet, pairingCode: "ONE-TIME", hostKeyPin }]);
+
+    const manualFallback = await connect(pinned, [tailnet], false);
+    expect(manualFallback.outcome).toEqual({
+      type: "manual",
+      label: "VM",
+      host: tailnet,
+      hostKeyPin,
+    });
+  });
+
   it("says the machine is out of reach, and spends nothing, when no address answers", async () => {
-    expect(await connect(credential, [])).toEqual({
+    const result = await connect(credential, []);
+    expect({ outcome: result.outcome, pairs: result.pairs }).toEqual({
       outcome: { type: "unreachable", label: "VM" },
       pairs: [],
     });
@@ -180,10 +207,13 @@ describe("connectLinkedEnvironment", () => {
       outcome: { type: "manual", label: "VM", host },
       pairs: [],
     });
-    expect(await connect(unsupported, [tailnet])).toEqual(manual(tailnet));
+    const first = await connect(unsupported, [tailnet]);
+    expect({ outcome: first.outcome, pairs: first.pairs }).toEqual(manual(tailnet));
     // An address the user can correct beats an empty field.
-    expect(await connect(unsupported, [])).toEqual(manual(lan));
-    expect(await connect({ ...unsupported, urls: [] }, [])).toEqual(manual(null));
+    const second = await connect(unsupported, []);
+    expect({ outcome: second.outcome, pairs: second.pairs }).toEqual(manual(lan));
+    const third = await connect({ ...unsupported, urls: [] }, []);
+    expect({ outcome: third.outcome, pairs: third.pairs }).toEqual(manual(null));
     // The linking environment never answered, so only the client's own name is known.
     expect((await connect(null, [lan])).outcome).toEqual({
       type: "manual",
