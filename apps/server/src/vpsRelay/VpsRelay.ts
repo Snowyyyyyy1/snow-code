@@ -4,9 +4,11 @@ import * as NodeTls from "node:tls";
 import {
   isVpsRelayCredential,
   type VpsRelayEndpoint,
+  type VpsRelayProblem,
   type VpsRelaySettings,
   type VpsRelayStatus,
 } from "@t3tools/contracts";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -27,6 +29,8 @@ import * as ServerSettingsService from "../serverSettings.ts";
 import { drainHeldHooksOnce, makeHeldHooksClient } from "./heldHooks.ts";
 import { loadHostIdentity } from "./hostIdentity.ts";
 import { connectRelayLink, reconnectDelay } from "./relayLink.ts";
+import { connectRelayQuic } from "./relayQuic.ts";
+import { resolveRelayQuicBinary } from "./relayQuicBinary.ts";
 
 /** Held hooks poll on this cadence; a hooks-pending control message wakes the drain sooner. */
 const HELD_HOOKS_DELAY = Duration.seconds(30);
@@ -65,6 +69,7 @@ const make = Effect.gen(function* () {
   const webhookDelivery = yield* WebhookDelivery.WebhookDelivery;
   const sink = yield* VpsRelayConnectionSink;
   const sessions = yield* SessionStore.SessionStore;
+  const featureFlags = yield* FeatureFlags.FeatureFlags;
   const path = yield* Path.Path;
   const statusRef = yield* SubscriptionRef.make<VpsRelayStatus | undefined>(undefined);
   const setStatus = (status: VpsRelayStatus | undefined) => SubscriptionRef.set(statusRef, status);
@@ -148,6 +153,49 @@ const make = Effect.gen(function* () {
       }
     }).pipe(Effect.forkScoped);
 
+    // QUIC runs beside the TCP link and never replaces it: the relay routes a client over QUIC only
+    // while this host holds a live QUIC connection, and every other client takes the TCP link.
+    let quicActive = false;
+    let pool: { readonly poolSize: number; readonly problem?: VpsRelayProblem } | undefined;
+    // A late report from this generation must not overwrite the next one's status.
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        pool = undefined;
+      }),
+    );
+    const publishConnected = () => {
+      if (pool === undefined) return;
+      runSync(
+        setStatus({
+          state: "connected",
+          endpoint,
+          poolSize: pool.poolSize,
+          transport: quicActive ? "quic" : "legacy",
+          ...(pool.problem === undefined ? {} : { problem: pool.problem }),
+        }),
+      );
+    };
+    if (featureFlags.relayQuic) {
+      const binary = yield* resolveRelayQuicBinary();
+      if (Option.isNone(binary)) {
+        yield* Effect.logInfo(
+          "The VPS relay QUIC transport is on but has no binary here; using TCP.",
+        );
+      } else {
+        yield* connectRelayQuic({
+          binary: binary.value,
+          relay,
+          secureContext,
+          onClient,
+          onActiveChange: (active) => {
+            quicActive = active;
+            publishConnected();
+          },
+          log: (message, fields) => runSync(Effect.logDebug(message, fields)),
+        }).pipe(Effect.forkScoped);
+      }
+    }
+
     yield* setStatus({ state: "connecting", endpoint });
     let attempt = 0;
     while (true) {
@@ -158,17 +206,13 @@ const make = Effect.gen(function* () {
           secureContext,
           onClient,
           onHooksPending: () => Queue.offerUnsafe(hookWakes, undefined),
-          onPoolChange: (poolSize, problem) =>
-            runSync(
-              setStatus({
-                state: "connected",
-                endpoint,
-                poolSize,
-                ...(problem === undefined ? {} : { problem }),
-              }),
-            ),
+          onPoolChange: (poolSize, problem) => {
+            pool = { poolSize, ...(problem === undefined ? {} : { problem }) };
+            publishConnected();
+          },
         }),
       );
+      pool = undefined;
       const elapsed = (yield* Clock.monotonicTimeNanos) - startedAt;
       attempt = disconnected.connected && elapsed >= 30_000_000_000n ? 1 : attempt + 1;
       const { problem } = disconnected;

@@ -524,7 +524,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -539,7 +539,7 @@ jobs:
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: stable
-          components: rustfmt
+          components: rustfmt, clippy
 
       - name: Cache Rust builds
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -548,19 +548,38 @@ jobs:
             native/resource-monitor
             native/kde-snap-shot
             native/hyprland-snap-shot
+            native/relay-quic
           save-if: ${{ env.SAVE_CACHE == 'true' }}
 
       - name: Check Rust formatting
         run: |
-          for crate in resource-monitor kde-snap-shot hyprland-snap-shot; do
+          for crate in resource-monitor kde-snap-shot hyprland-snap-shot relay-quic; do
             cargo fmt --manifest-path "native/$crate/Cargo.toml" -- --check
           done
 
       - name: Test Rust crates
         run: |
-          for crate in resource-monitor kde-snap-shot hyprland-snap-shot; do
+          for crate in resource-monitor kde-snap-shot hyprland-snap-shot relay-quic; do
             cargo test --locked --manifest-path "native/$crate/Cargo.toml"
           done
+
+      - name: Lint the relay QUIC sidecar
+        run: cargo clippy --locked --all-targets --manifest-path native/relay-quic/Cargo.toml -- -D warnings
+
+      # The relay's tests skip their real-QUIC cases without this binary, so this is the one place
+      # they run against the sidecar the relay image and the desktop app ship.
+      - name: Build the relay QUIC sidecar
+        run: cargo build --locked --release --manifest-path native/relay-quic/Cargo.toml
+
+      - name: Setup relay test dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/vps-relay...
+
+      - name: Test the relay over real QUIC
+        run: |
+          SNW_RELAY_QUIC_BINARY="$PWD/native/relay-quic/target/release/snw-relay-quic" \
+            vp run --filter @t3tools/vps-relay test src/quic.test.ts
 
   mobile_native:
     name: Mobile Native Static Analysis

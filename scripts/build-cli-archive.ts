@@ -432,7 +432,8 @@ export const signMacArchiveContents = Effect.fn("signMacArchiveContents")(functi
         entry.endsWith(".node") ||
         entry.endsWith(".dylib") ||
         entry.endsWith("spawn-helper") ||
-        entry.endsWith("t3-resource-monitor"),
+        entry.endsWith("t3-resource-monitor") ||
+        entry.endsWith("snw-relay-quic"),
     )
     .map((entry) => path.join(input.contentDir, entry));
 
@@ -590,6 +591,7 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   readonly version: string;
   readonly outputDir: string;
   readonly resourceMonitorDir: Option.Option<string>;
+  readonly relayQuicDir: Option.Option<string>;
   readonly notarySubmissionFile: Option.Option<string>;
 }) {
   const fs = yield* FileSystem.FileSystem;
@@ -636,6 +638,14 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   yield* fs.copyFile(builtExecutable, path.join(contentDir, executableName));
   yield* stageWebClient(webClient, path.join(contentDir, "client"));
   yield* fs.copy(resourceMonitorDir, path.join(contentDir, "resource-monitor"));
+  // The QUIC sidecar is optional: without it the relay link stays on TCP.
+  if (Option.isSome(input.relayQuicDir)) {
+    yield* requireInput(
+      input.relayQuicDir.value,
+      "Build the relay QUIC sidecar or drop --relay-quic-dir.",
+    );
+    yield* fs.copy(input.relayQuicDir.value, path.join(contentDir, "relay-quic"));
+  }
   yield* stageRuntimeExternals({
     repoRoot,
     stageDir: contentDir,
@@ -722,6 +732,12 @@ const command = Command.make(
     resourceMonitorDir: Flag.String("resource-monitor-dir").pipe(
       Flag.withDescription(
         "Directory laid out like dist/resource-monitor (defaults to apps/server/dist/resource-monitor).",
+      ),
+      Flag.optional,
+    ),
+    relayQuicDir: Flag.String("relay-quic-dir").pipe(
+      Flag.withDescription(
+        "Directory holding the snw-relay-quic executable for this target. Left out, the archive ships without QUIC.",
       ),
       Flag.optional,
     ),

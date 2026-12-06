@@ -220,6 +220,8 @@ services:
     restart: unless-stopped
     ports:
       - "$PORT:$PORT"
+      # UDP is for the optional QUIC link; nothing listens on it until config.json sets "quic".
+      - "$PORT:$PORT/udp"
     volumes:
       - /etc/vps-relay/config.json:/etc/vps-relay/config.json:ro
       - /etc/vps-relay/tls:/etc/vps-relay/tls:ro

@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema";
 import WebSocket, { WebSocketServer } from "ws";
 
 import { sha256 } from "../src/config.ts";
+import type { QuicTransport } from "../src/quicSidecar.ts";
 import { startRelay, type Relay, type RelayLimits, type RelayLogEvent } from "../src/relay.ts";
 import { TEST_IDENTITIES } from "./certificates.ts";
 
@@ -75,7 +76,7 @@ export interface TestRelay {
 
 export const startTestRelay = async (
   limits: Partial<RelayLimits> = {},
-  options: { readonly databaseFile?: string } = {},
+  options: { readonly databaseFile?: string; readonly quicTransport?: QuicTransport } = {},
 ): Promise<TestRelay> => {
   const log = new EventLog();
   const relay = await startRelay({
@@ -90,6 +91,7 @@ export const startTestRelay = async (
       { name: TEST_IDENTITIES.mbp.name, secretSha256: sha256(SECRETS.mbp) },
     ],
     hooks: { databaseFile: options.databaseFile ?? ":memory:" },
+    ...(options.quicTransport === undefined ? {} : { quicTransport: options.quicTransport }),
     limits,
     log: log.push,
   });

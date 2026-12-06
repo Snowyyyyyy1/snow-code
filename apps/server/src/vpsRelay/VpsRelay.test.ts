@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { AuthSessionId, type AuthClientSession } from "@t3tools/contracts";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -50,6 +51,7 @@ it.live("reports why a private-network-only server cannot run the relay", () =>
               },
             }),
             ManagedPolicy.layerTest(),
+            FeatureFlags.layerTest(),
             Layer.succeed(
               WebhookDelivery.WebhookDelivery,
               WebhookDelivery.WebhookDelivery.of({
@@ -110,6 +112,7 @@ it.live("turning the relay off revokes only the sessions paired through it", () 
           layerConfig,
           ServerSettings.layerTest({ vpsRelay: { enabled: false } }),
           ManagedPolicy.layerTest(),
+          FeatureFlags.layerTest(),
           Layer.succeed(
             WebhookDelivery.WebhookDelivery,
             WebhookDelivery.WebhookDelivery.of({

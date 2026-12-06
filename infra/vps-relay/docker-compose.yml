@@ -29,6 +29,8 @@ services:
     restart: unless-stopped
     ports:
       - "443:443"
+      # UDP is for the optional QUIC link; nothing listens on it until config.json sets "quic".
+      - "443:443/udp"
     volumes:
       - ./config.json:/etc/vps-relay/config.json:ro
       - ./tls:/etc/vps-relay/tls:ro

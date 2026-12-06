@@ -19,6 +19,7 @@ import { WebSocketServer, type WebSocket } from "ws";
 import { ClientHelloBuffer } from "./clientHello.ts";
 import { sha256, type RelayIdentity } from "./config.ts";
 import { createHookRoutes } from "./hookRoutes.ts";
+import type { QuicTransport } from "./quicSidecar.ts";
 
 const encodeAssignment = Schema.encodeSync(Schema.fromJsonString(VpsRelayStreamAssignment));
 const encodeControl = Schema.encodeSync(Schema.fromJsonString(VpsRelayControlMessage));
@@ -51,6 +52,8 @@ export type RelayLogEvent = { readonly ev: string } & Readonly<Record<string, un
 
 export interface RelayOptions extends RelayIdentity {
   readonly limits?: Partial<RelayLimits>;
+  /** Preferred path to a host that holds a QUIC connection. Absent, every client takes a TCP stream. */
+  readonly quicTransport?: QuicTransport;
   readonly log: (event: RelayLogEvent) => void;
 }
 
@@ -100,7 +103,7 @@ const refuse = (socket: NodeStream.Duplex, status: number) => {
 
 export const startRelay = async (options: RelayOptions): Promise<Relay> => {
   const limits: RelayLimits = { ...DEFAULT_LIMITS, ...options.limits };
-  const { log, relayName } = options;
+  const { log, relayName, quicTransport: quic } = options;
   const hosts = new Map<string, HostState>(
     options.hosts.map((entry) => [
       entry.name,
@@ -267,7 +270,7 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
       log({ ev: "client", result, sni: serverName, from, helloBytes, ms: elapsedMs(startedAt) });
     };
 
-    const assign = (stream: IdleStream) => {
+    const assign = (stream: IdleStream, transport: "pool" | "quic" = "pool") => {
       if (serverName === null) return;
       detach();
       stream.detach();
@@ -280,6 +283,7 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
       log({
         ev: "client",
         result: "spliced",
+        transport,
         sni: serverName,
         streamId,
         from,
@@ -307,6 +311,22 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
 
     const client: WaitingClient = { assign, drop };
 
+    // The stream opens asynchronously, so the client waits like one queued for a pooled stream.
+    // Any refusal sends it down the pool path, which every host keeps ready.
+    const routeViaQuic = (host: HostState, transport: QuicTransport) => {
+      phase = "waiting";
+      timer = setTimeout(() => drop("wait-timeout"), limits.waitTimeoutMs);
+      void transport.open(host.name).then((tunnel) => {
+        if (phase === "done") return tunnel?.destroy();
+        if (!tunnel) {
+          clearTimeout(timer);
+          log({ ev: "quic-fallback", host: host.name });
+          return routeViaPool(host);
+        }
+        assign({ socket: tunnel, detach: ignore }, "quic");
+      });
+    };
+
     const route = () => {
       clearTimeout(timer);
       if (serverName === null) return drop("no-sni");
@@ -320,6 +340,12 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
       }
       const host = hosts.get(serverName);
       if (!host) return drop("unknown-host");
+      if (!host.control) return drop("host-offline");
+      if (quic?.isUp(host.name)) return routeViaQuic(host, quic);
+      routeViaPool(host);
+    };
+
+    const routeViaPool = (host: HostState) => {
       if (!host.control) return drop("host-offline");
       const stream = host.idle.pop();
       if (stream) return assign(stream);
@@ -423,6 +449,7 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
       for (const socket of rawSockets) socket.destroy();
       controlServer.close();
       await closed;
+      await quic?.close();
       hooks.close();
     },
   };

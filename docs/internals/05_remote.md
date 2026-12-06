@@ -76,3 +76,48 @@ through `/api/preview/tunnel` on the environment's own origin:
 - Remote servers outlive client releases. Clients negotiate features via advertised capabilities
   rather than assuming version parity. Process replacement uses the
   [update protocol](./07_server-updates.md).
+
+## The relay leg can run on QUIC
+
+A host and a VPS relay can talk over one QUIC connection instead of the TCP mux link. The relay opens
+one stream per client, and each stream carries what a `snow-relay-mux/1` stream carries: the
+assignment JSON, then the client's TLS bytes. Clients still reach the relay over TCP and check the
+host key pin as before, so no client changes. It is off by default: the host needs the `relay_quic`
+feature flag and the relay needs `"quic": { "enabled": true }`.
+
+- **A Rust sidecar, not a Node addon.** Node 26.14 has no QUIC module, even behind
+  `--experimental-quic`. A native addon would need a prebuild per Node ABI and target for Electron, the CLI's single executable and
+  the relay image alike;
+  [`native/relay-quic`](../../native/relay-quic) is one executable per target. Each side spawns it,
+  writes its configuration as one JSON line on stdin, and the sidecar exits when stdin closes, so a
+  crashed server leaves no orphan. Bytes cross a unix socket. A sidecar that cannot start leaves the
+  TCP link as it was.
+- **Fallback happens per new client.** The relay asks `isUp(host)` before each client and falls
+  back to the TCP pool when the sidecar refuses the stream. Open streams never move; they end with
+  their QUIC connection and the client reconnects.
+- **Silent UDP needs its own detector.** quinn reports a dead peer only at the idle timeout (8 s).
+  The relay samples the UDP receive count every 100 ms and treats a host as down after 3.5 s
+  (1.75 × the 2 s keep-alive). Change the keep-alive and this threshold together.
+- **Migration is tested by rebinding the local port.** A change of source address has not been
+  tested; expect recovery through the idle timeout and a redial.
+- **Congestion control is BBR.** `tc netem` at 150 ms RTT and 100 Mbit with uniform random loss,
+  one 32 MiB transfer over a model of the TCP mux (TLS 1.3 and yamux on one connection) against
+  quinn:
+
+  | loss | TCP mux                | QUIC CUBIC     | QUIC BBR  |
+  | ---- | ---------------------- | -------------- | --------- |
+  | 0%   | 54 Mbit/s              | 64 Mbit/s      | 62 Mbit/s |
+  | 1%   | 1.6 (not done in 60 s) | 3.7 (not done) | 54        |
+  | 5%   | 0.4 (not done)         | 0.8 (not done) | 53        |
+
+  QUIC alone does not fix loss: CUBIC collapses almost like TCP. BBR is what holds throughput. Linux
+  TCP with BBR was not measured; macOS cannot use it, and hosts are macOS machines. Where QUIC is
+  not better: at 0% loss it opens a stream on a warm connection in the same round trip as TCP, CUBIC
+  queues more (probe latency 726 ms against 375 ms on TCP while a bulk transfer runs), and the
+  handshake tail under loss is as long as TCP's (p99 about 1.5 s). Where it is: a new connection
+  needs 2 round trips instead of 3, and at 2% loss a small request on a quiet link takes 161 ms at
+  the median against 320 ms, because one lost segment stalls every stream on a TCP connection.
+
+- **The relay leg gives up post-quantum key exchange.** rustls with the `ring` provider has no
+  ML-KEM, so this leg negotiates a classical group. The client-to-host TLS inside the stream is
+  unchanged and keeps its own negotiation.

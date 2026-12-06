@@ -14,7 +14,10 @@ apps
 assets
 docs
 evals
-native
+# The QUIC sidecar stage builds from native/relay-quic alone.
+native/*
+!native/relay-quic
+**/target
 oxlint-plugin-t3code
 packaging
 scripts

@@ -224,6 +224,15 @@ jobs:
           mkdir -p "$RUNNER_TEMP/cli-resource-monitor/$KEY"
           cp "native/resource-monitor/target/$RUST_TARGET/release/t3-resource-monitor" "$RUNNER_TEMP/cli-resource-monitor/$KEY/"
 
+      # Optional at run time: the server leaves the relay on TCP when the sidecar is absent.
+      - name: Build relay QUIC sidecar
+        env:
+          RUST_TARGET: ${{ matrix.rust_target }}
+        run: |
+          cargo build --locked --release --manifest-path native/relay-quic/Cargo.toml --target "$RUST_TARGET"
+          mkdir -p "$RUNNER_TEMP/cli-relay-quic"
+          cp "native/relay-quic/target/$RUST_TARGET/release/snw-relay-quic" "$RUNNER_TEMP/cli-relay-quic/"
+
       - name: Build CLI single-executable
         run: node apps/server/scripts/cli.ts build-exe --verbose
 
@@ -234,7 +243,8 @@ jobs:
         run: |
           version="$VERSION"
           node scripts/build-cli-archive.ts --platform "$PLATFORM" --arch "$ARCH" --version "$version" \
-            --resource-monitor-dir "$RUNNER_TEMP/cli-resource-monitor" --output-dir release-cli
+            --resource-monitor-dir "$RUNNER_TEMP/cli-resource-monitor" \
+            --relay-quic-dir "$RUNNER_TEMP/cli-relay-quic" --output-dir release-cli
           ls -l release-cli
 
       - name: Smoke-test CLI archive

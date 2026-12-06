@@ -886,6 +886,11 @@ export const VpsRelayEndpoint = Schema.Struct({
 });
 export type VpsRelayEndpoint = typeof VpsRelayEndpoint.Type;
 
+/** How this host's clients currently reach it through the relay. `quic` is available beside the TCP
+ * link, so clients take it first; `tcp-mux` and `legacy` are the multiplexed and pooled TCP links. */
+export const VpsRelayTransport = Schema.Literals(["quic", "tcp-mux", "legacy"]);
+export type VpsRelayTransport = typeof VpsRelayTransport.Type;
+
 export const VpsRelayStatus = Schema.Union([
   Schema.Struct({ state: Schema.Literal("blocked"), blockedBy: VpsRelayBlocker }),
   Schema.Struct({
@@ -899,6 +904,8 @@ export const VpsRelayStatus = Schema.Union([
     endpoint: VpsRelayEndpoint,
     /** Idle streams this host keeps open so clients connect without waiting for a dial. */
     poolSize: NonNegativeInt,
+    /** Absent from servers that predate it. */
+    transport: Schema.optionalKey(VpsRelayTransport),
     problem: Schema.optionalKey(VpsRelayProblem),
   }),
   Schema.Struct({ state: Schema.Literal("failed"), problem: VpsRelayProblem }),

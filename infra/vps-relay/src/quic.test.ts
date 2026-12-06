@@ -1,0 +1,267 @@
+// @effect-diagnostics nodeBuiltinImport:off - exercises the relay's QUIC path over real sockets.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeEvents from "node:events";
+import * as NodeFS from "node:fs";
+import * as NodeNet from "node:net";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  FakeHost,
+  SECRETS,
+  captureClientHello,
+  connectPinned,
+  echo,
+  openEcho,
+  pinOfCertificate,
+  startTestRelay,
+} from "../test/harness.ts";
+import { TEST_IDENTITIES } from "../test/certificates.ts";
+import { sha256 } from "./config.ts";
+import { startQuicSidecar, type QuicTransport } from "./quicSidecar.ts";
+
+const MINI = TEST_IDENTITIES.mini;
+const MINI_PIN = pinOfCertificate(MINI.cert);
+const ignore = () => {};
+
+/** A connected pair of loopback sockets: what the relay holds, and what stands behind the sidecar. */
+const socketPair = () =>
+  new Promise<[NodeNet.Socket, NodeNet.Socket]>((resolve) => {
+    let outgoing!: NodeNet.Socket;
+    const server = NodeNet.createServer((accepted) => {
+      server.close();
+      resolve([outgoing, accepted]);
+    });
+    server.listen(0, "127.0.0.1", () => {
+      outgoing = NodeNet.connect((server.address() as NodeNet.AddressInfo).port, "127.0.0.1");
+      outgoing.on("error", ignore);
+    });
+  });
+
+/** Reads up to the first newline, hands the rest back to the socket, and pauses it. */
+const readLine = (socket: NodeNet.Socket) =>
+  new Promise<string>((resolve) => {
+    let pending = Buffer.alloc(0);
+    const onData = (chunk: Buffer) => {
+      pending = Buffer.concat([pending, chunk]);
+      const newline = pending.indexOf(10);
+      if (newline < 0) return;
+      socket.off("data", onData);
+      socket.pause();
+      socket.unshift(pending.subarray(newline + 1));
+      resolve(pending.subarray(0, newline).toString("utf8"));
+    };
+    socket.on("data", onData);
+  });
+
+/**
+ * A transport whose far end is a host process on a plain socket pair, with no QUIC between. It
+ * isolates what the relay does with a transport from what a transport does with bytes.
+ */
+const localTransport = (
+  host: () => FakeHost,
+  behaviour: { up: boolean; refuse: boolean },
+): { readonly transport: QuicTransport; readonly opened: Array<NodeNet.Socket> } => {
+  const opened: Array<NodeNet.Socket> = [];
+  return {
+    opened,
+    transport: {
+      isUp: () => behaviour.up,
+      open: async () => {
+        if (behaviour.refuse) return undefined;
+        const [relayEnd, hostEnd] = await socketPair();
+        opened.push(relayEnd);
+        // The host process reads the assignment line, then terminates TLS on what follows.
+        void readLine(hostEnd).then(() => host().serve(hostEnd));
+        return relayEnd;
+      },
+      close: async () => {},
+    },
+  };
+};
+
+describe("relay routing over a QUIC transport", () => {
+  it("splices a client onto a QUIC stream and leaves the TCP pool untouched", async () => {
+    let mini: FakeHost | undefined;
+    const quic = localTransport(() => mini!, { up: true, refuse: false });
+    await using relay = await startTestRelay({}, { quicTransport: quic.transport });
+    mini = new FakeHost(MINI, relay.port, SECRETS.mini, { refill: false });
+    using _mini = mini;
+    await mini.connect();
+
+    const ws = await openEcho(await connectPinned(relay.port, MINI.name, MINI_PIN), MINI.name);
+    expect(await echo(ws, "over quic")).toBe(`${MINI.name}:over quic`);
+    expect(relay.log.events.find((event) => event.result === "spliced")).toMatchObject({
+      transport: "quic",
+      sni: MINI.name,
+    });
+    expect(quic.opened).toHaveLength(1);
+    expect(mini.demands).toEqual([]);
+    ws.terminate();
+  });
+
+  it("serves the client from the TCP pool when the transport refuses the stream", async () => {
+    const quic = localTransport(() => mini, { up: true, refuse: true });
+    await using relay = await startTestRelay({}, { quicTransport: quic.transport });
+    using mini = new FakeHost(MINI, relay.port, SECRETS.mini);
+    await mini.connect();
+    await mini.openStream();
+
+    const ws = await openEcho(await connectPinned(relay.port, MINI.name, MINI_PIN), MINI.name);
+    expect(await echo(ws, "fallback")).toBe(`${MINI.name}:fallback`);
+    expect(relay.log.events.some((event) => event.ev === "quic-fallback")).toBe(true);
+    expect(relay.log.events.find((event) => event.result === "spliced")).toMatchObject({
+      transport: "pool",
+    });
+    ws.terminate();
+  });
+
+  it("uses the TCP pool without asking QUIC while the host has no QUIC connection", async () => {
+    const quic = localTransport(() => mini, { up: false, refuse: false });
+    await using relay = await startTestRelay({}, { quicTransport: quic.transport });
+    using mini = new FakeHost(MINI, relay.port, SECRETS.mini);
+    await mini.connect();
+    await mini.openStream();
+
+    const ws = await openEcho(await connectPinned(relay.port, MINI.name, MINI_PIN), MINI.name);
+    expect(await echo(ws, "tcp")).toBe(`${MINI.name}:tcp`);
+    expect(quic.opened).toHaveLength(0);
+    ws.terminate();
+  });
+
+  it("closes the stream it was given when the client left before the transport answered", async () => {
+    let answer!: (socket: NodeNet.Socket) => void;
+    const transport: QuicTransport = {
+      isUp: () => true,
+      open: () => new Promise((resolve) => (answer = resolve)),
+      close: async () => {},
+    };
+    await using relay = await startTestRelay({}, { quicTransport: transport });
+    using mini = new FakeHost(MINI, relay.port, SECRETS.mini);
+    await mini.connect();
+
+    const client = NodeNet.connect(relay.port, "127.0.0.1");
+    client.on("error", ignore);
+    await NodeEvents.EventEmitter.once(client, "connect");
+    client.write(await captureClientHello(MINI.name));
+    await expect.poll(() => answer !== undefined).toBe(true);
+    client.destroy();
+    await expect
+      .poll(() => relay.log.events.some((event) => event.result === "client-closed"))
+      .toBe(true);
+
+    const [relayEnd, hostEnd] = await socketPair();
+    const closed = NodeEvents.EventEmitter.once(hostEnd, "close");
+    answer(relayEnd);
+    await closed;
+  });
+});
+
+const binary = process.env.SNW_RELAY_QUIC_BINARY;
+
+describe.skipIf(binary === undefined || !NodeFS.existsSync(binary))(
+  "relay and host over real QUIC",
+  () => {
+    const startSidecar = () =>
+      startQuicSidecar({
+        binary: binary!,
+        listen: { host: "127.0.0.1", port: 0 },
+        tls: {
+          key: Buffer.from(TEST_IDENTITIES.relayEndEntity.key),
+          cert: Buffer.from(TEST_IDENTITIES.relayEndEntity.cert),
+        },
+        hosts: [{ name: MINI.name, secretSha256: sha256(SECRETS.mini) }],
+        log: () => {},
+      });
+
+    /** The host sidecar as the server runs it: dial the relay, hand every stream to a unix socket. */
+    const startHostSidecar = (directory: string, udpPort: number, secret: string) => {
+      const certFile = NodePath.join(directory, "relay.crt");
+      NodeFS.writeFileSync(certFile, TEST_IDENTITIES.relayEndEntity.cert);
+      const socket = NodePath.join(directory, "host.sock");
+      const child = NodeChildProcess.spawn(binary!, [], { stdio: ["pipe", "pipe", "inherit"] });
+      child.stdin.write(
+        `${JSON.stringify({
+          role: "host",
+          relay: `127.0.0.1:${udpPort}`,
+          serverName: TEST_IDENTITIES.relay.name,
+          secret,
+          socket,
+          caFiles: [certFile],
+          retryBaseMs: 200,
+        })}\n`,
+      );
+      return { child, socket };
+    };
+
+    it("routes a client through QUIC, then through TCP once the host's QUIC connection ends", async () => {
+      const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "snw-quic-e2e-"));
+      const sidecar = await startSidecar();
+      await using relay = await startTestRelay({}, { quicTransport: sidecar });
+      using mini = new FakeHost(MINI, relay.port, SECRETS.mini);
+      await mini.connect();
+      await mini.openStream();
+
+      const host = startHostSidecar(directory, sidecar.udpPort, SECRETS.mini);
+      const hostServer = NodeNet.createServer((socket) => {
+        void readLine(socket).then(() => mini.serve(socket));
+      });
+      await new Promise<void>((resolve) => hostServer.listen(host.socket, resolve));
+      try {
+        await expect.poll(() => sidecar.isUp(MINI.name), { timeout: 10_000 }).toBe(true);
+
+        const viaQuic = await openEcho(
+          await connectPinned(relay.port, MINI.name, MINI_PIN),
+          MINI.name,
+        );
+        expect(await echo(viaQuic, "quic")).toBe(`${MINI.name}:quic`);
+        expect(relay.log.events.find((event) => event.result === "spliced")).toMatchObject({
+          transport: "quic",
+        });
+        viaQuic.terminate();
+
+        host.child.stdin.end();
+        await expect.poll(() => sidecar.isUp(MINI.name), { timeout: 10_000 }).toBe(false);
+        const viaTcp = await openEcho(
+          await connectPinned(relay.port, MINI.name, MINI_PIN),
+          MINI.name,
+        );
+        expect(await echo(viaTcp, "tcp")).toBe(`${MINI.name}:tcp`);
+        expect(relay.log.events.filter((event) => event.result === "spliced").at(-1)).toMatchObject(
+          {
+            transport: "pool",
+          },
+        );
+        viaTcp.terminate();
+      } finally {
+        host.child.kill();
+        hostServer.close();
+        await sidecar.close();
+        NodeFS.rmSync(directory, { recursive: true, force: true });
+      }
+    });
+
+    it("never registers a host that sends the wrong secret", async () => {
+      const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "snw-quic-e2e-"));
+      const sidecar = await startSidecar();
+      const host = startHostSidecar(directory, sidecar.udpPort, "not-the-secret");
+      try {
+        const reasons: Array<string> = [];
+        host.child.stdout!.on("data", (chunk: Buffer) => {
+          for (const line of chunk.toString("utf8").split("\n").filter(Boolean)) {
+            const event = JSON.parse(line) as { ev: string; reason?: string };
+            if (event.ev === "dial-failed" && event.reason) reasons.push(event.reason);
+          }
+        });
+        await expect.poll(() => reasons, { timeout: 10_000 }).toEqual(["unauthorized"]);
+        expect(sidecar.isUp(MINI.name)).toBe(false);
+      } finally {
+        host.child.kill();
+        await sidecar.close();
+        NodeFS.rmSync(directory, { recursive: true, force: true });
+      }
+    });
+  },
+);

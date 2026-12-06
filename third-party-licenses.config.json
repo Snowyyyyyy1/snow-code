@@ -1,6 +1,38 @@
 {
   "customNotices": [
     {
+      "bundles": ["desktop"],
+      "license": "MIT AND ISC AND Apache-2.0 AND BSD-3-Clause",
+      "name": "snw-relay-quic Rust dependencies (quinn, rustls, tokio, ring, subtle)",
+      "sourceUrl": "https://github.com/quinn-rs/quinn",
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": [
+            "Copyright (c) 2018 The quinn Developers",
+            "Copyright (c) Tokio Contributors",
+            "Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>"
+          ]
+        },
+        {
+          "licenseId": "ISC",
+          "copyrights": ["Copyright 2015-2025 Brian Smith."]
+        },
+        {
+          "licenseId": "BSD-3-Clause",
+          "copyrights": [
+            "Copyright (c) 2016-2017 Isis Agora Lovecruft, Henry de Valence. All rights reserved."
+          ]
+        },
+        {
+          "licenseId": "Apache-2.0",
+          "preamble": [
+            "The quinn, rustls and ring crates are dual-licensed under MIT or Apache-2.0; this build elects MIT, and the Apache-2.0 text is included for the parts of ring that carry it."
+          ]
+        }
+      ]
+    },
+    {
       "bundles": ["desktop", "mobile"],
       "license": "MIT",
       "name": "Apple Speech engine (adapted from @react-native-ai/apple)",

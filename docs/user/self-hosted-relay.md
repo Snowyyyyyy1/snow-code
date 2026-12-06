@@ -26,6 +26,7 @@ The relay is a byte forwarder with a narrow view:
 - A small VPS (1 vCPU / 512 MB is plenty) running a current Linux, with a public IPv4 address.
 - A domain you control and access to its DNS.
 - One public TCP port for the relay — **443** is strongly recommended because it needs no port in URLs. Port **80** must stay reachable if you use Let's Encrypt's HTTP-01 challenge (the relay itself never uses port 80, so certbot can share the machine).
+- Optional: the same port number open for UDP, if you turn on QUIC (see below).
 
 ## DNS records
 
@@ -202,6 +203,16 @@ docker image rm t3-vps-relay:local
 
 Nothing else is installed system-wide; the checkout can go too. Hosts keep their relay settings until you clear them, so turn the relay off in each host's settings or they keep trying to reconnect.
 
+## Optional: QUIC between a host and the relay
+
+By default a host holds TCP connections to the relay. In our lab tests with simulated packet loss (1% to 5%), a QUIC connection kept a host's throughput up where TCP stalled, and a lost packet delayed one client instead of all of them. With no loss it is no faster than TCP. QUIC is off until you turn it on at both ends, and a host falls back to TCP on its own whenever UDP does not get through. Clients are not affected: they connect to the relay over TCP as before.
+
+1. **Open the UDP port.** Allow UDP on the same port number as the relay's TCP port (normally 443) in the VPS firewall and in your provider's network rules. The compose file the installer writes already publishes it (`"443:443/udp"`); a compose file from an older install needs that line added.
+2. **Turn it on at the relay.** Add `"quic": { "enabled": true }` to `/etc/vps-relay/config.json`, then `docker compose restart`. The log shows `quic-listening` when the relay accepts QUIC. Use `"port"` inside `quic` to move the UDP port.
+3. **Turn it on at each host.** Set the `relay_quic` feature flag (`T3CODE_FEATURE_FLAGS=relay_quic`) and restart that host. The relay settings then show `Transport: QUIC` once the connection is up, and `TCP, stream pool` or `TCP, multiplexed` while it is not.
+
+If UDP is blocked, the host keeps retrying quietly (up to every 5 minutes) and stays on TCP. A host that loses QUIC mid-session is served over TCP again within a few seconds; connections already open over QUIC reconnect.
+
 ## Webhooks
 
 Point third-party webhook senders at:
@@ -223,7 +234,7 @@ with `GET`, `POST`, `PUT`, or `PATCH` and any query string. The host fills in th
 - The container runs as uid 1000, not root. The TLS key must be readable by that uid (the installer arranges this), which means a user account with the same uid on the VPS could read it too — normal for single-purpose VPSes, worth knowing on shared machines.
 - One secret per host, and never reuse a secret across hosts or relays. The relay refuses duplicate names and shared hashes at startup.
 - Both the relay endpoint and host connections require TLS 1.3; where both sides support it, key exchange uses post-quantum hybrid groups, and the app's device list shows which.
-- Keep the attack surface small: the only ports this setup needs from the internet are the relay port (normally 443) and 80 (Let's Encrypt renewal). Everything else — SSH included — can be restricted to your own addresses.
+- Keep the attack surface small: the only ports this setup needs from the internet are the relay port (normally 443) and 80 (Let's Encrypt renewal), plus UDP on the relay port if you turn on QUIC. Everything else — SSH included — can be restricted to your own addresses.
 - The relay never terminates host TLS and holds no host key, so VPS snapshots don't leak host key material. They do leak the relay TLS key and any unexpired webhook bodies — treat snapshot access accordingly.
 
 ## Troubleshooting
