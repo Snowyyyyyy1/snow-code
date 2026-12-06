@@ -19,8 +19,8 @@ object HostKeyPins {
   private val mismatched = HashSet<String>()
 
   /**
-   * Replaces the pin for an origin and returns whether it changed. A new pin clears the
-   * mismatch seen under the old one.
+   * Replaces the pin for an origin and returns whether it changed. A new pin clears the mismatch
+   * seen under the old one.
    */
   @Synchronized
   fun trust(host: String, port: Int, pin: String): Boolean {
@@ -40,14 +40,18 @@ object HostKeyPins {
 
   /** Judges the leaf of a server's chain for `host:port` and records a refusal. */
   @Synchronized
-  @Suppress("ReturnCount")
   fun verdict(host: String, port: Int, leaf: X509Certificate?): Verdict {
     val key = key(host, port)
-    val expected = pins[key] ?: return Verdict.UNPINNED
-    if (key in mismatched) return Verdict.REFUSED
-    if (leaf != null && pinOf(leaf) == expected) return Verdict.ACCEPTED
-    mismatched.add(key)
-    return Verdict.REFUSED
+    val expected = pins[key]
+    return when {
+      expected == null -> Verdict.UNPINNED
+      key in mismatched -> Verdict.REFUSED
+      leaf != null && pinOf(leaf) == expected -> Verdict.ACCEPTED
+      else -> {
+        mismatched.add(key)
+        Verdict.REFUSED
+      }
+    }
   }
 
   /** `sha256/` plus unpadded base64url of SHA-256 over the certificate's DER SubjectPublicKeyInfo. */
@@ -141,12 +145,8 @@ internal class PinnedTrustManager(
     requireKey(chain.firstOrNull())
   }
 
-  override fun checkClientTrusted(
-    chain: Array<X509Certificate>,
-    authType: String
-  ): Unit = throw CertificateException(
-    "Client certificates are not accepted"
-  )
+  override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String): Unit =
+    throw CertificateException("Client certificates are not accepted")
 
   override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
 
