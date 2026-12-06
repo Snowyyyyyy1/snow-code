@@ -8,7 +8,6 @@ import * as NodeReadline from "node:readline";
 import type * as NodeTls from "node:tls";
 
 import type { VpsRelaySettings } from "@t3tools/contracts";
-import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import { decodeAssignment, readAssignmentLine } from "./relayLinkSupport.ts";
@@ -176,9 +175,38 @@ const openRelayQuic = (input: RelayQuicInput): (() => void) => {
   };
 };
 
-/** Runs until interrupted. It never fails: a sidecar that cannot run leaves the TCP link as is. */
-export const connectRelayQuic = (input: RelayQuicInput) =>
-  Effect.callback<never>(() => {
-    const close = openRelayQuic(input);
-    return Effect.sync(close);
-  });
+export interface RelayQuic {
+  /**
+   * Reports what the relay's latest answer said. A relay that offers QUIC gets one sidecar; one
+   * that does not gets none, and a sidecar from an earlier offer stops.
+   */
+  readonly offer: (offered: boolean) => void;
+  /** Stops the sidecar without a report: the settings generation that owned it is gone. */
+  readonly close: () => void;
+}
+
+/** Starts nothing until the relay offers. It never fails: a sidecar that cannot run leaves TCP as is. */
+export const createRelayQuic = (input: RelayQuicInput): RelayQuic => {
+  let stop: (() => void) | undefined;
+  let active = false;
+  const track = (next: boolean) => {
+    active = next;
+    input.onActiveChange(next);
+  };
+  return {
+    offer: (offered) => {
+      if (offered) {
+        stop ??= openRelayQuic({ ...input, onActiveChange: track });
+        return;
+      }
+      if (stop === undefined) return;
+      stop();
+      stop = undefined;
+      if (active) track(false);
+    },
+    close: () => {
+      stop?.();
+      stop = undefined;
+    },
+  };
+};

@@ -23,6 +23,7 @@ import {
   decodeAssignment,
   problemOf,
   problemOfStatus,
+  quicOffered,
   readAssignmentLine,
   type RelayLinkInput,
 } from "./relayLinkSupport.ts";
@@ -215,6 +216,7 @@ const openPoolLink = (
   control.on("pong", () => {
     alive = true;
   });
+  control.once("upgrade", (response) => input.onQuicOffer?.(quicOffered(response.headers)));
   control.once("open", () => {
     connected = true;
     reportPool();

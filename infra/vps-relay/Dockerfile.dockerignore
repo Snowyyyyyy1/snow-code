@@ -14,9 +14,11 @@ apps
 assets
 docs
 evals
-# The QUIC sidecar stage builds from native/relay-quic alone.
+# Only the sidecar's license notices cross the wire; its binary arrives in infra/vps-relay/quic-bin.
 native/*
 !native/relay-quic
+native/relay-quic/*
+!native/relay-quic/THIRD-PARTY-NOTICES.txt
 **/target
 oxlint-plugin-t3code
 packaging

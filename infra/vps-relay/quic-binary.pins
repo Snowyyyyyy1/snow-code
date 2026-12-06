@@ -1,0 +1,7 @@
+# The release that holds the prebuilt QUIC sidecar, and each architecture's SHA-256 of it.
+# install.sh --quic downloads snw-relay-quic-linux-<arch> from that release and refuses a binary
+# whose hash differs. Fill this in with scripts/pin-quic-binary.sh once a release publishes the
+# binaries; until then --quic needs --quic-binary PATH.
+QUIC_RELEASE_TAG=
+QUIC_SHA256_x86_64=
+QUIC_SHA256_aarch64=

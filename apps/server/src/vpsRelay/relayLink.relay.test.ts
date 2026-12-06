@@ -17,6 +17,7 @@ import {
   type RelayLimits,
   type RelayLogEvent,
 } from "../../../../infra/vps-relay/src/relay.ts";
+import type { QuicTransport } from "../../../../infra/vps-relay/src/quicSidecar.ts";
 import { Watch } from "../../../../infra/vps-relay/test/harness.ts";
 import { connectRelayLink } from "./relayLink.ts";
 import { issueSelfSignedCertificate } from "./selfSignedCertificate.ts";
@@ -40,7 +41,15 @@ const secureContext = NodeTls.createSecureContext({
   minVersion: "TLSv1.3",
 });
 
-const startTestRelay = (options: { mux?: boolean; limits?: Partial<RelayLimits> } = {}) =>
+const quicTransport: QuicTransport = {
+  isUp: () => false,
+  open: async () => undefined,
+  close: async () => {},
+};
+
+const startTestRelay = (
+  options: { mux?: boolean; limits?: Partial<RelayLimits>; quic?: boolean } = {},
+) =>
   Effect.acquireRelease(
     Effect.promise(async () => {
       const events: Array<RelayLogEvent> = [];
@@ -52,6 +61,7 @@ const startTestRelay = (options: { mux?: boolean; limits?: Partial<RelayLimits> 
         hooks: { databaseFile: ":memory:" },
         hosts: [{ name: HOST_NAME, secretSha256: sha256(SECRET) }],
         limits: options.limits ?? {},
+        ...(options.quic ? { quicTransport } : {}),
         log: (event) => events.push(event),
       });
       return { relay, events };
@@ -153,10 +163,12 @@ const eagerRelay = Effect.acquireRelease(
 interface Observed {
   readonly pools: Array<{ open: number; problem: VpsRelayProblem | undefined; transport: string }>;
   readonly clients: Array<NodeTls.TLSSocket>;
+  /** Every QUIC offer decision the link reported, in order. */
+  readonly offers: Array<boolean>;
   readonly changes: Watch;
 }
 
-const makeObserved = (): Observed => ({ pools: [], clients: [], changes: new Watch() });
+const makeObserved = (): Observed => ({ pools: [], clients: [], offers: [], changes: new Watch() });
 
 const until = (observed: Observed, check: () => boolean) =>
   Effect.promise(() => observed.changes.when(check));
@@ -187,6 +199,10 @@ const linkInput = (port: number, observed: Observed, server: NodeHttp.Server) =>
     observed.clients.push(socket);
     socket.on("error", () => {});
     server.emit("connection", socket);
+    observed.changes.notify();
+  },
+  onQuicOffer: (offered: boolean) => {
+    observed.offers.push(offered);
     observed.changes.notify();
   },
   onHooksPending: () => {},
@@ -223,6 +239,49 @@ const fetchThrough = (relayPort: number) =>
 
 const twoLinksUp = (observed: Observed) =>
   until(observed, () => observed.pools.some((pool) => pool.open === 2));
+
+describe("the QUIC offer the host link reads", () => {
+  it.live("is taken from a relay with QUIC on, over mux", () =>
+    Effect.gen(function* () {
+      const { relay } = yield* startTestRelay({ quic: true });
+      const { observed } = yield* startHost(relay.port);
+      yield* twoLinksUp(observed);
+      expect(observed.offers.length).toBeGreaterThan(0);
+      expect(new Set(observed.offers)).toEqual(new Set([true]));
+    }),
+  );
+
+  it.live("is taken from a relay with QUIC on, over the legacy pool", () =>
+    Effect.gen(function* () {
+      const { relay } = yield* startTestRelay({ quic: true, mux: false });
+      const { observed } = yield* startHost(relay.port);
+      yield* until(observed, () => observed.pools.some((pool) => pool.transport === "pool"));
+      yield* until(observed, () => observed.offers.length > 0);
+      expect(new Set(observed.offers)).toEqual(new Set([true]));
+    }),
+  );
+
+  it.live("is declined by a relay without QUIC, and the link still serves clients", () =>
+    Effect.gen(function* () {
+      const { relay } = yield* startTestRelay();
+      const { observed } = yield* startHost(relay.port);
+      yield* twoLinksUp(observed);
+      expect(observed.offers.length).toBeGreaterThan(0);
+      expect(new Set(observed.offers)).toEqual(new Set([false]));
+      const reply = yield* Effect.promise(() => fetchThrough(relay.port));
+      expect(reply).toContain("hello from mini");
+    }),
+  );
+
+  it.live("is declined by a relay from before the offer existed", () =>
+    Effect.gen(function* () {
+      const relay = yield* eagerRelay;
+      const { observed } = yield* startHost(relay.port);
+      yield* until(observed, () => observed.pools.some((pool) => pool.open === 1));
+      expect(new Set(observed.offers)).toEqual(new Set([false]));
+    }),
+  );
+});
 
 describe("the host link against the real relay", () => {
   it.live("serves clients over mux, with two links and no demand round trip", () =>

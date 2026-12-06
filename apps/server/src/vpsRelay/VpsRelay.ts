@@ -9,7 +9,6 @@ import {
   type VpsRelaySettings,
   type VpsRelayStatus,
 } from "@t3tools/contracts";
-import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -33,7 +32,7 @@ import { loadHostIdentity } from "./hostIdentity.ts";
 import { listenPinnedLan } from "./pinnedLan.ts";
 import { connectRelayLink } from "./relayLink.ts";
 import { reconnectDelay } from "./relayLinkSupport.ts";
-import { connectRelayQuic } from "./relayQuic.ts";
+import { createRelayQuic } from "./relayQuic.ts";
 import { resolveRelayQuicBinary } from "./relayQuicBinary.ts";
 import { isLoopbackHost } from "../startupAccess.ts";
 
@@ -75,7 +74,6 @@ const make = Effect.gen(function* () {
   const webhookDelivery = yield* WebhookDelivery.WebhookDelivery;
   const sink = yield* VpsRelayConnectionSink;
   const sessions = yield* SessionStore.SessionStore;
-  const featureFlags = yield* FeatureFlags.FeatureFlags;
   const directEndpoints = yield* DirectEndpoints.DirectEndpoints;
   const path = yield* Path.Path;
   const statusRef = yield* SubscriptionRef.make<VpsRelayStatus | undefined>(undefined);
@@ -216,15 +214,14 @@ const make = Effect.gen(function* () {
         }),
       );
     };
-    if (featureFlags.relayQuic) {
-      const binary = yield* resolveRelayQuicBinary();
-      if (Option.isNone(binary)) {
-        yield* Effect.logInfo(
-          "The VPS relay QUIC transport is on but has no binary here; using TCP.",
-        );
-      } else {
-        yield* connectRelayQuic({
-          binary: binary.value,
+    // The relay's own answer turns QUIC on: a host with the sidecar follows the offer and a host
+    // without it stays on TCP, so no setting exists. The offer cannot fail the TCP link.
+    const binary = yield* resolveRelayQuicBinary();
+    const quic = Option.match(binary, {
+      onNone: () => undefined,
+      onSome: (executable) =>
+        createRelayQuic({
+          binary: executable,
           relay,
           secureContext,
           onClient,
@@ -234,9 +231,9 @@ const make = Effect.gen(function* () {
           },
           log: (message, fields) => runSync(Effect.logDebug(message, fields)),
           warn: (message, fields) => runSync(Effect.logWarning(message, fields)),
-        }).pipe(Effect.forkScoped);
-      }
-    }
+        }),
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(() => quic?.close()));
 
     yield* setStatus({ state: "connecting", endpoint, ...lanStatus });
     let attempt = 0;
@@ -248,6 +245,7 @@ const make = Effect.gen(function* () {
           secureContext,
           onClient,
           onHooksPending: () => Queue.offerUnsafe(hookWakes, undefined),
+          onQuicOffer: (offered) => quic?.offer(offered),
           onPoolChange: (poolSize, problem, transport) => {
             pool = { poolSize, transport, ...(problem === undefined ? {} : { problem }) };
             publishConnected();

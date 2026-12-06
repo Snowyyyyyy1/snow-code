@@ -188,8 +188,11 @@ after LAN, Tailscale and VPN and before public addresses and relays. Web clients
 A host and a VPS relay can talk over one QUIC connection beside the TCP link. The relay opens one
 stream per client, and each stream carries what a `snow-relay-mux/1` stream carries: the assignment
 JSON, then the client's TLS bytes. Clients still reach the relay over TCP and check the host key
-pin as before, so no client changes. It is off by default: the host needs the `relay_quic` feature
-flag and the relay needs `"quic": { "enabled": true }`. Measurements, tuning and the reasons for
+pin as before, so no client changes. It is off by default: the relay needs `"quic": { "enabled": true }`.
+A relay that runs the sidecar offers QUIC in the headers of the `101` it answers a host with, so the
+host has no switch of its own: no offer means no dial, and a withdrawn offer stops the sidecar.
+The offer lives in the handshake the host already makes, so an old relay and an old host need no
+negotiation to keep working together. Measurements, tuning and the reasons for
 BBR are in [relay-quic.md](../operations/06_relay-quic.md).
 
 - **A Rust sidecar, not a Node addon.** Node has no QUIC module. A native addon would need a

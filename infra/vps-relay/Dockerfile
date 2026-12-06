@@ -5,8 +5,9 @@
 #
 #   docker build -f infra/vps-relay/Dockerfile -t t3-vps-relay .
 #
-# Add --target relay-quic to include the optional QUIC sidecar. That target compiles Rust, which
-# needs about 2 GB of memory; the default target does not.
+# Add --target relay-quic to include the optional QUIC sidecar. It copies a prebuilt static binary
+# from infra/vps-relay/quic-bin/ and compiles nothing, so install.sh --quic needs no Rust and no
+# extra memory. native/relay-quic/scripts/build-static.sh builds that binary.
 #
 # The pack step bundles every dependency into one JavaScript file, so the
 # runtime image carries no node_modules at all.
@@ -36,16 +37,6 @@ COPY packages/contracts ./packages/contracts
 COPY packages/shared ./packages/shared
 RUN pnpm --filter @t3tools/vps-relay build
 
-# The QUIC sidecar. Only the relay-quic target needs it, so a plain build never compiles Rust.
-# Alpine runs musl, so the binary is built here against musl
-# rather than copied from a glibc build. The digest pins the multi-architecture
-# index for rust:1-alpine3.24, like the Node image above.
-FROM rust:1-alpine3.24@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb098498b0eb1b936c915 AS quic
-RUN apk add --no-cache build-base
-WORKDIR /src
-COPY native/relay-quic ./native/relay-quic
-RUN cargo build --locked --release --manifest-path native/relay-quic/Cargo.toml
-
 # The runtime both images share: Node and the relay bundle.
 # node:sqlite is part of Node itself and ws runs without its optional native
 # accelerators, so the runtime needs nothing beyond Node and the bundle.
@@ -66,7 +57,7 @@ CMD ["/etc/vps-relay/config.json"]
 # The optional QUIC link from hosts: --target relay-quic. The relay opens it only when its config
 # sets "quic" and the host's UDP port is published.
 FROM base AS relay-quic
-COPY --from=quic /src/native/relay-quic/target/release/snw-relay-quic /app/snw-relay-quic
+COPY infra/vps-relay/quic-bin/snw-relay-quic /app/snw-relay-quic
 COPY native/relay-quic/THIRD-PARTY-NOTICES.txt /app/snw-relay-quic.NOTICES.txt
 EXPOSE 443/udp
 

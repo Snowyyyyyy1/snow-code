@@ -600,6 +600,13 @@ jobs:
           SNW_RELAY_QUIC_BINARY="$PWD/native/relay-quic/target/release/snw-relay-quic" \
             vp run --filter @t3tools/vps-relay test src/quic.test.ts
 
+      # The release job runs this same script on both Linux architectures, and install.sh --quic
+      # installs what it makes, so a recipe that would break at release breaks here first.
+      - name: Build the static relay QUIC binary
+        run: |
+          sudo apt-get update && sudo apt-get install -y musl-tools
+          native/relay-quic/scripts/build-static.sh "$RUNNER_TEMP/relay-quic-static"
+
   mobile_native:
     name: Mobile Native Static Analysis
     needs: changes

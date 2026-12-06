@@ -280,6 +280,47 @@ async fn a_dropped_udp_path_ends_the_connection_and_a_restored_one_reconnects() 
     assert_eq!(read_exact_within(&mut stream, 4, WITHIN).await, b"back");
 }
 
+/// A path that lets the handshake through and then drops everything must not be redialed at full
+/// speed: every connection that dies young doubles the wait, so the host settles on TCP instead of
+/// alternating between the two.
+#[tokio::test]
+async fn a_connection_that_keeps_dying_young_is_redialed_ever_more_slowly() {
+    let dir = tempfile::tempdir().unwrap();
+    let relay = start_relay(dir.path(), fast_tuning()).await;
+    let proxy = udp_proxy(relay.handle.udp_addr).await;
+    let host_socket = dir.path().join("host.sock");
+    let _echo = serve_echo(&host_socket, "");
+    let mut host = start_host(host_config(
+        proxy.addr,
+        &relay.cert.cert_file,
+        &host_socket,
+        SECRET,
+        fast_tuning(),
+    ));
+    host.events.wait(WITHIN, is_connected).await;
+
+    let base = Duration::from_millis(150);
+    let mut gaps = Vec::new();
+    for _ in 0..3 {
+        proxy.blocked.store(true, Ordering::Relaxed);
+        host.events
+            .wait(WITHIN, |event| matches!(event, Event::Disconnected { .. }))
+            .await;
+        let down = std::time::Instant::now();
+        proxy.blocked.store(false, Ordering::Relaxed);
+        host.events.wait(WITHIN, is_connected).await;
+        gaps.push(down.elapsed());
+    }
+    for (index, gap) in gaps.iter().enumerate() {
+        let wait = base * (1u32 << index);
+        assert!(
+            *gap >= wait.mul_f32(0.9),
+            "redial {} came after {gap:?}, before the {wait:?} backoff",
+            index + 1
+        );
+    }
+}
+
 #[tokio::test]
 async fn bytes_arrive_intact_when_the_path_drops_packets() {
     let dir = tempfile::tempdir().unwrap();

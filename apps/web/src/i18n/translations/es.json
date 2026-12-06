@@ -21035,6 +21035,7 @@
   "c48aed6f279d4a73": [" · Conexiones del relay: ", ["count"]],
   "314b2c60002df738": [" · Conexiones disponibles: ", ["count"]],
   "980f3962b5c9165f": " · Con QUIC",
+  "8c82dfd6757dc657": " · TCP",
   "7731951457190b13": ["Conexión directa en LAN escuchando en el puerto ", ["port"]],
   "e54f89a6e1f0c63b": "La conexión directa en LAN no pudo abrir un puerto. Revisa el registro del servidor.",
   "dbde1ae85ca28171": "Huella de la clave del host",

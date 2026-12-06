@@ -31,6 +31,7 @@ FORCE_CONFIG=0
 SKIP_START=0
 BEHIND_NGINX=0
 QUIC=0
+QUIC_BINARY=""
 PORT=""
 HOSTS=()
 
@@ -52,10 +53,13 @@ Options:
                         a PROXY protocol line from nginx `stream`. Writes
                         /etc/vps-relay/nginx-stream.conf for you to include; nginx itself
                         is never edited
-  --quic                build the optional QUIC sidecar (compiles Rust; about 2 GB of memory),
+  --quic                add the optional QUIC sidecar: download the prebuilt binary pinned in
+                        quic-binary.pins (checked against its SHA-256; nothing is compiled),
                         publish its UDP port and, on a new install, enable it in config.json.
                         UDP 443 must be free, so this does not work next to an nginx HTTP/3
                         listener. A rerun without the flag keeps QUIC if the config enables it
+  --quic-binary PATH    use this static snw-relay-quic instead of the pinned download
+                        (implies --quic)
   --no-install-docker   fail instead of installing Docker when missing
   --force-config        overwrite an existing /etc/vps-relay/config.json
   --skip-start          write configuration but do not start the service
@@ -73,6 +77,7 @@ while [ $# -gt 0 ]; do
     --port) need_value "$@"; PORT=$2; shift 2 ;;
     --behind-nginx) BEHIND_NGINX=1; shift ;;
     --quic) QUIC=1; shift ;;
+    --quic-binary) need_value "$@"; QUIC_BINARY=$2; QUIC=1; shift 2 ;;
     --no-install-docker) INSTALL_DOCKER=0; shift ;;
     --force-config) FORCE_CONFIG=1; shift ;;
     --skip-start) SKIP_START=1; shift ;;
@@ -223,8 +228,47 @@ if [ "$QUIC" = 1 ]; then
   fi
 fi
 
+# The sidecar is a prebuilt static binary the image build copies in, so a small VPS never compiles
+# Rust. The checkout's quic-bin directory is its only way into the build context.
+QUIC_BIN_DIR="$REPO_ROOT/infra/vps-relay/quic-bin"
+fetch_quic_binary() {
+  rm -rf "$QUIC_BIN_DIR"
+  mkdir -p "$QUIC_BIN_DIR"
+  if [ -n "$QUIC_BINARY" ]; then
+    [ -f "$QUIC_BINARY" ] || fail "--quic-binary: $QUIC_BINARY is not a file"
+    cp "$QUIC_BINARY" "$QUIC_BIN_DIR/snw-relay-quic"
+  else
+    local arch pins want_var want tag url got
+    case "$(uname -m)" in
+      x86_64) arch=x86_64 ;;
+      aarch64|arm64) arch=aarch64 ;;
+      *) fail "there is no prebuilt QUIC sidecar for $(uname -m); rerun without --quic" ;;
+    esac
+    pins=${RELAY_QUIC_PINS_FILE:-$REPO_ROOT/infra/vps-relay/quic-binary.pins}
+    tag=$(sed -n 's/^QUIC_RELEASE_TAG=//p' "$pins")
+    want_var=QUIC_SHA256_$arch
+    want=$(sed -n "s/^$want_var=//p" "$pins")
+    if [ -z "$tag" ] || [ -z "$want" ]; then
+      fail "this checkout pins no prebuilt QUIC sidecar for $arch ($pins). Update the checkout, or pass --quic-binary PATH, or rerun without --quic."
+    fi
+    command -v curl >/dev/null 2>&1 || fail "curl is required to download the QUIC sidecar"
+    url="${RELAY_QUIC_BASE_URL:-https://github.com/Snowyyyyyy1/snow-code/releases/download}/$tag/snw-relay-quic-linux-$arch"
+    say "downloading the QUIC sidecar ($tag, $arch)..."
+    curl -fsSL --retry 3 --connect-timeout 15 -o "$QUIC_BIN_DIR/snw-relay-quic" "$url" \
+      || fail "could not download $url"
+    got=$(sha256sum "$QUIC_BIN_DIR/snw-relay-quic" | cut -d' ' -f1)
+    [ "$got" = "$want" ] || fail "the downloaded QUIC sidecar has SHA-256 $got, but this checkout pins $want. Nothing was installed."
+  fi
+  chmod 755 "$QUIC_BIN_DIR/snw-relay-quic"
+}
+cleanup_quic_binary() { rm -rf "$QUIC_BIN_DIR"; }
+trap cleanup_quic_binary EXIT
+
 TARGET=relay
-[ "$QUIC" = 0 ] || TARGET=relay-quic
+if [ "$QUIC" = 1 ]; then
+  TARGET=relay-quic
+  fetch_quic_binary
+fi
 say "building $IMAGE ($TARGET) from $REPO_ROOT (first build takes a few minutes)..."
 export DOCKER_BUILDKIT=1
 docker build --pull --target "$TARGET" -f "$REPO_ROOT/infra/vps-relay/Dockerfile" -t "$IMAGE" "$REPO_ROOT" \

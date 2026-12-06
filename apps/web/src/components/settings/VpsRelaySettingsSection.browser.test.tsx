@@ -38,7 +38,7 @@ it("shows the live pool and key pin and keeps the stored secret on save", async 
   await expect.element(screen.getByText(hostKeyPin)).toBeVisible();
   await expect
     .element(screen.getByRole("status"))
-    .toHaveTextContent("Relay connected · Idle streams: 6");
+    .toHaveTextContent("Relay connected · Idle streams: 6 · TCP");
   await expect.element(screen.getByLabelText("Relay secret")).toHaveValue("");
   await screen.getByLabelText("Relay host name (SNI)").fill("STUDIO.example.com");
   await screen.getByRole("button", { name: "Save" }).click();
@@ -146,4 +146,24 @@ it("says when clients reach the host over QUIC", async () => {
   await expect
     .element(screen.getByRole("status"))
     .toHaveTextContent("Relay connected · Relay links: 6 · Using QUIC");
+});
+
+it("says TCP while the host has no QUIC connection", async () => {
+  const hostKeyPin = HostKeyPin.make("sha256/" + "c".repeat(43));
+  await using screen = await render(
+    <VpsRelaySettingsSection
+      environmentId={environmentId}
+      saved={saved}
+      status={{
+        state: "connected",
+        poolSize: 2,
+        transport: "mux",
+        endpoint: { httpBaseUrl: "https://mini.example.com/", hostKeyPin },
+      }}
+      canEdit
+    />,
+  );
+  await expect
+    .element(screen.getByRole("status"))
+    .toHaveTextContent("Relay connected · Relay links: 2 · TCP");
 });

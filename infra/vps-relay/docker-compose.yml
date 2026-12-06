@@ -23,7 +23,7 @@ services:
     build:
       context: ../..
       dockerfile: infra/vps-relay/Dockerfile
-      # `relay-quic` also builds the optional QUIC sidecar, which compiles Rust (about 2 GB of memory).
+      # `relay-quic` also copies in the prebuilt QUIC sidecar from infra/vps-relay/quic-bin/ (install.sh --quic fetches it).
       target: relay
     # Node as PID 1 never receives SIGTERM (Linux delivers no unhandled signal
     # to PID 1), so without this every stop waits out the full kill timeout.

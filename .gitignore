@@ -53,3 +53,6 @@ node_modules/
 .pnpm-store/
 
 /packages/ssh/.ssh-launcher-test-*/
+
+# Prebuilt QUIC sidecar that install.sh --quic stages for the relay image build.
+/infra/vps-relay/quic-bin/

@@ -175,7 +175,11 @@ export function VpsRelaySettingsSection({
                   ? gt` · Relay links: ${{ count: status.poolSize }}`
                   : gt` · Idle streams: ${{ count: status.poolSize }}`
                 : null}
-              {status?.state === "connected" && status.quic ? gt` · Using QUIC` : null}
+              {status?.state === "connected"
+                ? status.quic
+                  ? gt` · Using QUIC`
+                  : gt` · TCP`
+                : null}
             </div>
             {statusProblem ? <div>{statusProblem}</div> : null}
             {status && "lan" in status && status.lan ? (

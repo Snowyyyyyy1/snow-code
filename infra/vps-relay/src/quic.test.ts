@@ -6,17 +6,28 @@ import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import {
+  VPS_RELAY_CONTROL_PATH,
+  VPS_RELAY_MUX_PROTOCOL,
+  VPS_RELAY_QUIC_HEADER,
+  VPS_RELAY_QUIC_OFFER,
+  VPS_RELAY_STREAM_PATH,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
+import WebSocket from "ws";
 
 import { FakeMuxHost } from "../test/muxHost.ts";
 import {
   FakeHost,
   SECRETS,
+  agentTlsOptions,
+  agentUpgrade,
   captureClientHello,
   connectPinned,
   echo,
   openEcho,
   pinOfCertificate,
+  relayAuthorization,
   startTestRelay,
 } from "../test/harness.ts";
 import { TEST_IDENTITIES } from "../test/certificates.ts";
@@ -463,3 +474,57 @@ describe.skipIf(binary === undefined || !NodeFS.existsSync(binary))(
     });
   },
 );
+
+describe("the QUIC offer in a host's upgrade answer", () => {
+  const offerOnMux = async (port: number) => {
+    const answer = await agentUpgrade(
+      port,
+      VPS_RELAY_STREAM_PATH,
+      relayAuthorization(SECRETS.mini),
+      VPS_RELAY_MUX_PROTOCOL,
+    );
+    if (answer.status !== 101 || !("socket" in answer)) throw new Error("no mux upgrade");
+    answer.socket.destroy();
+    return answer.headers[VPS_RELAY_QUIC_HEADER];
+  };
+
+  const offerOnControl = (port: number) =>
+    new Promise<string | string[] | undefined>((resolve, reject) => {
+      const control = new WebSocket(`wss://127.0.0.1:${port}${VPS_RELAY_CONTROL_PATH}`, {
+        ...agentTlsOptions(port),
+        headers: { authorization: relayAuthorization(SECRETS.mini) },
+      });
+      control.once("upgrade", (response) => {
+        resolve(response.headers[VPS_RELAY_QUIC_HEADER]);
+        control.terminate();
+      });
+      control.once("error", reject);
+    });
+
+  it("is made on the mux upgrade and the control socket when the relay has a transport", async () => {
+    const quic = localTransport(() => undefined as never, { up: true, refuse: false });
+    await using relay = await startTestRelay({}, { quicTransport: quic.transport });
+    expect(await offerOnMux(relay.port)).toBe(VPS_RELAY_QUIC_OFFER);
+    expect(await offerOnControl(relay.port)).toBe(VPS_RELAY_QUIC_OFFER);
+  });
+
+  it("is absent when the relay has no QUIC transport", async () => {
+    await using relay = await startTestRelay();
+    expect(await offerOnMux(relay.port)).toBeUndefined();
+    expect(await offerOnControl(relay.port)).toBeUndefined();
+  });
+});
+
+describe("a host from before the QUIC offer", () => {
+  it("ignores the offer and is served over its mux link", async () => {
+    const quic = localTransport(() => undefined as never, { up: false, refuse: false });
+    await using relay = await startTestRelay({}, { quicTransport: quic.transport });
+    using host = new FakeMuxHost(MINI, relay.port, SECRETS.mini);
+    await host.connect();
+
+    const ws = await openEcho(await connectPinned(relay.port, MINI.name, MINI_PIN), MINI.name);
+    expect(await echo(ws, "old host")).toBe(`${MINI.name}:old host`);
+    expect(quic.opened).toHaveLength(0);
+    ws.terminate();
+  });
+});

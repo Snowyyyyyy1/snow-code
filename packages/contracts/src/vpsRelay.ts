@@ -30,6 +30,16 @@ export const VPS_RELAY_STREAM_PROTOCOL = "snow-relay-stream/1";
  * is per stream and direction, and only DATA spends credit.
  */
 export const VPS_RELAY_MUX_PROTOCOL = "snow-relay-mux/1";
+
+/**
+ * A relay that runs its QUIC sidecar adds this header to the `101` it sends a host, on the mux
+ * upgrade and on the control WebSocket. The host then dials the endpoint's port over UDP. A missing
+ * header, or a value other than {@link VPS_RELAY_QUIC_OFFER}, means TCP only, so an older relay
+ * and a newer one with QUIC off look the same to a host.
+ */
+export const VPS_RELAY_QUIC_HEADER = "x-snow-relay-quic";
+export const VPS_RELAY_QUIC_OFFER = "1";
+
 export const VPS_RELAY_MUX_HEADER_BYTES = 9;
 /** Header plus this payload fills exactly one 16 KiB TLS record, so a frame never straddles two. */
 export const VPS_RELAY_MUX_MAX_DATA_BYTES = 16_375;

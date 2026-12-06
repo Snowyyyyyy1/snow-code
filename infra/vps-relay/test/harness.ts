@@ -124,7 +124,7 @@ export const startTestRelay = async (
   return { relay, port: relay.port, log, [Symbol.asyncDispose]: relay.close };
 };
 
-const agentTlsOptions = (port: number) => ({
+export const agentTlsOptions = (port: number) => ({
   host: "127.0.0.1",
   port,
   servername: TEST_IDENTITIES.relay.name,
@@ -139,7 +139,12 @@ export const agentUpgrade = (
   upgrade = VPS_RELAY_STREAM_PROTOCOL,
 ) =>
   new Promise<
-    | { readonly status: 101; readonly socket: NodeStream.Duplex; readonly head: Buffer }
+    | {
+        readonly status: 101;
+        readonly socket: NodeStream.Duplex;
+        readonly head: Buffer;
+        readonly headers: NodeHttp.IncomingHttpHeaders;
+      }
     | { readonly status: number }
   >((resolve, reject) => {
     const request = NodeHttps.request({
@@ -152,7 +157,9 @@ export const agentUpgrade = (
         ...(authorization === undefined ? {} : { authorization }),
       },
     });
-    request.once("upgrade", (_response, socket, head) => resolve({ status: 101, socket, head }));
+    request.once("upgrade", (response, socket, head) =>
+      resolve({ status: 101, socket, head, headers: response.headers }),
+    );
     request.once("response", (response) => {
       response.resume();
       resolve({ status: response.statusCode ?? 0 });

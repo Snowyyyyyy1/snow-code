@@ -41,6 +41,15 @@ the median against 320 ms, because one lost segment stalls every stream on a TCP
 Reproduce with [`native/relay-quic/bench`](../../native/relay-quic/bench) and
 [`infra/vps-relay/scripts`](../../infra/vps-relay/scripts) (`bench:links`, `bench:window`).
 
+## The prebuilt sidecar
+
+The VPS never compiles Rust. `native/relay-quic/scripts/build-static.sh` builds a static musl
+`snw-relay-quic` per architecture in CI, and the release workflow attaches them to the draft release
+as `snw-relay-quic-linux-<arch>` with `SHA256SUMS`. After a release is published, run
+`infra/vps-relay/scripts/pin-quic-binary.sh <tag>` and commit `quic-binary.pins`: `install.sh --quic`
+downloads exactly those bytes and refuses any other hash. Until a release is pinned, `--quic` needs
+`--quic-binary PATH`.
+
 ## Logs
 
 The relay logs `quic-listening`, `quic-host-up`, `quic-host-down`, `quic-auth-reject` and

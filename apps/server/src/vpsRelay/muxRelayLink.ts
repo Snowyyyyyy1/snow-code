@@ -19,6 +19,7 @@ import {
   decodeAssignment,
   problemOf,
   problemOfStatus,
+  quicOffered,
   reconnectDelay,
   type RelayLinkInput,
 } from "./relayLinkSupport.ts";
@@ -147,6 +148,7 @@ export const openMuxLink = (input: RelayLinkInput, handlers: MuxLinkHandlers): (
         socket.destroy();
         return lost("protocol");
       }
+      input.onQuicOffer?.(quicOffered(response.headers));
       attach(socket, head);
     });
     request.once("response", (response) => {

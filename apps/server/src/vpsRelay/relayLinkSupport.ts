@@ -2,6 +2,8 @@ import type * as NodeNet from "node:net";
 import type * as NodeTls from "node:tls";
 
 import {
+  VPS_RELAY_QUIC_HEADER,
+  VPS_RELAY_QUIC_OFFER,
   VpsRelayStreamAssignment,
   type VpsRelayProblem,
   type VpsRelaySettings,
@@ -41,6 +43,11 @@ export const readAssignmentLine = (
   if (head !== undefined && head.length > 0) onData(head);
 };
 
+/** Whether a relay's `101` offers QUIC. Anything but the version this host speaks counts as no. */
+export const quicOffered = (
+  headers: Readonly<Record<string, string | ReadonlyArray<string> | undefined>>,
+): boolean => headers[VPS_RELAY_QUIC_HEADER] === VPS_RELAY_QUIC_OFFER;
+
 /** Waits before the next dial: doubling from one second to a 30 second cap. */
 export const reconnectDelay = (attempt: number): Duration.Duration =>
   Duration.millis(Math.min(30_000, 1_000 * 2 ** Math.max(0, attempt - 1)));
@@ -57,6 +64,8 @@ export interface RelayLinkInput {
     transport: "mux" | "pool",
   ) => void;
   readonly onStreamOpen?: () => void;
+  /** Runs for each accepted upgrade, with whether the relay offered QUIC in it. */
+  readonly onQuicOffer?: (offered: boolean) => void;
   readonly onClient: (socket: NodeTls.TLSSocket) => void;
   /** Runs when the relay says webhooks are held; it never opens streams. */
   readonly onHooksPending: (count: number) => void;

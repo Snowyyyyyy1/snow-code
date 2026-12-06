@@ -22529,6 +22529,7 @@
   "c48aed6f279d4a73": [" · Połączenia relay: ", ["count"]],
   "314b2c60002df738": [" · Wolne połączenia: ", ["count"]],
   "980f3962b5c9165f": " · Przez QUIC",
+  "8c82dfd6757dc657": " · TCP",
   "7731951457190b13": ["Bezpośrednie połączenie LAN nasłuchuje na porcie ", ["port"]],
   "e54f89a6e1f0c63b": "Bezpośrednie połączenie LAN nie mogło otworzyć portu. Sprawdź dziennik serwera.",
   "dbde1ae85ca28171": "Odcisk klucza hosta",

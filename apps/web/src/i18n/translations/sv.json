@@ -20934,6 +20934,7 @@
   "c48aed6f279d4a73": [" · Reläanslutningar: ", ["count"]],
   "314b2c60002df738": [" · Lediga anslutningar: ", ["count"]],
   "980f3962b5c9165f": " · Via QUIC",
+  "8c82dfd6757dc657": " · TCP",
   "7731951457190b13": ["Direkt LAN-anslutning lyssnar på port ", ["port"]],
   "e54f89a6e1f0c63b": "Direkt LAN-anslutning kunde inte öppna en port. Kontrollera serverloggen.",
   "dbde1ae85ca28171": "Värdnyckelns fingeravtryck",

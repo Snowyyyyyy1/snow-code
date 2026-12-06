@@ -21121,6 +21121,7 @@
   "c48aed6f279d4a73": [" · Relay-Verbindungen: ", ["count"]],
   "314b2c60002df738": [" · Freie Verbindungen: ", ["count"]],
   "980f3962b5c9165f": " · Über QUIC",
+  "8c82dfd6757dc657": " · TCP",
   "7731951457190b13": ["LAN-Direktverbindung lauscht auf Port ", ["port"]],
   "e54f89a6e1f0c63b": "Die LAN-Direktverbindung konnte keinen Port öffnen. Prüfe das Serverprotokoll.",
   "dbde1ae85ca28171": "Hostschlüssel-Fingerabdruck",

@@ -11,6 +11,8 @@ import {
   VPS_RELAY_MUX_MAX_LINKS,
   VPS_RELAY_MUX_MAX_STREAMS,
   VPS_RELAY_MUX_PROTOCOL,
+  VPS_RELAY_QUIC_HEADER,
+  VPS_RELAY_QUIC_OFFER,
   VPS_RELAY_STREAM_PATH,
   VPS_RELAY_STREAM_PROTOCOL,
   VpsRelayControlMessage,
@@ -132,6 +134,9 @@ const refuse = (socket: NodeStream.Duplex, status: number) => {
 export const startRelay = async (options: RelayOptions): Promise<Relay> => {
   const limits: RelayLimits = { ...DEFAULT_LIMITS, ...options.limits };
   const { log, relayName, quicTransport: quic } = options;
+  /** Tells a host it may dial QUIC. The host needs nothing configured: it follows this line. */
+  const quicOfferLine =
+    quic === undefined ? "" : `${VPS_RELAY_QUIC_HEADER}: ${VPS_RELAY_QUIC_OFFER}\r\n`;
   const hosts = new Map<string, HostState>(
     options.hosts.map((entry) => [
       entry.name,
@@ -349,7 +354,7 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
     if (protocol === VPS_RELAY_MUX_PROTOCOL && options.mux !== false) {
       if (closing) return refuse(socket, 503);
       socket.write(
-        `HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: ${VPS_RELAY_MUX_PROTOCOL}\r\n\r\n`,
+        `HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: ${VPS_RELAY_MUX_PROTOCOL}\r\n${quicOfferLine}\r\n`,
       );
       request.socket.setNoDelay(true);
       request.socket.setKeepAlive(true, limits.keepaliveIntervalMs);
@@ -615,6 +620,11 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
     (request, response) => hooks.handle(request, response),
   );
   const controlServer = new WebSocketServer({ noServer: true, maxPayload: 4096 });
+  if (quic !== undefined) {
+    controlServer.on("headers", (headers) => {
+      headers.push(`${VPS_RELAY_QUIC_HEADER}: ${VPS_RELAY_QUIC_OFFER}`);
+    });
+  }
   agentServer.on("upgrade", onAgentUpgrade);
   agentServer.on("tlsClientError", (error: NodeJS.ErrnoException) =>
     log({ ev: "agent-tls-error", code: error.code ?? "unknown" }),

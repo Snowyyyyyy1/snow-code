@@ -21165,6 +21165,7 @@
   "c48aed6f279d4a73": [" · Liaisons du relais : ", ["count"]],
   "314b2c60002df738": [" · Connexions disponibles : ", ["count"]],
   "980f3962b5c9165f": " · Via QUIC",
+  "8c82dfd6757dc657": " · TCP",
   "7731951457190b13": ["Connexion directe LAN à l'écoute sur le port ", ["port"]],
   "e54f89a6e1f0c63b": "La connexion directe LAN n'a pas pu ouvrir de port. Consultez le journal du serveur.",
   "dbde1ae85ca28171": "Empreinte de la clé de l’hôte",

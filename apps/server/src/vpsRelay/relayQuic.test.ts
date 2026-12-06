@@ -9,10 +9,9 @@ import { it } from "@effect/vitest";
 import type { VpsRelaySettings } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import { expect, vi } from "vite-plus/test";
 
-import { connectRelayQuic, hostStdinConfig } from "./relayQuic.ts";
+import { createRelayQuic, hostStdinConfig } from "./relayQuic.ts";
 import { relayRouteOf } from "./relayRoute.ts";
 
 const listen = vi.hoisted(() => ({ fails: false }));
@@ -62,6 +61,7 @@ lines.on("line", (line) => {
   if (started) return;
   started = true;
   const config = JSON.parse(line);
+  fs.appendFileSync(path.join(here, "spawns"), "x\\n");
   fs.writeFileSync(path.join(here, "config.json"), line);
   console.log(JSON.stringify({ ev: "dial-failed", reason: "unreachable: first try", retryInMs: 5 }));
   console.log(JSON.stringify({ ev: "connected", rttMs: 7, congestion: "cubic" }));
@@ -109,7 +109,7 @@ it.live("runs the sidecar with the relay's address and secret, and tracks its co
     const arrivals = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
     const warnings: Array<string> = [];
 
-    const fiber = yield* connectRelayQuic({
+    const quic = createRelayQuic({
       binary: writeFakeSidecar(directory),
       relay,
       secureContext,
@@ -126,7 +126,9 @@ it.live("runs the sidecar with the relay's address and secret, and tracks its co
       },
       log: () => {},
       warn: (message, fields) => warnings.push(`${message} ${JSON.stringify(fields)}`),
-    }).pipe(Effect.forkChild);
+    });
+    quic.offer(true);
+    quic.offer(true);
 
     yield* Deferred.await(active).pipe(Effect.timeout("10 seconds"));
     const config = JSON.parse(NodeFS.readFileSync(configFile, "utf8")) as {
@@ -170,7 +172,10 @@ it.live("runs the sidecar with the relay's address and secret, and tracks its co
     expect(warnings.join("\n")).toContain("The VPS relay QUIC connection is down");
     expect(warnings.join("\n")).toContain("unreachable: first try");
 
-    yield* Fiber.interrupt(fiber);
+    // A second offer on a live bridge starts no second sidecar.
+    expect(NodeFS.readFileSync(NodePath.join(directory, "spawns"), "utf8")).toBe("x\n");
+
+    quic.close();
     // Closing is silent: a stale report must not overwrite the next settings generation.
     expect(changes).toEqual([true]);
     yield* Effect.sync(() => {
@@ -181,11 +186,48 @@ it.live("runs the sidecar with the relay's address and secret, and tracks its co
   }),
 );
 
+it.live("starts nothing until the relay offers QUIC, and again when it offers it anew", () =>
+  Effect.gen(function* () {
+    const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "relay-quic-test-"));
+    const spawns = NodePath.join(directory, "spawns");
+    const changes: Array<boolean> = [];
+    const active = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+    const quic = createRelayQuic({
+      binary: writeFakeSidecar(directory),
+      relay,
+      secureContext,
+      onClient: (socket) => socket.destroy(),
+      onActiveChange: (next) => {
+        changes.push(next);
+        if (next) Deferred.doneUnsafe(active[changes.filter(Boolean).length - 1]!, Effect.void);
+      },
+      log: () => {},
+      warn: () => {},
+    });
+
+    // A relay without QUIC says no on every link. The spawn count at the end proves nothing ran.
+    quic.offer(false);
+
+    quic.offer(true);
+    yield* Deferred.await(active[0]!).pipe(Effect.timeout("10 seconds"));
+
+    // The relay's operator switched QUIC off: the host stops dialing and shows TCP.
+    quic.offer(false);
+    expect(changes).toEqual([true, false]);
+
+    quic.offer(true);
+    yield* Deferred.await(active[1]!).pipe(Effect.timeout("10 seconds"));
+    expect(NodeFS.readFileSync(spawns, "utf8")).toBe("x\nx\n");
+    quic.close();
+    NodeFS.rmSync(directory, { recursive: true, force: true });
+  }),
+);
+
 it.live("keeps the bridge quiet when the binary cannot start", () =>
   Effect.gen(function* () {
     const changes: Array<boolean> = [];
     const stopped = yield* Deferred.make<void>();
-    const fiber = yield* connectRelayQuic({
+    const quic = createRelayQuic({
       binary: "/nonexistent/snw-relay-quic",
       relay,
       secureContext,
@@ -195,9 +237,10 @@ it.live("keeps the bridge quiet when the binary cannot start", () =>
       warn: (message) => {
         if (message === "The QUIC sidecar stopped") Deferred.doneUnsafe(stopped, Effect.void);
       },
-    }).pipe(Effect.forkChild);
+    });
+    quic.offer(true);
     yield* Deferred.await(stopped).pipe(Effect.timeout("10 seconds"));
-    yield* Fiber.interrupt(fiber);
+    quic.close();
     expect(changes).toEqual([]);
   }),
 );
@@ -206,7 +249,7 @@ it.live("logs a socket it cannot listen on instead of crashing the server", () =
   Effect.gen(function* () {
     listen.fails = true;
     const failed = yield* Deferred.make<void>();
-    const fiber = yield* connectRelayQuic({
+    const quic = createRelayQuic({
       binary: "/nonexistent/snw-relay-quic",
       relay,
       secureContext,
@@ -218,9 +261,10 @@ it.live("logs a socket it cannot listen on instead of crashing the server", () =
           Deferred.doneUnsafe(failed, Effect.void);
         }
       },
-    }).pipe(Effect.forkChild);
+    });
+    quic.offer(true);
     yield* Deferred.await(failed).pipe(Effect.timeout("10 seconds"));
-    yield* Fiber.interrupt(fiber);
+    quic.close();
     yield* Effect.sync(() => {
       listen.fails = false;
     });
