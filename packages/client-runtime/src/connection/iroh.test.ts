@@ -18,6 +18,7 @@ const bearerRoute = (
   connectionId: string,
   httpBaseUrl: string,
   authorization?: "t3-connect",
+  network?: "tailscale",
 ): ConnectionRoute => ({
   target: new BearerConnectionTarget({ environmentId, label, connectionId }),
   profile: Option.some(
@@ -28,6 +29,7 @@ const bearerRoute = (
       httpBaseUrl,
       wsBaseUrl: httpBaseUrl.replace(/^http/, "ws"),
       ...(authorization === undefined ? {} : { authorization }),
+      ...(network === undefined ? {} : { network }),
     }),
   ),
 });
@@ -59,7 +61,7 @@ describe("mergeIrohRoute", () => {
     expect(routesAfterRemoving(routes!, "paired-public").map((route) => route.target)).toEqual([
       lan.target,
     ]);
-    // An unchanged report changes nothing; a new node id replaces the route.
+    // An unchanged report changes nothing; another authenticated channel may move the pin.
     expect(
       mergeIrohRoute({ routes: routes!, activeRoute: publicRoute, status: online("a") }),
     ).toBeNull();
@@ -69,6 +71,33 @@ describe("mergeIrohRoute", () => {
       status: online("b"),
     });
     expect(moved?.filter((route) => connectionRouteKind(route) === "p2p")).toHaveLength(1);
+  });
+
+  it("never lets a plain http session set, move or remove the node id pin", () => {
+    const pinned = mergeIrohRoute({
+      routes: [lan, publicRoute],
+      activeRoute: publicRoute,
+      status: online("a"),
+    })!;
+
+    expect(mergeIrohRoute({ routes: [lan], activeRoute: lan, status: online("a") })).toBeNull();
+    expect(mergeIrohRoute({ routes: pinned, activeRoute: lan, status: online("b") })).toBeNull();
+    expect(mergeIrohRoute({ routes: pinned, activeRoute: lan, status: undefined })).toBeNull();
+  });
+
+  it("learns over Tailscale, which authenticates the host without TLS", () => {
+    const tailnet = bearerRoute(
+      "paired-tailnet",
+      "http://100.64.0.7:3773/",
+      undefined,
+      "tailscale",
+    );
+
+    const routes = mergeIrohRoute({ routes: [tailnet], activeRoute: tailnet, status: online("a") });
+
+    expect(routes?.map((route) => connectionRouteId(route.target))).toContain(
+      "iroh:environment-1@paired-tailnet",
+    );
   });
 
   it("removes the direct route once the host turns direct connections off", () => {

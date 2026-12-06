@@ -28,16 +28,24 @@ const endpointKey = (endpoint: IrohDirectEndpoint) =>
 export const irohStatusKey = (status: IrohDirectStatus | undefined) =>
   status?.state === "online" ? endpointKey(status.endpoint) : (status?.state ?? "off");
 
-/** The credential an iroh route can borrow from the route it was learned over, if any. */
+/**
+ * The credential an iroh route can borrow from the route it was learned over, if any. The route's
+ * channel must authenticate the host (TLS, Tailscale, SSH or iroh itself): the learned node id is
+ * the pin of every later direct connection, so plain http must neither set nor replace it.
+ */
 function lendableCredential(route: ConnectionRoute): string | undefined {
   const target = route.target;
   const profile = Option.getOrNull(route.profile);
   switch (target._tag) {
-    case "BearerConnectionTarget":
+    case "BearerConnectionTarget": {
       // T3 Connect routes hold no credential of their own on this device.
-      return profile?._tag === "BearerConnectionProfile" && profile.authorization === undefined
-        ? credentialConnectionId(target.connectionId)
-        : undefined;
+      if (profile?._tag !== "BearerConnectionProfile" || profile.authorization !== undefined) {
+        return undefined;
+      }
+      const authenticated =
+        profile.network === "tailscale" || profile.httpBaseUrl.startsWith("https:");
+      return authenticated ? credentialConnectionId(target.connectionId) : undefined;
+    }
     case "SshConnectionTarget":
       return target.connectionId;
     case "IrohConnectionTarget":
@@ -59,6 +67,8 @@ export function mergeIrohRoute(input: {
   readonly status: IrohDirectStatus | undefined;
 }): ReadonlyArray<ConnectionRoute> | null {
   const { routes, activeRoute, status } = input;
+  const credential = lendableCredential(activeRoute);
+  if (credential === undefined) return null;
   const existing = routes.filter((route) => route.target._tag === "IrohConnectionTarget");
   if (status === undefined) {
     return existing.length === 0
@@ -66,8 +76,6 @@ export function mergeIrohRoute(input: {
       : routes.filter((route) => route.target._tag !== "IrohConnectionTarget");
   }
   if (status.state !== "online") return null;
-  const credential = lendableCredential(activeRoute);
-  if (credential === undefined) return null;
   const { environmentId, label } = activeRoute.target;
   const connectionId = `${IROH_ROUTE_PREFIX}${environmentId}@${credential}`;
   const current = existing.find((route) => connectionRouteId(route.target) === connectionId);
