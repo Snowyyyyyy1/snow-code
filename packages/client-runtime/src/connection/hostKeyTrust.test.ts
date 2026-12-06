@@ -27,6 +27,7 @@ describe("trustHostKey", () => {
         Effect.provideService(
           ClientCapabilities.HostKeyPinTrust,
           ClientCapabilities.HostKeyPinTrust.of({
+            pinsEachPort: true,
             trust: (input) => Effect.sync(() => void trusted.push(input)),
           }),
         ),

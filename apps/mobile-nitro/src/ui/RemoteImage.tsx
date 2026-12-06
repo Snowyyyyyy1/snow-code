@@ -4,6 +4,7 @@ import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { decodeDataImageUri, decodeInlineSvgDataUrl, isInlineSvgDataUrl } from "./dataImageUri.ts";
 import { rasterizeSvg } from "./uikit.ts";
+import { platformFetch } from "../platform/globals.ts";
 
 // Nitro's Image takes no URL, only bytes or bundled images, so remote and data URLs are loaded here.
 // One loader per URL: rows that scroll back in reuse it, and native code caches its decode.
@@ -51,7 +52,7 @@ export function imageLoaderFor(url: string): ImageLoader {
         }
         return bytes;
       }
-      const response = await fetch(url);
+      const response = await platformFetch(url);
       if (!response.ok) throw new Error(`Image request failed with ${response.status}`);
       return response.arrayBuffer();
     },
@@ -76,7 +77,7 @@ export function svgImageLoaderFor(url: string, pixelSize = SVG_PIXEL_SIZE): Imag
         }
         return rasterizeSvg(svg, pixelSize);
       }
-      const response = await fetch(url);
+      const response = await platformFetch(url);
       if (!response.ok) throw new Error(`Image request failed with ${response.status}`);
       return rasterizeSvg(await response.text(), pixelSize);
     },

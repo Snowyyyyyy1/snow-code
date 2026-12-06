@@ -104,3 +104,25 @@ it("turns LAN direct off again once it was allowed", async () => {
     }),
   );
 });
+
+it.each([
+  [{ state: "listening", port: 3774 }, "LAN direct listening on port 3774"],
+  [{ state: "failed" }, "LAN direct could not open a port. Check the server log."],
+] as const)("shows whether the LAN direct port is open", async (lan, text) => {
+  await using screen = await render(
+    <VpsRelaySettingsSection
+      environmentId={environmentId}
+      saved={{ ...saved, lanDirect: true }}
+      status={{
+        state: "connecting",
+        endpoint: {
+          httpBaseUrl: "https://mini.example.com/",
+          hostKeyPin: HostKeyPin.make("sha256/" + "a".repeat(43)),
+        },
+        lan,
+      }}
+      canEdit
+    />,
+  );
+  await expect.element(screen.getByRole("status")).toHaveTextContent(`Connecting to relay…${text}`);
+});

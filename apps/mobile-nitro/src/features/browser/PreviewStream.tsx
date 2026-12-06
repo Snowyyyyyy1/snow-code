@@ -27,6 +27,7 @@ import {
   type PreviewStreamConfiguration,
 } from "./previewStreamDocument.ts";
 import { previewPromptText } from "./previewPromptText.ts";
+import { platformFetch } from "../../platform/globals.ts";
 
 // apps/mobile's PreviewStreamWebView: the server browser tab's frames, drawn by
 // preview-stream.browser.ts in a WebView, with its control, dialogs and menus in native UI.
@@ -74,7 +75,7 @@ async function answerFileChooser(chooser: PreviewStreamFileChooser) {
     m(msg("Choosing files for a page is not available in this app yet.")),
     [{ title: m(msg("Cancel")), style: "cancel" }],
   );
-  const response = await fetch(chooser.uploadUrl, {
+  const response = await platformFetch(chooser.uploadUrl, {
     method: "POST",
     body: new FormData(),
     credentials: chooser.credentials ? "include" : "omit",

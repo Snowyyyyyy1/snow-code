@@ -171,6 +171,7 @@ const layerCapabilities = Layer.succeedContext(
     Context.add(
       ClientCapabilities.HostKeyPinTrust,
       ClientCapabilities.HostKeyPinTrust.of({
+        pinsEachPort: true,
         // A changed key blocks the connection with a re-pair prompt; the supervisor does not retry it.
         trust: Effect.fn("ClientCapabilities.HostKeyPinTrust.trust")(({ origin, hostKeyPin }) =>
           Effect.tryPromise({

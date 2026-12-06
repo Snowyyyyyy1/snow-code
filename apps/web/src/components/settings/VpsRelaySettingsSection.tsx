@@ -175,6 +175,13 @@ export function VpsRelaySettingsSection({
                 : null}
             </div>
             {statusProblem ? <div>{statusProblem}</div> : null}
+            {status && "lan" in status && status.lan ? (
+              <div>
+                {status.lan.state === "listening"
+                  ? gt`LAN direct listening on port ${{ port: status.lan.port }}`
+                  : gt`LAN direct could not open a port. Check the server log.`}
+              </div>
+            ) : null}
           </div>
           <Button type="submit" size="sm" disabled={!canSubmit}>
             {saving ? gt`Saving…` : gt`Save`}

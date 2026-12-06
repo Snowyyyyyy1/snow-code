@@ -984,8 +984,9 @@ export const make = Effect.gen(function* () {
           activeRoute: input.activeRoute,
           reported: input.reported,
           allowInsecure: allowInsecureRoutes,
-          canPinHostKeys: Option.isSome(
+          canPinHostKeys: Option.match(
             yield* Effect.serviceOption(ClientCapabilities.HostKeyPinTrust),
+            { onNone: () => false, onSome: (trust) => trust.pinsEachPort },
           ),
         });
         // Devices without an iroh transport never keep a route they cannot dial.

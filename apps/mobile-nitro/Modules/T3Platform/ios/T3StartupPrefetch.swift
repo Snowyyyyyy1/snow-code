@@ -378,7 +378,9 @@ public final class T3StartupPrefetch: @unchecked Sendable {
     for profile in profiles {
       guard profile["_tag"] as? String == "BearerConnectionProfile",
         let connectionId = profile["connectionId"] as? String,
-        let httpBaseUrl = profile["httpBaseUrl"] as? String
+        let httpBaseUrl = profile["httpBaseUrl"] as? String,
+        // This session checks only the system CA; a pinned host must wait for JS to trust its key.
+        profile["hostKeyPin"] == nil
       else { continue }
       profileById[connectionId] = (httpBaseUrl, profile["wsBaseUrl"] as? String)
     }

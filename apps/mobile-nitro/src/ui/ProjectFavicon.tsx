@@ -18,6 +18,7 @@ import { projectFaviconUrlAtom } from "../state/assets.ts";
 import { appAtomRegistry } from "../state/registry.ts";
 import { projectChipColors, useTheme } from "./theme.ts";
 import { rasterizeSvg } from "./uikit.ts";
+import { platformFetch } from "../platform/globals.ts";
 
 const IDLE_TTL_MS = 60 * 60_000;
 // Enough for a 48 pt icon at 3x; the loader scales it down to each view.
@@ -31,7 +32,7 @@ class FaviconLoadError extends Schema.TaggedError<FaviconLoadError>()("FaviconLo
 
 /** UIImage cannot decode SVG, so SVG favicons are recolored for the scheme and rasterized. */
 async function loadFavicon(url: string, scheme: FaviconColorScheme, signal: AbortSignal) {
-  const response = await fetch(url, { signal });
+  const response = await platformFetch(url, { signal });
   if (!response.ok) throw new Error(`Favicon request failed with ${response.status}`);
   if (!(response.headers.get("content-type") ?? "").includes("svg")) {
     return response.arrayBuffer();

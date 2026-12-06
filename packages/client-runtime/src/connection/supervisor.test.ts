@@ -2123,6 +2123,38 @@ describe("EnvironmentSupervisor routes", () => {
     }),
   );
 
+  it.effect("leaves a slow tailnet route alone: only a Wi-Fi-bound route is sampled", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        checkRoute: (route) =>
+          Effect.succeed(route.target._tag === "BearerConnectionTarget" ? "answered" : "unchecked"),
+        prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
+        probe: (attempt) => (attempt === 1 ? Effect.sleep("1500 millis") : Effect.void),
+        preflight: () => Effect.succeed("ready"),
+      });
+      const tailnetProfile = new BearerConnectionProfile({
+        ...Option.getOrThrow(LAN_ROUTE.profile),
+        httpBaseUrl: "http://100.100.1.2:3773/",
+        wsBaseUrl: "ws://100.100.1.2:3773/",
+        network: "tailscale",
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(
+        { ...LAN_THEN_RELAY_ENTRY, profile: Option.some(tailnetProfile) },
+        { initiallyDesired: true },
+      ).pipe(Effect.provide(harness.dependencies));
+      yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "connected" && state.generation === 1,
+      );
+
+      yield* TestClock.adjust("34 seconds");
+      expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(1);
+      expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target._tag).toBe(
+        "BearerConnectionTarget",
+      );
+    }),
+  );
+
   const directEndpointReports = [
     "initial",
     "late",

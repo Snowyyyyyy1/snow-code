@@ -391,7 +391,12 @@ export const make = Effect.gen(function* () {
       "connection.environment.id": entry.target.environmentId,
       "connection.target.kind": route.target._tag,
     });
-    if (sendsTokenInClear(connectionRoutes(entry), route)) {
+    // The network can change between the preflight and this switch, so the route proves again
+    // that it answers for this environment before any credential goes out.
+    if (
+      sendsTokenInClear(connectionRoutes(entry), route) ||
+      (yield* checkRoute(entry, route)) === "silent"
+    ) {
       return yield* new ConnectionTransientError({
         reason: "endpoint-unavailable",
         ...translatableDetail(
