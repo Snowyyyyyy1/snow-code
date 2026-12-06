@@ -32,6 +32,7 @@ import { ServerProviderUsageLimits, UsageLimitSourceSnapshots } from "./provider
 import { ServerSettings } from "./settings.ts";
 import { DesktopUpdateChannelSchema } from "./ipc.ts";
 import { HostKeyPin } from "./vpsRelay.ts";
+import { IrohDirectStatus } from "./irohDirect.ts";
 
 const KeybindingsMalformedConfigIssue = Schema.Struct({
   kind: Schema.Literal("keybindings.malformed-config"),
@@ -941,6 +942,8 @@ export const ServerConfig = Schema.Struct({
   directEndpoints: Schema.optionalKey(ForwardCompatibleArray(ServerDirectEndpoint)),
   /** Absent while the relay is off or on servers without one. */
   vpsRelay: Schema.optionalKey(VpsRelayStatus),
+  /** Absent while direct connections are off or on servers without them. */
+  irohDirect: Schema.optionalKey(IrohDirectStatus),
   observability: ServerObservability,
   settings: ServerSettings,
   /** Present when an administrator's policy file manages this environment. */

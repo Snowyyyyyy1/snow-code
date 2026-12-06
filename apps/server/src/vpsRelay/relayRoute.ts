@@ -4,13 +4,12 @@ import type { AuthConnectionKeyExchange } from "@t3tools/contracts";
 import { isPublicFaviconHost } from "@t3tools/shared/hostClassification";
 
 /**
- * The route tag of a connection that arrived through the VPS relay. It is set once, when the host
- * wraps the relay stream in TLS, and keyed by that socket, so only the code that created the
- * connection can mark it: no header, address, or peer can make a connection look like one.
- * Every relay connection is remote; its client address is display only.
+ * Marks a connection from the VPS relay ("relay") or a direct iroh peer ("p2p"), keyed by the
+ * socket its creator accepted, so no header, address, or peer can forge it. Every tagged
+ * connection is remote; its client address is display only.
  */
 export interface RelayRoute {
-  readonly kind: "relay";
+  readonly kind: "relay" | "p2p";
   /** A public address the relay reported, for display. Absent when it sent none or a private one. */
   readonly clientAddress: string | undefined;
   /** Read from the ServerHello this host wrote; set before the TLS handshake finishes. */

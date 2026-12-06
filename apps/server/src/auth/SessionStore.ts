@@ -415,7 +415,8 @@ export class SessionStore extends Context.Service<
       readonly method?: ServerAuthSessionMethod;
       readonly scopes?: ReadonlyArray<AuthEnvironmentScope>;
       readonly client?: AuthClientMetadata;
-      readonly route?: "relay";
+      // Only VPS relay sessions are marked: turning the relay off revokes them, and direct peers stay.
+      readonly route?: "relay" | "p2p";
       readonly proofKeyThumbprint?: string;
       readonly runtimeModeCeiling?: RuntimeMode;
       readonly peerLink?: boolean;

@@ -96,6 +96,7 @@ import {
   type ServerConfig as ClientServerConfig,
   type ServerConfigStreamEvent,
   type VpsRelayStatus,
+  type IrohDirectStatus,
   type ServerLifecycleStreamEvent,
   type ServerProvider,
   compactProviderModelCapabilities,
@@ -262,6 +263,7 @@ import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as VpsRelay from "./vpsRelay/VpsRelay.ts";
+import * as IrohDirect from "./irohDirect/IrohDirect.ts";
 import { relayRouteFromRequestSource } from "./vpsRelay/relayRoute.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as DefectReporter from "./observability/DefectReporter.ts";
@@ -369,6 +371,7 @@ const withLateConfigDiscovery = <E, R>(
   remoteOpenTargets: Pick<RemoteOpenTargets.RemoteOpenTargets["Service"], "resolveTargets">,
   directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
   vpsRelayStatus: Stream.Stream<VpsRelayStatus | undefined> = Stream.empty,
+  irohDirectStatus: Stream.Stream<IrohDirectStatus | undefined> = Stream.empty,
 ) => {
   const lateEditorConfig = Stream.fromEffect(launcher.resolveAvailableEditors()).pipe(
     Stream.filter(
@@ -404,9 +407,12 @@ const withLateConfigDiscovery = <E, R>(
   const relayStatusChanges = vpsRelayStatus.pipe(
     Stream.map((status) => ({ type: "vpsRelayStatusChanged" as const, status })),
   );
+  const irohStatusChanges = irohDirectStatus.pipe(
+    Stream.map((status) => ({ type: "irohDirectStatusChanged" as const, status })),
+  );
 
   return Stream.merge(
-    Stream.merge(liveUpdates, relayStatusChanges),
+    Stream.merge(liveUpdates, Stream.merge(relayStatusChanges, irohStatusChanges)),
     Stream.merge(lateEditorConfig, Stream.merge(lateRemoteOpenTargets, lateDirectEndpoints)),
   ).pipe(
     Stream.mapAccum(
@@ -440,6 +446,14 @@ const withLateConfigDiscovery = <E, R>(
             }
             const { vpsRelay: _previous, ...rest } = current;
             const next = event.status === undefined ? rest : { ...rest, vpsRelay: event.status };
+            return [next, [{ version: 1, type: "snapshot", config: next }]];
+          }
+          case "irohDirectStatusChanged": {
+            if (JSON.stringify(current.irohDirect) === JSON.stringify(event.status)) {
+              return [current, []];
+            }
+            const { irohDirect: _previous, ...rest } = current;
+            const next = event.status === undefined ? rest : { ...rest, irohDirect: event.status };
             return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
           case "keybindingsUpdated":
@@ -1580,6 +1594,7 @@ export const layerWsRpc = (
       const remoteOpenTargets = yield* RemoteOpenTargets.RemoteOpenTargets;
       const directEndpoints = yield* DirectEndpoints.DirectEndpoints;
       const vpsRelay = yield* VpsRelay.VpsRelay;
+      const irohDirect = yield* IrohDirect.IrohDirect;
       const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
       const review = yield* ReviewService.ReviewService;
       const vcsProvisioning = yield* VcsProvisioningService.VcsProvisioningService;
@@ -1908,6 +1923,7 @@ export const layerWsRpc = (
           scratchWorkspaceRoot,
           lastEventLoopStall,
           vpsRelayStatus,
+          irohDirectStatus,
         } = yield* Effect.all(
           {
             keybindingsConfig: options.omitKeybindings
@@ -1920,6 +1936,7 @@ export const layerWsRpc = (
             scratchWorkspaceRoot: managedFolders.scratchRoot,
             lastEventLoopStall: eventLoopMonitor.latestNoticeableStall,
             vpsRelayStatus: vpsRelay.status,
+            irohDirectStatus: irohDirect.status,
           },
           { concurrency: "unbounded" },
         );
@@ -1990,6 +2007,7 @@ export const layerWsRpc = (
           },
           settings,
           ...(vpsRelayStatus === undefined ? {} : { vpsRelay: vpsRelayStatus }),
+          ...(irohDirectStatus === undefined ? {} : { irohDirect: irohDirectStatus }),
           ...(serverSettings.managedPolicy === undefined
             ? {}
             : { managedPolicy: serverSettings.managedPolicy }),
@@ -3909,6 +3927,7 @@ export const layerWsRpc = (
                 { resolveTargets: () => remoteOpenTargets.resolveSettledTargets() },
                 { resolve: () => Fiber.join(directResult) },
                 vpsRelay.statusChanges,
+                irohDirect.statusChanges,
               );
               const events = Stream.concat(
                 rpcInitialItems([

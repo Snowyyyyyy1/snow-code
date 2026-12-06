@@ -29,14 +29,16 @@ describe("deriveAuthClientMetadata", () => {
   });
 
   it.each([
-    ["127.0.0.1", undefined],
-    ["10.0.0.1", undefined],
-    ["8.8.8.8", "8.8.8.8"],
-  ])("classifies a relay reporting %s by the socket route", (claimed, shown) => {
+    ["relay", "127.0.0.1", undefined],
+    ["relay", "10.0.0.1", undefined],
+    ["relay", "8.8.8.8", "8.8.8.8"],
+    // A direct iroh peer reaches the server through a private socket on this machine.
+    ["p2p", null, undefined],
+  ] as const)("classifies a %s route reporting %s by the socket route", (kind, claimed, shown) => {
     const socket = { localAddress: "127.0.0.1", remoteAddress: "127.0.0.1" };
     expect(acceptsPrivateNetworkConnection(socket)).toBe(true);
     tagRelayRoute(socket, {
-      kind: "relay",
+      kind,
       clientAddress: displayClientAddress(claimed),
       keyExchange: undefined,
     });
@@ -47,7 +49,7 @@ describe("deriveAuthClientMetadata", () => {
       } as never,
     });
     expect(acceptsPrivateNetworkConnection(socket)).toBe(false);
-    expect(metadata.route).toBe("relay");
+    expect(metadata.route).toBe(kind);
     expect(metadata.ipAddress).toBe(shown);
   });
 

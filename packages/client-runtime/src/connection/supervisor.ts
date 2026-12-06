@@ -1,4 +1,4 @@
-import { WS_METHODS } from "@t3tools/contracts";
+import { type IrohDirectStatus, WS_METHODS } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
 import * as Cause from "effect/Cause";
@@ -46,6 +46,7 @@ import {
   usableRoutes,
   type ReportedEndpoint,
 } from "./routes.ts";
+import { irohStatusKey } from "./iroh.ts";
 
 const RETRY_BASE_DELAY_MS = 1_000;
 const LEARNED_ROUTE_SAVE_RETRY_DELAY_MS = 1_000;
@@ -217,6 +218,8 @@ export interface EnvironmentSupervisorOptions {
   readonly learnRoutes?: (input: {
     readonly activeRoute: ConnectionRoute;
     readonly reported: ReadonlyArray<ReportedEndpoint>;
+    /** The host's direct connection status from the same report; absent while they are off. */
+    readonly iroh: IrohDirectStatus | undefined;
   }) => Effect.Effect<
     Option.Option<ConnectionCatalogEntry>,
     ConnectionAttemptError | ConnectionPersistenceError
@@ -437,6 +440,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     const scope = yield* Scope.Scope;
     const lock = yield* Semaphore.make(1);
     let handled: string | undefined;
+    let iroh: IrohDirectStatus | undefined;
     let pendingRetry:
       | {
           cancel: Deferred.Deferred<void>;
@@ -450,7 +454,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       fingerprint: string,
       requestUpgrade: boolean,
     ) {
-      const updated = yield* learn({ activeRoute, reported }).pipe(
+      const updated = yield* learn({ activeRoute, reported, iroh }).pipe(
         Effect.orElseSucceed(() => undefined),
       );
       handled = updated === undefined ? undefined : fingerprint;
@@ -482,9 +486,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         pendingRetry = undefined;
       }
       if (!(yield* isLiveLease(lease))) return;
-      const fingerprint = reported
-        .map((endpoint) => `${endpoint.kind ?? ""}\0${endpoint.httpBaseUrl}`)
-        .join("\n");
+      const fingerprint = [
+        ...reported.map((endpoint) => `${endpoint.kind ?? ""}\0${endpoint.httpBaseUrl}`),
+        irohStatusKey(iroh),
+      ].join("\n");
       if (fingerprint === handled) {
         if (pendingHttpOriginCheck && !options.requestHttpOriginCheck) {
           yield* retryHttpOriginCheck(lease);
@@ -523,6 +528,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
     const subscribe = lease.session.subscribeServerConfig().pipe(
       Stream.filter((event) => event.type === "snapshot"),
+      Stream.tap((event) =>
+        Effect.sync(() => {
+          iroh = event.config.irohDirect;
+        }),
+      ),
       Stream.map((event) => event.config.directEndpoints),
       Stream.filter((reported) => reported !== undefined),
       Stream.runForEach((reported) =>

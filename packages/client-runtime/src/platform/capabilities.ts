@@ -4,6 +4,7 @@ import {
   type DesktopSshEnvironmentTarget,
   EnvironmentId,
   type HostKeyPin,
+  type IrohDirectEndpoint,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -100,3 +101,23 @@ export class HostKeyPinTrust extends Context.Service<
     }) => Effect.Effect<void, ConnectionAttemptError>;
   }
 >()("@t3tools/client-runtime/platform/capabilities/HostKeyPinTrust") {}
+
+/**
+ * This device's iroh forwarder: a loopback listener whose every connection becomes one QUIC stream
+ * to the host's pinned node. Absent on browsers, which cannot send raw UDP, so iroh routes stay
+ * unused there and connections take the host's HTTPS and WebSocket routes.
+ */
+export class IrohTransport extends Context.Service<
+  IrohTransport,
+  {
+    /**
+     * Starts the forwarder for `endpoint`, or reuses a running one, and answers its loopback
+     * origin once the QUIC connection is up. Answers none when it is not up within `timeoutMs`;
+     * the forwarder keeps dialing in the background, so a later check can still use it.
+     */
+    readonly open: (input: {
+      readonly endpoint: IrohDirectEndpoint;
+      readonly timeoutMs: number;
+    }) => Effect.Effect<Option.Option<string>>;
+  }
+>()("@t3tools/client-runtime/platform/capabilities/IrohTransport") {}
