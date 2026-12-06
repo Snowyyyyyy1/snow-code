@@ -171,6 +171,7 @@ const settingsFor = (port: number, secret = SECRET): VpsRelaySettings => ({
   endpoint: `https://localhost:${port}`,
   hostName: HOST_NAME,
   secret,
+  lanDirect: false,
 });
 
 /** The host link's inputs, with every observation recorded in `observed`. */
