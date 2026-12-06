@@ -120,7 +120,11 @@ function Field({
   );
 }
 
-export function BotsSettings() {
+export function BotsSettings({
+  initialEditBotId,
+}: {
+  readonly initialEditBotId?: Bot["id"] | undefined;
+} = {}) {
   const setting = useSearchableSetting();
   const gt = useGT();
   const { environment } = useSettingsScope();
@@ -128,7 +132,7 @@ export function BotsSettings() {
     environment?.connection.phase === "connected" && environment.serverConfig !== null;
   const environmentId = connected ? environment.environmentId : null;
   const [creating, setCreating] = useState(false);
-  const [editingId, setEditingId] = useState<Bot["id"] | null>(null);
+  const [editingId, setEditingId] = useState<Bot["id"] | null>(initialEditBotId ?? null);
   const [memoryBotId, setMemoryBotId] = useState<Bot["id"] | null>(null);
   const canWrite = useAtomValue(
     serverEnvironment.createBot.permissionAtom(environmentId ?? ("" as EnvironmentId)),

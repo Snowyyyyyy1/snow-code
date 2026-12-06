@@ -1,3 +1,6 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect FileSystem.watch does not expose Node's recursive and non-persistent watch options.
+import * as NodeFS from "node:fs";
+import * as NodeUtil from "node:util";
 import {
   Bot,
   BOT_AVATAR_IMAGE_MAX_BYTES,
@@ -14,11 +17,13 @@ import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -35,6 +40,7 @@ import * as ServerConfig from "../config.ts";
 const BOT_FILE = "bot.json";
 const BOT_SUBDIRECTORIES = ["memories", "skills", "workspace"] as const;
 const MAX_BOT_FILE_BYTES = 1024 * 1024;
+const BOT_WATCH_DEBOUNCE = Duration.millis(100);
 
 const DEFAULT_AVATAR: Bot["avatar"] = { kind: "emoji", emoji: "🤖", color: "#6366f1" };
 const DEFAULT_CAPABILITIES: Bot["capabilities"] = {
@@ -67,6 +73,30 @@ export interface BotAvatarFile {
 const decodeBotJsonExit = Schema.decodeUnknownExit(Schema.fromJsonString(Bot));
 const encodeBotJson = Schema.encodeEffect(fromJsonStringPretty(Bot));
 const isBotId = Schema.is(BotId);
+
+const isRelevantWatchEvent = (filename: string | Buffer | null): boolean => {
+  if (filename === null) return true;
+  const normalized = filename.toString().replaceAll("\\", "/").replace(/\/+$/, "");
+  if (normalized.length === 0) return true;
+  const parts = normalized.split("/");
+  if (parts.length === 1) return isBotId(parts[0]!);
+  if (parts.length === 2) return isBotId(parts[0]!) && parts[1] === BOT_FILE;
+  return false;
+};
+
+const sameBotMap = (left: ReadonlyMap<BotId, Bot>, right: ReadonlyMap<BotId, Bot>): boolean => {
+  if (left.size !== right.size) return false;
+  for (const [id, bot] of left) {
+    const other = right.get(id);
+    if (other === undefined || !NodeUtil.isDeepStrictEqual(bot, other)) return false;
+  }
+  return true;
+};
+
+type BotReadResult =
+  | { readonly kind: "ok"; readonly bot: Bot }
+  | { readonly kind: "missing" }
+  | { readonly kind: "invalid" };
 
 interface PublishedBots {
   readonly seq: number;
@@ -106,24 +136,27 @@ const make = Effect.gen(function* () {
 
   const botDir = (id: BotId) => path.join(botsDir, id);
 
-  const readBot = Effect.fnUntraced(function* (entry: string) {
+  const readBot = Effect.fnUntraced(function* (entry: string): Effect.fn.Return<BotReadResult> {
     const filePath = path.join(botsDir, entry, BOT_FILE);
     const info = yield* fs.stat(filePath).pipe(Effect.option);
-    if (info._tag === "None" || info.value.type !== "File") {
+    if (info._tag === "None") {
+      return { kind: "missing" };
+    }
+    if (info.value.type !== "File") {
       yield* Effect.logWarning("ignoring bot directory without a bot file", { path: filePath });
-      return undefined;
+      return { kind: "invalid" };
     }
     if (Number(info.value.size) > MAX_BOT_FILE_BYTES) {
       yield* Effect.logWarning("ignoring oversized bot file", {
         path: filePath,
         limit: MAX_BOT_FILE_BYTES,
       });
-      return undefined;
+      return { kind: "invalid" };
     }
     const raw = yield* fs.readFileString(filePath).pipe(Effect.option);
     if (raw._tag === "None") {
       yield* Effect.logWarning("ignoring unreadable bot file", { path: filePath });
-      return undefined;
+      return { kind: "invalid" };
     }
     const decoded = decodeBotJsonExit(raw.value);
     if (decoded._tag === "Failure") {
@@ -131,15 +164,15 @@ const make = Effect.gen(function* () {
         path: filePath,
         detail: Cause.pretty(decoded.cause),
       });
-      return undefined;
+      return { kind: "invalid" };
     }
     if (decoded.value.id !== entry) {
       yield* Effect.logWarning("ignoring bot file whose id does not match its directory", {
         path: filePath,
       });
-      return undefined;
+      return { kind: "invalid" };
     }
-    return decoded.value;
+    return { kind: "ok", bot: decoded.value };
   });
 
   yield* fs.makeDirectory(botsDir, { recursive: true }).pipe(Effect.ignoreCause({ log: true }));
@@ -149,8 +182,14 @@ const make = Effect.gen(function* () {
   const loaded = new Map<BotId, Bot>();
   for (const entry of entries.toSorted()) {
     if (!isBotId(entry)) continue;
-    const bot = yield* readBot(entry);
-    if (bot !== undefined) loaded.set(bot.id, bot);
+    const result = yield* readBot(entry);
+    if (result.kind === "ok") {
+      loaded.set(result.bot.id, result.bot);
+    } else if (result.kind === "missing") {
+      yield* Effect.logWarning("ignoring bot directory without a bot file", {
+        path: path.join(botsDir, entry, BOT_FILE),
+      });
+    }
   }
 
   const cache = yield* Ref.make<ReadonlyMap<BotId, Bot>>(loaded);
@@ -171,6 +210,66 @@ const make = Effect.gen(function* () {
     }));
     yield* PubSub.publish(changes, next);
   });
+
+  const reloadFromDisk = writeLock.withPermits(1)(
+    Effect.gen(function* () {
+      const dirEntries = yield* fs.readDirectory(botsDir).pipe(Effect.option);
+      if (dirEntries._tag === "None") {
+        yield* Effect.logWarning("could not read bots directory during reload", { path: botsDir });
+        return;
+      }
+      const current = yield* Ref.get(cache);
+      const next = new Map<BotId, Bot>();
+      for (const entry of dirEntries.value.toSorted()) {
+        if (!isBotId(entry)) continue;
+        const result = yield* readBot(entry);
+        if (result.kind === "ok") {
+          next.set(result.bot.id, result.bot);
+        } else if (result.kind === "invalid") {
+          // Keep the last valid bot on partial or malformed writes so an in-progress save never drops it.
+          const existing = current.get(entry);
+          if (existing !== undefined) next.set(entry, existing);
+        }
+      }
+      if (sameBotMap(current, next)) return;
+      yield* Ref.set(cache, next);
+      yield* publish;
+    }),
+  );
+
+  const watchBotsDirectory = Stream.callback<void>((queue) =>
+    Effect.acquireRelease(
+      Effect.sync((): NodeFS.FSWatcher | null => {
+        try {
+          const watcher = NodeFS.watch(
+            botsDir,
+            { recursive: true, persistent: false },
+            (_event, filename) => {
+              if (isRelevantWatchEvent(filename)) {
+                Queue.offerUnsafe(queue, undefined);
+              }
+            },
+          );
+          watcher.on("error", () => {
+            watcher.close();
+            Queue.endUnsafe(queue);
+          });
+          return watcher;
+        } catch {
+          Queue.endUnsafe(queue);
+          return null;
+        }
+      }),
+      (watcher) => Effect.sync(() => watcher?.close()),
+    ),
+  );
+
+  yield* watchBotsDirectory.pipe(
+    Stream.debounce(BOT_WATCH_DEBOUNCE),
+    Stream.runForEach(() => reloadFromDisk.pipe(Effect.ignoreCause({ log: true }))),
+    Effect.ignoreCause({ log: true }),
+    Effect.forkScoped,
+  );
 
   /** Writes the file first, so the cache never holds a bot the disk does not. */
   const persist = Effect.fnUntraced(function* (bot: Bot) {
