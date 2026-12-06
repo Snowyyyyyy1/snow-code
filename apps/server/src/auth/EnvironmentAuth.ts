@@ -1841,7 +1841,9 @@ const revokePairedClientsThePolicyDisallows = Effect.fn(
   const sessions = (yield* stores.sessions.listActive()).filter(
     (session) =>
       disallowed.has(session.subject) ||
-      (!remoteAllowed && SessionStore.isRelaySession(session.sessionId)) ||
+      (!remoteAllowed &&
+        (SessionStore.isRelaySession(session.sessionId) ||
+          SessionStore.isP2pSession(session.sessionId))) ||
       // The startup link also pairs browsers on this machine; only a device elsewhere goes.
       (!remoteAllowed &&
         session.subject === INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT &&

@@ -1681,6 +1681,11 @@ export const layerWsRpc = (
               ...result,
               tasks: result.tasks.map(({ webhook: _webhook, ...task }) => task),
             };
+      const visibleIrohStatus = (status: IrohDirectStatus) =>
+        IrohDirect.irohStatusForSession(
+          status,
+          currentSession.scopes.includes(AuthOrchestrationOperateScope),
+        );
       // A project's layout command is its owner's code: only a session that may already run
       // commands on the host has it run from a worktree request.
       const projectCommands: TaskFolders.ProjectCommands =
@@ -2009,7 +2014,9 @@ export const layerWsRpc = (
           },
           settings,
           ...(vpsRelayStatus === undefined ? {} : { vpsRelay: vpsRelayStatus }),
-          ...(irohDirectStatus === undefined ? {} : { irohDirect: irohDirectStatus }),
+          ...(irohDirectStatus === undefined
+            ? {}
+            : { irohDirect: visibleIrohStatus(irohDirectStatus) }),
           ...(serverSettings.managedPolicy === undefined
             ? {}
             : { managedPolicy: serverSettings.managedPolicy }),
@@ -3932,7 +3939,9 @@ export const layerWsRpc = (
                   resolveAvailable: () => directEndpoints.resolveAvailable(),
                 },
                 vpsRelay.statusChanges,
-                irohDirect.statusChanges,
+                irohDirect.statusChanges.pipe(
+                  Stream.map((status) => status && visibleIrohStatus(status)),
+                ),
               );
               const events = Stream.concat(
                 rpcInitialItems([

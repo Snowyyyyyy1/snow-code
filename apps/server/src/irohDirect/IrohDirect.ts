@@ -58,6 +58,25 @@ const encodeHostConfig = Schema.encodeEffect(
   ),
 );
 
+/**
+ * The status a session sees. The relay token admits clients to the relay; it is no key to this
+ * host, whose bearer auth still applies, but read-only sessions such as guest links have no use
+ * for a direct route, so only sessions that may operate the host get it.
+ */
+export const irohStatusForSession = (
+  status: IrohDirectStatus,
+  canOperate: boolean,
+): IrohDirectStatus =>
+  status.state !== "online" || canOperate
+    ? status
+    : {
+        ...status,
+        endpoint: {
+          ...status.endpoint,
+          relays: status.endpoint.relays.map(({ token: _token, ...relay }) => relay),
+        },
+      };
+
 const restartDelay = (attempt: number): Duration.Duration =>
   Duration.millis(Math.min(30_000, 1_000 * 2 ** Math.max(0, attempt - 1)));
 
