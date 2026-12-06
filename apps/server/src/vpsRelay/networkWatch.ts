@@ -8,7 +8,7 @@ export const POLL_MS = 2_000;
  * not. Telegram ticks every 60 s and calls a 120 s gap sleep. This ticks every 2 s, so a wake
  * shows within one tick, and the gap stays well above event-loop stalls.
  */
-export const SLEEP_GAP_MS = 10_000;
+const SLEEP_GAP_MS = 10_000;
 /** A change waits this long, so the steps of one switch (address gone, new address) arrive as one. */
 export const SETTLE_MS = 1_000;
 /** At most one report per this interval, so a flapping interface cannot start a redial storm. */
