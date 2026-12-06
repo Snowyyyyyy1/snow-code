@@ -1,5 +1,5 @@
 {
   "platforms": ["apple", "android"],
-  "apple": { "modules": ["T3IrohModule"] },
+  "apple": { "modules": ["T3IrohModule"], "podspecPath": "T3Iroh.podspec" },
   "android": { "modules": ["expo.modules.t3iroh.T3IrohModule"] }
 }
