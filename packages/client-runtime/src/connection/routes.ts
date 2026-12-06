@@ -107,6 +107,11 @@ function routeHostname(route: ConnectionRoute): string | null {
   }
 }
 
+/** `*.ts.net`, fd7a:115c:a1e0::/48 or 100.64.0.0/10: where Tailscale puts a node. */
+function isTailnetAddress(hostname: string): boolean {
+  return isTailnetHost(hostname) || isSharedAddressSpaceHost(hostname);
+}
+
 function directAddressKind(hostname: string, tailscale = false) {
   if (isLocalLoopbackHost(hostname)) return "loopback";
   if (tailscale || isTailnetHost(hostname)) return "tailnet";
@@ -330,7 +335,10 @@ export function mergeLearnedRoutes(input: {
       pins.set(url.origin, endpoint.hostKeyPin);
     }
     reported.set(url.origin, url);
-    if (endpoint.kind === "tailnet") tailscaleOrigins.add(url.origin);
+    // The host's `tailnet` label is a claim; only an address on a tailnet makes the route one.
+    if (endpoint.kind === "tailnet" && isTailnetAddress(url.hostname)) {
+      tailscaleOrigins.add(url.origin);
+    }
   }
   const normalized = (url: string) => url.replace(/\/+$/, "");
   const known = new Set(
