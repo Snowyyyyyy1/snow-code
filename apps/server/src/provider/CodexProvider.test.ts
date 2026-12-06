@@ -13,6 +13,8 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import {
   applyPreferredCodexDefaultModel,
+  buildCodexInitializeParams,
+  codexAppServerEnvironment,
   codexCustomEndpoint,
   codexRoutesSpendNativeQuota,
   makeCodexSkillsProbe,
@@ -314,4 +316,16 @@ it("reports native quota only for an OpenAI login on a native route", () => {
   );
   assert.strictEqual(codexCustomEndpoint({ openai_base_url: "https://chatgpt.com/x" }), undefined);
   assert.strictEqual(codexCustomEndpoint({}), undefined);
+});
+
+it("does not inject a T3 Code originator or client name for Codex", () => {
+  assert.isUndefined(codexAppServerEnvironment(undefined).CODEX_INTERNAL_ORIGINATOR_OVERRIDE);
+  assert.strictEqual(
+    codexAppServerEnvironment({ CODEX_INTERNAL_ORIGINATOR_OVERRIDE: "custom" })
+      .CODEX_INTERNAL_ORIGINATOR_OVERRIDE,
+    "custom",
+  );
+  const init = buildCodexInitializeParams();
+  assert.strictEqual(init.clientInfo.name, "codex_cli_rs");
+  assert.strictEqual(init.clientInfo.title, "codex_cli_rs");
 });
