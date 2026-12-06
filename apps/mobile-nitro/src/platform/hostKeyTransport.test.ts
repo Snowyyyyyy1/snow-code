@@ -23,8 +23,10 @@ vi.mock("./native.ts", () => ({
 import {
   HostKeyForwarderUnavailableError,
   HostKeyMismatchError,
+  isPinnedForwarderUrl,
   isPinnedSocket,
   pinnedHostFetch,
+  pinnedHubAccess,
   trustPinnedHost,
 } from "./hostKeyTransport.ts";
 
@@ -60,4 +62,21 @@ it("sends only the pinned origin through its forwarder and fails closed without 
   await expect(fetch("https://192.168.1.10:3774/api/auth/session")).rejects.toBeInstanceOf(
     HostKeyMismatchError,
   );
+});
+
+it("gives native sockets a ws: forwarder address and marks forwarder URLs as app-private", async () => {
+  native.mismatch = false;
+  native.listening = true;
+  await trustPinnedHost("https://192.168.1.10:3774/", pin);
+
+  const access = pinnedHubAccess({
+    httpBase: "https://192.168.1.10:3774/hub",
+    wsBase: "wss://192.168.1.10:3774/hub/ws?t=1",
+  });
+  expect(access).toEqual({
+    httpBase: "http://127.0.0.1:41234/launch-token/hub",
+    wsBase: "ws://127.0.0.1:41234/launch-token/hub/ws?t=1",
+  });
+  expect(isPinnedForwarderUrl(access.httpBase)).toBe(true);
+  expect(isPinnedForwarderUrl("https://192.168.1.10:3774/hub")).toBe(false);
 });

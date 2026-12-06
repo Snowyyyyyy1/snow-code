@@ -35,6 +35,7 @@ export async function trustPinnedHost(origin: string, pin: string): Promise<void
 
 function pinnedRoute(address: string) {
   if (!/^(wss|https):/i.test(address)) return null;
+  const socket = /^wss:/i.test(address);
   const url = URL.parse(address.replace(/^wss:/i, "https:"));
   if (url === null) return null;
   const origin = url.origin;
@@ -50,7 +51,7 @@ function pinnedRoute(address: string) {
     forwarder = t3Platform().hostKeyForwarder(origin);
     if (forwarder !== undefined) forwarders.set(origin, forwarder);
   }
-  return { url, origin, forwarder };
+  return { url, origin, forwarder, socket };
 }
 
 /** A pinned `wss:` address, which only the native T3WebSocket may open: it checks the key itself. */
@@ -70,9 +71,43 @@ export function isPinnedAddress(address: string): boolean {
 export function pinnedHostUrl(address: string): string {
   const route = pinnedRoute(address);
   if (route === null) return address;
-  const { url, forwarder } = route;
+  const { url, forwarder, socket } = route;
   if (forwarder === undefined) throw new HostKeyForwarderUnavailableError({});
-  return `${forwarder.forwarderOrigin}/${forwarder.token}${url.pathname}${url.search}${url.hash}`;
+  const base = socket
+    ? forwarder.forwarderOrigin.replace(/^http:/, "ws:")
+    : forwarder.forwarderOrigin;
+  return `${base}/${forwarder.token}${url.pathname}${url.search}${url.hash}`;
+}
+
+/** `pinnedHostUrl`, or null when a pinned origin has no live forwarder: unreachable, never CA trust. */
+export function pinnedHostUrlOrNull(address: string): string | null {
+  try {
+    return pinnedHostUrl(address);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether `address` is a pinned host's loopback forwarder URL. It works only inside this app while
+ * it runs, and its path carries the forwarder's launch token, so it never goes to another app.
+ */
+export function isPinnedForwarderUrl(address: string): boolean {
+  for (const forwarder of forwarders.values()) {
+    if (address.startsWith(`${forwarder.forwarderOrigin}/${forwarder.token}/`)) return true;
+  }
+  return false;
+}
+
+/** A device hub's or preview stream's bases, each through its pinned forwarder when needed. */
+export function pinnedHubAccess<A extends { readonly httpBase: string; readonly wsBase: string }>(
+  access: A,
+): A {
+  return {
+    ...access,
+    httpBase: pinnedHostUrl(access.httpBase),
+    wsBase: pinnedHostUrl(access.wsBase),
+  };
 }
 
 /** Sends requests to a pinned origin through its loopback forwarder; others go to `fetchFn`. */

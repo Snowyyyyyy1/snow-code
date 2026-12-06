@@ -7,7 +7,21 @@ import * as NodeTls from "node:tls";
 
 import { hostKeyPinFromSpkiDer } from "@t3tools/shared/hostKeyPin";
 import { describe, expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
+
+const servers = vi.hoisted((): Array<import("node:net").Server> => []);
+vi.mock("node:net", async (importOriginal) => {
+  const net = await importOriginal<typeof import("node:net")>();
+  return {
+    ...net,
+    createServer: (...args: Parameters<typeof net.createServer>) => {
+      const server = net.createServer(...args);
+      servers.push(server);
+      return server;
+    },
+  };
+});
 
 import { admitPinnedLanClient, listenPinnedLan } from "./pinnedLan.ts";
 import { issueSelfSignedCertificate } from "./selfSignedCertificate.ts";
@@ -95,13 +109,50 @@ describe("listenPinnedLan", () => {
     }).pipe(Effect.scoped),
   );
 
-  it("closes a peer outside the private network before any TLS", () => {
+  it.live("takes a free port when the preferred one is out of range", () =>
+    Effect.gen(function* () {
+      // Node rejects port 65536 synchronously, before any "error" event.
+      const listener = yield* listenPinnedLan({
+        host: "127.0.0.1",
+        preferredPort: 65_536,
+        secureContext,
+        onClient: (socket) => socket.destroy(),
+      });
+
+      expect(listener.port).toBeGreaterThan(0);
+      expect(listener.port).toBeLessThan(65_536);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("survives an accept error after it is listening", () =>
+    Effect.gen(function* () {
+      yield* listenPinnedLan({
+        host: "127.0.0.1",
+        preferredPort: 0,
+        secureContext,
+        onClient: (socket) => socket.destroy(),
+      });
+
+      expect(() => servers.at(-1)!.emit("error", new Error("EMFILE"))).not.toThrow();
+    }).pipe(Effect.scoped),
+  );
+
+  it.each([
+    ["no addresses", undefined, undefined, false],
+    ["a public peer", "192.168.1.10", "203.0.113.7", false],
+    ["a public local address", "198.51.100.4", "192.168.1.20", false],
+    ["a LAN peer", "192.168.1.10", "192.168.1.20", true],
+  ] as const)("admits %s only on the private network", (_name, local, remote, admit) => {
     const admitted: Array<NodeTls.TLSSocket> = [];
-    // Node reports no addresses for an unconnected socket, which no private network vouches for.
     const raw = new NodeNet.Socket();
+    Object.defineProperties(raw, {
+      localAddress: { value: local },
+      remoteAddress: { value: remote },
+    });
     admitPinnedLanClient(raw, { secureContext, onClient: (socket) => admitted.push(socket) });
 
-    expect(raw.destroyed).toBe(true);
-    expect(admitted).toEqual([]);
+    expect(raw.destroyed).toBe(!admit);
+    expect(admitted).toHaveLength(admit ? 1 : 0);
+    for (const socket of admitted) socket.destroy();
   });
 });

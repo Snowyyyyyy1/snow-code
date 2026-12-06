@@ -406,7 +406,7 @@ describe("pinned LAN routes", () => {
     ).toBeNull();
   });
 
-  it("keeps one route per address and follows the key the host reports for it", () => {
+  it("keeps one route per address and learns only a key the user paired", () => {
     const first = mergeLearnedRoutes({
       entry: vpsOnly,
       activeRoute: VPS_RELAY,
@@ -426,18 +426,33 @@ describe("pinned LAN routes", () => {
       }),
     ).toBeNull();
 
-    // A session over the plain LAN carries no pin, so it learns whatever key the host reports.
+    // A session with no pin of its own still answers to the key the user paired with the relay.
     const plainLan = direct("lan", "http://192.168.1.10:3773/");
-    const rekeyed = mergeLearnedRoutes({
-      entry: entryWithRoutes(vpsOnly, [plainLan, ...first]),
+    const rekeyed = (hostKeyPin: HostKeyPin) =>
+      mergeLearnedRoutes({
+        entry: entryWithRoutes(vpsOnly, [plainLan, VPS_RELAY]),
+        activeRoute: plainLan,
+        reported: [{ kind: "lan", httpBaseUrl: "https://192.168.1.10:3774/", hostKeyPin }],
+        allowInsecure: true,
+        canPinHostKeys: true,
+      });
+    const pinOf = (routes: ReadonlyArray<ConnectionRoute> | null) => {
+      const lan = routes?.find((route) => routeHttpBaseUrl(route) === "https://192.168.1.10:3774/");
+      return lan === undefined ? undefined : routeHostKeyPin(lan);
+    };
+    expect(pinOf(rekeyed(OTHER_PIN))).toBeUndefined();
+    expect(pinOf(rekeyed(PIN))).toBe(PIN);
+  });
+
+  it("learns any reported key when no route of the entry is pinned", () => {
+    const plainLan = direct("lan", "http://192.168.1.10:3773/");
+    const routes = mergeLearnedRoutes({
+      entry: { target: plainLan.target, profile: plainLan.profile, enabled: true },
       activeRoute: plainLan,
       reported: [{ kind: "lan", httpBaseUrl: "https://192.168.1.10:3774/", hostKeyPin: OTHER_PIN }],
       allowInsecure: true,
       canPinHostKeys: true,
-    })!;
-    const lanRoute = rekeyed.find(
-      (route) => routeHttpBaseUrl(route) === "https://192.168.1.10:3774/",
-    );
-    expect(lanRoute === undefined ? undefined : routeHostKeyPin(lanRoute)).toBe(OTHER_PIN);
+    });
+    expect(routes?.map((route) => routeHostKeyPin(route))).toContain(OTHER_PIN);
   });
 });

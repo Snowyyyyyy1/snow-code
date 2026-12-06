@@ -9,6 +9,7 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
+import { pinnedHubAccess } from "../platform/hostKeyTransport.ts";
 import { useMessages } from "../i18n/messages.ts";
 import { environmentSession } from "./server.ts";
 
@@ -45,7 +46,9 @@ const deviceHubAccessAtom = Atom.family((environmentId: EnvironmentId) =>
         );
         return prepared === null
           ? Effect.never
-          : resolveDeviceHubAccess({ prepared, hubBasePath: "/api/device-hub" });
+          : resolveDeviceHubAccess({ prepared, hubBasePath: "/api/device-hub" }).pipe(
+              Effect.map(pinnedHubAccess),
+            );
       })
       .pipe(Atom.withLabel(`nitro-device-hub-access:${environmentId}`)),
   ),
