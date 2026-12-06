@@ -16,12 +16,15 @@ import {
   type ScheduledTaskUpsertInput,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
+import type * as SqlError from "effect/sql/SqlError";
 
 import * as ServerConfig from "../config.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
@@ -65,10 +68,17 @@ const withService = <A, E>(
     | FileSystem.FileSystem
     | Path.Path
   >,
-  options: { readonly scratch?: "unavailable" } = {},
+  options: {
+    readonly scratch?: "unavailable";
+    readonly launch?: (
+      input: ThreadLaunchService.ThreadLaunchInput,
+      index: number,
+    ) => Effect.Effect<ThreadId, SqlError.SqlError, SqlClient.SqlClient>;
+  } = {},
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
+    const sql = yield* SqlClient.SqlClient;
     const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-bot-service-" });
     const harness: Harness = {
       launches: yield* Ref.make<ReadonlyArray<ThreadLaunchService.ThreadLaunchInput>>([]),
@@ -104,12 +114,22 @@ const withService = <A, E>(
       }),
       Layer.mock(ThreadLaunchService.ThreadLaunchService)({
         launch: (input) =>
-          Ref.update(harness.launches, (all) => [...all, input]).pipe(
-            Effect.as({
-              threadId: MAIN_THREAD,
+          Effect.gen(function* () {
+            const index = yield* Ref.modify(harness.launches, (all) => [
+              all.length,
+              [...all, input],
+            ]);
+            const threadId =
+              options.launch === undefined
+                ? MAIN_THREAD
+                : yield* options
+                    .launch(input, index)
+                    .pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.orDie);
+            return {
+              threadId,
               projection: { runs: input.initialMessage === undefined ? [] : [{ id: FIRST_RUN }] },
-            } as never),
-          ),
+            } as never;
+          }),
       }),
       Layer.mock(ThreadManagementService.ThreadManagementService)({
         dispatch: (command) =>
@@ -698,5 +718,174 @@ describe("BotService", () => {
           assert.lengthOf(yield* modeChanges, 2);
         }),
       ),
+  );
+
+  it.effect(
+    "maintenance recreates missing, deleted, or null main threads without touching healthy ones or bot data",
+    () =>
+      withService(
+        ({ launches }) =>
+          Effect.gen(function* () {
+            const service = yield* BotService.BotService;
+            const store = yield* BotStore.BotStore;
+            const { botsDir } = yield* ServerConfig.ServerConfig;
+            const fs = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+
+            const dangling = yield* store.create({
+              displayName: "Dangling",
+              persona: "Keep this persona.",
+              rules: "Keep these rules.",
+              private: true,
+            });
+            yield* store.update({
+              id: dangling.id,
+              mainThreadId: ThreadId.make("thread:from-replaced-db"),
+            });
+            const memoryFile = path.join(botsDir, dangling.id, "memories", "note.md");
+            yield* fs.writeFileString(memoryFile, "important memory");
+            yield* fs.remove(path.join(botsDir, dangling.id, "workspace"), { recursive: true });
+
+            const deleted = yield* store.create({ displayName: "DeletedMain" });
+            const deletedMainId = ThreadId.make("thread:deleted-main");
+            yield* store.update({ id: deleted.id, mainThreadId: deletedMainId });
+            yield* insertThread({
+              id: deletedMainId,
+              tags: [botThreadTag(deleted.id)],
+              deleted: true,
+            });
+
+            const nullMain = yield* store.create({ displayName: "NullMain" });
+
+            const healthy = yield* store.create({ displayName: "Healthy" });
+            const healthyMainId = ThreadId.make("thread:healthy-main");
+            yield* store.update({ id: healthy.id, mainThreadId: healthyMainId });
+            yield* insertThread({
+              id: healthyMainId,
+              tags: [botThreadTag(healthy.id)],
+            });
+
+            assert.equal(
+              (yield* store.get(dangling.id)).mainThreadId,
+              ThreadId.make("thread:from-replaced-db"),
+            );
+
+            yield* service.maintain;
+
+            const healedDangling = yield* store.get(dangling.id);
+            const healedDeleted = yield* store.get(deleted.id);
+            const healedNull = yield* store.get(nullMain.id);
+            const untouchedHealthy = yield* store.get(healthy.id);
+
+            assert.equal(healedDangling.mainThreadId, ThreadId.make("thread:healed-0"));
+            assert.equal(healedDangling.persona, "Keep this persona.");
+            assert.equal(healedDangling.rules, "Keep these rules.");
+            assert.isTrue(healedDangling.private);
+            assert.equal(yield* fs.readFileString(memoryFile), "important memory");
+            assert.isTrue(yield* fs.exists(path.join(botsDir, dangling.id, "workspace")));
+
+            const persistedJson = JSON.parse(
+              yield* fs.readFileString(path.join(botsDir, dangling.id, "bot.json")),
+            ) as { readonly mainThreadId: string };
+            assert.equal(persistedJson.mainThreadId, "thread:healed-0");
+
+            assert.equal(healedDeleted.mainThreadId, ThreadId.make("thread:healed-1"));
+            assert.equal(healedNull.mainThreadId, ThreadId.make("thread:healed-2"));
+            assert.equal(untouchedHealthy.mainThreadId, healthyMainId);
+
+            const firstPassLaunches = yield* Ref.get(launches);
+            assert.lengthOf(firstPassLaunches, 3);
+            assert.deepInclude(firstPassLaunches[0], {
+              projectId: SCRATCH_PROJECT,
+              title: "Dangling",
+              runtimeMode: "auto",
+              tags: [botThreadTag(dangling.id)],
+              workspaceStrategy: {
+                type: "existing_worktree",
+                worktreePath: path.join(botsDir, dangling.id, "workspace"),
+              },
+            });
+
+            // Second pass is a no-op because every bot now points to a live thread.
+            yield* service.maintain;
+            assert.lengthOf(yield* Ref.get(launches), 3);
+          }),
+        {
+          launch: (input, index) =>
+            Effect.gen(function* () {
+              const id = ThreadId.make(`thread:healed-${index}`);
+              yield* insertThread({
+                id,
+                tags: input.tags ?? [],
+                runtimeMode: input.runtimeMode,
+                title: input.title,
+              });
+              return id;
+            }),
+        },
+      ),
+  );
+
+  it.effect("concurrent ensureMainThread calls for the same bot share a single launch", () =>
+    Effect.gen(function* () {
+      const gate = yield* Deferred.make<void>();
+      const entered = yield* Deferred.make<void>();
+      yield* withService(
+        ({ launches }) =>
+          Effect.gen(function* () {
+            const service = yield* BotService.BotService;
+            const store = yield* BotStore.BotStore;
+            const bot = yield* store.create({ displayName: "Race" });
+            yield* store.update({
+              id: bot.id,
+              mainThreadId: ThreadId.make("thread:missing"),
+            });
+
+            const first = yield* Effect.forkChild(service.ensureMainThread(bot.id));
+            yield* Deferred.await(entered);
+            const second = yield* Effect.forkChild(service.ensureMainThread(bot.id));
+            yield* Deferred.succeed(gate, undefined);
+
+            const [a, b] = yield* Effect.all([Fiber.join(first), Fiber.join(second)]);
+            assert.equal(a.mainThreadId, ThreadId.make("thread:healed-0"));
+            assert.equal(b.mainThreadId, ThreadId.make("thread:healed-0"));
+            assert.lengthOf(yield* Ref.get(launches), 1);
+          }),
+        {
+          launch: (input, index) =>
+            Effect.gen(function* () {
+              yield* Deferred.succeed(entered, undefined);
+              yield* Deferred.await(gate);
+              const id = ThreadId.make(`thread:healed-${index}`);
+              yield* insertThread({
+                id,
+                tags: input.tags ?? [],
+                runtimeMode: input.runtimeMode,
+                title: input.title,
+              });
+              return id;
+            }),
+        },
+      );
+    }),
+  );
+
+  it.effect("maintenance logs and continues when recreating a missing main thread fails", () =>
+    withService(
+      ({ launches }) =>
+        Effect.gen(function* () {
+          const service = yield* BotService.BotService;
+          const store = yield* BotStore.BotStore;
+          const bot = yield* store.create({ displayName: "Blocked" });
+          const missing = ThreadId.make("thread:missing");
+          yield* store.update({ id: bot.id, mainThreadId: missing });
+
+          yield* service.maintain;
+
+          assert.equal((yield* store.get(bot.id)).mainThreadId, missing);
+          assert.deepEqual(yield* Ref.get(launches), []);
+        }),
+      { scratch: "unavailable" },
+    ),
   );
 });

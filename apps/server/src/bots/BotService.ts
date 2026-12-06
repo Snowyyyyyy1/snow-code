@@ -22,6 +22,8 @@ import {
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -76,10 +78,13 @@ export class BotService extends Context.Service<
     /** Deletes the bot's tasks and files and untags its threads, archived ones too; threads stay. */
     readonly delete: (id: BotId) => Effect.Effect<void, BotError>;
     /**
-     * Gives every bot its memory tidy and review tasks once, moves an older tidy task out of the main
-     * thread into new threads, and archives the bot's idle one-off threads.
+     * Recreates missing main threads, gives every bot its memory tidy and review tasks once,
+     * moves an older tidy task out of the main thread into new threads, and archives the bot's
+     * idle one-off threads.
      */
     readonly maintain: Effect.Effect<void>;
+    /** Ensures the bot has a live main thread in the current database, recreating it if missing. */
+    readonly ensureMainThread: (id: BotId) => Effect.Effect<Bot, BotError>;
     /** Starts a thread as the bot: tagged, in its workspace, on the first available chain model. */
     readonly launchThread: (
       input: BotThreadLaunchInput,
@@ -115,6 +120,7 @@ export const layer = Layer.effect(
     const { botsDir } = serverConfig;
     const path = yield* Path.Path;
     const fs = yield* FileSystem.FileSystem;
+    const random = yield* SecureRandom.SecureRandom;
     const sql = yield* SqlClient.SqlClient;
     const botStore = yield* BotStore.BotStore;
     const botThreads = yield* BotThreads.BotThreads;
@@ -345,28 +351,53 @@ export const layer = Layer.effect(
           )
         : Effect.void;
 
+    const mainThreadRuntimeMode = (bot: Pick<Bot, "private">): RuntimeMode =>
+      bot.private && isRuntimeModeAbove(BOT_MAIN_THREAD_RUNTIME_MODE, PRIVATE_BOT_MAX_RUNTIME_MODE)
+        ? PRIVATE_BOT_MAX_RUNTIME_MODE
+        : BOT_MAIN_THREAD_RUNTIME_MODE;
+
+    const createMainThread = Effect.fn("BotService.createMainThread")(function* (
+      bot: Bot,
+      commandId: CommandId,
+    ) {
+      yield* fs.makeDirectory(workspaceStrategy(bot.id).worktreePath, { recursive: true }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new BotError({
+              message: "The bot's workspace directory could not be created.",
+              botId: bot.id,
+              cause,
+            }),
+        ),
+      );
+      return yield* launchThread({
+        bot,
+        commandId,
+        title: bot.displayName,
+        runtimeMode: mainThreadRuntimeMode(bot),
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        createdBy: "user",
+        creationSource: "server",
+      }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new BotError({
+              message: "The bot's main thread could not be created.",
+              botId: bot.id,
+              cause,
+            }),
+        ),
+      );
+    });
+
     const create: BotService["Service"]["create"] = Effect.fn("BotService.create")(
       function* (input) {
         const projectId = yield* scratchProject;
         const bot = yield* botStore.create(input);
         return yield* Effect.gen(function* () {
-          const { threadId } = yield* launchThread({
+          const { threadId } = yield* createMainThread(
             bot,
-            commandId: CommandId.make(`bot-main-thread:${bot.id}`),
-            title: bot.displayName,
-            runtimeMode: BOT_MAIN_THREAD_RUNTIME_MODE,
-            interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
-            createdBy: "user",
-            creationSource: "server",
-          }).pipe(
-            Effect.mapError(
-              (cause) =>
-                new BotError({
-                  message: "The bot's main thread could not be created.",
-                  botId: bot.id,
-                  cause,
-                }),
-            ),
+            CommandId.make(`bot-main-thread:${bot.id}`),
           );
           const saved = yield* botStore.update({ id: bot.id, mainThreadId: threadId });
           if (saved.primary) yield* ensureProposalTask(saved, projectId);
@@ -381,6 +412,56 @@ export const layer = Layer.effect(
 
     const failed = (message: string, botId: BotId) => (cause: unknown) =>
       new BotError({ message, botId, cause });
+
+    const threadExists = (threadId: ThreadId, botId: BotId) =>
+      sql<{ readonly threadId: string }>`
+        SELECT thread_id AS "threadId"
+        FROM orchestration_v2_projection_threads
+        WHERE thread_id = ${threadId} AND deleted_at IS NULL
+        LIMIT 1
+      `.pipe(
+        NodeSqliteClient.readOnly,
+        Effect.map((rows) => rows.length > 0),
+        Effect.mapError(failed("The bot's main thread could not be checked.", botId)),
+      );
+
+    // Per-bot single-flight so concurrent callers share one main-thread heal instead of racing.
+    const inFlightMainThreadHeals = new Map<BotId, Deferred.Deferred<Bot, BotError>>();
+
+    const ensureMainThread: BotService["Service"]["ensureMainThread"] = Effect.fn(
+      "BotService.ensureMainThread",
+    )(function* (id) {
+      const candidate = yield* Deferred.make<Bot, BotError>();
+      const existing = inFlightMainThreadHeals.get(id);
+      if (existing !== undefined) return yield* Deferred.await(existing);
+      inFlightMainThreadHeals.set(id, candidate);
+      return yield* Effect.gen(function* () {
+        const bot = yield* botStore.get(id);
+        if (bot.mainThreadId !== null && (yield* threadExists(bot.mainThreadId, bot.id))) {
+          return bot;
+        }
+        const healId = yield* random.uuidV7();
+        const { threadId } = yield* createMainThread(
+          bot,
+          CommandId.make(`bot-main-thread-heal:${bot.id}:${healId}`),
+        );
+        const saved = yield* botStore.update({ id: bot.id, mainThreadId: threadId });
+        yield* Effect.logInfo("recreated missing main thread for bot", {
+          botId: bot.id,
+          previousMainThreadId: bot.mainThreadId,
+          mainThreadId: threadId,
+        });
+        return saved;
+      }).pipe(
+        Effect.onExit((exit) =>
+          Effect.sync(() => {
+            if (inFlightMainThreadHeals.get(id) === candidate) {
+              inFlightMainThreadHeals.delete(id);
+            }
+          }).pipe(Effect.andThen(Deferred.done(candidate, exit))),
+        ),
+      );
+    });
 
     const taggedThreads = (id: BotId) =>
       sql<{
@@ -489,24 +570,34 @@ export const layer = Layer.effect(
       yield* Effect.forEach(
         bots,
         (bot) =>
-          ensureMemoryTasks(bot).pipe(
-            logMemoryTaskFailure,
-            Effect.andThen(
-              upgradeSystemTasks(bot, tasks).pipe(
+          ensureMainThread(bot.id).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("could not recreate a bot's missing main thread", {
+                botId: bot.id,
+                cause,
+              }).pipe(Effect.as(bot)),
+            ),
+            Effect.flatMap((current) =>
+              ensureMemoryTasks(current).pipe(
+                logMemoryTaskFailure,
+                Effect.andThen(
+                  upgradeSystemTasks(current, tasks).pipe(
+                    Effect.catchCause((cause) =>
+                      Effect.logWarning("could not upgrade a bot's server-made tasks", {
+                        botId: current.id,
+                        cause,
+                      }),
+                    ),
+                  ),
+                ),
+                Effect.andThen(archiveIdleScheduledThreads(current, tasks)),
                 Effect.catchCause((cause) =>
-                  Effect.logWarning("could not upgrade a bot's server-made tasks", {
-                    botId: bot.id,
+                  Effect.logWarning("could not archive a bot's idle scheduled threads", {
+                    botId: current.id,
                     cause,
                   }),
                 ),
               ),
-            ),
-            Effect.andThen(archiveIdleScheduledThreads(bot, tasks)),
-            Effect.catchCause((cause) =>
-              Effect.logWarning("could not archive a bot's idle scheduled threads", {
-                botId: bot.id,
-                cause,
-              }),
             ),
           ),
         { discard: true },
@@ -521,6 +612,7 @@ export const layer = Layer.effect(
       update,
       delete: deleteBot,
       maintain,
+      ensureMainThread,
       launchThread,
     } satisfies BotService["Service"];
   }),
