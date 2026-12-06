@@ -1,4 +1,4 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, type HostKeyPin } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Option from "effect/Option";
 
@@ -16,6 +16,8 @@ import {
   insertRoute,
   entryWithRoutes,
   mergeLearnedRoutes,
+  routeHostKeyPin,
+  routeHttpBaseUrl,
   routeKeepsItsHost,
   routesAfterRemoving,
   sendsTokenInClear,
@@ -111,6 +113,7 @@ describe("learned routes", () => {
       activeRoute: RELAY,
       reported: [{ httpBaseUrl: "http://192.168.1.10:3773/" }],
       allowInsecure: true,
+      canPinHostKeys: false,
     });
     expect(ids(routes)).toEqual([`learned:${ENVIRONMENT_ID}:http://192.168.1.10:3773`, "relay"]);
     expect(profileOf(routes![0]!)).toMatchObject({
@@ -126,6 +129,7 @@ describe("learned routes", () => {
       activeRoute: RELAY,
       reported: [{ httpBaseUrl: "http://192.168.1.10:3773/" }],
       allowInsecure: true,
+      canPinHostKeys: false,
     })!;
     const entry: ConnectionCatalogEntry = {
       ...relayOnly,
@@ -138,8 +142,43 @@ describe("learned routes", () => {
       activeRoute: RELAY,
       reported: [{ httpBaseUrl: "http://10.0.0.42:3773/" }],
       allowInsecure: true,
+      canPinHostKeys: false,
     });
     expect(ids(moved)).toEqual([`learned:${ENVIRONMENT_ID}:http://10.0.0.42:3773`, "relay"]);
+  });
+
+  it("marks a plain http route as Tailscale only when its host belongs to a tailnet", () => {
+    const networks = (routes: ReadonlyArray<ConnectionRoute> | null, fallback: ConnectionRoute) =>
+      (routes ?? [fallback]).map((route) => {
+        const profile = Option.getOrNull(route.profile);
+        return profile?._tag === "BearerConnectionProfile" ? profile.network : undefined;
+      });
+    const entryFor = (route: ConnectionRoute): ConnectionCatalogEntry => ({
+      target: route.target,
+      profile: route.profile,
+      alternateRoutes: [RELAY],
+      enabled: true,
+    });
+    const reportAs = (route: ConnectionRoute, httpBaseUrl: string) =>
+      mergeLearnedRoutes({
+        entry: entryFor(route),
+        activeRoute: RELAY,
+        reported: [{ kind: "tailnet", httpBaseUrl }],
+        allowInsecure: true,
+        canPinHostKeys: false,
+      });
+
+    // A host that claims `tailnet` for a LAN address does not make that address an authenticated tunnel.
+    expect(networks(reportAs(LAN, "http://192.168.1.10:3773/"), LAN)).not.toContain("tailscale");
+    expect(networks(reportAs(LAN, "http://192.168.1.10:3773/"), LAN)[0]).toBeUndefined();
+    // Nor does it make an address of its own choosing a learned tailnet route.
+    const learned = reportAs(LAN, "http://203.0.113.9:3773/") ?? [];
+    expect(learned.flatMap((route) => networks([route], route))).not.toContain("tailscale");
+
+    const tailnetRoute = direct("tailnet", "http://100.101.102.103:3773/");
+    expect(
+      networks(reportAs(tailnetRoute, "http://100.101.102.103:3773/"), tailnetRoute),
+    ).toContain("tailscale");
   });
 
   it("leaves user routes alone and does not learn an address already saved", () => {
@@ -155,10 +194,17 @@ describe("learned routes", () => {
         activeRoute: RELAY,
         reported: [{ httpBaseUrl: "http://192.168.1.10:3773" }],
         allowInsecure: true,
+        canPinHostKeys: false,
       }),
     ).toBeNull();
     expect(
-      mergeLearnedRoutes({ entry, activeRoute: RELAY, reported: [], allowInsecure: true }),
+      mergeLearnedRoutes({
+        entry,
+        activeRoute: RELAY,
+        reported: [],
+        allowInsecure: true,
+        canPinHostKeys: false,
+      }),
     ).toBeNull();
   });
 
@@ -173,6 +219,7 @@ describe("learned routes", () => {
       activeRoute: LAN,
       reported: [{ httpBaseUrl: "https://desk.tail1234.ts.net/" }],
       allowInsecure: true,
+      canPinHostKeys: false,
     })!;
     const learned = routes.find((route) => connectionRouteKind(route) === "tailnet")!;
     expect(profileOf(learned)).not.toHaveProperty("authorization");
@@ -190,6 +237,7 @@ describe("learned routes", () => {
         { kind: "tailnet", httpBaseUrl: "https://desk.tail1234.ts.net/" },
       ],
       allowInsecure: true,
+      canPinHostKeys: false,
     });
     expect(ids(routes)).toEqual([
       `learned:${ENVIRONMENT_ID}:http://100.101.102.103:3773@public`,
@@ -210,6 +258,7 @@ describe("learned routes", () => {
       activeRoute: RELAY,
       reported: [{ kind: "lan", httpBaseUrl: `${lanOrigin}/` }],
       allowInsecure: true,
+      canPinHostKeys: false,
     });
     // The stale route is gone; the address is learned again with T3 Connect's credential.
     expect(ids(routes)).toEqual([`learned:${ENVIRONMENT_ID}:${lanOrigin}`, "public", "relay"]);
@@ -223,6 +272,7 @@ describe("learned routes", () => {
       activeRoute: LAN,
       reported: [{ kind: "lan", httpBaseUrl: "http://10.0.0.42:3773/" }],
       allowInsecure: true,
+      canPinHostKeys: false,
     });
     expect(ids(routes)).toEqual([
       "lan",
@@ -241,6 +291,7 @@ describe("learned routes", () => {
           { httpBaseUrl: "http://127.0.0.1:3773/" },
         ],
         allowInsecure: false,
+        canPinHostKeys: false,
       }),
     ).toBeNull();
   });
@@ -251,6 +302,7 @@ describe("learned routes", () => {
       activeRoute: RELAY,
       reported: [{ httpBaseUrl: "http://192.168.1.10:3773/" }],
       allowInsecure: true,
+      canPinHostKeys: false,
     })!;
     expect(routesAfterRemoving(overRelay, "relay")).toEqual([]);
 
@@ -265,6 +317,7 @@ describe("learned routes", () => {
       activeRoute: LAN,
       reported: [{ httpBaseUrl: "https://desk.tail1234.ts.net/" }],
       allowInsecure: true,
+      canPinHostKeys: false,
     })!;
     expect(ids(routesAfterRemoving(overLan, "lan"))).toEqual(["relay"]);
     expect(ids(routesAfterRemoving(overLan, "relay"))).toHaveLength(2);
@@ -276,6 +329,7 @@ describe("learned routes", () => {
       activeRoute: RELAY,
       reported: [{ httpBaseUrl: "http://192.168.1.10:3773/" }],
       allowInsecure: true,
+      canPinHostKeys: false,
     })!;
     const withLearned: ConnectionCatalogEntry = {
       ...relayOnly,
@@ -294,6 +348,7 @@ describe("learned routes", () => {
       activeRoute: RELAY,
       reported: [{ httpBaseUrl: "http://192.168.1.10:3773/" }],
       allowInsecure: true,
+      canPinHostKeys: false,
     })!;
     const learnedLan = first[0]!;
     const entry: ConnectionCatalogEntry = {
@@ -310,10 +365,133 @@ describe("learned routes", () => {
         { httpBaseUrl: "https://desk.tail1234.ts.net/" },
       ],
       allowInsecure: true,
+      canPinHostKeys: false,
     })!;
     for (const route of next.filter((candidate) => connectionRouteKind(candidate) !== "relay")) {
       expect(profileOf(route)).toMatchObject({ authorization: "t3-connect" });
       expect(connectionRouteId(route.target)).not.toContain("@");
     }
+  });
+});
+
+describe("pinned LAN routes", () => {
+  const PIN = `sha256/${"A".repeat(43)}` as HostKeyPin;
+  const OTHER_PIN = `sha256/${"B".repeat(43)}` as HostKeyPin;
+  const pinned = (id: string, httpBaseUrl: string, hostKeyPin: HostKeyPin): ConnectionRoute => {
+    const route = direct(id, httpBaseUrl);
+    const profile = Option.getOrThrow(route.profile) as BearerConnectionProfile;
+    return {
+      target: route.target,
+      profile: Option.some(new BearerConnectionProfile({ ...profile, hostKeyPin })),
+    };
+  };
+  // Paired through the VPS relay: an https name and the host key learned at pairing.
+  const VPS_RELAY = pinned("vps", "https://mini.relay.example.com/", PIN);
+  const vpsOnly: ConnectionCatalogEntry = {
+    target: VPS_RELAY.target,
+    profile: VPS_RELAY.profile,
+    enabled: true,
+  };
+  const REPORTED = [
+    { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
+    { kind: "lan", httpBaseUrl: "https://192.168.1.10:3774/", hostKeyPin: PIN },
+  ] as const;
+  const ids = (routes: ReadonlyArray<ConnectionRoute> | null) =>
+    routes?.map((route) => connectionRouteId(route.target)) ?? null;
+
+  it("learns the pinned https address ahead of the relay and still refuses plain http", () => {
+    const routes = mergeLearnedRoutes({
+      entry: vpsOnly,
+      activeRoute: VPS_RELAY,
+      reported: REPORTED,
+      allowInsecure: true,
+      canPinHostKeys: true,
+    })!;
+
+    expect(ids(routes)).toEqual([`learned:${ENVIRONMENT_ID}:https://192.168.1.10:3774@vps`, "vps"]);
+    expect(connectionRouteKind(routes[0]!)).toBe("lan");
+    expect(routeHostKeyPin(routes[0]!)).toBe(PIN);
+    expect(sendsTokenInClear(routes, routes[0]!)).toBe(false);
+  });
+
+  it("skips pinned addresses on a device that cannot check a host key", () => {
+    expect(
+      mergeLearnedRoutes({
+        entry: vpsOnly,
+        activeRoute: VPS_RELAY,
+        reported: REPORTED,
+        allowInsecure: true,
+        canPinHostKeys: false,
+      }),
+    ).toBeNull();
+  });
+
+  it("skips an address that names a key other than the one the session was pinned to", () => {
+    expect(
+      mergeLearnedRoutes({
+        entry: vpsOnly,
+        activeRoute: VPS_RELAY,
+        reported: [
+          { kind: "lan", httpBaseUrl: "https://192.168.1.10:3774/", hostKeyPin: OTHER_PIN },
+        ],
+        allowInsecure: true,
+        canPinHostKeys: true,
+      }),
+    ).toBeNull();
+  });
+
+  it("keeps one route per address and learns only a key the user paired", () => {
+    const first = mergeLearnedRoutes({
+      entry: vpsOnly,
+      activeRoute: VPS_RELAY,
+      reported: [...REPORTED, REPORTED[1]],
+      allowInsecure: true,
+      canPinHostKeys: true,
+    })!;
+    const entry = entryWithRoutes(vpsOnly, first);
+    expect(first).toHaveLength(2);
+    expect(
+      mergeLearnedRoutes({
+        entry,
+        activeRoute: VPS_RELAY,
+        reported: REPORTED,
+        allowInsecure: true,
+        canPinHostKeys: true,
+      }),
+    ).toBeNull();
+
+    // A session with no pin of its own still answers to the key the user paired with the relay.
+    const plainLan = direct("lan", "http://192.168.1.10:3773/");
+    const rekeyed = (hostKeyPin: HostKeyPin) =>
+      mergeLearnedRoutes({
+        entry: entryWithRoutes(vpsOnly, [plainLan, VPS_RELAY]),
+        activeRoute: plainLan,
+        reported: [{ kind: "lan", httpBaseUrl: "https://192.168.1.10:3774/", hostKeyPin }],
+        allowInsecure: true,
+        canPinHostKeys: true,
+      });
+    const pinOf = (routes: ReadonlyArray<ConnectionRoute> | null) => {
+      const lan = routes?.find((route) => routeHttpBaseUrl(route) === "https://192.168.1.10:3774/");
+      return lan === undefined ? undefined : routeHostKeyPin(lan);
+    };
+    expect(pinOf(rekeyed(OTHER_PIN))).toBeUndefined();
+    expect(pinOf(rekeyed(PIN))).toBe(PIN);
+  });
+
+  it("never trusts a reported key on first sight when no route of the entry is pinned", () => {
+    const plainLan = direct("lan", "http://192.168.1.10:3773/");
+    const routes = mergeLearnedRoutes({
+      entry: { target: plainLan.target, profile: plainLan.profile, enabled: true },
+      activeRoute: plainLan,
+      reported: [
+        { kind: "lan", httpBaseUrl: "https://192.168.1.10:3774/", hostKeyPin: OTHER_PIN },
+        { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" },
+      ],
+      allowInsecure: true,
+      canPinHostKeys: true,
+    });
+    const urls = routes?.map((route) => routeHttpBaseUrl(route)) ?? [];
+    expect(urls).toContain("http://100.101.102.103:3773/");
+    expect(urls).not.toContain("https://192.168.1.10:3774/");
   });
 });

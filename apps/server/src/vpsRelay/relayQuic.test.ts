@@ -37,6 +37,7 @@ const relay: VpsRelaySettings = {
   endpoint: "https://relay.example.com:28443/",
   hostName: "mini.example.com",
   secret: "relay-quic-test-secret",
+  lanDirect: false,
 };
 
 /**
@@ -241,6 +242,7 @@ it("sends the configuration shape the Rust side reads", () => {
           endpoint: "https://relay.example.com/",
           hostName: "mini.example.com",
           secret: "s3cret",
+          lanDirect: false,
         },
       },
       "/run/host.sock",

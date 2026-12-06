@@ -79,6 +79,7 @@ it("does not offer to remove the only route a found-automatically route depends 
     activeRoute: LAN,
     reported: [{ httpBaseUrl: "https://desk.tail1234.ts.net/", kind: "tailnet" }],
     allowInsecure: true,
+    canPinHostKeys: false,
   })!;
   await using screen = await render(routesList(learned));
   await expect.element(screen.getByText(/found automatically/)).toBeVisible();

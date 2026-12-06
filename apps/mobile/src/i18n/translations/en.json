@@ -13488,5 +13488,12 @@
   "a1511217e06dbbc8": "The host key changed. Pair this environment again with a new link.",
   "6d02323181b62c96": "This app could not start host key verification.",
   "b62571dc6bebe7d0": "The pinned connection to this environment is not ready yet. Reopen the environment to try again.",
-  "8b87b5f36edc013c": "Classical key exchange, not post-quantum"
+  "8b87b5f36edc013c": "Classical key exchange, not post-quantum",
+  "028a47a705b0920f": ["A proxy on this device holds ", ["host"], "'s saved address"],
+  "25097d352c02cd85": "If this device runs Clash or Surge in fake-IP mode, add the host's name to fake-ip-filter and send private networks DIRECT.",
+  "a7fff3d1f7d3fc7b": [
+    "The address is in 198.18.0.0/15, where Clash and Surge give out fake IPs. Pair ",
+    ["host"],
+    " again with a link that uses its LAN or Tailscale address."
+  ]
 }

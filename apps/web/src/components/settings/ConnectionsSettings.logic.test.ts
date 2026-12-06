@@ -107,10 +107,19 @@ describe("selectQrEndpointOption", () => {
 
 describe("isServerNetworkAccessible", () => {
   const served = [{ kind: "tailnet", httpBaseUrl: "https://host.example.ts.net:8443/" }] as const;
+  // The VPS relay's LAN direct listener: only apps that check the key can use it.
+  const pinnedLan = [
+    {
+      kind: "lan",
+      httpBaseUrl: "https://192.168.1.10:3774/",
+      hostKeyPin: HostKeyPin.make(`sha256/${"a".repeat(43)}`),
+    },
+  ] as const;
   it.each([
     { authPolicy: "remote-reachable", directEndpoints: undefined, expected: true },
     { authPolicy: "loopback-browser", directEndpoints: undefined, expected: false },
     { authPolicy: "loopback-browser", directEndpoints: served, expected: true },
+    { authPolicy: "loopback-browser", directEndpoints: pinnedLan, expected: false },
   ] as const)("$authPolicy with $directEndpoints.length endpoints", (row) => {
     expect(isServerNetworkAccessible(row)).toBe(row.expected);
   });

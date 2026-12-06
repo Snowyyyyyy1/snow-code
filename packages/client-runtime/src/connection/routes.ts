@@ -107,6 +107,11 @@ function routeHostname(route: ConnectionRoute): string | null {
   }
 }
 
+/** `*.ts.net`, fd7a:115c:a1e0::/48 or 100.64.0.0/10: where Tailscale puts a node. */
+function isTailnetAddress(hostname: string): boolean {
+  return isTailnetHost(hostname) || isSharedAddressSpaceHost(hostname);
+}
+
 function directAddressKind(hostname: string, tailscale = false) {
   if (isLocalLoopbackHost(hostname)) return "loopback";
   if (tailscale || isTailnetHost(hostname)) return "tailnet";
@@ -280,6 +285,11 @@ export function mergeLearnedRoutes(input: {
   readonly reported: ReadonlyArray<ReportedEndpoint>;
   /** Plain HTTP routes are unusable from an HTTPS page (mixed content). */
   readonly allowInsecure: boolean;
+  /**
+   * Whether this device's transport can check a host key. A pinned endpoint presents a
+   * certificate only its key vouches for, so a device that cannot check the key never learns it.
+   */
+  readonly canPinHostKeys: boolean;
 }): ReadonlyArray<ConnectionRoute> | null {
   const { entry } = input;
   const active = input.activeRoute.target;
@@ -298,8 +308,15 @@ export function mergeLearnedRoutes(input: {
     authorization === undefined && active._tag === "BearerConnectionTarget"
       ? credentialConnectionId(active.connectionId)
       : undefined;
+  // Pins the user paired, plus the session's own; a learned route's pin vouches for nothing.
+  const vouchedPins = new Set(
+    [input.activeRoute, ...saved.filter((route) => !isLearned(route))].flatMap(
+      (route) => routeHostKeyPin(route) ?? [],
+    ),
+  );
   const reported = new Map<string, URL>();
   const tailscaleOrigins = new Set<string>();
+  const pins = new Map<string, HostKeyPin>();
   for (const endpoint of input.reported) {
     let url: URL;
     try {
@@ -311,8 +328,17 @@ export function mergeLearnedRoutes(input: {
     if (url.protocol === "http:" && !input.allowInsecure) continue;
     // A loopback address names whichever device opens it, never the server.
     if (isLocalLoopbackHost(url.hostname)) continue;
+    if (endpoint.hostKeyPin !== undefined) {
+      if (url.protocol !== "https:" || !input.canPinHostKeys) continue;
+      // One environment has one host key; a different one is not this host's to vouch for.
+      if (!vouchedPins.has(endpoint.hostKeyPin)) continue;
+      pins.set(url.origin, endpoint.hostKeyPin);
+    }
     reported.set(url.origin, url);
-    if (endpoint.kind === "tailnet") tailscaleOrigins.add(url.origin);
+    // The host's `tailnet` label is a claim; only an address on a tailnet makes the route one.
+    if (endpoint.kind === "tailnet" && isTailnetAddress(url.hostname)) {
+      tailscaleOrigins.add(url.origin);
+    }
   }
   const normalized = (url: string) => url.replace(/\/+$/, "");
   const known = new Set(
@@ -333,7 +359,9 @@ export function mergeLearnedRoutes(input: {
     if (url === null || !reported.has(normalized(url)) || known.has(normalized(url))) return [];
     if (sendsTokenInClear(saved, route, tailscaleOrigins.has(normalized(url)))) return [];
     known.add(normalized(url));
-    return [withNetwork(route, tailscaleOrigins.has(normalized(url)))];
+    return [
+      withNetwork(route, tailscaleOrigins.has(normalized(url)), pins.get(normalized(url)) ?? null),
+    ];
   });
   let next: ReadonlyArray<ConnectionRoute> = kept;
   for (const url of reported.values()) {
@@ -347,6 +375,7 @@ export function mergeLearnedRoutes(input: {
       continue;
     }
     const httpBaseUrl = `${url.origin}/`;
+    const hostKeyPin = pins.get(url.origin);
     const connectionId = learnedConnectionId(
       entry.target.environmentId,
       url.origin,
@@ -368,6 +397,7 @@ export function mergeLearnedRoutes(input: {
           learned: true,
           ...(authorization === undefined ? {} : { authorization }),
           ...(tailscaleOrigins.has(url.origin) ? { network: "tailscale" as const } : {}),
+          ...(hostKeyPin === undefined ? {} : { hostKeyPin }),
         }),
       ),
     });
@@ -376,7 +406,7 @@ export function mergeLearnedRoutes(input: {
     routes
       .map(
         (route) =>
-          `${connectionRouteId(route.target)} ${routeHttpBaseUrl(route) ?? ""} ${connectionRouteKind(route)}`,
+          `${connectionRouteId(route.target)} ${routeHttpBaseUrl(route) ?? ""} ${connectionRouteKind(route)} ${routeHostKeyPin(route) ?? ""}`,
       )
       .join("\n");
   return signature(saved) === signature(next) ? null : next;
@@ -430,12 +460,22 @@ export function usableRoutes(entry: ConnectionCatalogEntry): ReadonlyArray<Conne
 export interface ReportedEndpoint {
   readonly httpBaseUrl: string;
   readonly kind?: string;
+  readonly hostKeyPin?: HostKeyPin;
 }
 
-function withNetwork(route: ConnectionRoute, tailscale: boolean): ConnectionRoute {
+/**
+ * The route with the network its address was reported on and, for a learned route (`hostKeyPin`
+ * not `undefined`), the key the host reported it presents there: `null` for none.
+ */
+function withNetwork(
+  route: ConnectionRoute,
+  tailscale: boolean,
+  hostKeyPin?: HostKeyPin | null,
+): ConnectionRoute {
   const profile = Option.getOrNull(route.profile);
   if (profile?._tag !== "BearerConnectionProfile") return route;
-  if ((profile.network === "tailscale") === tailscale) return route;
+  const pin = hostKeyPin === undefined ? profile.hostKeyPin : (hostKeyPin ?? undefined);
+  if ((profile.network === "tailscale") === tailscale && pin === profile.hostKeyPin) return route;
   return {
     target: route.target,
     profile: Option.some(
@@ -448,6 +488,7 @@ function withNetwork(route: ConnectionRoute, tailscale: boolean): ConnectionRout
         ...(profile.learned === undefined ? {} : { learned: profile.learned }),
         ...(profile.authorization === undefined ? {} : { authorization: profile.authorization }),
         ...(tailscale ? { network: "tailscale" as const } : {}),
+        ...(pin === undefined ? {} : { hostKeyPin: pin }),
       }),
     ),
   };

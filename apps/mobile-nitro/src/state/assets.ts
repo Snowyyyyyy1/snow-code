@@ -11,10 +11,21 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
+import { pinnedHostUrlOrNull } from "../platform/hostKeyTransport.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { environmentSession } from "./server.ts";
 
 export type { AssetUrlState };
+
+/**
+ * Native players and viewers check only the system CA, so a pinned host's asset URL goes through
+ * its loopback forwarder. Without a live forwarder the asset fails rather than skip the key.
+ */
+function throughPinnedForwarder(state: AssetUrlState): AssetUrlState {
+  if (state._tag !== "Success") return state;
+  const url = pinnedHostUrlOrNull(state.url);
+  return url === null ? { _tag: "Failure" } : { ...state, url };
+}
 
 const IDLE_RESULT_ATOM = Atom.make(AsyncResult.initial());
 const NONE_CONNECTION_ATOM = Atom.make(Option.none<{ readonly httpBaseUrl: string }>());
@@ -43,9 +54,11 @@ export function useAssetUrlState(
       ? environmentSession.preparedConnectionValueAtom(environmentId)
       : NONE_CONNECTION_ATOM,
   );
-  return assetUrlStateFromResult(
-    result as Parameters<typeof assetUrlStateFromResult>[0],
-    connection._tag === "Some" ? connection.value.httpBaseUrl : null,
+  return throughPinnedForwarder(
+    assetUrlStateFromResult(
+      result as Parameters<typeof assetUrlStateFromResult>[0],
+      connection._tag === "Some" ? connection.value.httpBaseUrl : null,
+    ),
   );
 }
 
@@ -74,6 +87,8 @@ export async function refreshAssetUrl(
   if (result._tag === "Failure") return null;
   const connection = appAtomRegistry.get(connectionAtom);
   if (connection._tag === "None") return null;
-  const state = assetUrlStateFromResult(result, connection.value.httpBaseUrl);
+  const state = throughPinnedForwarder(
+    assetUrlStateFromResult(result, connection.value.httpBaseUrl),
+  );
   return state._tag === "Success" ? state.url : null;
 }

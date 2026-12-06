@@ -1,6 +1,7 @@
 import {
   type DesktopSshEnvironmentTarget,
   EnvironmentId,
+  HostKeyPin,
   type OrchestrationV2ShellSnapshot,
   ORCHESTRATION_PROTOCOL_VERSION,
   type ServerConfig,
@@ -38,7 +39,7 @@ import * as Connectivity from "./connectivity.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
 import * as ConnectionDriver from "./driver.ts";
 import type { RouteCheck } from "./driver.ts";
-import { connectionRouteId, connectionRouteKind } from "./routes.ts";
+import { connectionRouteId, connectionRouteKind, connectionRoutes } from "./routes.ts";
 import {
   ConnectionTransientError,
   ConnectionBlockedError,
@@ -453,6 +454,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
           ),
         ),
       ),
+    connectRoute,
     preflight: (_entry, route) =>
       checkRoute(route).pipe(
         Effect.map((check): ConnectionDriver.RoutePreflight =>
@@ -1839,6 +1841,70 @@ describe("EnvironmentRegistry routes", () => {
           RELAY_TARGET,
         );
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
+
+  it.effect.each([
+    ["checks each host and port", true],
+    ["pins a whole hostname", false],
+  ] as const)("learns a pinned LAN route only on a device that %s", ([, pinsEachPort]) =>
+    Effect.gen(function* () {
+      const tailnet = "https://mini.tailnet.ts.net/";
+      const pinned = "https://192.168.1.10:3774/";
+      const hostKeyPin = HostKeyPin.make(`sha256/${"a".repeat(43)}`);
+      // The user paired this environment over a pinned address; only that key is learned.
+      const pairedPinned = new BearerConnectionProfile({
+        connectionId: LAN_TARGET.connectionId,
+        environmentId: LAN_TARGET.environmentId,
+        label: LAN_TARGET.label,
+        httpBaseUrl: "https://mini.relay.example.com/",
+        wsBaseUrl: "wss://mini.relay.example.com/",
+        hostKeyPin,
+      });
+      const harness = yield* makeHarness(
+        [LAN_TARGET],
+        [pairedPinned],
+        [[LAN_TARGET.connectionId, BEARER_CREDENTIAL]],
+        {
+          directEndpoints: [
+            {
+              kind: "lan",
+              httpBaseUrl: pinned,
+              hostKeyPin,
+            },
+            { kind: "tailnet", httpBaseUrl: tailnet },
+          ],
+        },
+      );
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        yield* registry.start;
+        // The tailnet address is always learned, so once it is, the pinned one was decided too.
+        const entry = yield* SubscriptionRef.changes(registry.entries).pipe(
+          Stream.map((entries) => entries.get(LAN_TARGET.environmentId)),
+          Stream.filter(
+            (entry) =>
+              entry !== undefined &&
+              connectionRoutes(entry).some((route) => connectionRouteKind(route) === "tailnet"),
+          ),
+          Stream.runHead,
+          Effect.map(Option.getOrUndefined),
+        );
+        const learnedUrls = (entry === undefined ? [] : connectionRoutes(entry)).flatMap(
+          (route) => {
+            const profile = Option.getOrNull(route.profile);
+            return profile?._tag === "BearerConnectionProfile" ? [profile.httpBaseUrl] : [];
+          },
+        );
+        expect(learnedUrls.includes(pinned)).toBe(pinsEachPort);
+      }).pipe(
+        Effect.provideService(
+          ClientCapabilities.HostKeyPinTrust,
+          ClientCapabilities.HostKeyPinTrust.of({ pinsEachPort, trust: () => Effect.void }),
+        ),
+        Effect.provide(harness.layer),
+        Effect.scoped,
+      );
     }),
   );
 

@@ -13749,5 +13749,12 @@
   "a1511217e06dbbc8": "La clé d’hôte a changé. Appairez à nouveau cet environnement avec un nouveau lien.",
   "6d02323181b62c96": "Cette app n’a pas pu lancer la vérification de la clé d’hôte.",
   "b62571dc6bebe7d0": "La connexion épinglée vers cet environnement n'est pas encore prête. Rouvrez l'environnement pour réessayer.",
-  "8b87b5f36edc013c": "Échange de clés classique, non post-quantique"
+  "8b87b5f36edc013c": "Échange de clés classique, non post-quantique",
+  "028a47a705b0920f": ["Un proxy sur cet appareil occupe l’adresse enregistrée de ", ["host"]],
+  "25097d352c02cd85": "Si cet appareil exécute Clash ou Surge en mode fake-IP, ajoutez le nom de l’hôte à fake-ip-filter et envoyez les réseaux privés en DIRECT.",
+  "a7fff3d1f7d3fc7b": [
+    "L’adresse se trouve dans 198.18.0.0/15, où Clash et Surge attribuent de fausses IP. Appairez à nouveau ",
+    ["host"],
+    " avec un lien qui utilise son adresse LAN ou Tailscale."
+  ]
 }

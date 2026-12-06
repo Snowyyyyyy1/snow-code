@@ -14,7 +14,12 @@ import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Option from "effect/Option";
 
 import type { EnvironmentPresentation } from "./connection/presentation.ts";
-import { connectionRoutes, routeHttpBaseUrl } from "./connection/routes.ts";
+import {
+  connectionRoutes,
+  isLearned,
+  routeHostKeyPin,
+  routeHttpBaseUrl,
+} from "./connection/routes.ts";
 import type { RelayDiscoveredEnvironment } from "./relay/discovery.ts";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -122,10 +127,13 @@ export function linkableMachines(input: {
   const saved = input.environments
     .filter((environment) => environment.environmentId !== input.threadEnvironmentId)
     .map((environment) => {
-      const reported = (environment.serverConfig?.directEndpoints ?? []).map(
-        (endpoint) => endpoint.httpBaseUrl,
+      // A pinned LAN address presents a certificate only its host key vouches for, and a linking
+      // server checks the system CA, so it never reaches one.
+      const reported = (environment.serverConfig?.directEndpoints ?? []).flatMap((endpoint) =>
+        endpoint.hostKeyPin === undefined ? [endpoint.httpBaseUrl] : [],
       );
       const routes = connectionRoutes(environment.entry).flatMap((route) => {
+        if (isLearned(route) && routeHostKeyPin(route) !== undefined) return [];
         const url = route.target._tag === "RelayConnectionTarget" ? null : routeHttpBaseUrl(route);
         return url === null ? [] : [url];
       });

@@ -393,6 +393,8 @@ const desktopHostKeyPinTrust = (bridge: DesktopBridge | undefined) => {
   const trustHostKeyPin = bridge?.trustHostKeyPin;
   if (trustHostKeyPin === undefined) return null;
   return ClientCapabilities.HostKeyPinTrust.of({
+    // Chromium checks certificates by hostname, so a desktop pin covers every port on the host.
+    pinsEachPort: false,
     trust: Effect.fn("web.connectionPlatform.hostKeyPinTrust.trust")(function* (input) {
       const result = yield* Effect.tryPromise({
         try: () => trustHostKeyPin(input),

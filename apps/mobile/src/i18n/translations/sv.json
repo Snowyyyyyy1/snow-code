@@ -13559,5 +13559,12 @@
   "a1511217e06dbbc8": "Värdnyckeln har ändrats. Parkoppla miljön igen med en ny länk.",
   "6d02323181b62c96": "Appen kunde inte starta kontrollen av värdnyckeln.",
   "b62571dc6bebe7d0": "Den fästa anslutningen till den här miljön är inte redo än. Öppna miljön igen för att försöka igen.",
-  "8b87b5f36edc013c": "Klassiskt nyckelutbyte, inte postkvant"
+  "8b87b5f36edc013c": "Klassiskt nyckelutbyte, inte postkvant",
+  "028a47a705b0920f": ["En proxy på den här enheten upptar den sparade adressen till ", ["host"]],
+  "25097d352c02cd85": "Om den här enheten kör Clash eller Surge i fake-IP-läge lägger du till värdens namn i fake-ip-filter och skickar privata nät via DIRECT.",
+  "a7fff3d1f7d3fc7b": [
+    "Adressen ligger i 198.18.0.0/15, där Clash och Surge delar ut falska IP-adresser. Para ",
+    ["host"],
+    " igen med en länk som använder dess LAN- eller Tailscale-adress."
+  ]
 }

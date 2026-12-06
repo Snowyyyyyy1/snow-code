@@ -2665,6 +2665,7 @@
   "1264a8595d7f54c0": "Die Uhr dieses Geräts geht falsch",
   "1ebddb1155fe81a8": [["host"], " hat einen anderen Host-Schlüssel vorgelegt"],
   "a06d26b8d8d90039": ["Starte diese App neu, bevor du ", ["host"], " erneut koppelst"],
+  "028a47a705b0920f": ["Ein Proxy auf diesem Gerät belegt die gespeicherte Adresse von ", ["host"]],
   "7f1fbbeca06af652": [["host"], " ist nicht mit deinem T3-Connect-Konto verknüpft"],
   "a74cb03733de05dd": "T3 Connect hat einen Fehler zurückgegeben",
   "9cb566bb725d2984": ["Der Tunnel von ", ["host"], " wird noch eingerichtet"],
@@ -2687,6 +2688,7 @@
   "5ec39810fe974f5c": ["T3 Connect konnte den Tunnel von ", ["host"], " nicht erreichen"],
   "51ae508ed80acee6": ["T3 Code auf ", ["host"], " hat dieses Gerät nicht akzeptiert"],
   "0bdc021cb93821d7": ["T3 Code auf ", ["host"], " hat nicht geantwortet"],
+  "25097d352c02cd85": "Wenn auf diesem Gerät Clash oder Surge im Fake-IP-Modus läuft, trage den Namen des Hosts in fake-ip-filter ein und leite private Netze über DIRECT.",
   "510be81a5c460e8e": [
     "On ",
     ["host"],
@@ -2734,6 +2736,11 @@
     "Beende die App, öffne sie erneut und kopple ",
     ["host"],
     " dann mit einem neuen Kopplungslink."
+  ],
+  "a7fff3d1f7d3fc7b": [
+    "Die Adresse liegt in 198.18.0.0/15, wo Clash und Surge Fake-IPs vergeben. Kopple ",
+    ["host"],
+    " erneut mit einem Link, der seine LAN- oder Tailscale-Adresse nutzt."
   ],
   "959db46811a67482": "Prüfe, ob dieses Gerät beim selben T3-Connect-Konto angemeldet ist wie der Host.",
   "08623649139481e8": [
@@ -21083,6 +21090,8 @@
   "762d8d6a1b3d7701": "Dieser Server nimmt nur Verbindungen aus privaten Netzen an.",
   "96040448edba9ce6": "Deine Organisation hat den Fernzugriff deaktiviert.",
   "eb5a9199e8c11a02": "VPS-Relay aktivieren",
+  "f6d005b627602930": "LAN-Direktverbindung erlauben (gepinntes HTTPS)",
+  "5064133739af418a": "Öffnet im lokalen Netzwerk einen Port, der diesen Hostschlüssel vorweist, damit gekoppelte Apps im selben Netzwerk das Relay umgehen. Funktioniert, solange das Relay an ist. Browser nutzen weiter das Relay.",
   "e9ba43b1eaa7a2aa": "URL des Relay-Endpunkts",
   "4c3d70c9a9a0c896": "Host-Name für das Relay (SNI)",
   "a2e74d42ddd81638": "Relay-Schlüssel",
@@ -21091,6 +21100,8 @@
   "c48aed6f279d4a73": [" · Relay-Verbindungen: ", ["count"]],
   "314b2c60002df738": [" · Freie Verbindungen: ", ["count"]],
   "980f3962b5c9165f": " · Über QUIC",
+  "7731951457190b13": ["LAN-Direktverbindung lauscht auf Port ", ["port"]],
+  "e54f89a6e1f0c63b": "Die LAN-Direktverbindung konnte keinen Port öffnen. Prüfe das Serverprotokoll.",
   "dbde1ae85ca28171": "Hostschlüssel-Fingerabdruck",
   "cddc988a3dec56bf": "Verwendet den neuesten Commit des verfolgten Remote-Branches des Basis-Branches, auch wenn der Name abweicht. Andernfalls den gleichnamigen Branch auf origin. Fehlt dieser Remote-Branch, wird dein lokaler Branch verwendet.",
   "16c4d5f3c37666d0": "Neue Worktrees starten vom Remote auf Standard zurücksetzen",
@@ -21441,7 +21452,7 @@
   "58a065da212cdd50": "Netzwerkzugriff",
   "9664d6196205ab00": "backend freigeben remote kopplung lokaler rechner schnittstellen host neustart",
   "8fed3a29be8eae5b": "VPS-Relay",
-  "381c41c48f72ad26": "selbst gehostet Fernzugriff Hostname Endpunkt Schlüssel Fingerabdruck",
+  "037ce7cf9d3262cd": "selbst gehostet Fernzugriff Hostname Endpunkt Schlüssel Fingerabdruck LAN direkt",
   "e40a92cba662a890": "serve magicdns endpunkt remote sicher netzwerk",
   "da569a02e37e8e7a": "windows subsystem linux distro zweiter server projekte stoppen windows backend neustart nur wsl",
   "8e35418e7d8df684": "verwalteter tunnel cloud andere geräte remote tunnel limit t3 chat",

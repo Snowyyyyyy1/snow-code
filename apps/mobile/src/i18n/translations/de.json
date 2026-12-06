@@ -13742,5 +13742,12 @@
   "a1511217e06dbbc8": "Der Host-Schlüssel hat sich geändert. Kopple diese Umgebung erneut mit einem neuen Link.",
   "6d02323181b62c96": "Diese App konnte die Prüfung des Host-Schlüssels nicht starten.",
   "b62571dc6bebe7d0": "Die gesicherte Verbindung zu dieser Umgebung ist noch nicht bereit. Öffne die Umgebung erneut, um es erneut zu versuchen.",
-  "8b87b5f36edc013c": "Klassischer Schlüsselaustausch, nicht Post-Quanten"
+  "8b87b5f36edc013c": "Klassischer Schlüsselaustausch, nicht Post-Quanten",
+  "028a47a705b0920f": ["Ein Proxy auf diesem Gerät belegt die gespeicherte Adresse von ", ["host"]],
+  "25097d352c02cd85": "Wenn auf diesem Gerät Clash oder Surge im Fake-IP-Modus läuft, trage den Namen des Hosts in fake-ip-filter ein und leite private Netze über DIRECT.",
+  "a7fff3d1f7d3fc7b": [
+    "Die Adresse liegt in 198.18.0.0/15, wo Clash und Surge Fake-IPs vergeben. Kopple ",
+    ["host"],
+    " erneut mit einem Link, der seine LAN- oder Tailscale-Adresse nutzt."
+  ]
 }

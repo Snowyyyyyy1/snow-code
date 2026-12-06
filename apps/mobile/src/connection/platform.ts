@@ -80,26 +80,31 @@ const layerConnectivity = Connectivity.layer({
   ),
 });
 
-/** Wake connections on network path changes; online/offline misses Wi-Fi-to-cellular moves. */
+/**
+ * Wake connections on network path changes; online/offline misses Wi-Fi-to-cellular moves. Another
+ * Wi-Fi keeps the type, so the device's address tells the two networks apart.
+ */
 const networkPathChanges = Stream.callback<"network-changed">((queue) =>
   Effect.acquireRelease(
     Effect.sync(() => {
       let active = true;
-      let previous: Network.NetworkStateType | undefined;
+      let previous: string | undefined;
+      // Reads finish in order, so a slow address lookup cannot report an older path last.
+      let reading = Promise.resolve();
       const record = (state: Network.NetworkState) => {
-        const type = state.isConnected === true ? state.type : undefined;
-        if (previous !== undefined && type !== undefined && type !== previous) {
-          Queue.offerUnsafe(queue, "network-changed");
-        }
-        previous = type ?? previous;
-      };
-      // Seed the current type: the listener reports only changes and would miss the first move.
-      void Network.getNetworkStateAsync()
-        .then((state) => {
-          if (active && previous === undefined && state.isConnected === true) {
-            previous = state.type;
+        if (state.isConnected !== true) return;
+        reading = reading.then(async () => {
+          const address = await Network.getIpAddressAsync().catch(() => "");
+          const path = `${state.type}/${address}`;
+          if (active && previous !== undefined && path !== previous) {
+            Queue.offerUnsafe(queue, "network-changed");
           }
-        })
+          previous = path;
+        });
+      };
+      // Seed the current path: the listener reports only changes and would miss the first move.
+      void Network.getNetworkStateAsync()
+        .then(record)
         .catch(() => undefined);
       const subscription = Network.addNetworkStateListener(record);
       return {

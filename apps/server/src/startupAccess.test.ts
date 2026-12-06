@@ -14,6 +14,7 @@ import * as NetAddress from "effect/net/NetAddress";
 
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ServerConfig from "./config.ts";
+import { tagRelayRoute } from "./vpsRelay/relayRoute.ts";
 import {
   acceptsPrivateNetworkConnection,
   closeNonPrivateNetworkConnections,
@@ -131,6 +132,21 @@ describe("closeNonPrivateNetworkConnections", () => {
       const line = Logger.formatLogFmt.log(warnings[0]!);
       expect(line).toMatch(/localAddress\W+undefined/);
       expect(line).toMatch(/remoteAddress\W+undefined/);
+    }),
+  );
+
+  it.effect("serves a connection the VPS relay handed in, which never reached the port", () =>
+    Effect.gen(function* () {
+      const server = NodeHttp.createServer();
+      yield* closeNonPrivateNetworkConnections(server);
+
+      // A relay stream has no addresses of its own, like an unconnected socket.
+      const socket = new NodeNet.Socket();
+      tagRelayRoute(socket, { kind: "relay", clientAddress: undefined, keyExchange: undefined });
+      server.emit("connection", socket);
+
+      expect(socket.destroyed).toBe(false);
+      socket.destroy();
     }),
   );
 });

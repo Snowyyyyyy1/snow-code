@@ -14748,5 +14748,12 @@
   "a1511217e06dbbc8": "Klucz hosta się zmienił. Sparuj to środowisko ponownie przy użyciu nowego linku.",
   "6d02323181b62c96": "Ta aplikacja nie mogła rozpocząć sprawdzania klucza hosta.",
   "b62571dc6bebe7d0": "Przypięte połączenie z tym środowiskiem nie jest jeszcze gotowe. Otwórz środowisko ponownie, aby spróbować jeszcze raz.",
-  "8b87b5f36edc013c": "Klasyczna wymiana kluczy, nie postkwantowa"
+  "8b87b5f36edc013c": "Klasyczna wymiana kluczy, nie postkwantowa",
+  "028a47a705b0920f": ["Proxy na tym urządzeniu zajmuje zapisany adres ", ["host"]],
+  "25097d352c02cd85": "Jeśli na tym urządzeniu działa Clash lub Surge w trybie fake-IP, dodaj nazwę hosta do fake-ip-filter i kieruj sieci prywatne przez DIRECT.",
+  "a7fff3d1f7d3fc7b": [
+    "Adres leży w 198.18.0.0/15, gdzie Clash i Surge przydzielają fałszywe IP. Sparuj ",
+    ["host"],
+    " ponownie za pomocą linku z jego adresem LAN lub Tailscale."
+  ]
 }

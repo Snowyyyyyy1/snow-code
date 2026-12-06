@@ -137,6 +137,14 @@ On a headless host, run `snw pair --relay` instead. It prints the same pinned pa
 
 Webhooks need no manual path rewriting for scheduled tasks: once the VPS relay settings are enabled, new webhook tasks display a relay URL of the form below. Relay-delivered scheduled-task webhooks must use a third-party signature; unsigned tasks are rejected. Workflow hooks do not yet have a separate signing secret, so this release does not accept them through the relay.
 
+### Direct on the same network
+
+Turn on **Allow LAN direct (pinned HTTPS)** in the same settings to skip the VPS when a paired app shares a network with the host. The host then opens a second port on its local network, one above its own port (3774 next to the default 3773, or any free port when that one is taken). That port presents the same host key as the relay route. A paired app learns the address on its own, checks the same pin there, and moves to it without dropping open threads. When you leave the network, the app falls back to the relay within about a second of noticing the change.
+
+It is off by default because it opens a port on your local network. When the server listens on one specific address, the port listens only on that address. Otherwise it listens on every interface, even when the server itself only accepts connections from this computer. Only private addresses can connect, but that includes everyone on the same Wi-Fi (in a café, too) and carrier-grade NAT addresses (100.64.0.0/10). They see the same pinned TLS and still need a paired device's credentials, as on the relay. A device that cannot check the pin never uses the port: browsers and the desktop app keep using the relay. The settings page shows the port while it listens, or that it could not open one; the server log has the reason. Turn it off again in the same place to close the port.
+
+Clash or Surge in fake-IP mode on the app's device can capture the host's address. When the connection details name a proxy's fake IP, add the host's name to `fake-ip-filter` on that device and send private networks `DIRECT`.
+
 ### Add a host later
 
 ```sh
@@ -255,6 +263,7 @@ with `GET`, `POST`, `PUT`, or `PATCH` and any query string. The host fills in th
 
 ## Security notes
 
+- **"Private network only" does not cover the relay.** A server started with `--private-network-only` (or `--lan`) limits who can reach its own port. The relay is a separate way in that you turned on, so its connections are still served, and they still need a paired device's credentials. To cut the host off from the internet completely, also turn off **Enable VPS relay**.
 - **The relay can read webhook bodies.** Require third-party webhook signatures everywhere; a valid signature is the only thing that proves a relayed webhook is genuine.
 - The container runs as uid 1000, not root. The TLS key must be readable by that uid (the installer arranges this), which means a user account with the same uid on the VPS could read it too — normal for single-purpose VPSes, worth knowing on shared machines.
 - One secret per host, and never reuse a secret across hosts or relays. The relay refuses duplicate names and shared hashes at startup.

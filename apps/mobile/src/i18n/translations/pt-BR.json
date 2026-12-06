@@ -13692,5 +13692,12 @@
   "a1511217e06dbbc8": "A chave do host mudou. Pareie este ambiente novamente com um novo link.",
   "6d02323181b62c96": "Este app não conseguiu iniciar a verificação da chave do host.",
   "b62571dc6bebe7d0": "A conexão fixada com este ambiente ainda não está pronta. Abra o ambiente novamente para tentar de novo.",
-  "8b87b5f36edc013c": "Troca de chaves clássica, não pós-quântica"
+  "8b87b5f36edc013c": "Troca de chaves clássica, não pós-quântica",
+  "028a47a705b0920f": ["Um proxy neste dispositivo ocupa o endereço salvo de ", ["host"]],
+  "25097d352c02cd85": "Se este dispositivo usa Clash ou Surge no modo fake-IP, adicione o nome do host ao fake-ip-filter e envie as redes privadas por DIRECT.",
+  "a7fff3d1f7d3fc7b": [
+    "O endereço está em 198.18.0.0/15, onde Clash e Surge distribuem IPs falsos. Pareie ",
+    ["host"],
+    " novamente com um link que use o endereço de LAN ou do Tailscale."
+  ]
 }

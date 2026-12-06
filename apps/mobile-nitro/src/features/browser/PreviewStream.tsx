@@ -18,7 +18,8 @@ import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { chooseOption, prompt, promptSecrets, shareUrl, showAlert } from "../../ui/uikit.ts";
+import { chooseOption, prompt, promptSecrets, showAlert } from "../../ui/uikit.ts";
+import { shareFileAt } from "../files/FilePreviews.tsx";
 import { type RunScript, WebView } from "../../ui/WebView.tsx";
 import previewStreamScript from "./previewStream.generated.ts";
 import {
@@ -27,6 +28,7 @@ import {
   type PreviewStreamConfiguration,
 } from "./previewStreamDocument.ts";
 import { previewPromptText } from "./previewPromptText.ts";
+import { platformFetch } from "../../platform/globals.ts";
 
 // apps/mobile's PreviewStreamWebView: the server browser tab's frames, drawn by
 // preview-stream.browser.ts in a WebView, with its control, dialogs and menus in native UI.
@@ -74,7 +76,7 @@ async function answerFileChooser(chooser: PreviewStreamFileChooser) {
     m(msg("Choosing files for a page is not available in this app yet.")),
     [{ title: m(msg("Cancel")), style: "cancel" }],
   );
-  const response = await fetch(chooser.uploadUrl, {
+  const response = await platformFetch(chooser.uploadUrl, {
     method: "POST",
     body: new FormData(),
     credentials: chooser.credentials ? "include" : "omit",
@@ -89,7 +91,7 @@ async function offerDownload(download: PreviewStreamDownload) {
     { title: m(msg("Not now")), style: "cancel" },
     { title: m(msg("Save or share")) },
   ]);
-  if (index === 1) shareUrl(download.url);
+  if (index === 1) shareFileAt(download.url, download.fileName, m);
 }
 
 export function PreviewStream(props: StreamProps) {

@@ -675,6 +675,7 @@ describe("connection onboarding", () => {
       Layer.succeed(
         ClientCapabilities.HostKeyPinTrust,
         ClientCapabilities.HostKeyPinTrust.of({
+          pinsEachPort: true,
           trust: ({ origin, hostKeyPin }) =>
             Effect.sync(() => {
               trusted.push({ origin, pin: hostKeyPin, requestsBefore: calls.length });

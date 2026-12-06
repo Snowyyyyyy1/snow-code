@@ -13,6 +13,7 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
@@ -40,6 +41,7 @@ import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.renderer.AndroidHost
 import java.io.File
 import java.math.BigInteger
+import java.net.Inet4Address
 import java.net.URI
 import java.nio.ByteBuffer
 import java.security.AlgorithmParameters
@@ -260,6 +262,15 @@ class HybridT3Platform : HybridT3PlatformSpec() {
   override fun setNetworkPathListener(listener: Callback<(path: NetworkPath) -> Unit>?) {
     AndroidDeviceSignals.networkPathListener = listener
   }
+
+  override fun trustHostKey(origin: String, pin: String): Promise<HostKeyForwarder> =
+    Promise.async { HostKeyTrust.trust(origin, pin) }
+
+  override fun isHostKeyPinned(origin: String): Boolean = HostKeyTrust.isPinned(origin)
+
+  override fun hostKeyMismatch(origin: String): Boolean = HostKeyTrust.hasMismatch(origin)
+
+  override fun hostKeyForwarder(origin: String): HostKeyForwarder? = HostKeyTrust.forwarder(origin)
 
   override fun openURL(url: String): Promise<Boolean> =
     Promise.async {
@@ -919,7 +930,7 @@ private object AndroidDeviceSignals {
   private var state = "active"
   private var backgroundedAtMs: Long? = null
   private var completedBackgroundDurationMs: Double? = null
-  private var path = NetworkPath("unknown", "none")
+  private var path = NetworkPath("unknown", "none", "")
   private var onAppState: Callback<(state: String) -> Unit>? = null
   private var onNetworkPath: Callback<(path: NetworkPath) -> Unit>? = null
 
@@ -975,17 +986,20 @@ private object AndroidDeviceSignals {
 
     try {
       val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
-      updatePath(describeCapabilities(cm.getNetworkCapabilities(cm.activeNetwork)))
+      updatePath(describePath(cm, cm.activeNetwork))
       cm.registerDefaultNetworkCallback(
         object : ConnectivityManager.NetworkCallback() {
           override fun onAvailable(network: Network) {
-            updatePath(describeCapabilities(cm.getNetworkCapabilities(network)))
+            updatePath(describePath(cm, network))
           }
           override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-            updatePath(describeCapabilities(capabilities))
+            updatePath(describePath(cm, network, capabilities))
+          }
+          override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+            updatePath(describePath(cm, network))
           }
           override fun onLost(network: Network) {
-            updatePath(describeCapabilities(cm.getNetworkCapabilities(cm.activeNetwork)))
+            updatePath(describePath(cm, cm.activeNetwork))
           }
         },
       )
@@ -1012,16 +1026,20 @@ private object AndroidDeviceSignals {
 
   private fun updatePath(next: NetworkPath) {
     val listener = synchronized(lock) {
-      if (path.status == next.status && path.kind == next.kind) return
+      if (path.status == next.status && path.kind == next.kind && path.network == next.network) return
       path = next
       onNetworkPath
     }
     listener?.callAndForget(next)
   }
 
-  private fun describeCapabilities(capabilities: NetworkCapabilities?): NetworkPath {
+  private fun describePath(
+    cm: ConnectivityManager,
+    network: Network?,
+    capabilities: NetworkCapabilities? = network?.let { cm.getNetworkCapabilities(it) },
+  ): NetworkPath {
     if (capabilities == null || !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
-      return NetworkPath("offline", "none")
+      return NetworkPath("offline", "none", "")
     }
     val kind = when {
       capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
@@ -1029,7 +1047,14 @@ private object AndroidDeviceSignals {
       capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "wired"
       else -> "other"
     }
-    return NetworkPath("online", kind)
+    // Another Wi-Fi keeps the transport; its gateway and this device's IPv4 address tell them
+    // apart. IPv6 privacy addresses rotate on the same network, so they stay out.
+    val link = network?.let { cm.getLinkProperties(it) }
+    val signature = listOfNotNull(
+      link?.routes?.mapNotNull { it.gateway?.hostAddress }?.filter { it != "0.0.0.0" && it != "::" },
+      link?.linkAddresses?.filter { it.address is Inet4Address }?.map { it.toString() },
+    ).flatten().sorted().joinToString(",")
+    return NetworkPath("online", kind, signature)
   }
 }
 

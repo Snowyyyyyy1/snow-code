@@ -92,6 +92,15 @@ export const isSharedAddressSpaceHost = (host: string): boolean => {
   return parts !== null && parts[0] === 100 && parts[1]! >= 64 && parts[1]! <= 127;
 };
 
+/**
+ * 198.18.0.0/15, where Clash, Mihomo and Surge answer DNS with fake IPs and put their TUN gateway.
+ * An address here names a proxy on the device that holds it, never a machine on the LAN.
+ */
+export const isFakeIpHost = (host: string): boolean => {
+  const parts = parseIpv4Address(normalizeHostname(host));
+  return parts !== null && parts[0] === 198 && (parts[1] === 18 || parts[1] === 19);
+};
+
 export const isPrivateNetworkHost = (host: string): boolean => {
   const normalized = normalizeHostname(host);
   if (

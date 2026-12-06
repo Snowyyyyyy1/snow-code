@@ -135,6 +135,7 @@ describe("ServerSettings VPS relay", () => {
     endpoint: "https://relay.example.com",
     hostName: "mini.relay.example.com",
     secret: "relay-secret",
+    lanDirect: false,
   };
 
   it("defaults to off and accepts a complete relay", () => {
@@ -143,6 +144,7 @@ describe("ServerSettings VPS relay", () => {
       endpoint: "",
       hostName: "",
       secret: "",
+      lanDirect: false,
     });
     expect(decodeServerSettings({ vpsRelay: relay }).vpsRelay).toEqual(relay);
     expect(

@@ -860,6 +860,8 @@ export type ServerDirectEndpointKind = typeof ServerDirectEndpointKind.Type;
 export const ServerDirectEndpoint = Schema.Struct({
   kind: ServerDirectEndpointKind,
   httpBaseUrl: TrimmedNonEmptyString,
+  /** Set on an https endpoint that presents the VPS relay's host key; clients connect only after pinning it. */
+  hostKeyPin: Schema.optionalKey(HostKeyPin),
 });
 export type ServerDirectEndpoint = typeof ServerDirectEndpoint.Type;
 
@@ -886,6 +888,14 @@ export const VpsRelayEndpoint = Schema.Struct({
 });
 export type VpsRelayEndpoint = typeof VpsRelayEndpoint.Type;
 
+/** The pinned LAN listener while LAN direct is on; absent when it is off. */
+export const VpsRelayLan = Schema.Union([
+  Schema.Struct({ state: Schema.Literal("listening"), port: NonNegativeInt }),
+  /** No port could be opened; the relay still serves. */
+  Schema.Struct({ state: Schema.Literal("failed") }),
+]);
+export type VpsRelayLan = typeof VpsRelayLan.Type;
+
 export const VpsRelayStatus = Schema.Union([
   Schema.Struct({ state: Schema.Literal("blocked"), blockedBy: VpsRelayBlocker }),
   Schema.Struct({
@@ -893,6 +903,7 @@ export const VpsRelayStatus = Schema.Union([
     endpoint: VpsRelayEndpoint,
     /** The last failure, until a connection succeeds. */
     problem: Schema.optionalKey(VpsRelayProblem),
+    lan: Schema.optionalKey(VpsRelayLan),
   }),
   Schema.Struct({
     state: Schema.Literal("connected"),
@@ -904,6 +915,7 @@ export const VpsRelayStatus = Schema.Union([
     /** True while this host also holds a live QUIC connection, which the relay prefers for new clients. */
     quic: Schema.optionalKey(Schema.Boolean),
     problem: Schema.optionalKey(VpsRelayProblem),
+    lan: Schema.optionalKey(VpsRelayLan),
   }),
   Schema.Struct({ state: Schema.Literal("failed"), problem: VpsRelayProblem }),
 ]);

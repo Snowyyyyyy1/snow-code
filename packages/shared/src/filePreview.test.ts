@@ -25,6 +25,15 @@ describe("workspace file previews", () => {
     expect(epubPreviewRequest(viewer)).toBeNull();
   });
 
+  it("keeps a loopback forwarder's token prefix on both the reader page and the file", () => {
+    const source = "http://127.0.0.1:41234/launch-token/api/assets/signed/Example.epub?version=1";
+    const viewer = new URL(epubPreviewUrl(source, "Example.epub")!);
+    expect(viewer.pathname).toBe("/launch-token/epub-preview.html");
+    expect(epubPreviewRequest(viewer)).toEqual({ src: source, name: "Example.epub" });
+    viewer.hash = new URLSearchParams({ file: "/api/assets/signed/Example.epub" }).toString();
+    expect(epubPreviewRequest(viewer)).toBeNull();
+  });
+
   it.each([
     ["zip", "archive", "application/zip"],
     ["sqlite", "sqlite", "application/vnd.sqlite3"],
