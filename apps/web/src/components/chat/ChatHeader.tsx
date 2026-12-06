@@ -5,7 +5,6 @@ import {
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
-import { useNavigate } from "@tanstack/react-router";
 import { contextMenuSourceOf } from "~/contextMenuSource";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -18,7 +17,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react";
-import { ChevronDownIcon, Settings2Icon } from "lucide-react";
+import { ChevronDownIcon, MessagesSquareIcon, Settings2Icon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -55,7 +54,8 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { BotAvatar } from "../bots/BotAvatar";
 import { ThreadBotBadge } from "../bots/ThreadBotBadge";
-import { useThreadBot, useThreadBotActivity } from "../../state/bots";
+import { useBotDispatchedThreads, useThreadBot, useThreadBotActivity } from "../../state/bots";
+import { useRightPanelStore } from "../../rightPanelStore";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 interface ChatHeaderProps {
@@ -95,16 +95,17 @@ function BotMainThreadHeader({
   readonly onContextMenu: (event: ReactMouseEvent) => void;
 }) {
   const gt = useGT();
-  const navigate = useNavigate();
   const activity = useThreadBotActivity(threadRef);
-  const openBotSettings = () => {
-    void navigate({
-      to: "/settings/bots",
-      search: {
-        machine: threadRef.environmentId,
-        botId: bot.id,
-      },
-    });
+  const dispatchedThreads = useBotDispatchedThreads(
+    threadRef.environmentId,
+    bot.id,
+    bot.mainThreadId,
+  );
+  const toggleBotInspector = () => {
+    useRightPanelStore.getState().toggle(threadRef, "bot-inspector");
+  };
+  const toggleBotThreads = () => {
+    useRightPanelStore.getState().toggle(threadRef, "bot-threads");
   };
   return (
     <div
@@ -121,12 +122,12 @@ function BotMainThreadHeader({
           render={
             <button
               type="button"
-              aria-label={gt`Bot settings for ${{ name: bot.displayName }}`}
-              onClick={openBotSettings}
+              aria-label={gt`Bot inspector for ${{ name: bot.displayName }}`}
+              onClick={toggleBotInspector}
               className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-2 rounded-md px-1.5 py-0.5 text-left transition-colors hover:bg-accent/60 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             />
           }
-          label={gt`Bot settings`}
+          label={gt`Bot inspector`}
         >
           <BotAvatar
             avatar={bot.avatar}
@@ -150,12 +151,33 @@ function BotMainThreadHeader({
             <Button
               type="button"
               variant="ghost-muted"
-              size="icon-xs"
-              aria-label={gt`Bot settings`}
-              onClick={openBotSettings}
+              size="xs"
+              data-testid="bot-header-threads-button"
+              aria-label={gt`Bot threads (${{ count: dispatchedThreads.length }})`}
+              onClick={toggleBotThreads}
             />
           }
-          label={gt`Bot settings`}
+          label={gt`Bot threads`}
+        >
+          <MessagesSquareIcon aria-hidden />
+          <span>
+            <T>
+              Threads (<Var>{dispatchedThreads.length}</Var>)
+            </T>
+          </span>
+        </SharedTooltipTrigger>
+        <SharedTooltipTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost-muted"
+              size="icon-xs"
+              data-testid="bot-header-inspector-button"
+              aria-label={gt`Bot settings`}
+              onClick={toggleBotInspector}
+            />
+          }
+          label={gt`Bot inspector`}
         >
           <Settings2Icon aria-hidden />
         </SharedTooltipTrigger>

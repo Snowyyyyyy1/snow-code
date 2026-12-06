@@ -239,10 +239,11 @@ export interface BotMemoryDraft {
   readonly name: string;
   readonly description: string;
   readonly body: string;
+  readonly pinned?: boolean | undefined;
 }
 
 export function emptyBotMemoryDraft(): BotMemoryDraft {
-  return { key: null, type: "user", name: "", description: "", body: "" };
+  return { key: null, type: "user", name: "", description: "", body: "", pinned: false };
 }
 
 export function botMemoryToDraft(entry: BotMemoryEntry): BotMemoryDraft {
@@ -252,6 +253,7 @@ export function botMemoryToDraft(entry: BotMemoryEntry): BotMemoryDraft {
     name: entry.name,
     description: entry.description,
     body: entry.body,
+    ...(entry.pinned === true ? { pinned: true } : {}),
   };
 }
 
@@ -277,6 +279,7 @@ export function botMemoryEntryFromDraft(
       name: draft.name.trim(),
       description: draft.description.trim(),
       body: draft.body,
+      ...(draft.pinned === true ? { pinned: true } : {}),
     }),
   );
 }

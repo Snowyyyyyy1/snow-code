@@ -106,6 +106,7 @@ const renderEntryFile = (entry: BotMemoryEntry) =>
     `name: ${JSON.stringify(entry.name)}`,
     `description: ${JSON.stringify(entry.description)}`,
     `type: ${entry.type}`,
+    ...(entry.pinned === true ? ["pinned: true"] : []),
     ...(entry.updatedAt === undefined ? [] : [`updatedAt: ${JSON.stringify(entry.updatedAt)}`]),
     ...(entry.source === undefined ? [] : [`source: ${JSON.stringify(entry.source)}`]),
     "---",
@@ -145,10 +146,12 @@ const parseEntryFile = (
   if (entry === undefined) return undefined;
   const updatedAt = fields.get("updatedAt");
   const source = fields.get("source");
+  const pinned = fields.get("pinned");
   const recordedAt =
     typeof updatedAt === "string" && !Number.isNaN(Date.parse(updatedAt)) ? updatedAt : modifiedAt;
   return {
     ...entry,
+    ...(pinned === true || pinned === "true" ? { pinned: true } : {}),
     ...(recordedAt === undefined ? {} : { updatedAt: recordedAt }),
     ...(isSource(source) ? { source } : {}),
   };
@@ -303,9 +306,10 @@ const make = Effect.gen(function* () {
             entry,
           ]);
           yield* indexWithinCap(botId, index);
-          const { updatedAt: _updatedAt, source: _source, ...fields } = entry;
+          const { updatedAt: _updatedAt, source: _source, pinned, ...fields } = entry;
           const saved: BotMemoryEntry = {
             ...fields,
+            ...(pinned === true ? { pinned: true } : {}),
             updatedAt: DateTime.formatIso(yield* DateTime.now),
             ...(options?.source === undefined ? {} : { source: options.source }),
           };

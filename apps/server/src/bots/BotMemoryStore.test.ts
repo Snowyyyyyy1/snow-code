@@ -357,4 +357,25 @@ describe("BotMemoryStore", () => {
       }),
     ),
   );
+
+  it.effect("persists and clears the optional pinned flag in frontmatter", () =>
+    withMemories(
+      Effect.gen(function* () {
+        const memories = yield* BotMemoryStore.BotMemoryStore;
+        const bot = yield* newBot;
+
+        const pinned = yield* memories.write(bot.id, entry({ slug: "pinned-item", pinned: true }));
+        assert.isTrue(pinned.entry.pinned);
+        assert.isTrue(
+          (yield* memories.read(bot.id, { type: "feedback", slug: "pinned-item" })).pinned,
+        );
+
+        const unpinned = yield* memories.write(bot.id, entry({ slug: "pinned-item" }));
+        assert.isUndefined(unpinned.entry.pinned);
+        assert.isUndefined(
+          (yield* memories.read(bot.id, { type: "feedback", slug: "pinned-item" })).pinned,
+        );
+      }),
+    ),
+  );
 });

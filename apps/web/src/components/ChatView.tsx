@@ -391,6 +391,12 @@ import { useProactivePanels } from "../hooks/useProactivePanels";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
 import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
+import {
+  activeBotWaitingThreads,
+  buildBotAwaitingRepliesBannerItem,
+  isBotConsulting,
+} from "./bots/BotAwaitingRepliesBanner";
+import { useBotDispatchedThreads, useThreadBot, useThreadBotActivity } from "../state/bots";
 import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
 import { ComposerSurface } from "./chat/ComposerSurface";
 import { resolveThreadSyncPhase } from "../threadSync";
@@ -1207,6 +1213,14 @@ export default function ChatView(props: ChatViewProps) {
   })();
   const activeThreadRef = useActiveThreadRef(activeThread);
   const activeThreadKey = activeThreadRef ? scopedThreadKey(activeThreadRef) : null;
+  const activeThreadBot = useThreadBot(activeThreadRef);
+  const activeThreadBotActivity = useThreadBotActivity(activeThreadRef);
+  const botDispatchedThreads = useBotDispatchedThreads(
+    activeThreadRef?.environmentId ?? null,
+    activeThreadBot?.id ?? null,
+    activeThreadBot?.mainThreadId ?? null,
+  );
+  const [awaitingRepliesExpanded, setAwaitingRepliesExpanded] = useState(false);
   const activeEnvironmentServerBrowser = useEnvironmentSupportsServerBrowser(
     activeThreadRef?.environmentId ?? null,
   );
@@ -3009,6 +3023,31 @@ export default function ChatView(props: ChatViewProps) {
           ),
         ]
       : [];
+    const awaitingRepliesBanner =
+      activeThreadRef && activeThreadBot
+        ? buildBotAwaitingRepliesBannerItem(
+            {
+              consulting: isBotConsulting(activeThreadBotActivity),
+              activeThreads: activeBotWaitingThreads(botDispatchedThreads),
+              expanded: awaitingRepliesExpanded,
+              onToggleExpanded: () => setAwaitingRepliesExpanded((value) => !value),
+              onOpenThreadsPane: () =>
+                useRightPanelStore.getState().open(activeThreadRef, "bot-threads"),
+              onOpenThread: (targetThreadId, targetEnvironmentId) => {
+                void navigate({
+                  to: "/$environmentId/$threadId",
+                  params: buildThreadRouteParams(
+                    scopeThreadRef(targetEnvironmentId, targetThreadId),
+                  ),
+                });
+              },
+              onOpenBeside: (targetThreadId) =>
+                useRightPanelStore.getState().openThread(activeThreadRef, targetThreadId),
+            },
+            messages,
+          )
+        : null;
+    const awaitingRepliesItems = awaitingRepliesBanner === null ? [] : [awaitingRepliesBanner];
     if (!localCheckoutBranchMismatch || !showBranchMismatchBanner || !activeBranchMismatchKey) {
       return [
         ...feedbackBannerItems,
@@ -3019,6 +3058,7 @@ export default function ChatView(props: ChatViewProps) {
         ...projectCloneItems,
         ...freshSessionItems,
         ...heldSendItems,
+        ...awaitingRepliesItems,
         ...systemComposerBannerItems,
         ...handoffItems,
       ];
@@ -3032,6 +3072,7 @@ export default function ChatView(props: ChatViewProps) {
       ...projectCloneItems,
       ...freshSessionItems,
       ...heldSendItems,
+      ...awaitingRepliesItems,
       ...systemComposerBannerItems,
       ...handoffItems,
       branchMismatchBannerItem(

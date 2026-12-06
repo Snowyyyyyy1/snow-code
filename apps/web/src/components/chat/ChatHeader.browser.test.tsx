@@ -15,6 +15,7 @@ vi.mock(import("../../state/bots"), async (importOriginal) => ({
   ...(await importOriginal()),
   useThreadBot: () => activeBotState.bot,
   useThreadBotActivity: () => "idle" as const,
+  useBotDispatchedThreads: () => [],
 }));
 vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -28,7 +29,9 @@ vi.mock(import("~/hooks/useThreadActionMenu"), () => ({
   useThreadActionMenu: () => ({ openMenu, closeMenu: () => {}, readMenu: () => null }),
 }));
 
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { render } from "../../../test/render";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
 import { ChatHeader } from "./ChatHeader";
 
 function makeBot(mainThreadId: ThreadId | null): Bot {
@@ -132,7 +135,9 @@ it.each(["blur", "Enter"] as const)(
   },
 );
 
-it("renders an IM-style header on a bot main thread without project breadcrumb or duplicate badge", async () => {
+it("renders an IM-style header on a bot main thread and toggles inspector & threads panes", async () => {
+  const threadRef = scopeThreadRef(EnvironmentId.make("environment"), ThreadId.make("thread"));
+  useRightPanelStore.getState().removeThread(threadRef);
   activeBotState.bot = makeBot(ThreadId.make("thread"));
   await using screen = await render(header("Lumi", SCRATCH_PROJECT));
 
@@ -145,12 +150,15 @@ it("renders an IM-style header on a bot main thread without project breadcrumb o
     .element(screen.getByRole("button", { name: "New thread in No project" }))
     .not.toBeInTheDocument();
 
-  await screen.getByRole("button", { name: "Bot settings for Lumi" }).click();
-  expect(screen.router?.state.location.pathname).toBe("/settings/bots");
-  expect(screen.router?.state.location.searchStr).toContain("machine=environment");
-  expect(screen.router?.state.location.searchStr).toContain(
-    "botId=00000000-0000-4000-8000-000000000042",
-  );
+  await screen.getByRole("button", { name: "Bot inspector for Lumi" }).click();
+  expect(
+    selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef)?.kind,
+  ).toBe("bot-inspector");
+
+  await screen.getByTestId("bot-header-threads-button").click();
+  expect(
+    selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef)?.kind,
+  ).toBe("bot-threads");
 });
 
 it("keeps the project breadcrumb and bot badge on a bot's non-main thread", async () => {
