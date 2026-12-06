@@ -10,6 +10,8 @@
   "5c9546c1890c92e4": "Ustawienia",
   "1c044052eb832c83": ["Zaloguj się do ", ["product"], ", aby połączyć to środowisko."],
   "7869c8cfc8bfe524": ["Sesja ", ["product"], " jest niedostępna."],
+  "a1511217e06dbbc8": "Klucz hosta się zmienił. Sparuj to środowisko ponownie przy użyciu nowego linku.",
+  "6d02323181b62c96": "Ta aplikacja nie mogła rozpocząć sprawdzania klucza hosta.",
   "037a4916bf2b0460": ["Nie udało się zdekodować lokalnego katalogu połączeń: ", ["cause"]],
   "10120b5d944f12a4": ["Nie udało się zakodować lokalnego katalogu połączeń: ", ["cause"]],
   "cca73d77b4caa2c8": ["Nie udało się wczytać lokalnego katalogu połączeń: ", ["cause"]],
@@ -7874,6 +7876,12 @@
   "29c315e16c5b92cc": "Środowisk T3 Connect nie można tutaj zmienić nazwy.",
   "35ae3cbd471897be": ["Profil połączenia ", ["connectionId"], " nie jest połączeniem bearer."],
   "da5aa1c1c5cb3638": ["Profil połączenia ", ["connectionId"], " nie jest połączeniem SSH."],
+  "ea024f4d75087b2c": [
+    "Profil połączenia ",
+    ["connectionId"],
+    " nie jest połączeniem bezpośrednim."
+  ],
+  "ebd4e1b311fb4461": "Bezpośrednie połączenie z tym środowiskiem nie jest jeszcze gotowe.",
   "05d5d32d5a866e9e": "Tailscale HTTPS",
   "ef14eca641b5417e": "Zdalny link",
   "8e52844c1ee827e5": ["Połączenie z ", ["host"], " nieoczekiwanie nie powiodło się."],
@@ -11086,8 +11094,6 @@
     "Nie udało się przeprowadzić migracji lokalnego katalogu połączeń: ",
     ["cause"]
   ],
-  "a1511217e06dbbc8": "Klucz hosta się zmienił. Sparuj to środowisko ponownie przy użyciu nowego linku.",
-  "6d02323181b62c96": "Ta aplikacja nie mogła rozpocząć sprawdzania klucza hosta.",
   "fae7a198c6fa085d": ["Nie udało się wczytać tożsamości urządzenia mobilnego: ", ["cause"]],
   "4a7775ae5fe46d1b": ["Środowiska ", ["feature"], " są dostępne tylko w aplikacji desktopowej."],
   "8d312dd412580772": "Połącz się ponownie z tym środowiskiem i spróbuj ponownie.",
