@@ -24,9 +24,9 @@ env:
   SAVE_CACHE: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/sync/')) }}
 
 jobs:
-  # main and sync/** run every Linux job, as upstream's main does. Other branches
-  # run the jobs their diff against main can affect. A manual run, or a change to
-  # this file, runs everything. Detection fails open.
+  # main and sync/** run every Linux job with balanced 12-way server sharding.
+  # Scoped feature/fix branches run one merged `fast_check` job (diff-only lint/fmt,
+  # scoped typecheck, nearby tests) instead of fanning out 14+ runners. Detection fails open.
   changes:
     name: Changes
     runs-on: ubuntu-latest
@@ -38,10 +38,20 @@ jobs:
       test: ${{ steps.detect.outputs.test }}
       test_packages: ${{ steps.detect.outputs.test_packages }}
       test_web: ${{ steps.detect.outputs.test_web }}
+      test_mobile: ${{ steps.detect.outputs.test_mobile }}
       test_server: ${{ steps.detect.outputs.test_server }}
       rust: ${{ steps.detect.outputs.rust }}
       release_smoke: ${{ steps.detect.outputs.release_smoke }}
       mobile_native: ${{ steps.detect.outputs.mobile_native }}
+      fast_path: ${{ steps.detect.outputs.fast_path }}
+      i18n: ${{ steps.detect.outputs.i18n }}
+      knip: ${{ steps.detect.outputs.knip }}
+      graphql_github: ${{ steps.detect.outputs.graphql_github }}
+      graphql_server: ${{ steps.detect.outputs.graphql_server }}
+      graphql_linear: ${{ steps.detect.outputs.graphql_linear }}
+      need_electron: ${{ steps.detect.outputs.need_electron }}
+      build_exe: ${{ steps.detect.outputs.build_exe }}
+      typecheck_packages: ${{ steps.detect.outputs.typecheck_packages }}
     steps:
       # Full history without blobs, for the merge base; only the manifests the script reads.
       - name: Checkout
@@ -52,6 +62,7 @@ jobs:
           sparse-checkout: |
             /pnpm-workspace.yaml
             /.github/scripts/ci-changes.cjs
+            /.github/scripts/snow-ci-plan.cjs
             /*/package.json
             /*/*/package.json
             /apps/mobile-nitro/Modules/*/package.json
@@ -67,7 +78,7 @@ jobs:
           set -uo pipefail
 
           decide() {
-            node .github/scripts/ci-changes.cjs "$@" | tee -a "$GITHUB_OUTPUT"
+            node .github/scripts/snow-ci-plan.cjs "$@" | tee -a "$GITHUB_OUTPUT"
             exit "${PIPESTATUS[0]}"
           }
 
@@ -95,8 +106,87 @@ jobs:
           fi
           decide --paths "$RUNNER_TEMP/changed-paths" "${mode[@]}"
 
+  # Single-runner fast path for scoped feature/fix branches: pays Checkout + Setup once.
+  fast_check:
+    name: Fast Check
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.fast_path == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Reject repository-owned PR assets
+        run: |
+          files="$(git ls-files .github/pr-assets)"
+          if test -n "$files"; then
+            printf 'PR evidence must be uploaded to GitHub, not committed:\n%s\n' "$files" >&2
+            exit 1
+          fi
+
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: "false"
+
+      - name: Restore Vite+ typecheck cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules/.vite/task-cache
+          key: vp-task-v1-typecheck-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: vp-task-v1-typecheck-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
+
+      - name: Resolve Playwright version
+        id: playwright_version
+        if: ${{ needs.changes.outputs.test_web != 'false' }}
+        run: echo "version=$(node -p "require('./apps/web/node_modules/playwright/package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Chromium
+        id: chromium_cache
+        if: ${{ needs.changes.outputs.test_web != 'false' }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
+
+      - name: Install Chromium for web browser tests
+        if: ${{ needs.changes.outputs.test_web != 'false' && steps.chromium_cache.outputs.cache-hit != 'true' }}
+        run: node apps/web/node_modules/playwright/cli.js install --only-shell chromium
+
+      - name: Install missing Chromium system dependencies
+        if: ${{ needs.changes.outputs.test_web != 'false' }}
+        run: |
+          browser=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
+          test -n "$browser"
+          if ldd "$browser" | grep '=> not found'; then
+            node apps/web/node_modules/playwright/cli.js install-deps chromium
+          fi
+
+      - name: Run scoped checks and nearby tests
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == pull_request ]]; then
+            base=HEAD^1
+          else
+            base=$(git merge-base origin/main HEAD)
+          fi
+          node scripts/snow-fast-check.ts --ci "$base"
+
   lint:
     name: Lint
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.fast_path != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -121,12 +211,14 @@ jobs:
         uses: ./.github/actions/setup-ci-deps
 
       - name: Cache Electron download
+        if: ${{ needs.changes.outputs.need_electron != 'false' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/electron
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
 
       - name: Ensure Electron runtime is installed
+        if: ${{ needs.changes.outputs.need_electron != 'false' }}
         run: vp run --filter @t3tools/desktop ensure:electron
 
       - name: Restore Knip cache
@@ -148,15 +240,19 @@ jobs:
           key: ${{ steps.knip_cache.outputs.cache-primary-key }}
 
       - name: Check generated GitHub GraphQL operations
+        if: ${{ needs.changes.outputs.graphql_github != 'false' }}
         run: vp run --filter @t3tools/source-control-github generate --check
 
       - name: Check generated Expo GraphQL operations
+        if: ${{ needs.changes.outputs.graphql_server != 'false' }}
         run: vp run --filter t3 generate --check
 
       - name: Check generated Linear GraphQL operations
+        if: ${{ needs.changes.outputs.graphql_linear != 'false' }}
         run: vp run --filter @t3tools/issue-tracker-linear generate --check
 
       - name: Check i18n catalogs
+        if: ${{ needs.changes.outputs.i18n != 'false' }}
         run: vp run i18n:check
 
       - name: Check
@@ -166,7 +262,7 @@ jobs:
   typecheck:
     name: Typecheck
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.typecheck != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.fast_path != 'true' && needs.changes.outputs.typecheck != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -195,7 +291,16 @@ jobs:
           restore-keys: vp-task-v1-typecheck-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
 
       - name: Typecheck
-        run: vpr typecheck
+        env:
+          TYPECHECK_PACKAGES: ${{ needs.changes.outputs.typecheck_packages }}
+        run: |
+          if [[ -n "$TYPECHECK_PACKAGES" ]]; then
+            filters=()
+            for package in $TYPECHECK_PACKAGES; do filters+=(--filter "$package"); done
+            vp run --cache --concurrency-limit 4 "${filters[@]}" typecheck
+          else
+            vpr typecheck
+          fi
 
       - name: Save Vite+ task cache
         if: env.SAVE_CACHE == 'true' && steps.task_cache.outputs.cache-hit != 'true'
@@ -207,7 +312,7 @@ jobs:
   build:
     name: Build
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.build != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.fast_path != 'true' && needs.changes.outputs.build != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -260,6 +365,7 @@ jobs:
         run: node apps/desktop/scripts/verify-preload-bundle.mjs
 
       - name: Build CLI single-executable
+        if: ${{ needs.changes.outputs.build_exe != 'false' }}
         run: |
           node apps/server/scripts/cli.ts build-exe
           apps/server/dist-exe/snw --version
@@ -312,11 +418,11 @@ jobs:
         timeout-minutes: 3
         run: node apps/web/scripts/verify-built-boot.ts
 
-  # Every package except the server and web app, which have their own sharded jobs.
+  # Every package except server, web, and mobile, which have their own sharded jobs.
   test:
     name: Test
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.test != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.fast_path != 'true' && needs.changes.outputs.test != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -330,6 +436,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Start installing browser secret helper build libraries
+        if: ${{ needs.changes.outputs.need_electron != 'false' }}
         run: |
           (
             set +e
@@ -344,15 +451,18 @@ jobs:
           save-pnpm-store: "false"
 
       - name: Cache Electron download
+        if: ${{ needs.changes.outputs.need_electron != 'false' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/electron
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
 
       - name: Ensure Electron runtime is installed
+        if: ${{ needs.changes.outputs.need_electron != 'false' }}
         run: vp run --filter @t3tools/desktop ensure:electron
 
       - name: Finish installing browser secret helper build libraries
+        if: ${{ needs.changes.outputs.need_electron != 'false' }}
         timeout-minutes: 5
         run: |
           for _ in $(seq 280); do test -s "$RUNNER_TEMP/apt-status" && break; sleep 1; done
@@ -366,7 +476,7 @@ jobs:
           TEST_PACKAGES: ${{ needs.changes.outputs.test_packages }}
         run: |
           set -o pipefail
-          filters=(--filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web')
+          filters=(--filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web' --filter '!@t3tools/mobile')
           if [[ -n "$TEST_PACKAGES" ]]; then
             filters=()
             for package in $TEST_PACKAGES; do filters+=(--filter "$package"); done
@@ -383,7 +493,7 @@ jobs:
   test_web:
     name: Test Web ${{ matrix.shard }}
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.test_web != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.fast_path != 'true' && needs.changes.outputs.test_web != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -431,18 +541,47 @@ jobs:
       - name: Test
         run: vp run --filter @t3tools/web test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
-  # apps/server runs one test file at a time (`fileParallelism: false`); shards
-  # spread files over runners, split by recorded duration.
+  # @t3tools/mobile has ~280 test files (~300s unsharded); 4 shards bring it under ~2 minutes.
+  test_mobile:
+    name: Test Mobile ${{ matrix.shard }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.fast_path != 'true' && needs.changes.outputs.test_mobile != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: "false"
+
+      - name: Test
+        run: vp run --filter @t3tools/mobile test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+
+  # apps/server runs one test file at a time (`fileParallelism: false`); 12 weighted
+  # shards spread files over free runners evenly using measured durations.
   test_server:
     name: Test Server ${{ matrix.shard }}
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.test_server != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.fast_path != 'true' && needs.changes.outputs.test_server != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -640,13 +779,25 @@ jobs:
   # No release_smoke job: scripts/release-smoke.ts runs .github/scripts/relay-state-output.test.cjs,
   # which reads upstream's release.yml, deleted in this fork. snow-release.yml is the release path.
 
-  # main's ruleset requires this job by its name, `Snow Check`. It fails when any
-  # other job fails, is cancelled, or is skipped although `changes` asked for it.
-  # `always()`: a skipped required check reports success, so a cancelled run must fail here.
+  # Aggregates every job (fast-path or full suite) into a single `Snow Check` status.
+  # `always()`: a skipped check reports success, so a cancelled or unexpectedly skipped run must fail here.
   snow_check:
     name: Snow Check
     if: ${{ always() }}
-    needs: [changes, lint, typecheck, build, test, test_web, test_server, rust, mobile_native]
+    needs:
+      [
+        changes,
+        fast_check,
+        lint,
+        typecheck,
+        build,
+        test,
+        test_web,
+        test_mobile,
+        test_server,
+        rust,
+        mobile_native,
+      ]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -655,10 +806,25 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          # A job may skip only when every gate it represents is "false".
-          echo "$RESULTS" | jq -e '.changes.outputs as $gates
+          echo "$RESULTS" | jq -e '
+            .changes.outputs as $gates
+            | ($gates.fast_path == "true") as $fast
             | {build: ["build", "desktop_launch"]} as $renamed
+            | ["lint", "typecheck", "build", "test", "test_web", "test_mobile", "test_server"] as $full_only
             | all(to_entries[];
-                .value.result == "success"
-                or (.value.result == "skipped"
-                  and (($renamed[.key] // [.key]) | all(.[]; $gates[.] == "false"))))' > /dev/null
+                .key as $k
+                | if $k == "changes" then .value.result == "success"
+                elif $k == "fast_check" then
+                  (if $fast then .value.result == "success" else .value.result == "skipped" end)
+                elif ($full_only | index($k)) != null then
+                  if $fast then .value.result == "skipped"
+                  else
+                    .value.result == "success"
+                    or (.value.result == "skipped"
+                      and ($k != "lint")
+                      and (($renamed[$k] // [$k]) | all(.[]; $gates[.] == "false")))
+                  end
+                else
+                  .value.result == "success"
+                  or (.value.result == "skipped" and $gates[$k] == "false")
+                end)' > /dev/null

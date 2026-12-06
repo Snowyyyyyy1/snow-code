@@ -2,11 +2,12 @@
 
 Snow Code is public, so GitHub-hosted runners cost nothing. The full suite runs there. Local work runs only a fast check.
 
-| Who                     | Runs                                                                              | When                        |
-| ----------------------- | --------------------------------------------------------------------------------- | --------------------------- |
-| You or an agent         | `node scripts/snow-fast-check.ts`                                                 | Before every push           |
-| Snow CI (`snow-ci.yml`) | Lint, knip, typecheck, build, desktop launch, all tests, Rust, mobile native lint | Every push and pull request |
-| `snow-release.yml`      | Desktop, mobile and CLI packages                                                  | Releases only               |
+| Who                     | Runs                                                                                                          | When                                       |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| You or an agent         | `pnpm run land` (`snow-fast-check --gate` + fast-forward push to `main`, ~2–5 s locally)                      | Every normal landing onto `main`           |
+| Snow CI (`snow-ci.yml`) | Single-runner `Fast Check` on feature branches (~30–60 s); full balanced 12-shard suite on `main` / `sync/**` | Async safety net on `main`; PRs / branches |
+| `snow-ci-image.yml`     | Pre-baked GHCR base image (`ghcr.io/snowyyyyyy1/snow-ci-base`)                                                | On toolchain / Dockerfile changes          |
+| `snow-release.yml`      | Desktop, mobile and CLI packages                                                                              | Releases only                              |
 
 Upstream's `ci.yml` and `windows-tests.yml` stay in the tree so upstream merges apply cleanly. Both are disabled in this repository: they need Blacksmith runners and T3 secrets. Do not run `vp run check:changed` locally before a push. It takes about 25 minutes on one Mac, and Snow CI covers it.
 
@@ -16,6 +17,9 @@ Upstream's `ci.yml` and `windows-tests.yml` stay in the tree so upstream merges 
 node scripts/snow-fast-check.ts            # changes since the closest merge base with a remote main
 node scripts/snow-fast-check.ts <ref>      # changes since the merge base with <ref>
 node scripts/snow-fast-check.ts --merge    # only what a merge changed beyond both parents
+node scripts/snow-fast-check.ts --gate     # strict local landing gate (fails on any DEFERRED step; checks i18n when UI/translations changed)
+pnpm run land                              # verify clean FF ancestry + run --gate (~2-5 s) + push to origin/main
+pnpm run land -- --dry-run                 # run precheck + local gate without pushing
 ```
 
 It formats and lints the changed files. It checks generated GraphQL when its sources changed. It typechecks the packages that own a changed file, but not their dependents. It runs at most 15 test files beside the changed files. At most 3 steps run at once, because other sessions share the machine.
@@ -26,13 +30,12 @@ The whole run has a 120 s wall budget. A step still running at the budget is sto
 
 ## Which jobs run
 
-The `changes` job maps the diff to jobs with `.github/scripts/ci-changes.cjs`, the same mapping upstream uses.
+The `changes` job maps the diff to jobs with `.github/scripts/snow-ci-plan.cjs` (layered on upstream's `.github/scripts/ci-changes.cjs`).
 
-- `main` and `sync/**` run every Linux job.
-- Other branches diff against their merge base with `main` and run only affected jobs. A change to `snow-ci.yml` runs every Linux job.
-- A manual run (`gh workflow run "Snow CI" -R Snowyyyyyy1/snow-code --ref <branch>`) runs every job, mobile native lint included.
+- **Scoped feature/fix branches (`fast_path=true`)**: run one merged `Fast Check` job (`node scripts/snow-fast-check.ts --ci`) so the branch pays `Checkout + Setup Vite+` once instead of fanning out 14+ runners. Rust and mobile native static checks still run whenever their paths change.
+- **`main`, `sync/**`, `workflow_dispatch`, and core/infra/desktop-launch edits (`fast_path=false`)**: fail open to the full suite with fine-grained gating (`i18n:check`, GraphQL codegen, Electron, and `build-exe` run only when affected), **4 mobile test shards**, and **12 weighted server shards** balanced from real measured durations in `apps/server/src/testUtils/shardWeights.json`.
 
-`Snow Check` is the one required check. It fails when any job fails or is cancelled, or skips although `changes` asked for it.
+`Snow Check` aggregates every mode (fast-path or full) and fails if any job fails, is cancelled, or skips unexpectedly.
 
 There is no Release Smoke job. `scripts/release-smoke.ts` tests upstream's `release.yml`, which this fork deleted.
 
@@ -116,14 +119,13 @@ If `main` moved during the run, merge again on the sync branch and repeat from s
 
 ## Landing commits on main
 
-`main` has a ruleset: the `Snow Check` status must have passed on the exact SHA, force-pushes and deletion are blocked, and admins can bypass only by merging a pull request. Every change, sync or not, lands the same way:
+`main` keeps branch protection against deletion and force-pushes (`non_fast_forward`), while full `Snow CI` runs asynchronously on every push to `main` as the deep safety net (Tier B) so normal work lands in seconds instead of waiting minutes on cloud runners:
 
-1. Commit on a branch based on the current `origin/main`, and run `node scripts/snow-fast-check.ts`.
-2. Push the branch, for example `git push origin HEAD:ci/<topic>`.
-3. Wait for Snow CI to pass on that SHA.
-4. `git fetch origin`, check `git merge-base --is-ancestor origin/main <sha>`, then `git push origin "${sha}:refs/heads/main"`. GitHub accepts the push because `Snow Check` already passed on the SHA, even though it ran on another branch.
+1. Commit on a branch based on the current `origin/main`.
+2. Run `pnpm run land` (verifies clean tree + fast-forward ancestry, runs `snow-fast-check --gate` in ~2–5 s, and fast-forwards `HEAD` to `origin/main`).
+3. Full `Snow CI` runs asynchronously on `main` (12 balanced server shards); fix immediately if anything turns red.
 
-A SHA with no passing `Snow Check` is rejected, and so is a non-fast-forward push. If `main` moved, merge `origin/main` into the branch and start again from step 1.
+For large upstream syncs (`sync/upstream-*`) or risky cross-cutting changes, you can still push to a branch first and wait for `Snow CI` before fast-forwarding `main`.
 
 Do not start a manual run on a branch while its push-triggered run is still going. Both share the concurrency group `snow-ci-<ref>`, which cancels the running one on every branch but `main`, and the cancelled run leaves a failed `Snow Check` on that SHA. Before landing, rerun the cancelled run, or land from the push-triggered run alone.
 

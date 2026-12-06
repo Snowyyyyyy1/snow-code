@@ -16,15 +16,20 @@ import { Argument, Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
+import { planSnowCi } from "../.github/scripts/snow-ci-plan.cjs";
 import { vitePlusCommand } from "./check-changed-command.ts";
 import { comparisonBase, docReaderTests, git, gitLines, splitTests } from "./check-changed.ts";
 
 export const BUDGET_SECONDS = 120;
+export const CI_BUDGET_SECONDS = 600;
 export const MAX_TESTS = 15;
 export const CONCURRENCY = 3;
+export const GATE_CONCURRENCY = 4;
 
 const CODE = /\.(?:[cm]?[jt]sx?|astro)$/;
 const TEST = /\.test\.[cm]?[jt]sx?$/;
+const I18N_CHANGED =
+  /^(apps\/(web|mobile|mobile-nitro|marketing)\/|packages\/(client-runtime|contracts)\/)|gt\.config\.json$|\/i18n\//;
 
 export type FastOutcome = "pass" | "FAIL" | "DEFERRED";
 
@@ -117,16 +122,23 @@ export const owningPackages = (
 };
 
 // Changed test files first, then the ones beside a changed source file; the rest go to CI.
-export const capTests = (tests: ReadonlyArray<string>, changed: ReadonlySet<string>) => {
+export const capTests = (
+  tests: ReadonlyArray<string>,
+  changed: ReadonlySet<string>,
+  limit = MAX_TESTS,
+) => {
   const ordered = [...new Set(tests)].sort(
     (a, b) => Number(changed.has(b)) - Number(changed.has(a)) || a.localeCompare(b),
   );
-  return { run: ordered.slice(0, MAX_TESTS), deferred: ordered.slice(MAX_TESTS) };
+  if (limit <= 0) return { run: ordered, deferred: [] as Array<string> };
+  return { run: ordered.slice(0, limit), deferred: ordered.slice(limit) };
 };
 
 const fastCheck = Effect.fn("snowFastCheck")(function* (input: {
   readonly ref: Option.Option<string>;
   readonly merge: boolean;
+  readonly gate: boolean;
+  readonly ci: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -135,6 +147,9 @@ const fastCheck = Effect.fn("snowFastCheck")(function* (input: {
   const root = yield* path.fromFileUrl(new URL("..", import.meta.url));
   const inRoot = (file: string) => path.join(root, file);
   const started = yield* Clock.currentTimeMillis;
+  const strict = input.gate || input.ci;
+  const budgetSeconds = input.ci ? CI_BUDGET_SECONDS : BUDGET_SECONDS;
+  const concurrency = input.gate || input.ci ? GATE_CONCURRENCY : CONCURRENCY;
 
   let files: Array<string>;
   if (input.merge) {
@@ -163,6 +178,9 @@ const fastCheck = Effect.fn("snowFastCheck")(function* (input: {
   const code = present.filter((file) => CODE.test(file));
   const packages = readWorkspace();
   const owners = owningPackages(present, packages);
+  const plan = planSnowCi(files, packages, false);
+  // --ci checks every dependent package; local --gate and default check owning packages for ~3s speed.
+  const typecheckTargets = input.ci ? plan.affected : owners;
 
   const tests = new Set(code.filter((file) => TEST.test(file)));
   for (const file of code) {
@@ -173,7 +191,7 @@ const fastCheck = Effect.fn("snowFastCheck")(function* (input: {
     }
   }
   for (const test of docReaderTests(files)) tests.add(test);
-  const capped = capTests([...tests], new Set(code));
+  const capped = capTests([...tests], new Set(code), input.ci ? 0 : MAX_TESTS);
   const { vitestTests, nodeTests } = splitTests(capped.run);
 
   // Run as plain `node scripts/...`, so vp is not on PATH as it is under `vp run`.
@@ -221,15 +239,18 @@ const fastCheck = Effect.fn("snowFastCheck")(function* (input: {
     ...graphql.map((dir) =>
       step(`graphql (${dir})`, ["run", "--filter", `./${dir}`, "generate", "--check"]),
     ),
-    // One package at a time keeps this step to one of the CONCURRENCY slots.
-    ...(owners.length > 0
+    ...(strict && files.some((file) => I18N_CHANGED.test(file))
+      ? [step("i18n", ["run", "i18n:check"])]
+      : []),
+    ...(input.ci && plan.outputs.knip ? [step("knip", ["run", "knip:check"])] : []),
+    ...(typecheckTargets.length > 0
       ? [
-          step(`typecheck (${owners.join(", ")})`, [
+          step(`typecheck (${typecheckTargets.join(", ")})`, [
             "run",
             "--cache",
             "--concurrency-limit",
-            "1",
-            ...owners.flatMap((name) => ["--filter", name]),
+            input.ci ? "4" : "1",
+            ...typecheckTargets.flatMap((name) => ["--filter", name]),
             "typecheck",
           ]),
         ]
@@ -250,8 +271,8 @@ const fastCheck = Effect.fn("snowFastCheck")(function* (input: {
   ];
 
   const results = yield* runWithinBudget(steps, {
-    concurrency: CONCURRENCY,
-    budgetSeconds: BUDGET_SECONDS,
+    concurrency,
+    budgetSeconds,
   });
   const wall = (((yield* Clock.currentTimeMillis) - started) / 1000).toFixed(1);
 
@@ -266,19 +287,25 @@ const fastCheck = Effect.fn("snowFastCheck")(function* (input: {
     "mobile native lint": outputs.mobile_native,
   }).flatMap(([job, runs]) => (runs ? [job] : []));
 
-  const summary = [`snow-fast-check summary (${wall}s wall, budget ${BUDGET_SECONDS}s)`];
+  const modeLabel = input.ci ? " --ci" : input.gate ? " --gate" : "";
+  const summary = [`snow-fast-check${modeLabel} summary (${wall}s wall, budget ${budgetSeconds}s)`];
   for (const result of results) summary.push(`  ${result.outcome}  ${result.name}  ${result.time}`);
   if (capped.deferred.length > 0) {
     summary.push(`  DEFERRED → CI  ${capped.deferred.length} more nearby test files`);
   }
-  if (results.some((result) => result.outcome === "DEFERRED")) {
+  const hasDeferred = results.some((result) => result.outcome === "DEFERRED");
+  if (hasDeferred) {
     summary.push(
-      "  DEFERRED steps did not finish: they are unchecked, not passed. Snow CI runs them.",
+      strict
+        ? "  FAILED: deferred steps are not permitted in --gate/--ci mode."
+        : "  DEFERRED steps did not finish: they are unchecked, not passed. Snow CI runs them.",
     );
   }
-  summary.push(`  Snow CI covers: ${ci.join("; ")}`);
+  if (!input.ci) {
+    summary.push(`  Snow CI covers: ${ci.join("; ")}`);
+  }
   yield* Console.log(`\n${summary.join("\n")}`);
-  return results.every((result) => result.outcome !== "FAIL");
+  return results.every((result) => result.outcome !== "FAIL") && (!strict || !hasDeferred);
 });
 
 export const snowFastCheckCommand = Command.make(
@@ -291,6 +318,18 @@ export const snowFastCheckCommand = Command.make(
     merge: Flag.Boolean("merge").pipe(
       Flag.withDescription(
         "Check only what the merge at HEAD, or in progress, changed beyond both parents.",
+      ),
+      Flag.withDefault(false),
+    ),
+    gate: Flag.Boolean("gate").pipe(
+      Flag.withDescription(
+        "Strict local landing gate: fail on any deferred step and check i18n when UI/translations changed.",
+      ),
+      Flag.withDefault(false),
+    ),
+    ci: Flag.Boolean("ci").pipe(
+      Flag.withDescription(
+        "Cloud fast-path mode: typecheck all affected packages, run all nearby tests without the 15-file cap, and fail on timeout.",
       ),
       Flag.withDefault(false),
     ),

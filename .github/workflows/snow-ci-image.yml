@@ -1,0 +1,72 @@
+# Builds and publishes the pre-baked Snow CI base image to GHCR.
+# Uses GitHub's built-in GITHUB_TOKEN (packages: write), free for public repos,
+# and keeps toolchain binaries off GitHub Actions' 10 GB cache quota.
+name: Snow CI Base Image
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "infra/ci-image/**"
+      - "package.json"
+      - "pnpm-workspace.yaml"
+      - ".github/workflows/snow-ci-image.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: snow-ci-image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build_and_push:
+    name: Build & Push snow-ci-base
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /infra/ci-image
+            /package.json
+            /pnpm-workspace.yaml
+          sparse-checkout-cone-mode: false
+
+      - name: Resolve pinned toolchain versions
+        id: versions
+        run: |
+          node_version=$(jq -r '.engines.node' package.json)
+          vp_version=$(sed -nE 's/^  vite-plus: ([0-9][^ ]*)$/\1/p' pnpm-workspace.yaml)
+          echo "node=${node_version}" >> "$GITHUB_OUTPUT"
+          echo "vp=${vp_version}" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/snow-ci-base" >> "$GITHUB_OUTPUT"
+          echo "Pinned Node=${node_version}, Vite+=${vp_version}"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: infra/ci-image
+          file: infra/ci-image/Dockerfile
+          push: true
+          build-args: |
+            NODE_VERSION=${{ steps.versions.outputs.node }}
+            VP_VERSION=${{ steps.versions.outputs.vp }}
+          tags: |
+            ${{ steps.versions.outputs.image }}:latest
+            ${{ steps.versions.outputs.image }}:node${{ steps.versions.outputs.node }}-vp${{ steps.versions.outputs.vp }}
+          cache-from: type=gha,scope=snow-ci-base
+          cache-to: type=gha,scope=snow-ci-base,mode=max
