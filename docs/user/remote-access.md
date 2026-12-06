@@ -38,7 +38,7 @@ Join both devices to a tailnet with [MagicDNS and HTTPS certificates](https://ta
 
 ### Direct connections (P2P)
 
-The desktop app can reach a host over a direct encrypted connection that crosses home routers and NAT without a VPN or an open port. It needs your own [iroh relay](../../infra/iroh-relay/README.md) to introduce the two ends.
+The desktop and mobile apps can reach a host over a direct encrypted connection that crosses home routers and NAT without a VPN or an open port. It needs your own [iroh relay](../../infra/iroh-relay/README.md) to introduce the two ends.
 
 - **Host**: In **Settings → Access → Direct connections**, enter the relay URL and access token and turn it on. It is off by default: while on, the host keeps a connection to your relay and opens a UDP port.
 - **Apps**: Nothing to set up. Apps already paired with the host learn the direct route the next time they connect and prefer it over public addresses and relays. The route shows as **P2P** in **Settings → Environments**.

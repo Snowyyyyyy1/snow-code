@@ -95,7 +95,10 @@ after LAN, Tailscale and VPN and before public addresses and relays. Web clients
 - **A sidecar, not a native addon.** [`native/iroh-direct`](../../native/iroh-direct) builds
   `t3-iroh`, which the server and the desktop main process run as a child over stdio JSON lines,
   like the resource monitor. A crash or a leaked socket stays in that process, and Electron and Node
-  ABI changes never rebuild it. Mobile links the same crate as a library.
+  ABI changes never rebuild it. Mobile links the same crate as a library through a small C ABI
+  (JNI on Android) whose forwarder state the app polls, so no callback crosses the boundary.
+  `apps/mobile/modules/t3-iroh/scripts/build-iroh.sh` builds it; release builds run it, and a
+  build without it reports the module unavailable, so the app never offers the route.
 - **Streams arrive tagged, never on loopback.** The host sidecar bridges each QUIC stream to a
   private socket (0600) the server listens on, and the server tags those connections
   (`RelayRoute` kind `p2p`) before HTTP sees them. A forwarded request therefore cannot pass
@@ -106,7 +109,7 @@ after LAN, Tailscale and VPN and before public addresses and relays. Web clients
   QUIC's TLS proves the key, so the relay is untrusted transport. The route borrows the credential
   of the route it was learned over and goes away with it, or when the host turns direct
   connections off.
-- **Warm in the background, fall back fast.** The desktop runs one forwarder per host on loopback.
+- **Warm in the background, fall back fast.** The desktop and mobile apps run one forwarder per host on loopback.
   A route check gives it 800 ms to have a QUIC connection up; otherwise the route counts as silent
   and the driver moves on after its usual head start. The forwarder keeps dialing, so a later
   better-route check can switch to it, and it exits after two idle minutes.

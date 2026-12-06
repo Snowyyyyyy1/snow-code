@@ -352,6 +352,19 @@ jobs:
       - name: Align package versions
         run: node scripts/update-release-package-versions.ts "$VERSION"
 
+      - name: Setup Rust target
+        run: rustup target add aarch64-linux-android
+
+      - name: Restore Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: aarch64-linux-android
+          workspaces: native/iroh-direct
+          save-if: ${{ env.SAVE_CACHES == 'true' }}
+
+      - name: Build iroh library
+        run: apps/mobile/modules/t3-iroh/scripts/build-iroh.sh android
+
       - name: Generate the Android project
         working-directory: apps/mobile
         run: node_modules/.bin/expo prebuild --clean --platform android --no-install
@@ -462,6 +475,19 @@ jobs:
 
       - name: Align package versions
         run: node scripts/update-release-package-versions.ts "$VERSION"
+
+      - name: Setup Rust target
+        run: rustup target add aarch64-apple-ios
+
+      - name: Restore Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: aarch64-apple-ios
+          workspaces: native/iroh-direct
+          save-if: ${{ env.SAVE_CACHES == 'true' }}
+
+      - name: Build iroh library
+        run: apps/mobile/modules/t3-iroh/scripts/build-iroh.sh ios-device
 
       - name: Generate the iOS project
         working-directory: apps/mobile
