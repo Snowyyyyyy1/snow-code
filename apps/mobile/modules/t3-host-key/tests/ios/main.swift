@@ -140,9 +140,98 @@ func get(_ url: String) async throws -> (Int, String) {
   return ((response as! HTTPURLResponse).statusCode, String(decoding: data, as: UTF8.self))
 }
 
+func openSocket(_ forwarder: T3PinnedForwarder, path: String) async throws -> URLSessionWebSocketTask {
+  let port = try await forwarder.ensureListening()
+  let socket = session.webSocketTask(with: URL(string: "ws://127.0.0.1:\(port)/tok/\(path)")!)
+  socket.resume()
+  // A first send waits for the upgrade, so the pipe is registered once it returns.
+  try await socket.send(.data(Data()))
+  try await Task.sleep(nanoseconds: 100_000_000)
+  return socket
+}
+
+func echo(_ socket: URLSessionWebSocketTask, _ text: String) async throws -> String? {
+  try await socket.send(.string(text))
+  while true {
+    if case .string(let echoed) = try await socket.receive(), echoed != "" { return echoed }
+  }
+}
+
+/// Settles a continuation once, from whichever task gets there first.
+final class FirstAnswer: @unchecked Sendable {
+  private let lock = NSLock()
+  private var continuation: CheckedContinuation<Bool, Never>?
+
+  init(_ continuation: CheckedContinuation<Bool, Never>) {
+    self.continuation = continuation
+  }
+
+  func settle(_ value: Bool) {
+    lock.withLock { () -> CheckedContinuation<Bool, Never>? in
+      defer { continuation = nil }
+      return continuation
+    }?.resume(returning: value)
+  }
+}
+
+/// Whether the socket fails within `seconds`. `receive()` ignores task cancellation, so the
+/// reader is left running instead of being awaited.
+func closes(_ socket: URLSessionWebSocketTask, within seconds: Double) async -> Bool {
+  await withCheckedContinuation { continuation in
+    let answer = FirstAnswer(continuation)
+    Task {
+      do {
+        while true {
+          if case .string(let text) = try await socket.receive(), text != "" { return answer.settle(false) }
+        }
+      } catch {
+        answer.settle(true)
+      }
+    }
+    Task {
+      try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+      answer.settle(false)
+    }
+  }
+}
+
+// MARK: Path changes
+
+do {
+  let path = NetworkPathSnapshot(interfaces: ["en0", "pdp_ip0"])
+  check(UpstreamPathVerdict.afterPathChange(interface: "pdp_ip0", path: path) == .probe, "a socket whose interface stays is probed")
+  check(UpstreamPathVerdict.afterPathChange(interface: "en1", path: path) == .close, "a socket whose interface left closes")
+  check(UpstreamPathVerdict.afterPathChange(interface: nil, path: path) == .probe, "an unknown interface is probed")
+  check(!UpstreamPathVerdict.probeExpired(answered: true, interface: "pdp_ip0", path: path), "an answer keeps the socket")
+  check(UpstreamPathVerdict.probeExpired(answered: false, interface: "pdp_ip0", path: path), "silence off the preferred interface closes")
+  check(!UpstreamPathVerdict.probeExpired(answered: false, interface: "en0", path: path), "silence on the preferred interface waits")
+  check(!UpstreamPathVerdict.probeExpired(answered: false, interface: nil, path: path), "silence on an unknown interface waits")
+}
+
+do {
+  func boundaries(_ frame: [UInt8], splitEvery size: Int) -> [Bool] {
+    var tracker = WebSocketFrameTracker()
+    return stride(from: 0, to: frame.count, by: size).map { start in
+      tracker.consume(Array(frame[start..<min(frame.count, start + size)]))
+      return tracker.atFrameBoundary
+    }
+  }
+  let mask: [UInt8] = [1, 2, 3, 4]
+  let small = [0x81, 0x85] + mask + Array(repeating: 0x61, count: 5)
+  check(boundaries(small, splitEvery: 1) == Array(repeating: false, count: 10) + [true], "a small frame ends after its payload")
+  let medium = [0x82, 0xfe, 0x01, 0x00] + mask + Array(repeating: 0, count: 256)
+  check(boundaries(medium, splitEvery: 7).last == true, "a 16-bit length frame ends after 256 bytes")
+  check(boundaries(medium + small, splitEvery: 264) == [true, true], "two frames in two chunks")
+  check(boundaries(medium + small, splitEvery: 270) == [false, true], "a chunk that ends inside the second header")
+  let large = [0x82, 0xff, 0, 0, 0, 0, 0, 1, 0, 0] + mask + Array(repeating: 0, count: 65_536)
+  check(boundaries(large, splitEvery: 4_096).last == true, "a 64-bit length frame ends after its payload")
+  check(boundaries(Array(large.prefix(20)), splitEvery: 20) == [false], "a partial payload is not a boundary")
+  check(WebSocketFrameTracker.maskedPing().prefix(2) == [0x89, 0x80], "the ping is final, masked and empty")
+}
+
 do {
   HostKeyPins.shared.trust(host: "127.0.0.1", port: pinnedPort, pin: pinnedPin)
-  let forwarder = T3PinnedForwarder(host: "127.0.0.1", port: pinnedPort, token: "tok")
+  let forwarder = T3PinnedForwarder(host: "127.0.0.1", port: pinnedPort, token: "tok", pathProbeTimeout: 0.3)
   let local = "http://127.0.0.1:\(try await forwarder.ensureListening())"
 
   let (status, body) = try await get("\(local)/tok/hello")
@@ -163,25 +252,34 @@ do {
   }
   socket.cancel(with: .normalClosure, reason: nil)
 
-  // Network path switch flushes pooled idle upstreams and tears down active 101 pipes.
+  // A network path change keeps working pipes. It closes a pipe only when its interface left
+  // the path, or when the host stays silent after a ping and the pipe is off the preferred
+  // interface.
   let (warmStatus, _) = try await get("\(local)/tok/hello")
   check(warmStatus == 200, "warmed idle pool: \(warmStatus)")
-  let wsForSwitch = session.webSocketTask(with: URL(string: "ws://127.0.0.1:\(try await forwarder.ensureListening())/tok/ws")!)
-  wsForSwitch.resume()
-  try await wsForSwitch.send(.string("before-switch"))
-  if case .string(let echoed) = try await wsForSwitch.receive() {
-    check(echoed == "before-switch", "WebSocket alive before network switch: \(echoed)")
-  } else {
-    check(false, "WebSocket alive before network switch")
-  }
-  forwarder.handleNetworkPathChange(interfaceChanged: true)
-  var wsClosedOnSwitch = false
-  do {
-    _ = try await wsForSwitch.receive()
-  } catch {
-    wsClosedOnSwitch = true
-  }
-  check(wsClosedOnSwitch, "active WebSocket pipe closes immediately on interface switch")
+  let echoSocket = try await openSocket(forwarder, path: "ws")
+  check(try await echo(echoSocket, "before-switch") == "before-switch", "WebSocket alive before network switch")
+  let interfaces = forwarder.upgradedUpstreamInterfacesForTesting()
+  check(interfaces.count == 1 && interfaces.first! != nil, "the upgraded pipe knows its interface: \(interfaces)")
+  let pipeInterface = (interfaces.first ?? nil) ?? "lo0"
+
+  // An interface joins and becomes preferred, like Wi-Fi joining while on cellular.
+  forwarder.handleNetworkPathChange(NetworkPathSnapshot(interfaces: ["en-test", pipeInterface]))
+  try await Task.sleep(nanoseconds: 600_000_000)
+  check(try await echo(echoSocket, "after-join") == "after-join", "a pipe that answers the ping survives a new interface")
+
+  let silentOnPreferred = try await openSocket(forwarder, path: "ws-silent")
+  forwarder.handleNetworkPathChange(NetworkPathSnapshot(interfaces: [pipeInterface, "en-test"]))
+  check(!(await closes(silentOnPreferred, within: 0.8)), "a silent pipe on the preferred interface stays open")
+  silentOnPreferred.cancel(with: .normalClosure, reason: nil)
+
+  let silentOffPreferred = try await openSocket(forwarder, path: "ws-silent")
+  forwarder.handleNetworkPathChange(NetworkPathSnapshot(interfaces: ["en-test", pipeInterface]))
+  check(await closes(silentOffPreferred, within: 3), "a silent pipe off the preferred interface closes after the probe")
+
+  // The pipe's interface leaves the path.
+  forwarder.handleNetworkPathChange(NetworkPathSnapshot(interfaces: ["en-test"]))
+  check(await closes(echoSocket, within: 1), "a pipe closes as soon as its interface leaves the path")
   let (afterSwitch, _) = try await get("\(local)/tok/hello")
   check(afterSwitch == 200, "fresh upstream answers after network switch: \(afterSwitch)")
 

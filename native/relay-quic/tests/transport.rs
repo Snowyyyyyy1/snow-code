@@ -563,3 +563,149 @@ async fn the_stream_survives_a_change_of_source_address() {
         );
     }
 }
+
+/// A host whose dials go nowhere: the address holds a UDP socket that never answers.
+fn silent_relay_host(dir: &std::path::Path) -> (Host, std::net::UdpSocket) {
+    let certificate = write_certificate(dir);
+    let silent = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let mut config = host_config(
+        silent.local_addr().unwrap(),
+        &certificate.cert_file,
+        &dir.join("host.sock"),
+        SECRET,
+        fast_tuning(),
+    );
+    config.dial_timeout_ms = 200;
+    config.retry_base_ms = 60_000;
+    (start_host(config), silent)
+}
+
+/// The failures behind a long wait happened on the old network, so a network change redials at
+/// once and counts from one again.
+#[tokio::test]
+async fn a_network_change_ends_the_wait_between_dials() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut host, _silent) = silent_relay_host(dir.path());
+    host.events
+        .wait(WITHIN, |event| {
+            matches!(
+                event,
+                Event::DialFailed {
+                    retry_in_ms: 60_000,
+                    ..
+                }
+            )
+        })
+        .await;
+
+    host.handle.network_changed().unwrap();
+    host.events
+        .wait(Duration::from_secs(1), |event| {
+            matches!(event, Event::Dialing { attempt: 1 })
+        })
+        .await;
+    host.events
+        .wait(WITHIN, |event| {
+            matches!(
+                event,
+                Event::DialFailed {
+                    retry_in_ms: 60_000,
+                    ..
+                }
+            )
+        })
+        .await;
+    host.handle.close().await;
+}
+
+/// A change while a dial is still in flight is not lost: that dial's failure skips the wait.
+#[tokio::test]
+async fn a_network_change_during_a_dial_skips_the_next_wait() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut host, _silent) = silent_relay_host(dir.path());
+    host.events
+        .wait(WITHIN, |event| {
+            matches!(event, Event::Dialing { attempt: 1 })
+        })
+        .await;
+
+    host.handle.network_changed().unwrap();
+    host.events
+        .wait(WITHIN, |event| {
+            matches!(event, Event::DialFailed { retry_in_ms: 0, .. })
+        })
+        .await;
+    host.events
+        .wait(Duration::from_secs(1), |event| {
+            matches!(event, Event::Dialing { attempt: 1 })
+        })
+        .await;
+    host.handle.close().await;
+}
+
+/// The parent's side of the protocol: a `network-changed` line on the sidecar's stdin ends its
+/// wait, and closing stdin still stops it.
+#[test]
+fn the_sidecar_takes_network_changed_on_stdin() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Command, Stdio};
+
+    let dir = tempfile::tempdir().unwrap();
+    let certificate = write_certificate(dir.path());
+    let silent = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let config = serde_json::json!({
+        "role": "host",
+        "relay": silent.local_addr().unwrap().to_string(),
+        "serverName": "relay.test",
+        "secret": SECRET,
+        "socket": dir.path().join("host.sock"),
+        "caFiles": [certificate.cert_file],
+        "dialTimeoutMs": 200,
+        "retryBaseMs": 60_000,
+    });
+    let mut child = Command::new(env!("CARGO_BIN_EXE_snw-relay-quic"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    writeln!(stdin, "{config}").unwrap();
+
+    let (lines, events) = std::sync::mpsc::channel::<String>();
+    let stdout = BufReader::new(child.stdout.take().unwrap());
+    std::thread::spawn(move || {
+        for line in stdout.lines().map_while(Result::ok) {
+            if lines.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    let wait_for = |expected: &str, within: Duration| {
+        let deadline = std::time::Instant::now() + within;
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            let line = events
+                .recv_timeout(left)
+                .unwrap_or_else(|_| panic!("no {expected} line within {within:?}"));
+            if line.contains(expected) {
+                return;
+            }
+        }
+    };
+
+    wait_for(r#""retryInMs":60000"#, WITHIN);
+    writeln!(stdin, "an-unknown-command").unwrap();
+    writeln!(stdin, "network-changed").unwrap();
+    wait_for(r#"{"ev":"dialing","attempt":1}"#, Duration::from_secs(1));
+
+    drop(stdin);
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while child.try_wait().unwrap().is_none() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the sidecar outlived its stdin"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}

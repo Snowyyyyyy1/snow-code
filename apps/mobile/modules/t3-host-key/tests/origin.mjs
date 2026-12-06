@@ -1,6 +1,7 @@
 // A TLS origin for the native forwarder tests. Serves the given key pair, answers
 // `/hello` with the Host it saw, and echoes small text frames after a WebSocket upgrade.
-// Prints the bound port on stdout.
+// It answers a ping with a pong. `/ws-silent` upgrades and then never answers, like a host
+// behind a dead path. Prints the bound port on stdout.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeHttps from "node:https";
@@ -22,6 +23,10 @@ server.on("upgrade", (request, socket) => {
   socket.write(
     `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`,
   );
+  if (request.url === "/ws-silent") {
+    socket.on("data", () => {});
+    return;
+  }
   let pending = Buffer.alloc(0);
   socket.on("data", (chunk) => {
     pending = Buffer.concat([pending, chunk]);
@@ -35,7 +40,9 @@ server.on("upgrade", (request, socket) => {
       const opcode = pending[0] & 0x0f;
       pending = pending.subarray(6 + length);
       if (opcode === 0x8) return socket.end(Buffer.from([0x88, 0]));
-      socket.write(Buffer.concat([Buffer.from([0x80 | opcode, payload.length]), payload]));
+      if (opcode === 0xa) continue;
+      const reply = opcode === 0x9 ? 0xa : opcode;
+      socket.write(Buffer.concat([Buffer.from([0x80 | reply, payload.length]), payload]));
     }
   });
 });

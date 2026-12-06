@@ -11,7 +11,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { expect, vi } from "vite-plus/test";
 
-import { createRelayQuic, hostStdinConfig } from "./relayQuic.ts";
+import { NETWORK_CHANGED_COMMAND, createRelayQuic, hostStdinConfig } from "./relayQuic.ts";
 import { relayRouteOf } from "./relayRoute.ts";
 
 const listen = vi.hoisted(() => ({ fails: false }));
@@ -42,7 +42,8 @@ const relay: VpsRelaySettings = {
 /**
  * A stand-in for `snw-relay-quic`. It records the JSON configuration it was given, reports a
  * connected relay, and then plays the relay: it opens one stream on the host's unix socket for
- * every `assign <json>` line it reads from a file the test appends to.
+ * every `assign <json>` line it reads from a file the test appends to. It reports each later stdin
+ * line (a command) on stderr.
  */
 const writeFakeSidecar = (directory: string) => {
   const script = NodePath.join(directory, "fake-sidecar.mjs");
@@ -58,7 +59,7 @@ const streamsFile = path.join(here, "streams");
 const lines = readline.createInterface({ input: process.stdin });
 let started = false;
 lines.on("line", (line) => {
-  if (started) return;
+  if (started) return process.stderr.write("command " + line);
   started = true;
   const config = JSON.parse(line);
   fs.appendFileSync(path.join(here, "spawns"), "x\\n");
@@ -294,3 +295,42 @@ it("sends the configuration shape the Rust side reads", () => {
     ),
   ).toEqual(fixture);
 });
+
+it.live("tells a running sidecar about a network change on its stdin", () =>
+  Effect.gen(function* () {
+    const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "relay-quic-test-"));
+    const command = yield* Deferred.make<string>();
+    const listeners = new Set<() => void>();
+    const active = yield* Deferred.make<void>();
+    const quic = createRelayQuic({
+      binary: writeFakeSidecar(directory),
+      relay,
+      secureContext,
+      onClient: (socket) => socket.destroy(),
+      onActiveChange: (next) => {
+        if (next) Deferred.doneUnsafe(active, Effect.void);
+      },
+      log: () => {},
+      warn: (_message, fields) => {
+        const text = String(fields?.["text"] ?? "");
+        if (text.startsWith("command ")) Deferred.doneUnsafe(command, Effect.succeed(text));
+      },
+      networkChanges: (listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    });
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => NodeFS.rmSync(directory, { recursive: true, force: true })),
+    );
+    quic.offer(true);
+    yield* Deferred.await(active).pipe(Effect.timeout("10 seconds"));
+
+    for (const listener of listeners) listener();
+    const received = yield* Deferred.await(command).pipe(Effect.timeout("10 seconds"));
+    expect(`${received}\n`).toBe(`command ${NETWORK_CHANGED_COMMAND}`);
+
+    quic.close();
+    expect(listeners.size).toBe(0);
+  }).pipe(Effect.scoped),
+);

@@ -13,6 +13,8 @@ private let upstreamKeepaliveIdleSeconds = 10
 private let upstreamKeepaliveIntervalSeconds = 3
 private let upstreamKeepaliveCount = 3
 private let viabilityGraceSeconds: TimeInterval = 2
+// libsignal waits 5 s for an answer after a network change before it checks the interface.
+private let pathProbeTimeoutSeconds: TimeInterval = 5
 private let recoveryBaseDelaySeconds: TimeInterval = 0.25
 private let recoveryMaxDelaySeconds: TimeInterval = 10
 private let requestHeadTimeoutSeconds: TimeInterval = 10
@@ -95,6 +97,37 @@ private final class IdleWatchdog {
 private struct ActiveUpstream {
   let wire: Wire
   var upgraded: Bool
+  var pinger: WebSocketPinger?
+}
+
+/// The interfaces of the device's current network path, most preferred first.
+struct NetworkPathSnapshot: Equatable {
+  let interfaces: [String]
+
+  var preferredInterface: String? { interfaces.first }
+}
+
+/// What a network path change does to one upgraded upstream that is still open.
+enum UpstreamPathVerdict: Equatable {
+  /// Its interface left the path: nothing it sends can arrive.
+  case close
+  /// Its interface is still there: ping it and judge the answer later.
+  case probe
+}
+
+extension UpstreamPathVerdict {
+  /// An unknown interface is never treated as gone.
+  static func afterPathChange(interface: String?, path: NetworkPathSnapshot) -> UpstreamPathVerdict {
+    guard let interface, !path.interfaces.contains(interface) else { return .probe }
+    return .close
+  }
+
+  /// Closes only when the host stayed silent and the socket is off the preferred interface,
+  /// as libsignal does. A silent socket on the preferred interface waits for its own timeouts.
+  static func probeExpired(answered: Bool, interface: String?, path: NetworkPathSnapshot) -> Bool {
+    guard !answered, let interface, let preferred = path.preferredInterface else { return false }
+    return interface != preferred
+  }
 }
 
 final class T3PinnedForwarder {
@@ -109,6 +142,7 @@ final class T3PinnedForwarder {
   private var clients = 0
   private var idle: [(wire: Wire, since: Date)] = []
   private var activeUpstreams: [ObjectIdentifier: ActiveUpstream] = [:]
+  private var lastPath: NetworkPathSnapshot?
   private var recoveryTimer: DispatchSourceTimer?
   private var recoveryAttempt = 0
   private var hasStarted = false
@@ -118,6 +152,7 @@ final class T3PinnedForwarder {
   private let requestHeadTimeout: TimeInterval
   private let transferIdleTimeout: TimeInterval
   private let viabilityGrace: TimeInterval
+  private let pathProbeTimeout: TimeInterval
 
   init(
     host: String,
@@ -125,7 +160,8 @@ final class T3PinnedForwarder {
     token: String,
     requestHeadTimeout: TimeInterval = requestHeadTimeoutSeconds,
     transferIdleTimeout: TimeInterval = transferIdleTimeoutSeconds,
-    viabilityGrace: TimeInterval = viabilityGraceSeconds
+    viabilityGrace: TimeInterval = viabilityGraceSeconds,
+    pathProbeTimeout: TimeInterval = pathProbeTimeoutSeconds
   ) {
     self.host = host
     self.port = port
@@ -133,6 +169,7 @@ final class T3PinnedForwarder {
     self.requestHeadTimeout = requestHeadTimeout
     self.transferIdleTimeout = transferIdleTimeout
     self.viabilityGrace = viabilityGrace
+    self.pathProbeTimeout = pathProbeTimeout
   }
 
   func setPortChangedHandler(_ handler: ((UInt16) -> Void)?) {
@@ -188,32 +225,72 @@ final class T3PinnedForwarder {
     return drained.count
   }
 
-  /// Flushes stale idle sockets on network changes; when the active interface or gateway changed,
-  /// closes active upstream sockets too so half-open TCP/WebSocket connections fail fast instead of
-  /// stalling until idle timeout, and recovers a dropped listener.
-  func handleNetworkPathChange(interfaceChanged: Bool) {
+  /// Reacts to a network path change without breaking sockets that still work. Idle sockets are
+  /// flushed, and no active socket is reused. An upgraded pipe closes at once only when its
+  /// interface left the path; any other pipe gets one WebSocket ping. It closes only when the host
+  /// stays silent for `pathProbeTimeout` and the pipe is off the preferred interface. Moving to a
+  /// better route stays with the JS supervisor, which opens the new session before it drops the
+  /// old one (WWDC18 715).
+  func handleNetworkPathChange(_ path: NetworkPathSnapshot) {
+    struct Probe {
+      let wire: Wire
+      let pinger: WebSocketPinger?
+      let receivedBefore: Int
+    }
     struct PathReset {
       let drainedIdle: [(wire: Wire, since: Date)]
       let closeable: [Wire]
+      let probes: [Probe]
       let taintable: [Wire]
       let shouldRecover: Bool
     }
     let reset = lock.withLock { () -> PathReset in
       let drained = idle
       idle = []
-      let upstreams = Array(activeUpstreams.values.map(\.wire))
+      lastPath = path
+      var closeable: [Wire] = []
+      var probes: [Probe] = []
+      for entry in activeUpstreams.values where entry.upgraded {
+        switch UpstreamPathVerdict.afterPathChange(interface: entry.wire.interfaceName, path: path) {
+        case .close:
+          closeable.append(entry.wire)
+        case .probe:
+          probes.append(Probe(wire: entry.wire, pinger: entry.pinger, receivedBefore: entry.wire.receivedChunks))
+        }
+      }
       let needsRecovery = hasStarted && !stopped && listener?.state != .ready && listening == nil
       return PathReset(
         drainedIdle: drained,
-        closeable: interfaceChanged ? upstreams : [],
-        taintable: interfaceChanged ? [] : upstreams,
+        closeable: closeable,
+        probes: probes,
+        taintable: activeUpstreams.values.map(\.wire),
         shouldRecover: needsRecovery
       )
     }
     for entry in reset.drainedIdle { entry.wire.close() }
-    for wire in reset.closeable { wire.close() }
     for wire in reset.taintable { wire.markShouldNotReuse() }
+    for wire in reset.closeable { wire.close() }
+    for probe in reset.probes {
+      probe.pinger?.requestPing()
+      queue.asyncAfter(deadline: .now() + pathProbeTimeout) { [weak self, weak wire = probe.wire] in
+        guard let self, let wire, !wire.isClosed else { return }
+        let expired = self.lock.withLock { () -> Bool in
+          guard let latest = self.lastPath else { return false }
+          return UpstreamPathVerdict.probeExpired(
+            answered: wire.receivedChunks != probe.receivedBefore,
+            interface: wire.interfaceName,
+            path: latest
+          )
+        }
+        if expired { wire.close() }
+      }
+    }
     if reset.shouldRecover { scheduleRecovery(immediate: true) }
+  }
+
+  /// Test hook: the interfaces under the upgraded pipes, which the path tests aim at.
+  func upgradedUpstreamInterfacesForTesting() -> [String?] {
+    lock.withLock { activeUpstreams.values.filter(\.upgraded).map(\.wire.interfaceName) }
   }
 
   /// Flushes sockets held across iOS background suspension and immediately restarts a listener
@@ -441,11 +518,12 @@ final class T3PinnedForwarder {
     do {
       try await client.write(rewriteResponse(response, target: upstreamHead.requestLine?.1 ?? "/").bytes)
       if response.status == 101 {
-        markActiveUpstreamUpgraded(upstream)
+        let pinger = response.value("Upgrade")?.lowercased() == "websocket" ? WebSocketPinger(upstream) : nil
+        markActiveUpstreamUpgraded(upstream, pinger: pinger)
         watchdog.unwatchUpstream(upstream)
         watchdog.stop()
         client.onActivity = nil
-        await Self.pipe(client, upstream)
+        await Self.pipe(client, upstream, pinger: pinger)
         unregisterActiveUpstream(upstream)
         return false
       }
@@ -525,11 +603,12 @@ final class T3PinnedForwarder {
     lock.withLock { activeUpstreams[ObjectIdentifier(wire)] = ActiveUpstream(wire: wire, upgraded: false) }
   }
 
-  private func markActiveUpstreamUpgraded(_ wire: Wire) {
+  private func markActiveUpstreamUpgraded(_ wire: Wire, pinger: WebSocketPinger?) {
     let shouldClose = lock.withLock { () -> Bool in
       let key = ObjectIdentifier(wire)
       guard var entry = activeUpstreams[key] else { return false }
       entry.upgraded = true
+      entry.pinger = pinger
       activeUpstreams[key] = entry
       return wire.shouldNotReuse
     }
@@ -540,19 +619,14 @@ final class T3PinnedForwarder {
     lock.withLock { _ = activeUpstreams.removeValue(forKey: ObjectIdentifier(wire)) }
   }
 
-  /// When iOS surfaces a better path (e.g. cellular replacing weak Wi-Fi), drop idle sockets and
-  /// upgraded 101 pipes immediately so clients migrate, while short HTTP calls finish cleanly and
-  /// close on release.
+  /// A better path (e.g. Wi-Fi joining while on cellular) says nothing about whether this socket
+  /// still works, and the new interface may be weak. Idle sockets close, so new requests take the
+  /// better path. Active sockets only stop being reused (`Wire` marks them) and keep working.
   private func handleBetterPath(for wire: Wire) {
     let shouldClose = lock.withLock { () -> Bool in
-      if let index = idle.firstIndex(where: { $0.wire === wire }) {
-        idle.remove(at: index)
-        return true
-      }
-      if activeUpstreams[ObjectIdentifier(wire)]?.upgraded == true {
-        return true
-      }
-      return false
+      guard let index = idle.firstIndex(where: { $0.wire === wire }) else { return false }
+      idle.remove(at: index)
+      return true
     }
     if shouldClose { wire.close() }
   }
@@ -700,11 +774,15 @@ final class T3PinnedForwarder {
     return Int(String(decoding: digits, as: UTF8.self), radix: 16)
   }
 
-  /// After a 101 both sides speak another protocol; bytes flow until either side closes.
-  private static func pipe(_ client: Wire, _ upstream: Wire) async {
+  /// After a 101 both sides speak another protocol; bytes flow until either side closes. A
+  /// WebSocket pipe sends client bytes through `pinger`, so a ping can go between two frames.
+  private static func pipe(_ client: Wire, _ upstream: Wire, pinger: WebSocketPinger?) async {
+    let toUpstream: ([UInt8]) async throws -> Void = { bytes in
+      if let pinger { try await pinger.forward(bytes) } else { try await upstream.write(bytes) }
+    }
     do {
       let fromClient = client.takeBuffered()
-      if !fromClient.isEmpty { try await upstream.write(fromClient) }
+      if !fromClient.isEmpty { try await toUpstream(fromClient) }
       let fromUpstream = upstream.takeBuffered()
       if !fromUpstream.isEmpty { try await client.write(fromUpstream) }
     } catch {
@@ -712,18 +790,112 @@ final class T3PinnedForwarder {
       return
     }
     await withTaskGroup(of: Void.self) { group in
-      group.addTask { await pump(from: client, to: upstream) }
-      group.addTask { await pump(from: upstream, to: client) }
+      group.addTask { await pump(from: client, to: toUpstream) }
+      group.addTask { await pump(from: upstream, to: client.write) }
       await group.next()
       client.close()
       upstream.close()
     }
   }
 
-  private static func pump(from source: Wire, to sink: Wire) async {
+  private static func pump(from source: Wire, to sink: ([UInt8]) async throws -> Void) async {
     while let bytes = try? await source.readSome(max: readChunkBytes) {
-      guard (try? await sink.write(bytes)) != nil else { return }
+      guard (try? await sink(bytes)) != nil else { return }
     }
+  }
+}
+
+/// Sends the client's WebSocket bytes to the host and tracks where each client frame ends, so a
+/// forwarder ping never lands inside a frame. Client frames are masked (RFC 6455 §5.2). The host's
+/// pong reaches the client as an unsolicited pong, which RFC 6455 §5.5.3 tells it to ignore.
+final class WebSocketPinger {
+  private let upstream: Wire
+  private let lock = NSLock()
+  private var tracker = WebSocketFrameTracker()
+  private var pingPending = false
+
+  init(_ upstream: Wire) {
+    self.upstream = upstream
+  }
+
+  func forward(_ bytes: [UInt8]) async throws {
+    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+      // Queue the bytes and any due ping under one lock, so they reach the socket in this order.
+      lock.withLock {
+        tracker.consume(bytes)
+        upstream.enqueue(bytes) { error in
+          if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+        }
+        sendPingAtFrameBoundary()
+      }
+    }
+  }
+
+  /// Sends one ping now, or after the client frame in progress ends.
+  func requestPing() {
+    lock.withLock {
+      pingPending = true
+      sendPingAtFrameBoundary()
+    }
+  }
+
+  private func sendPingAtFrameBoundary() {
+    guard pingPending, tracker.atFrameBoundary else { return }
+    pingPending = false
+    upstream.enqueue(WebSocketFrameTracker.maskedPing()) { _ in }
+  }
+}
+
+/// Follows WebSocket frame headers and payload lengths across arbitrary chunk splits.
+struct WebSocketFrameTracker {
+  private var header: [UInt8] = []
+  private var remainingPayload: UInt64 = 0
+
+  var atFrameBoundary: Bool { header.isEmpty && remainingPayload == 0 }
+
+  mutating func consume(_ bytes: [UInt8]) {
+    var index = 0
+    while index < bytes.count {
+      if remainingPayload > 0 {
+        let skipped = min(UInt64(bytes.count - index), remainingPayload)
+        index += Int(skipped)
+        remainingPayload -= skipped
+        continue
+      }
+      header.append(bytes[index])
+      index += 1
+      if let length = Self.headerLength(header), header.count == length {
+        remainingPayload = Self.payloadLength(header)
+        header = []
+      }
+    }
+  }
+
+  /// Bytes of extended payload length that follow the second header byte.
+  private static func extendedLengthBytes(_ second: UInt8) -> Int {
+    switch second & 0x7f {
+    case 126: 2
+    case 127: 8
+    default: 0
+    }
+  }
+
+  /// Header bytes in total, once the first two bytes are known.
+  private static func headerLength(_ header: [UInt8]) -> Int? {
+    guard header.count >= 2 else { return nil }
+    let mask = header[1] & 0x80 != 0 ? 4 : 0
+    return 2 + extendedLengthBytes(header[1]) + mask
+  }
+
+  private static func payloadLength(_ header: [UInt8]) -> UInt64 {
+    let extended = extendedLengthBytes(header[1])
+    guard extended > 0 else { return UInt64(header[1] & 0x7f) }
+    return header[2..<(2 + extended)].reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
+  }
+
+  /// A final ping frame with an empty payload, masked as a client frame must be.
+  static func maskedPing() -> [UInt8] {
+    [0x89, 0x80] + (0..<4).map { _ in UInt8.random(in: 0...255) }
   }
 }
 
@@ -839,6 +1011,8 @@ final class Wire {
   private var betterPathSeen = false
   private var onBetterPathHandler: (() -> Void)?
   private var viabilityTimer: DispatchSourceTimer?
+  private var _receivedChunks = 0
+  private var _interfaceName: String?
   private var buffer: [UInt8] = []
   private var ended = false
 
@@ -849,6 +1023,10 @@ final class Wire {
 
   var shouldNotReuse: Bool { lock.withLock { _shouldNotReuse } }
   var isClosed: Bool { lock.withLock { _closed } }
+  /// Counts non-empty reads, so a path probe can tell whether the host answered.
+  var receivedChunks: Int { lock.withLock { _receivedChunks } }
+  /// The interface the connection took when it became ready. TCP never moves to another one.
+  var interfaceName: String? { lock.withLock { _interfaceName } }
 
   init(_ connection: NWConnection, pin: String? = nil) {
     self.connection = connection
@@ -952,6 +1130,7 @@ final class Wire {
       throw ForwarderError.hostKeyMismatch
     }
     let wire = Wire(connection, pin: verdicts.pin)
+    wire.lock.withLock { wire._interfaceName = connection.currentPath?.availableInterfaces.first?.name }
     connection.stateUpdateHandler = { [weak wire] state in
       switch state {
       case .failed, .cancelled:
@@ -1032,15 +1211,20 @@ final class Wire {
   }
 
   func write(_ bytes: [UInt8]) async throws {
-    let activity = onActivity
     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-      connection.send(content: Data(bytes), completion: .contentProcessed { error in
-        if let error { continuation.resume(throwing: error) } else {
-          activity?()
-          continuation.resume()
-        }
-      })
+      enqueue(bytes) { error in
+        if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+      }
     }
+  }
+
+  /// Queues bytes on the connection before it returns; sends keep the order of these calls.
+  func enqueue(_ bytes: [UInt8], completion: @escaping (Error?) -> Void) {
+    let activity = onActivity
+    connection.send(content: Data(bytes), completion: .contentProcessed { error in
+      if error == nil { activity?() }
+      completion(error)
+    })
   }
 
   /// Appends what arrives. False once the peer has closed and nothing more came.
@@ -1054,6 +1238,7 @@ final class Wire {
     }
     if complete { ended = true }
     guard let data, !data.isEmpty else { return !complete }
+    lock.withLock { _receivedChunks += 1 }
     buffer.append(contentsOf: data)
     onActivity?()
     return true

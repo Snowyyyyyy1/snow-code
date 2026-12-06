@@ -1,12 +1,24 @@
 //! `snw-relay-quic`: reads one JSON line of configuration from stdin, runs as the `host` or the
 //! `relay` role, and exits when stdin closes. A parent that dies therefore never leaves it behind.
+//! Later stdin lines are commands (`control`); the host role acts on `network-changed`.
 
 #[cfg(unix)]
 mod app {
     use std::{process::ExitCode, time::Duration};
 
-    use snw_relay_quic::{config::Config, events::stdout_sink, host::run_host, relay::run_relay};
-    use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader, stdin};
+    use snw_relay_quic::{
+        config::Config,
+        control::{self, Command},
+        events::stdout_sink,
+        host::{HostHandle, run_host},
+        relay::{RelayHandle, run_relay},
+    };
+    use tokio::io::{AsyncBufReadExt, BufReader, stdin};
+
+    enum Role {
+        Relay(RelayHandle),
+        Host(HostHandle),
+    }
 
     pub async fn run() -> ExitCode {
         let mut input = BufReader::new(stdin());
@@ -23,25 +35,36 @@ mod app {
             }
         };
         let events = stdout_sink();
-        let closer: Box<
-            dyn FnOnce() -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> + Send,
-        > = match config {
+        let role = match config {
             Config::Relay(relay) => match run_relay(relay, events).await {
-                Ok(handle) => Box::new(move || Box::pin(handle.close())),
+                Ok(handle) => Role::Relay(handle),
                 Err(error) => {
                     eprintln!("snw-relay-quic: relay failed to start: {error}");
                     return ExitCode::from(1);
                 }
             },
-            Config::Host(host) => {
-                let handle = run_host(host, events);
-                Box::new(move || Box::pin(handle.close()))
-            }
+            Config::Host(host) => Role::Host(run_host(host, events)),
         };
 
-        let mut sink = Vec::new();
-        let _ = input.read_to_end(&mut sink).await;
-        let _ = tokio::time::timeout(Duration::from_secs(1), closer()).await;
+        let mut lines = input.lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            match (control::parse(&line), &role) {
+                (Some(Command::NetworkChanged), Role::Host(handle)) => {
+                    if let Err(error) = handle.network_changed() {
+                        eprintln!("snw-relay-quic: could not move to a new UDP socket: {error}");
+                    }
+                }
+                (Some(Command::NetworkChanged), Role::Relay(_)) => {}
+                (None, _) => eprintln!("snw-relay-quic: ignoring an unknown command"),
+            }
+        }
+        let close = async {
+            match role {
+                Role::Relay(handle) => handle.close().await,
+                Role::Host(handle) => handle.close().await,
+            }
+        };
+        let _ = tokio::time::timeout(Duration::from_secs(1), close).await;
         ExitCode::SUCCESS
     }
 }

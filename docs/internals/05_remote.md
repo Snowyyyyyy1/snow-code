@@ -202,6 +202,13 @@ BBR are in [relay-quic.md](../operations/06_relay-quic.md).
   spawns it and writes its configuration as one JSON line on stdin. The sidecar exits when stdin
   closes, so a crashed server leaves no orphan. Both sides restart a sidecar that dies, and
   `isUp` is false until the new process reports the host.
+- **The host's server reports network switches and wakes.** Node has no event for either, so
+  [`networkWatch.ts`](../../apps/server/src/vpsRelay/networkWatch.ts) polls the interface list and
+  treats a late timer as a wake. A report writes `network-changed` to the sidecar's stdin: the
+  sidecar rebinds its UDP socket and redials without backoff. The TCP link pings each mux link and
+  drops one that stays silent for 5 s, instead of waiting for the 15 s dead timer. Failures counted
+  before a report do not delay the next dial. Reports are spaced, so a flapping interface cannot
+  start a redial storm.
 - **QUIC never replaces the TCP link.** The relay asks `isUp(host)` for each new client and falls
   back to TCP (`pickLink` mux, else a pooled idle stream, else the wait queue) when the sidecar
   refuses. A closing relay drops the client before it considers QUIC. A host is offline only with

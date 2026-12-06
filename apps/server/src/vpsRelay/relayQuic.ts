@@ -33,7 +33,12 @@ export interface RelayQuicInput {
   readonly log: (message: string, fields?: Readonly<Record<string, unknown>>) => void;
   /** For what an operator must see: a dial that fails stays silent on the TCP link. */
   readonly warn: (message: string, fields?: Readonly<Record<string, unknown>>) => void;
+  /** Subscribes to network switches and wakes from sleep; returns the unsubscribe. */
+  readonly networkChanges?: (listener: () => void) => () => void;
 }
+
+/** The stdin command that makes the sidecar rebind its UDP socket and redial without waiting. */
+export const NETWORK_CHANGED_COMMAND = "network-changed\n";
 
 const relayAddress = (endpoint: string) => {
   const url = new URL(endpoint);
@@ -159,9 +164,16 @@ const openRelayQuic = (input: RelayQuicInput): (() => void) => {
 
   server.listen(socketPath, spawnSidecar);
 
+  const unsubscribe = input.networkChanges?.(() => {
+    if (child !== undefined && child.exitCode === null && child.signalCode === null) {
+      child.stdin?.write(NETWORK_CHANGED_COMMAND);
+    }
+  });
+
   return () => {
     if (closed) return;
     closed = true;
+    unsubscribe?.();
     clearTimeout(restart);
     const sidecar = child;
     if (sidecar !== undefined && sidecar.exitCode === null) {

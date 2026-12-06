@@ -3,7 +3,8 @@
 //!
 //! Dialing never blocks the TCP link: this process reports `connected` once the relay accepts
 //! the secret, and the parent keeps using TCP until then. A failed dial backs off, so a network
-//! that drops UDP costs a few packets every few minutes.
+//! that drops UDP costs a few packets every few minutes. A network change the parent reports ends
+//! the backoff: the failures it counted happened on a network the host has left.
 
 use std::{
     net::SocketAddr,
@@ -14,7 +15,7 @@ use std::{
 use quinn::{ConnectionError, Endpoint, VarInt};
 use tokio::{
     net::{UnixStream, lookup_host},
-    sync::Notify,
+    sync::{Notify, watch},
     task::JoinHandle,
     time::{sleep, timeout},
 };
@@ -184,10 +185,22 @@ async fn connect_and_authenticate(
 pub struct HostHandle {
     endpoint: Arc<Mutex<Option<Endpoint>>>,
     stop: Arc<Notify>,
+    /// Counts network changes; the dial loop watches it.
+    network: watch::Sender<u64>,
     task: JoinHandle<()>,
 }
 
 impl HostHandle {
+    /// The parent saw the network change or the machine wake. Moves a live connection to a fresh
+    /// UDP socket, so QUIC migrates it to the new path. A dial loop that waits redials at once,
+    /// and one that is dialing redials without a wait when this dial fails. Either way its
+    /// failure count starts over. The error is the rebind's; the redial happens regardless.
+    pub fn network_changed(&self) -> std::io::Result<()> {
+        self.network
+            .send_modify(|changes| *changes = changes.wrapping_add(1));
+        self.rebind()
+    }
+
     /// Moves the connection to a new local UDP port, as a NAT rebinding or a network change would.
     pub fn rebind(&self) -> std::io::Result<()> {
         let family = self
@@ -223,15 +236,18 @@ impl HostHandle {
 pub fn run_host(config: HostConfig, events: EventSink) -> HostHandle {
     let endpoint_slot = Arc::new(Mutex::new(None));
     let stop = Arc::new(Notify::new());
+    let (network, network_changes) = watch::channel(0);
     let task = tokio::spawn(dial_loop(
         config,
         events,
         endpoint_slot.clone(),
         stop.clone(),
+        network_changes,
     ));
     HostHandle {
         endpoint: endpoint_slot,
         stop,
+        network,
         task,
     }
 }
@@ -241,6 +257,7 @@ async fn dial_loop(
     events: EventSink,
     endpoint_slot: Arc<Mutex<Option<Endpoint>>>,
     stop: Arc<Notify>,
+    mut network_changes: watch::Receiver<u64>,
 ) {
     let config = Arc::new(config);
     let client = match tls::client_config(&config.ca_files, &config.tuning, HOST_MAX_STREAMS) {
@@ -256,16 +273,22 @@ async fn dial_loop(
     let retry_base = Duration::from_millis(config.retry_base_ms);
     let mut failures = 0u32;
     loop {
+        // Changes before this point are behind us: this session already runs on the new network.
+        network_changes.borrow_and_update();
         events(Event::Dialing {
             attempt: failures + 1,
         });
         let outcome = dial_session(&config, &client, &events, &endpoint_slot, &stop).await;
         let Some(outcome) = outcome else { return };
+        let changed_meanwhile = network_changes.has_changed().unwrap_or(false);
         let wait = match outcome {
             Ended::Dial(error) => {
                 failures = failures.saturating_add(1);
                 let wait = if error == DialError::Unauthorized {
                     BACKOFF_CAP
+                } else if changed_meanwhile {
+                    failures = 0;
+                    Duration::ZERO
                 } else {
                     backoff(retry_base, failures)
                 };
@@ -277,7 +300,10 @@ async fn dial_loop(
             }
             Ended::Connected { lasted, reason } => {
                 events(Event::Disconnected { reason });
-                if lasted >= STABLE_AFTER {
+                if changed_meanwhile {
+                    failures = 0;
+                    Duration::ZERO
+                } else if lasted >= STABLE_AFTER {
                     failures = 0;
                     REDIAL_AFTER_STABLE
                 } else {
@@ -288,6 +314,7 @@ async fn dial_loop(
         };
         tokio::select! {
             () = sleep(wait) => {}
+            Ok(()) = network_changes.changed() => failures = 0,
             () = stop.notified() => return,
         }
     }

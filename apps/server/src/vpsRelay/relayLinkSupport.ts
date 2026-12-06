@@ -48,6 +48,12 @@ export const quicOffered = (
   headers: Readonly<Record<string, string | ReadonlyArray<string> | undefined>>,
 ): boolean => headers[VPS_RELAY_QUIC_HEADER] === VPS_RELAY_QUIC_OFFER;
 
+/**
+ * After a network switch or a wake, a link waits this long for any byte from the relay to its
+ * probe before it counts as dead. libsignal waits 5 s after a network change.
+ */
+export const NETWORK_PROBE_MS = 5_000;
+
 /** Waits before the next dial: doubling from one second to a 30 second cap. */
 export const reconnectDelay = (attempt: number): Duration.Duration =>
   Duration.millis(Math.min(30_000, 1_000 * 2 ** Math.max(0, attempt - 1)));
@@ -69,6 +75,8 @@ export interface RelayLinkInput {
   readonly onClient: (socket: NodeTls.TLSSocket) => void;
   /** Runs when the relay says webhooks are held; it never opens streams. */
   readonly onHooksPending: (count: number) => void;
+  /** Subscribes to network switches and wakes from sleep (`networkWatch.ts`); returns the unsubscribe. */
+  readonly networkChanges?: (listener: () => void) => () => void;
 }
 
 const UNREACHABLE_CODES = new Set([
