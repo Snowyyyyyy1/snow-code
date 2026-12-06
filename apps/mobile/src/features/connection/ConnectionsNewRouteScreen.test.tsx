@@ -166,3 +166,85 @@ it("splits a pasted pairing link and preserves the code during address edits", (
     act(() => root.unmount());
   }
 });
+
+it("preserves hostKey on submit and clears it when the user edits the address", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.stubGlobal("__DEV__", true);
+  harness.pendingConnectionError = null;
+  harness.connectPress.mockReset();
+  harness.connectPress.mockResolvedValue({ ok: false, error: "retry" });
+  const hostKey = `sha256/${"b".repeat(43)}`;
+  const encodedHostKey = encodeURIComponent(hostKey);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+
+  try {
+    act(() =>
+      root.render(
+        <ConnectionsNewRouteScreen
+          route={{
+            params: {
+              pairingUrl: `https://mbp.relay.snw.moe:28443/pair#token=initial-code&hostKey=${encodedHostKey}`,
+            },
+          }}
+        />,
+      ),
+    );
+    const address = container.querySelector<HTMLInputElement>('input[aria-label="Address"]')!;
+    const code = container.querySelector<HTMLInputElement>('input[aria-label="Code"]')!;
+    const submit = container.querySelector<HTMLButtonElement>('button[aria-label="submit"]')!;
+    const enter = (input: HTMLInputElement, value: string) => {
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+          input,
+          value,
+        );
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+
+    await act(async () => {
+      submit.click();
+    });
+    expect(harness.connectPress).toHaveBeenLastCalledWith(
+      `https://mbp.relay.snw.moe:28443/#token=initial-code&hostKey=${encodedHostKey}`,
+      undefined,
+    );
+
+    // Editing only the code keeps the hostKey for the same host.
+    enter(code, "updated-code");
+    await act(async () => {
+      submit.click();
+    });
+    expect(harness.connectPress).toHaveBeenLastCalledWith(
+      `https://mbp.relay.snw.moe:28443/#token=updated-code&hostKey=${encodedHostKey}`,
+      undefined,
+    );
+
+    // Manually editing the address clears the previous host's pin.
+    enter(address, "https://other.relay.snw.moe:28443");
+    await act(async () => {
+      submit.click();
+    });
+    expect(harness.connectPress).toHaveBeenLastCalledWith(
+      "https://other.relay.snw.moe:28443/#token=updated-code",
+      undefined,
+    );
+
+    // Pasting a new pairing URL with a hostKey restores it.
+    const nextHostKey = `sha256/${"c".repeat(43)}`;
+    enter(
+      address,
+      `https://third.relay.snw.moe:28443/pair#token=third-code&hostKey=${encodeURIComponent(nextHostKey)}`,
+    );
+    await act(async () => {
+      submit.click();
+    });
+    expect(harness.connectPress).toHaveBeenLastCalledWith(
+      `https://third.relay.snw.moe:28443/#token=third-code&hostKey=${encodeURIComponent(nextHostKey)}`,
+      undefined,
+    );
+  } finally {
+    act(() => root.unmount());
+  }
+});

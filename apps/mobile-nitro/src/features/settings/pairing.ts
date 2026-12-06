@@ -1,4 +1,4 @@
-import { readHostedPairingRequest } from "@t3tools/shared/remote";
+import { readHostedPairingRequest, readPairingAppLink } from "@t3tools/shared/remote";
 import { msg } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
@@ -21,36 +21,53 @@ function isIpLiteral(host: string): boolean {
   }
 }
 
-export function buildPairingUrl(host: string, code: string): string {
+export function buildPairingUrl(host: string, code: string, hostKey?: string): string {
   const h = host.trim();
   const c = code.trim();
+  const k = hostKey?.trim() ?? "";
   if (!h) return "";
   if (!c) return h;
+  const hashEntries: Array<[string, string]> = [["token", c]];
+  if (k) hashEntries.push(["hostKey", k]);
+  const hash = new URLSearchParams(hashEntries).toString();
   try {
     const url = new URL(h.includes("://") ? h : `${isIpLiteral(h) ? "http" : "https"}://${h}`);
     // The code goes to the address shown, so a query cannot name another destination.
     url.search = "";
-    url.hash = new URLSearchParams([["token", c]]).toString();
+    url.hash = hash;
     return url.toString();
   } catch {
-    return `${h}#token=${c}`;
+    return `${h}#${hash}`;
   }
 }
 
-export function parsePairingUrl(url: string): { host: string; code: string } {
+export function parsePairingUrl(url: string): { host: string; code: string; hostKey?: string } {
   const trimmed = url.trim();
   if (!trimmed) return { host: "", code: "" };
+  const unwrapped = readPairingAppLink(trimmed) ?? trimmed;
   try {
-    const parsed = new URL(trimmed);
+    const parsed = new URL(unwrapped);
+    const hashParams = new URLSearchParams(parsed.hash.slice(1));
+    const hostKey = hashParams.get("hostKey")?.trim() || undefined;
     const hosted = readHostedPairingRequest(parsed);
-    if (hosted) return { host: hosted.host.replace(/\/$/, ""), code: hosted.token };
-    const hashToken = new URLSearchParams(parsed.hash.slice(1)).get("token");
+    if (hosted) {
+      return {
+        host: hosted.host.replace(/\/$/, ""),
+        code: hosted.token,
+        ...(hostKey ? { hostKey } : {}),
+      };
+    }
+    const hashToken = hashParams.get("token");
     const queryToken = parsed.searchParams.get("token");
     const code = hashToken || queryToken || "";
     parsed.hash = "";
     parsed.search = "";
     parsed.pathname = "/";
-    return { host: parsed.toString().replace(/\/$/, ""), code };
+    return {
+      host: parsed.toString().replace(/\/$/, ""),
+      code,
+      ...(hostKey ? { hostKey } : {}),
+    };
   } catch {
     return { host: trimmed, code: "" };
   }

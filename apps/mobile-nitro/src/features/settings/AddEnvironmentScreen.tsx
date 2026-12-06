@@ -54,6 +54,9 @@ export function AddEnvironmentScreen() {
   const [prefilledFrom, setPrefilledFrom] = useState(linkedPairingUrl);
   const [host, setHost] = useState(() => parsePairingUrl(linkedPairingUrl).host);
   const [code, setCode] = useState(() => parsePairingUrl(linkedPairingUrl).code);
+  const [hostKey, setHostKey] = useState<string | undefined>(
+    () => parsePairingUrl(linkedPairingUrl).hostKey,
+  );
   // Remounts the uncontrolled fields when a scan or a pasted link fills them.
   const [fieldsKey, setFieldsKey] = useState(0);
   const [connecting, setConnecting] = useState(false);
@@ -63,9 +66,14 @@ export function AddEnvironmentScreen() {
   const [scanComplete, setScanComplete] = useState(false);
   const connectDisabled = connecting || host.trim() === "";
 
-  const fill = (next: { readonly host: string; readonly code: string }) => {
+  const fill = (next: {
+    readonly host: string;
+    readonly code: string;
+    readonly hostKey?: string;
+  }) => {
     setHost(next.host);
     setCode(next.code);
+    setHostKey(next.hostKey);
     setFieldsKey((key) => key + 1);
   };
   // A second link over the open form replaces its params; refill from it.
@@ -82,7 +90,10 @@ export function AddEnvironmentScreen() {
     const pasted = value.length - host.length > 1;
     const pairing = parsePairingUrl(value);
     if (pasted && pairing.code) fill(pairing);
-    else setHost(value);
+    else {
+      setHost(value);
+      if (value.trim() !== host.trim()) setHostKey(undefined);
+    }
     setError(null);
   };
 
@@ -123,18 +134,20 @@ export function AddEnvironmentScreen() {
     dismissKeyboard();
     setConnecting(true);
     setError(null);
-    void runAtomCommand(appAtomRegistry, connectPairingUrl, buildPairingUrl(host, code)).then(
-      (result) => {
-        if (!mountedRef.current) return;
-        setConnecting(false);
-        if (result._tag !== "Success") {
-          setError(firstError(result.cause));
-          return;
-        }
-        if (!navigation.isFocused()) return;
-        navigation.goBack();
-      },
-    );
+    void runAtomCommand(
+      appAtomRegistry,
+      connectPairingUrl,
+      buildPairingUrl(host, code, hostKey),
+    ).then((result) => {
+      if (!mountedRef.current) return;
+      setConnecting(false);
+      if (result._tag !== "Success") {
+        setError(firstError(result.cause));
+        return;
+      }
+      if (!navigation.isFocused()) return;
+      navigation.goBack();
+    });
   };
 
   const cameraActive = cameraGranted && !scanComplete;

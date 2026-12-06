@@ -85,6 +85,9 @@ function PairingForm({
   const [initialPairing] = useState(() => parsePairingUrl(routePairingUrl || connectionPairingUrl));
   const [hostInput, setHostInput] = useState(linked?.host ?? initialPairing.host);
   const [codeInput, setCodeInput] = useState(initialPairing.code);
+  const [hostKey, setHostKey] = useState<string | undefined>(() =>
+    linked?.host ? undefined : initialPairing.hostKey,
+  );
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   // The user's own edit or submit dismisses the dev auto-connect report.
@@ -124,8 +127,12 @@ function PairingForm({
     if (pairing.code) {
       setHostInput(pairing.host);
       setCodeInput(pairing.code);
+      setHostKey(pairing.hostKey);
     } else {
       setHostInput(value);
+      if (value.trim() !== hostInput.trim()) {
+        setHostKey(undefined);
+      }
     }
     clearError();
   };
@@ -161,9 +168,10 @@ function PairingForm({
 
     try {
       const pairingUrl = extractPairingUrlFromQrPayload(data);
-      const { host, code } = parsePairingUrl(pairingUrl);
+      const { host, code, hostKey: scannedHostKey } = parsePairingUrl(pairingUrl);
       setHostInput(host);
       setCodeInput(code);
+      setHostKey(scannedHostKey);
       onChangeConnectionPairingUrl(pairingUrl);
       setScanComplete(true);
       setScannerLocked(false);
@@ -182,7 +190,7 @@ function PairingForm({
   };
 
   const handleSubmit = async () => {
-    const pairingUrl = buildPairingUrl(hostInput, codeInput);
+    const pairingUrl = buildPairingUrl(hostInput, codeInput, hostKey);
     setOwnAttempt(true);
     setSubmitError(null);
     setIsSubmitting(true);
