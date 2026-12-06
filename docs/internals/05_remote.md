@@ -98,7 +98,8 @@ ends run the one implementation in [`relayMux.ts`](../../packages/shared/src/rel
 - **Control frames skip credit.** PING, PONG, DRAIN and WINDOW_UPDATE never wait for window, and a
   link stops writing while its socket is full. A stalled stream therefore delays neither another
   stream nor the PING that detects a dead link. Nothing else limits them, so the queue of control
-  frames is bounded in bytes: a peer that floods PINGs and never reads the PONGs loses its link.
+  frames is bounded by count, not bytes, because each frame also costs an object. A peer that
+  floods PINGs and never reads the PONGs loses its link.
 - **The inner session is TLS 1.3 with ALPN `http/1.1`, never `h2`.** iOS `URLSessionWebSocketTask`
   and Android OkHttp cannot open a WebSocket over HTTP/2. Session tickets work because every
   connection shares one `SecureContext`; resumption saves the certificate signature, not a round

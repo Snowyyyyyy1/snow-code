@@ -75,6 +75,8 @@ If `main` moved during the run, merge again on the sync branch and repeat from s
 
 A SHA with no passing `Snow Check` is rejected, and so is a non-fast-forward push. If `main` moved, merge `origin/main` into the branch and start again from step 1.
 
+Do not start a manual run on a branch while its push-triggered run is still going. Both share the concurrency group `snow-ci-<ref>`, which cancels the running one on every branch but `main`, and the cancelled run leaves a failed `Snow Check` on that SHA. Before landing, rerun the cancelled run, or land from the push-triggered run alone.
+
 ## Reading results
 
 `gh` may default to upstream's repository in this checkout, so pass `-R Snowyyyyyy1/snow-code`.
