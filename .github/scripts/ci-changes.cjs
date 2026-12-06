@@ -43,7 +43,8 @@ const EXTRA_OWNERS = [
     ["@t3tools/mobile-nitro"],
   ],
 ];
-const RUST = /^native\/(resource-monitor|kde-snap-shot|hyprland-snap-shot|relay-quic)\//;
+const RUST =
+  /^native\/(resource-monitor|kde-snap-shot|hyprland-snap-shot|iroh-direct|relay-quic)\//;
 // The Rust job runs the relay's tests against the real sidecar, so relay changes trigger it too.
 const RELAY_QUIC_TESTED = /^infra\/vps-relay\//;
 

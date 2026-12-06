@@ -1,0 +1,24 @@
+# Self-hosted iroh relay for Snow Code direct (P2P) connections.
+# Copy to iroh-relay.toml beside docker-compose.yml and replace the host name.
+
+# Plain HTTP serves only iroh's captive-portal probe. Nothing publishes it.
+http_bind_addr = "[::]:8080"
+
+# QUIC address discovery tells each endpoint its public address, which hole punching needs.
+enable_quic_addr_discovery = true
+enable_metrics = false
+
+# Clients sign their handshake for this exact URL (relay protocol v3).
+relay_urls = ["https://iroh-relay.example.com:8443/"]
+
+# Only Snow Code hosts and their paired apps may relay. Enter the same token in
+# Settings > Access > Direct connections on each host.
+access.shared_token = ["REPLACE_WITH_openssl_rand_hex_32"]
+
+[tls]
+https_bind_addr = "[::]:8443"
+quic_bind_addr = "[::]:7842"
+# Reloading picks up renewed certificates without a restart.
+cert_mode = "Reloading"
+manual_cert_path = "/etc/iroh-relay/tls/fullchain.pem"
+manual_key_path = "/etc/iroh-relay/tls/privkey.pem"

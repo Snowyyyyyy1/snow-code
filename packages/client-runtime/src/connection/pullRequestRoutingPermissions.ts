@@ -31,6 +31,8 @@ export function pullRequestRoutingConnectionKey(entry: ConnectionCatalogEntry): 
     { target: entry.target, profile: entry.profile },
     ...(entry.alternateRoutes ?? []),
   ].filter((route) => {
+    // Learned and iroh routes reach the same host with a saved route's credential.
+    if (route.target._tag === "IrohConnectionTarget") return false;
     const profile = Option.getOrNull(route.profile);
     return !(profile?._tag === "BearerConnectionProfile" && profile.learned === true);
   });

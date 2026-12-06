@@ -548,20 +548,39 @@ jobs:
             native/resource-monitor
             native/kde-snap-shot
             native/hyprland-snap-shot
+            native/iroh-direct
             native/relay-quic
           save-if: ${{ env.SAVE_CACHE == 'true' }}
 
       - name: Check Rust formatting
         run: |
-          for crate in resource-monitor kde-snap-shot hyprland-snap-shot relay-quic; do
+          for crate in resource-monitor kde-snap-shot hyprland-snap-shot iroh-direct relay-quic; do
             cargo fmt --manifest-path "native/$crate/Cargo.toml" -- --check
           done
 
+      - name: Lint iroh-direct
+        run: |
+          cargo clippy --locked --all-targets --manifest-path native/iroh-direct/Cargo.toml -- -D warnings
+          cargo clippy --locked --all-targets --features ffi --manifest-path native/iroh-direct/Cargo.toml -- -D warnings
+
+      # The JNI entry points exist only on Android, and ring compiles C for the target, which
+      # needs the runner's NDK. The iOS build has no code of its own beyond the shared C ABI.
+      - name: Lint iroh-direct for Android
+        run: |
+          rustup target add aarch64-linux-android
+          toolchain="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          CC_aarch64_linux_android="$toolchain/aarch64-linux-android24-clang" \
+            AR_aarch64_linux_android="$toolchain/llvm-ar" \
+            CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$toolchain/aarch64-linux-android24-clang" \
+            cargo clippy --locked --lib --features ffi --target aarch64-linux-android \
+            --manifest-path native/iroh-direct/Cargo.toml -- -D warnings
+
       - name: Test Rust crates
         run: |
-          for crate in resource-monitor kde-snap-shot hyprland-snap-shot relay-quic; do
+          for crate in resource-monitor kde-snap-shot hyprland-snap-shot iroh-direct relay-quic; do
             cargo test --locked --manifest-path "native/$crate/Cargo.toml"
           done
+          cargo test --locked --features ffi --lib --manifest-path native/iroh-direct/Cargo.toml ffi::
 
       - name: Lint the relay QUIC sidecar
         run: cargo clippy --locked --all-targets --manifest-path native/relay-quic/Cargo.toml -- -D warnings

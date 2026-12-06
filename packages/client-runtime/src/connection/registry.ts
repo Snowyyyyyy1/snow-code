@@ -1,6 +1,6 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, type IrohDirectStatus } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -53,12 +53,14 @@ import {
   findRouteToSameAddress,
   hasRelayRoute,
   hasSavedBearerRoute,
+  IROH_ROUTE_PREFIX,
   mergeLearnedRoutes,
   routesAfterRemoving,
   targetWithLabel,
   upsertRoute,
   type ReportedEndpoint,
 } from "./routes.ts";
+import { mergeIrohRoute } from "./iroh.ts";
 
 const isSshConnectionProfile = Schema.is(SshConnectionProfile);
 
@@ -239,13 +241,16 @@ export const make = Effect.gen(function* () {
   const driver = yield* ConnectionDriver.ConnectionDriver;
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
+  const irohTransport = yield* Effect.serviceOption(ClientCapabilities.IrohTransport);
   const persistedTargets = yield* storage.list;
   const disabledEnvironmentIds = new Set(yield* storage.listDisabled);
   const loadRoute = Effect.fn("EnvironmentRegistry.loadRoute")(function* (
     target: ConnectionTarget,
   ) {
     const profile: Option.Option<ConnectionProfile> =
-      target._tag === "BearerConnectionTarget" || target._tag === "SshConnectionTarget"
+      target._tag === "BearerConnectionTarget" ||
+      target._tag === "SshConnectionTarget" ||
+      target._tag === "IrohConnectionTarget"
         ? yield* profiles.get(target.connectionId)
         : Option.none();
     return { target, profile } satisfies ConnectionRoute;
@@ -266,7 +271,10 @@ export const make = Effect.gen(function* () {
           const id = connectionRouteId(route.target);
           if (seen.has(id)) return false;
           seen.add(id);
-          return !(id.startsWith("learned:") && Option.isNone(route.profile));
+          return !(
+            (id.startsWith("learned:") || id.startsWith(IROH_ROUTE_PREFIX)) &&
+            Option.isNone(route.profile)
+          );
         });
         const routes = usable.length > 0 ? usable : loaded.slice(0, 1);
         const first = routes[0]!;
@@ -959,6 +967,7 @@ export const make = Effect.gen(function* () {
     readonly environmentId: EnvironmentId;
     readonly activeRoute: ConnectionRoute;
     readonly reported: ReadonlyArray<ReportedEndpoint>;
+    readonly iroh: IrohDirectStatus | undefined;
   }) {
     // Keep lock acquisition interruptible. Once locked, publish the result of a
     // catalog write even if the session closes while desktop IPC is pending.
@@ -970,7 +979,7 @@ export const make = Effect.gen(function* () {
         }
         const entry = (yield* SubscriptionRef.get(entries)).get(input.environmentId);
         if (entry === undefined) return Option.none<ConnectionCatalogEntry>();
-        const routes = mergeLearnedRoutes({
+        const learned = mergeLearnedRoutes({
           entry,
           activeRoute: input.activeRoute,
           reported: input.reported,
@@ -980,6 +989,15 @@ export const make = Effect.gen(function* () {
             { onNone: () => false, onSome: (trust) => trust.pinsEachPort },
           ),
         });
+        // Devices without an iroh transport never keep a route they cannot dial.
+        const withIroh = Option.isSome(irohTransport)
+          ? mergeIrohRoute({
+              routes: learned ?? connectionRoutes(entry),
+              activeRoute: input.activeRoute,
+              status: input.iroh,
+            })
+          : null;
+        const routes = withIroh ?? learned;
         if (routes === null) return Option.none<ConnectionCatalogEntry>();
         const next = entryWithRoutes(entry, routes);
         const previousProfiles = new Map(

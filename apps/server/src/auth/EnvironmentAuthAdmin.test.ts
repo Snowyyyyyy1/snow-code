@@ -89,6 +89,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           deviceType: "desktop",
           route: "relay",
         });
+        // A direct iroh peer carries no client address, so only its route marks it as remote.
+        const p2pStartup = yield* environmentAuth.issueStartupPairingCredential();
+        const p2p = yield* environmentAuth.createBrowserSession(p2pStartup.credential, {
+          deviceType: "desktop",
+          route: "p2p",
+        });
         yield* environmentAuth.createPairingLink({ subject: "one-time-token" });
         yield* environmentAuth.issuePairingCredential({ access: "auto" });
 
@@ -103,6 +109,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         assert.notInclude(remaining, startupPhone.sessionId);
         const revoked = yield* sessions.verify(relay.sessionToken).pipe(Effect.flip);
         assert.equal(revoked._tag, "SessionTokenRevokedError");
+        const revokedP2p = yield* sessions.verify(p2p.sessionToken).pipe(Effect.flip);
+        assert.equal(revokedP2p._tag, "SessionTokenRevokedError");
         assert.include(remaining, startupBrowser.sessionId);
         assert.include(remaining, bot.sessionId);
         assert.lengthOf(yield* pairingLinks.listActive(), 0);

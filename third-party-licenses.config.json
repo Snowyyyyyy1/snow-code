@@ -199,7 +199,7 @@
       "generatedNotices": [
         {
           "licenseId": "Apache-2.0",
-          "copyrights": ["Copyright 2009, 2010, 2013 Andr\u00e9 Berg"]
+          "copyrights": ["Copyright 2009, 2010, 2013 André Berg"]
         }
       ]
     },
@@ -275,6 +275,22 @@
           "preamble": [
             "Unmodified KaTeX_* mathematical fonts. Reserved Font Names include KaTeX_Main, KaTeX_Math, KaTeX_AMS, and KaTeX_Caligraphic."
           ]
+        }
+      ]
+    },
+    {
+      "bundles": ["desktop", "mobile"],
+      "license": "MIT AND BSD-3-Clause",
+      "name": "iroh 1.6.0 (t3-iroh direct connection sidecar)",
+      "sourceUrl": "https://github.com/n0-computer/iroh",
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright 2023 N0, INC."]
+        },
+        {
+          "licenseId": "BSD-3-Clause",
+          "copyrights": ["Copyright (c) 2020 Tailscale Inc & AUTHORS."]
         }
       ]
     }

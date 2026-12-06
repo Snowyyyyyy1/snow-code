@@ -65,6 +65,7 @@ function connectionIdOf(target: ConnectionTarget): string | null {
       return null;
     case "BearerConnectionTarget":
     case "SshConnectionTarget":
+    case "IrohConnectionTarget":
       return target.connectionId;
   }
 }

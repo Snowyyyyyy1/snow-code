@@ -1,0 +1,26 @@
+apply plugin: 'com.android.library'
+apply plugin: 'org.jetbrains.kotlin.android'
+
+group = 'moe.snw.iroh'
+version = '0.0.0'
+
+android {
+  namespace 'expo.modules.t3iroh'
+  compileSdk rootProject.ext.compileSdkVersion
+
+  defaultConfig {
+    minSdkVersion rootProject.ext.minSdkVersion
+    targetSdkVersion rootProject.ext.targetSdkVersion
+  }
+
+  // Built by scripts/build-iroh.sh. Without it the module reports itself unavailable.
+  sourceSets {
+    main {
+      jniLibs.srcDirs = ['jniLibs']
+    }
+  }
+}
+
+dependencies {
+  implementation project(':expo-modules-core')
+}

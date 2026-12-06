@@ -24,6 +24,11 @@ import {
   TrimmedString,
 } from "./baseSchemas.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
+import {
+  IROH_RELAY_ADDRESS_PATTERN,
+  IROH_RELAY_TOKEN_PATTERN,
+  IROH_RELAY_URL_PATTERN,
+} from "./irohDirect.ts";
 import { UsageModelFilter } from "./usage.ts";
 import { SecretProviderId, SecretProviderSlug } from "./secretReference.ts";
 import { containsSecretReference, SettingsSecretValue } from "./settingsSecretValue.ts";
@@ -1081,6 +1086,13 @@ const VpsRelayOrigin = TrimmedString.check(
   }),
 );
 
+const IrohRelayOrigin = TrimmedString.check(
+  Schema.isMaxLength(2048),
+  Schema.makeFilter((value) => value === "" || IROH_RELAY_URL_PATTERN.test(value), {
+    expected: "an https origin such as https://iroh-relay.example.com",
+  }),
+);
+
 export const VpsRelaySettings = Schema.Struct({
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** The relay's own https origin, where this host dials out. */
@@ -1108,6 +1120,41 @@ export const VpsRelaySettings = Schema.Struct({
   ),
 );
 export type VpsRelaySettings = typeof VpsRelaySettings.Type;
+
+const IrohRelayAddress = TrimmedString.check(
+  Schema.makeFilter((value) => value === "" || IROH_RELAY_ADDRESS_PATTERN.test(value), {
+    expected: "an IPv4 or IPv6 address",
+  }),
+);
+
+const IrohRelayToken = TrimmedString.check(
+  Schema.makeFilter(
+    (value) => value === "" || value === SECRET_REDACTED || IROH_RELAY_TOKEN_PATTERN.test(value),
+    { expected: "a relay token containing printable ASCII without spaces" },
+  ),
+);
+
+/**
+ * Direct P2P connections over iroh. Off by default: turning them on binds UDP sockets and keeps a
+ * connection open to the relay, so the host listens and dials out only after someone asks for it.
+ */
+export const IrohDirectSettings = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** The self-hosted iroh relay's https origin. iroh's public relays are never used. */
+  relayUrl: IrohRelayOrigin.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  /** The relay's `access.shared_token`. Kept in the secret store. */
+  relayToken: IrohRelayToken.pipe(secretSetting, Schema.withDecodingDefault(Effect.succeed(""))),
+  /**
+   * The relay's real IP address, used instead of looking its name up. Empty asks the system
+   * resolver, and nothing ever falls back to a public DNS service.
+   */
+  relayAddress: IrohRelayAddress.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+}).check(
+  Schema.makeFilter((iroh) => !iroh.enabled || iroh.relayUrl !== "", {
+    expected: "a relay URL while direct connections are on",
+  }),
+);
+export type IrohDirectSettings = typeof IrohDirectSettings.Type;
 
 export const TextGeneratorModel = Schema.Struct({
   id: TrimmedNonEmptyString,
@@ -1752,6 +1799,9 @@ export const ServerSettings = Schema.Struct({
   vpsRelay: VpsRelaySettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(Schema.decodeSync(VpsRelaySettings)({}))),
   ),
+  irohDirect: IrohDirectSettings.pipe(
+    Schema.withDecodingDefault(Effect.succeed(Schema.decodeSync(IrohDirectSettings)({}))),
+  ),
 
   usageHistoryRetentionDays: UsageHistoryRetentionDays.pipe(
     Schema.withDecodingDefault(Effect.succeed(92)),
@@ -2165,6 +2215,15 @@ export const ServerSettingsPatch = Schema.Struct({
       lanDirect: Schema.optionalKey(Schema.Boolean),
     }),
   ),
+  /** Merged into the saved settings; leave `relayToken` out to keep the stored one. */
+  irohDirect: Schema.optionalKey(
+    Schema.Struct({
+      enabled: Schema.optionalKey(Schema.Boolean),
+      relayUrl: Schema.optionalKey(IrohRelayOrigin),
+      relayToken: Schema.optionalKey(IrohRelayToken),
+      relayAddress: Schema.optionalKey(IrohRelayAddress),
+    }),
+  ),
 
   usageHistoryRetentionDays: Schema.optionalKey(UsageHistoryRetentionDays),
 
@@ -2211,7 +2270,8 @@ export function requiredScopesForServerSettingsPatch(
     if (
       key === "requireConnectDeviceApproval" ||
       key === "enablePreviewTunnel" ||
-      key === "vpsRelay"
+      key === "vpsRelay" ||
+      key === "irohDirect"
     ) {
       changesAccess = true;
     } else if (

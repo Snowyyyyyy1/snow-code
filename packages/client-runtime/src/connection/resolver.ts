@@ -18,6 +18,7 @@ import {
   BearerConnectionCredential,
   BearerConnectionProfile,
   type ConnectionCatalogEntry,
+  IrohConnectionProfile,
   SshConnectionProfile,
 } from "./catalog.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
@@ -35,18 +36,24 @@ import {
 import type {
   BearerConnectionTarget,
   ConnectionTarget,
+  IrohConnectionTarget,
   PreparedConnection,
   PrimaryConnectionTarget,
   RelayConnectionTarget,
   SshConnectionTarget,
 } from "./model.ts";
-import { ConnectionBlockedError, type ConnectionAttemptError } from "./model.ts";
+import {
+  ConnectionBlockedError,
+  ConnectionTransientError,
+  type ConnectionAttemptError,
+} from "./model.ts";
 import * as ConnectionProfileStore from "./profileStore.ts";
 import {
   appendOrchestrationProtocol,
   orchestrationProtocolCompatibilityError,
 } from "./compatibility.ts";
 import { credentialConnectionId } from "./routes.ts";
+import { irohRouteBaseUrl, socketBaseUrl } from "./iroh.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 
 export class ConnectionResolver extends Context.Service<
@@ -71,6 +78,7 @@ export class ConnectionResolver extends Context.Service<
 
 const isBearerProfile = Schema.is(BearerConnectionProfile);
 const isSshProfile = Schema.is(SshConnectionProfile);
+const isIrohProfile = Schema.is(IrohConnectionProfile);
 const isBearerCredential = Schema.is(BearerConnectionCredential);
 
 function primarySocketUrl(
@@ -266,12 +274,71 @@ const makeSshBroker = Effect.fn("clientRuntime.connection.broker.makeSsh")(funct
   });
 });
 
+const makeIrohBroker = Effect.fn("clientRuntime.connection.broker.makeIroh")(function* () {
+  const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
+  const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+
+  return Effect.fn("clientRuntime.connection.broker.iroh")(function* (
+    entry: ConnectionCatalogEntry & { readonly target: IrohConnectionTarget },
+  ) {
+    const target = entry.target;
+    const profile = yield* Effect.fromOption(entry.profile, () =>
+      profileMissingError(target.connectionId),
+    );
+    if (!isIrohProfile(profile) || profile.environmentId !== target.environmentId) {
+      return yield* new ConnectionBlockedError({
+        reason: "configuration",
+        ...translatableDetail(
+          msg`Connection profile ${{ connectionId: target.connectionId }} is not a direct connection.`,
+        ),
+      });
+    }
+    const httpBaseUrl = yield* irohRouteBaseUrl({ target, profile: entry.profile });
+    if (Option.isNone(httpBaseUrl)) {
+      // Transient so another route takes over; the forwarder keeps dialing for the next check.
+      return yield* new ConnectionTransientError({
+        reason: "endpoint-unavailable",
+        via: "direct",
+        ...translatableDetail(msg("The direct connection to this environment is not ready yet.")),
+      });
+    }
+    const connectionId = credentialConnectionId(target.connectionId);
+    const credential = yield* credentials.get(connectionId).pipe(
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.fail(credentialMissingError(target.connectionId)),
+          onSome: Effect.succeed,
+        }),
+      ),
+    );
+    const endpoint = {
+      httpBaseUrl: httpBaseUrl.value,
+      wsBaseUrl: socketBaseUrl(httpBaseUrl.value),
+    };
+    const authorized =
+      credential._tag === "DpopConnectionCredential"
+        ? yield* remote.authorizeDirectDpop({
+            expectedEnvironmentId: target.environmentId,
+            connectionId,
+            ...endpoint,
+          })
+        : yield* remote.authorizeBearer({
+            expectedEnvironmentId: target.environmentId,
+            ...endpoint,
+            bearerToken: credential.token,
+            connectionMethod: "direct",
+          });
+    return { ...authorized, target } satisfies PreparedConnection;
+  });
+});
+
 /** @public */
 export const make = Effect.gen(function* () {
   const primary = yield* makePrimaryBroker();
   const bearer = yield* makeBearerBroker();
   const relay = yield* makeRelayBroker();
   const ssh = yield* makeSshBroker();
+  const iroh = yield* makeIrohBroker();
   const httpClient = yield* HttpClient.HttpClient;
 
   const authorize = Effect.fn("clientRuntime.connection.broker.authorize")(function* (
@@ -294,6 +361,8 @@ export const make = Effect.gen(function* () {
           return relay(target);
         case "SshConnectionTarget":
           return ssh({ ...entry, target });
+        case "IrohConnectionTarget":
+          return iroh({ ...entry, target });
       }
     })();
     const { descriptor: authorizedDescriptor, ...prepared } = authorized;

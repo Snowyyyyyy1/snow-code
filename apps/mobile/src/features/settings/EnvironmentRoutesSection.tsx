@@ -50,6 +50,7 @@ const ROUTE_ICONS: Record<ConnectionRouteKind, AppSymbolName> = {
   vpn: { ios: "lock.shield", android: "lock" },
   public: "globe",
   ssh: "terminal",
+  p2p: "bolt.horizontal.circle",
 };
 
 export function EnvironmentRoutesSection({
