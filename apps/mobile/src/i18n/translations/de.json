@@ -13805,5 +13805,16 @@
   "df4d9c074855b227": "To-do-Erinnerung",
   "9355e59c56675872": "Konnte nicht zu Heute hinzufügen",
   "9198b536f4f40cce": "Die To-do-Liste ist noch nicht geladen.",
-  "61dba5a14a275f2f": "Heute"
+  "61dba5a14a275f2f": "Heute",
+  "5d91deb6e6c5cb88": "Ready",
+  "4b07b82f998385ca": "Push gateway not set up on this host",
+  "807d92584a5ed714": "Host can't send push yet",
+  "d6aee71612212df6": "Notifications are off",
+  "fa8395440878d62f": [
+    "Allow notifications for ",
+    ["product"],
+    " in system Settings to get alerts from your hosts."
+  ],
+  "9f302cd61b2ce23e": "Push from paired hosts",
+  "544d1bd4cf5c740c": "Alerts when a thread finishes, needs approval or an answer, or a bot replies."
 }

@@ -518,6 +518,12 @@ import {
 } from "./bots.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import {
+  DirectPushError,
+  DirectPushRegisterDeviceInput,
+  DirectPushRegisterDeviceResult,
+  DirectPushUnregisterDeviceInput,
+} from "./directPush.ts";
+import {
   Todo,
   TodoDeleteInput,
   TodoDeleteResult,
@@ -749,6 +755,8 @@ export const WS_METHODS = {
   todosUpsert: "todos.upsert",
   todosDelete: "todos.delete",
   todosRestore: "todos.restore",
+  directPushRegisterDevice: "directPush.registerDevice",
+  directPushUnregisterDevice: "directPush.unregisterDevice",
   botsList: "bots.list",
   botsSubscribe: "bots.subscribe",
   botsGet: "bots.get",
@@ -2732,6 +2740,17 @@ const WsTodosRestoreRpc = Rpc.make(WS_METHODS.todosRestore, {
   error: Schema.Union([TodoError, EnvironmentAuthorizationError]),
 });
 
+const WsDirectPushRegisterDeviceRpc = Rpc.make(WS_METHODS.directPushRegisterDevice, {
+  payload: DirectPushRegisterDeviceInput,
+  success: DirectPushRegisterDeviceResult,
+  error: Schema.Union([DirectPushError, EnvironmentAuthorizationError]),
+});
+
+const WsDirectPushUnregisterDeviceRpc = Rpc.make(WS_METHODS.directPushUnregisterDevice, {
+  payload: DirectPushUnregisterDeviceInput,
+  error: Schema.Union([DirectPushError, EnvironmentAuthorizationError]),
+});
+
 const WsGuestShareCreateRpc = Rpc.make(WS_METHODS.guestShareCreate, {
   payload: GuestShareCreateInput,
   success: GuestShareCreateResult,
@@ -2997,6 +3016,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsTodosUpsertRpc,
   WsTodosDeleteRpc,
   WsTodosRestoreRpc,
+  WsDirectPushRegisterDeviceRpc,
+  WsDirectPushUnregisterDeviceRpc,
   WsBotsListRpc,
   WsBotsSubscribeRpc,
   WsBotsGetRpc,

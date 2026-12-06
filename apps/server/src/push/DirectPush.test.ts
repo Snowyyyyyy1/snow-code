@@ -1,0 +1,258 @@
+import { assert, describe, it } from "@effect/vitest";
+import {
+  BotId,
+  botThreadTag,
+  EnvironmentId,
+  ThreadId,
+  type OrchestrationV2ThreadShell,
+  type PushGatewayAlertRequest,
+  type PushGatewayAlertResult,
+} from "@t3tools/contracts";
+import type { RelayAgentActivityState } from "@t3tools/contracts/relay";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as TestClock from "effect/testing/TestClock";
+import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
+
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as BotStore from "../bots/BotStore.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as DirectPush from "./DirectPush.ts";
+
+const THREAD_ID = ThreadId.make("thread-1");
+const BOT_ID = BotId.make("7d0c1a52-1111-4a8e-9f0e-2b1c3d4e5f60");
+const TOKEN_A = "aa".repeat(32);
+const TOKEN_B = "bb".repeat(32);
+
+const GATEWAY_TOKEN = "host-token-for-tests-0123456789";
+
+function state(phase: RelayAgentActivityState["phase"]): RelayAgentActivityState {
+  return {
+    environmentId: EnvironmentId.make("env-1"),
+    threadId: THREAD_ID,
+    projectTitle: "Snow Code",
+    threadTitle: "Fix the login bug",
+    phase,
+    headline: phase === "completed" ? "Agent finished" : "Approval needed",
+    modelTitle: "claude-opus-5-5",
+    // TestClock starts at the epoch, so this reads as fresh.
+    updatedAt: "1970-01-01T00:00:00.000Z",
+    deepLink: "/threads/env-1/thread-1",
+  };
+}
+
+const register = (token: string, apsEnvironment: "sandbox" | "production") => ({
+  deviceId: `device-${token.slice(0, 2)}`,
+  label: "iPhone",
+  platform: "ios" as const,
+  pushToken: token,
+  bundleId: "moe.snw.snowcode",
+  apsEnvironment,
+});
+
+interface SentAlert {
+  readonly url: string;
+  readonly authorization: string | undefined;
+  readonly body: PushGatewayAlertRequest;
+}
+
+function makeHarness(options: {
+  readonly withGateway?: boolean;
+  /** This many requests fail as if the connection dropped before the gateway answered. */
+  readonly dropFirst?: number;
+  readonly respond: (body: PushGatewayAlertRequest) => PushGatewayAlertResult;
+  readonly shell?: Partial<OrchestrationV2ThreadShell>;
+}) {
+  const stored = new Map<string, Uint8Array>(
+    options.withGateway === false
+      ? []
+      : [
+          [DirectPush.PUSH_GATEWAY_URL_SECRET, new TextEncoder().encode("https://push.example\n")],
+          [DirectPush.PUSH_GATEWAY_TOKEN_SECRET, new TextEncoder().encode(GATEWAY_TOKEN)],
+        ],
+  );
+  const sent: Array<SentAlert> = [];
+  let dropped = 0;
+  const gateway = HttpClient.make((request) =>
+    Effect.suspend(() => {
+      if (dropped < (options.dropFirst ?? 0)) {
+        dropped += 1;
+        return Effect.fail(
+          new HttpClientError.HttpClientError({
+            reason: new HttpClientError.TransportError({ request, description: "socket hang up" }),
+          }),
+        );
+      }
+      const body = JSON.parse(
+        request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "{}",
+      ) as PushGatewayAlertRequest;
+      sent.push({ url: request.url, authorization: request.headers.authorization, body });
+      return Effect.succeed(
+        HttpClientResponse.fromWeb(
+          request,
+          new Response(JSON.stringify(options.respond(body)), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+        ),
+      );
+    }),
+  );
+  const layer = DirectPush.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(ServerSecretStore.ServerSecretStore)({
+          get: (name) => Effect.succeed(Option.fromNullishOr(stored.get(name))),
+          set: (name, value) => Effect.sync(() => void stored.set(name, value)),
+          remove: (name) => Effect.sync(() => void stored.delete(name)),
+        }),
+        Layer.succeed(HttpClient.HttpClient)(gateway),
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          getThreadShell: () =>
+            Effect.succeed((options.shell ?? null) as OrchestrationV2ThreadShell | null),
+        }),
+        Layer.mock(BotStore.BotStore)({
+          get: () => Effect.succeed({ displayName: "Lumi" } as never),
+        }),
+      ),
+    ),
+  );
+  const storedDevices = () => {
+    const bytes = stored.get("direct-push-devices");
+    return bytes === undefined
+      ? []
+      : (JSON.parse(new TextDecoder().decode(bytes)) as Array<{
+          readonly pushToken: string;
+          readonly apsEnvironment: string;
+        }>);
+  };
+  return { layer, sent, storedDevices };
+}
+
+const delivered = (body: PushGatewayAlertRequest): PushGatewayAlertResult => ({
+  outcome: "delivered",
+  apsEnvironment: body.apsEnvironment,
+  reason: null,
+});
+
+describe("DirectPush", () => {
+  it.effect(
+    "asks the gateway once per phone per move into approval and forgets a dead token",
+    () => {
+      const harness = makeHarness({
+        respond: (body) =>
+          body.deviceToken === TOKEN_B
+            ? { outcome: "unregister", apsEnvironment: body.apsEnvironment, reason: "Unregistered" }
+            : delivered(body),
+      });
+      return Effect.gen(function* () {
+        const push = yield* DirectPush.DirectPush;
+        assert.deepEqual(yield* push.registerDevice(register(TOKEN_A, "sandbox")), {
+          delivery: "ready",
+        });
+        yield* push.registerDevice(register(TOKEN_B, "sandbox"));
+        assert.isTrue(yield* push.isActive);
+
+        yield* push.publish(THREAD_ID, state("running"));
+        assert.equal(harness.sent.length, 0);
+        yield* push.publish(THREAD_ID, state("waiting_for_approval"));
+        assert.deepEqual(
+          harness.sent.map(({ url, authorization }) => [url, authorization]),
+          [
+            ["https://push.example/v1/alerts", `Bearer ${GATEWAY_TOKEN}`],
+            ["https://push.example/v1/alerts", `Bearer ${GATEWAY_TOKEN}`],
+          ],
+        );
+        assert.deepEqual(harness.sent[0]?.body, {
+          deviceToken: TOKEN_A,
+          bundleId: "moe.snw.snowcode",
+          apsEnvironment: "sandbox",
+          alert: {
+            title: "Fix the login bug",
+            body: "Approval needed · Snow Code",
+            environmentId: "env-1",
+            threadId: "thread-1",
+            deepLink: "/threads/env-1/thread-1",
+          },
+        });
+        assert.deepEqual(
+          harness.storedDevices().map((device) => device.pushToken),
+          [TOKEN_A],
+        );
+
+        yield* push.publish(THREAD_ID, state("waiting_for_approval"));
+        assert.equal(harness.sent.length, 2);
+      }).pipe(Effect.provide(harness.layer));
+    },
+  );
+
+  it.effect("keeps the APNs environment the gateway found for a development build", () => {
+    const harness = makeHarness({
+      respond: () => ({ outcome: "delivered", apsEnvironment: "sandbox", reason: null }),
+    });
+    return Effect.gen(function* () {
+      const push = yield* DirectPush.DirectPush;
+      yield* push.registerDevice(register(TOKEN_A, "production"));
+      yield* push.publish(THREAD_ID, state("running"));
+      yield* push.publish(THREAD_ID, state("completed"));
+      assert.equal(harness.sent[0]?.body.apsEnvironment, "production");
+      assert.deepEqual(
+        harness.storedDevices().map((device) => device.apsEnvironment),
+        ["sandbox"],
+      );
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect("reads a bot thread's completion as the bot's reply", () => {
+    const harness = makeHarness({
+      respond: delivered,
+      shell: {
+        tags: [botThreadTag(BOT_ID)],
+        latestVisibleMessage: {
+          role: "assistant",
+          text: "Here is   the\nsummary you asked for.",
+        } as OrchestrationV2ThreadShell["latestVisibleMessage"],
+      },
+    });
+    return Effect.gen(function* () {
+      const push = yield* DirectPush.DirectPush;
+      yield* push.registerDevice(register(TOKEN_A, "sandbox"));
+      yield* push.publish(THREAD_ID, state("running"));
+      yield* push.publish(THREAD_ID, state("completed"));
+      assert.equal(harness.sent[0]?.body.alert.title, "Lumi");
+      assert.equal(harness.sent[0]?.body.alert.body, "Here is the summary you asked for.");
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect("tries the gateway again after a dropped connection", () => {
+    const harness = makeHarness({ dropFirst: 2, respond: delivered });
+    return Effect.gen(function* () {
+      const push = yield* DirectPush.DirectPush;
+      yield* push.registerDevice(register(TOKEN_A, "sandbox"));
+      yield* push.publish(THREAD_ID, state("running"));
+      const publishing = yield* push.publish(THREAD_ID, state("completed")).pipe(Effect.forkChild);
+      yield* TestClock.adjust("4 seconds");
+      yield* Fiber.join(publishing);
+      assert.equal(harness.sent.length, 1);
+      assert.deepEqual(
+        harness.storedDevices().map((device) => device.pushToken),
+        [TOKEN_A],
+      );
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect("keeps the phone but reports missing credentials until the gateway is set up", () => {
+    const harness = makeHarness({ withGateway: false, respond: delivered });
+    return Effect.gen(function* () {
+      const push = yield* DirectPush.DirectPush;
+      assert.deepEqual(yield* push.registerDevice(register(TOKEN_A, "sandbox")), {
+        delivery: "missing-credentials",
+      });
+      assert.isFalse(yield* push.isActive);
+      yield* push.unregisterDevice({ deviceId: "device-aa" });
+      assert.deepEqual(harness.storedDevices(), []);
+    }).pipe(Effect.provide(harness.layer));
+  });
+});

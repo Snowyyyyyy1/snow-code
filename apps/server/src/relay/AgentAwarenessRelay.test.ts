@@ -37,6 +37,7 @@ import {
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as DirectPush from "../push/DirectPush.ts";
 import * as AgentAwarenessRelay from "./AgentAwarenessRelay.ts";
 
 const THREAD_ID = ThreadId.make("relay-thread");
@@ -167,6 +168,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     readonly readShell?: (threadId: ThreadId) => Effect.Effect<OrchestrationV2ThreadShell | null>;
     readonly domainEvents?: Stream.Stream<OrchestrationV2DomainEvent>;
     readonly catchUpThreads?: ReadonlyArray<OrchestrationV2ThreadShell>;
+    readonly directPushActive?: boolean;
   } = {},
 ) {
   const values = new Map<string, Uint8Array>(
@@ -309,7 +311,17 @@ const makeTestRelay = Effect.fnUntraced(function* (
     updatedAt: NOW,
     deletedAt: null,
   };
+  const directPublications: Array<RelayAgentActivityState | null> = [];
   const relay = yield* AgentAwarenessRelay.make.pipe(
+    Effect.provideService(
+      DirectPush.DirectPush,
+      DirectPush.DirectPush.of({
+        registerDevice: unused,
+        unregisterDevice: unused,
+        isActive: Effect.succeed(options.directPushActive ?? false),
+        publish: (_threadId, state) => Effect.sync(() => void directPublications.push(state)),
+      }),
+    ),
     Effect.provide(EnvironmentKeys.layer),
     Effect.provideService(ServerSecretStore.ServerSecretStore, secrets),
     Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
@@ -334,10 +346,38 @@ const makeTestRelay = Effect.fnUntraced(function* (
     Effect.provideService(FetchHttpClient.Fetch, fetch),
     Effect.provide(NodeCrypto.layer),
   );
-  return { relay, secrets, secretReads, currentShell, shellReads, publications, catchUp };
+  return {
+    relay,
+    secrets,
+    secretReads,
+    currentShell,
+    shellReads,
+    publications,
+    directPublications,
+    catchUp,
+  };
 });
 
 describe("AgentAwarenessRelay", () => {
+  it.effect("hands states to direct push while the relay is unlinked", () =>
+    Effect.gen(function* () {
+      const idle = yield* makeTestRelay({ linked: false });
+      yield* idle.relay.publishThread(THREAD_ID);
+      assert.deepEqual(idle.directPublications, []);
+
+      const { relay, publications, directPublications } = yield* makeTestRelay({
+        linked: false,
+        directPushActive: true,
+      });
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(publications.length, 0);
+      assert.deepEqual(
+        directPublications.map((state) => state?.phase),
+        ["running"],
+      );
+    }),
+  );
+
   it.effect("publishes the parent as needing approval while its subagent waits", () =>
     Effect.gen(function* () {
       const shells = yield* Ref.make(

@@ -194,6 +194,11 @@ function shouldRegisterAgentAwarenessDeviceForProvider(
   return identity === undefined || identity !== previousIdentity;
 }
 
+/** A signed-in T3 account delivers alerts through the managed relay instead of paired hosts. */
+export function isAgentAwarenessCloudLinked(): boolean {
+  return relayTokenProvider !== null;
+}
+
 export function setAgentAwarenessRelayTokenProvider(
   provider: (() => Promise<string | null>) | null,
   identity?: string,

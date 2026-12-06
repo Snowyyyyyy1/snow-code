@@ -1,0 +1,7 @@
+{
+  "listen": { "host": "127.0.0.1", "port": 47830 },
+  "apns": { "teamId": "ABCDE12345", "keyId": "KEY1234567", "keyFile": "AuthKey.p8" },
+  "bundleIds": ["moe.snw.snowcode", "moe.snw.snowcode.preview", "moe.snw.snowcode.dev"],
+  "deviceGroupsFile": "/var/lib/push-gateway/device-groups.json",
+  "hosts": []
+}

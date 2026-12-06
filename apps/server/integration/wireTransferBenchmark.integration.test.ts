@@ -110,6 +110,7 @@ import * as CheckpointDiffQuery from "../src/checkpointing/CheckpointDiffQuery.t
 import * as IrohDirect from "../src/irohDirect/IrohDirect.ts";
 import * as T3Import from "../src/t3Import/T3Import.ts";
 import * as TodoService from "../src/todos/TodoService.ts";
+import * as DirectPush from "../src/push/DirectPush.ts";
 import * as VpsRelay from "../src/vpsRelay/VpsRelay.ts";
 import * as NpmRelease from "../src/cloud/npmRelease.ts";
 import * as ServerSelfUpdate from "../src/cloud/selfUpdate.ts";
@@ -1346,6 +1347,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         }),
         Layer.mock(TelegramChannel.TelegramChannel)({}),
         Layer.mock(TodoService.TodoService)({}),
+        Layer.mock(DirectPush.DirectPush)({}),
         Layer.mock(T3Import.T3Import)({}),
         Layer.mock(VpsRelay.VpsRelay)({ status: Effect.undefined, statusChanges: Stream.empty }),
         Layer.mock(IrohDirect.IrohDirect)({

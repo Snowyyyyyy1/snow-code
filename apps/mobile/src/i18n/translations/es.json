@@ -13767,5 +13767,16 @@
   "df4d9c074855b227": "Recordatorio de tarea",
   "9355e59c56675872": "No se pudo añadir a Hoy",
   "9198b536f4f40cce": "La lista de pendientes aún no se ha cargado.",
-  "61dba5a14a275f2f": "Hoy"
+  "61dba5a14a275f2f": "Hoy",
+  "5d91deb6e6c5cb88": "Ready",
+  "4b07b82f998385ca": "Push gateway not set up on this host",
+  "807d92584a5ed714": "Host can't send push yet",
+  "d6aee71612212df6": "Notifications are off",
+  "fa8395440878d62f": [
+    "Allow notifications for ",
+    ["product"],
+    " in system Settings to get alerts from your hosts."
+  ],
+  "9f302cd61b2ce23e": "Push from paired hosts",
+  "544d1bd4cf5c740c": "Alerts when a thread finishes, needs approval or an answer, or a bot replies."
 }

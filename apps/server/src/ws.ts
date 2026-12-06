@@ -163,6 +163,7 @@ import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts"
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as TodoService from "./todos/TodoService.ts";
+import * as DirectPush from "./push/DirectPush.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -1970,6 +1971,7 @@ export const layerWsRpc = (
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
       const todos = yield* TodoService.TodoService;
+      const directPush = yield* DirectPush.DirectPush;
       const botStore = yield* BotStore.BotStore;
       const botMemories = yield* BotMemoryStore.BotMemoryStore;
       const botImport = yield* BotImport.BotImport;
@@ -2977,6 +2979,8 @@ export const layerWsRpc = (
         [WS_METHODS.todosUpsert]: (input) => todos.upsert(input),
         [WS_METHODS.todosDelete]: (input) => todos.delete(input),
         [WS_METHODS.todosRestore]: (input) => todos.restore(input),
+        [WS_METHODS.directPushRegisterDevice]: (input) => directPush.registerDevice(input),
+        [WS_METHODS.directPushUnregisterDevice]: (input) => directPush.unregisterDevice(input),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
         [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),

@@ -1,0 +1,35 @@
+# systemd unit for the push gateway. The README's "Deploy" section installs it.
+[Unit]
+Description=Snow Code push gateway (APNs)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=push-gateway
+Group=push-gateway
+ExecStart=/usr/bin/node /opt/push-gateway/push-gateway.mjs /etc/push-gateway/config.json
+Restart=on-failure
+RestartSec=5s
+
+# The service reads its config and key, writes only its state directory, and reaches APNs.
+ReadOnlyPaths=/etc/push-gateway
+StateDirectory=push-gateway
+StateDirectoryMode=0700
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
