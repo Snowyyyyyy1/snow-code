@@ -1,4 +1,5 @@
 import Foundation
+import Network
 
 var failures = 0
 func check(_ passed: Bool, _ message: String, line: Int = #line) {
@@ -161,6 +162,67 @@ do {
     check(false, "WebSocket echo is text")
   }
   socket.cancel(with: .normalClosure, reason: nil)
+
+  // Network path switch flushes pooled idle upstreams and tears down active 101 pipes.
+  let (warmStatus, _) = try await get("\(local)/tok/hello")
+  check(warmStatus == 200, "warmed idle pool: \(warmStatus)")
+  let wsForSwitch = session.webSocketTask(with: URL(string: "ws://127.0.0.1:\(try await forwarder.ensureListening())/tok/ws")!)
+  wsForSwitch.resume()
+  try await wsForSwitch.send(.string("before-switch"))
+  if case .string(let echoed) = try await wsForSwitch.receive() {
+    check(echoed == "before-switch", "WebSocket alive before network switch: \(echoed)")
+  } else {
+    check(false, "WebSocket alive before network switch")
+  }
+  forwarder.handleNetworkPathChange(interfaceChanged: true)
+  var wsClosedOnSwitch = false
+  do {
+    _ = try await wsForSwitch.receive()
+  } catch {
+    wsClosedOnSwitch = true
+  }
+  check(wsClosedOnSwitch, "active WebSocket pipe closes immediately on interface switch")
+  let (afterSwitch, _) = try await get("\(local)/tok/hello")
+  check(afterSwitch == 200, "fresh upstream answers after network switch: \(afterSwitch)")
+
+  // Foreground recovery restarts a listener dropped by iOS and falls back to an ephemeral port if
+  // the old port was reclaimed.
+  let originalPort = try await forwarder.ensureListening()
+  var portChangedTo: UInt16?
+  forwarder.setPortChangedHandler { newPort in portChangedTo = newPort }
+  forwarder.simulateListenerDropForTesting()
+  try await Task.sleep(nanoseconds: 50_000_000)
+  // Occupy originalPort with a competing listener so rebind must fall back to an ephemeral port.
+  let blockerParams = NWParameters.tcp
+  blockerParams.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: originalPort)!)
+  let blocker = try NWListener(using: blockerParams)
+  let blockerQueue = DispatchQueue(label: "com.t3tools.host-key.test-blocker")
+  let blockerReady: Bool = await withCheckedContinuation { continuation in
+    var resumed = false
+    blocker.stateUpdateHandler = { state in
+      guard !resumed else { return }
+      switch state {
+      case .ready:
+        resumed = true
+        continuation.resume(returning: true)
+      case .failed, .cancelled:
+        resumed = true
+        continuation.resume(returning: false)
+      default:
+        break
+      }
+    }
+    blocker.start(queue: blockerQueue)
+  }
+  forwarder.handleEnterForeground()
+  let recoveredPort = try await forwarder.ensureListening()
+  if blockerReady {
+    check(recoveredPort != originalPort, "falls back to ephemeral port when old port is occupied")
+    check(portChangedTo == recoveredPort, "notifies observer when port changes")
+  }
+  let (afterRecovery, _) = try await get("http://127.0.0.1:\(recoveredPort)/tok/hello")
+  check(afterRecovery == 200, "recovered listener serves requests: \(afterRecovery)")
+  blocker.cancel()
   forwarder.stop()
 }
 

@@ -1,5 +1,8 @@
 package expo.modules.t3hostkey
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
 import android.util.Base64
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -14,10 +17,16 @@ class T3HostKeyModule : Module() {
     Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP,
   )
   private val sockets = PinnedWebSockets { event, payload -> sendEvent(event, payload) }
+  private var connectivityManager: ConnectivityManager? = null
+  private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
   override fun definition() = ModuleDefinition {
     Name("T3HostKey")
-    Events("open", "message", "error", "close")
+    Events("open", "message", "error", "close", "forwarderChanged")
+
+    OnCreate {
+      registerNetworkCallback()
+    }
 
     AsyncFunction("trust") { origin: String, pin: String ->
       val (host, port) = parseOrigin(origin)
@@ -58,6 +67,18 @@ class T3HostKeyModule : Module() {
       }.getOrNull()
     }
 
+    AsyncFunction("ensureForwarder") { origin: String ->
+      val (host, port) = parseOrigin(origin)
+      if (HostKeyPins.pin(host, port) == null) return@AsyncFunction null
+      val forwarder = synchronized(forwarders) {
+        forwarders.getOrPut(host to port) { PinnedForwarder(host, port, token) }
+      }
+      mapOf(
+        "forwarderOrigin" to "http://127.0.0.1:${forwarder.ensureListening()}",
+        "token" to token,
+      )
+    }
+
     Function("connect") { url: String, protocols: List<String> -> sockets.connect(url, protocols) }
     Function("sendText") { id: Int, text: String -> sockets.send(id, text) }
     Function("sendBinary") { id: Int, bytes: Uint8Array ->
@@ -66,12 +87,43 @@ class T3HostKeyModule : Module() {
     Function("close") { id: Int, code: Int, reason: String -> sockets.close(id, code, reason) }
 
     OnDestroy {
+      unregisterNetworkCallback()
       sockets.stop()
       synchronized(forwarders) {
         forwarders.values.forEach(PinnedForwarder::stop)
         forwarders.clear()
       }
     }
+  }
+
+  private fun registerNetworkCallback() {
+    val context = appContext.reactContext ?: return
+    val manager =
+      context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+    val callback = object : ConnectivityManager.NetworkCallback() {
+      override fun onAvailable(network: Network) = flushAllIdle()
+      override fun onLost(network: Network) = flushAllIdle()
+    }
+    runCatching {
+      manager.registerDefaultNetworkCallback(callback)
+      connectivityManager = manager
+      networkCallback = callback
+    }
+  }
+
+  private fun unregisterNetworkCallback() {
+    val manager = connectivityManager
+    val callback = networkCallback
+    connectivityManager = null
+    networkCallback = null
+    if (manager != null && callback != null) {
+      runCatching { manager.unregisterNetworkCallback(callback) }
+    }
+  }
+
+  private fun flushAllIdle() {
+    val snapshot = synchronized(forwarders) { forwarders.values.toList() }
+    snapshot.forEach(PinnedForwarder::flushIdle)
   }
 
   private fun parseOrigin(origin: String): Pair<String, Int> {

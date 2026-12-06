@@ -17,6 +17,15 @@ const native = vi.hoisted(() => ({
   hasMismatch: vi.fn<(origin: string) => boolean>(),
   isPinned: vi.fn<(origin: string) => boolean>(),
   forwarder: vi.fn<(origin: string) => { forwarderOrigin: string; token: string } | null>(),
+  ensureForwarder:
+    vi.fn<(origin: string) => Promise<{ forwarderOrigin: string; token: string } | null>>(),
+  addListener:
+    vi.fn<
+      (
+        event: "forwarderChanged",
+        listener: (event: { origin: string; forwarderOrigin: string; token: string }) => void,
+      ) => { remove(): void }
+    >(),
 }));
 vi.mock("./hostKeyModule", () => ({ hostKeyModule: native }));
 
@@ -198,5 +207,37 @@ it("passes unpinned origins through without rewriting and caches the negative an
     expect(native.isPinned).toHaveBeenCalledTimes(1);
   } finally {
     native.isPinned.mockReset();
+  }
+});
+
+it("refreshes the cached port and retries once when a pinned fetch hits a dead loopback port", async () => {
+  const origin = "https://rebound.test";
+  const reboundForwarder = { forwarderOrigin: "http://127.0.0.1:54321", token: "launch-token" };
+  native.trust.mockResolvedValueOnce({ ...forwarder, mismatch: false });
+  native.hasMismatch.mockReturnValue(false);
+  native.ensureForwarder.mockResolvedValueOnce(reboundForwarder);
+  await trustPinnedHost(origin, key);
+
+  const seenUrls: Array<string> = [];
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
+    const url = input instanceof Request ? input.url : String(input);
+    seenUrls.push(url);
+    if (seenUrls.length === 1) throw new TypeError("Network request failed");
+    return Response.json({ ok: true });
+  });
+  vi.stubGlobal("fetch", fetch);
+  try {
+    const response = await fetchPinnedHost(`${origin}/api/environment/descriptor`);
+    expect(await response.json()).toEqual({ ok: true });
+    expect(seenUrls).toEqual([
+      "http://127.0.0.1:12345/launch-token/api/environment/descriptor",
+      "http://127.0.0.1:54321/launch-token/api/environment/descriptor",
+    ]);
+    expect(pinnedHostUrl(`${origin}/api/next`)).toBe(
+      "http://127.0.0.1:54321/launch-token/api/next",
+    );
+  } finally {
+    vi.unstubAllGlobals();
+    native.ensureForwarder.mockReset();
   }
 });

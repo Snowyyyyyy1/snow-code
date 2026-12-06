@@ -43,7 +43,7 @@ const POOL_SIZE = 6;
 /** Total idle and dialing streams; matches the relay's own per-host idle ceiling. */
 const MAX_STREAMS = 32;
 const STREAM_RETRY_MS = 2_000;
-const HEARTBEAT_MS = 30_000;
+const HEARTBEAT_MS = 15_000;
 
 const decodeControlMessage = Schema.decodeUnknownOption(
   Schema.fromJsonString(VpsRelayControlMessage),

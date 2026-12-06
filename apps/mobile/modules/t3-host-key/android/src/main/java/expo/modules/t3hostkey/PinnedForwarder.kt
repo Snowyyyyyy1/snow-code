@@ -24,7 +24,7 @@ private const val MISMATCH_BODY = "host key mismatch"
 
 // The host keeps idle sockets for 95 s; a reused one the relay dropped is retried once.
 private const val UPSTREAM_IDLE_MS = 60_000L
-private const val UPSTREAM_CONNECT_TIMEOUT_MS = 15_000
+private const val UPSTREAM_CONNECT_TIMEOUT_MS = 8_000
 private const val REQUEST_HEAD_TIMEOUT_MS = 10_000L
 private const val TRANSFER_IDLE_TIMEOUT_MS = 30_000L
 private val CRLF = byteArrayOf(13, 10)
@@ -107,27 +107,50 @@ internal class PinnedForwarder(
   private val upstreamOrigin = "https://$authority"
   private val localOrigin get() = "http://127.0.0.1:$boundPort"
 
-  /** Binds the same port again after a failure: URLs handed out earlier name it. */
+  /**
+   * Binds the same port again after a failure: URLs handed out earlier name it. Falls back to an
+   * ephemeral port if the OS reclaimed the old one.
+   */
   @Synchronized
   fun ensureListening(): Int {
     server?.let { if (!it.isClosed) return boundPort }
-    val socket = ServerSocket()
-    socket.reuseAddress = true
-    socket.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), boundPort))
+    val loopback = InetAddress.getByName("127.0.0.1")
+    val socket = bindLoopback(loopback, boundPort)
     boundPort = socket.localPort
     server = socket
     thread(name = "t3-host-key-forwarder", isDaemon = true) { accept(socket) }
     return boundPort
   }
 
-  @Synchronized
-  fun stop() {
-    server?.close()
-    server = null
+  private fun bindLoopback(loopback: InetAddress, preferredPort: Int): ServerSocket {
+    val socket = ServerSocket()
+    socket.reuseAddress = true
+    return try {
+      socket.bind(InetSocketAddress(loopback, preferredPort))
+      socket
+    } catch (error: IOException) {
+      runCatching { socket.close() }
+      if (preferredPort == 0) throw error
+      ServerSocket().apply {
+        reuseAddress = true
+        bind(InetSocketAddress(loopback, 0))
+      }
+    }
+  }
+
+  /** Closes and removes all pooled idle upstream sockets, e.g. on a network switch. */
+  fun flushIdle() {
     synchronized(idle) {
       for ((wire, _) in idle) wire.close()
       idle.clear()
     }
+  }
+
+  @Synchronized
+  fun stop() {
+    server?.close()
+    server = null
+    flushIdle()
   }
 
   private fun accept(server: ServerSocket) {
@@ -138,6 +161,7 @@ internal class PinnedForwarder(
         socket.close()
       } else {
         socket.keepAlive = true
+        socket.tcpNoDelay = true
         thread(name = "t3-host-key-client", isDaemon = true) {
           try {
             serve(Wire(socket))
@@ -284,6 +308,7 @@ internal class PinnedForwarder(
     var wire: Wire? = null
     try {
       plain.keepAlive = true
+      plain.tcpNoDelay = true
       plain.connect(InetSocketAddress(host, port), UPSTREAM_CONNECT_TIMEOUT_MS)
       val tls = tlsFactory.createSocket(plain, host, port, true) as SSLSocket
       tls.soTimeout = UPSTREAM_CONNECT_TIMEOUT_MS

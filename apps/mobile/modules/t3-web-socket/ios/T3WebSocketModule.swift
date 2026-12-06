@@ -98,6 +98,9 @@ public final class T3WebSocketModule: Module {
 
   private func makeSession(pinned: Bool = false) -> URLSession {
     let configuration = pinned ? URLSessionConfiguration.ephemeral : .default
+    // Fail fast on dead interfaces instead of waiting out URLSession's 60 s handshake default.
+    configuration.timeoutIntervalForRequest = 15
+    configuration.waitsForConnectivity = false
     // Dev clients register URLProtocol classes that intercept the upgrade and drop the socket.
     configuration.protocolClasses = []
     return URLSession(configuration: configuration, delegate: SessionDelegate(module: self, pinned: pinned), delegateQueue: delegateQueue)
