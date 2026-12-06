@@ -43,7 +43,7 @@ class T3HostKeyModule : Module() {
       HostKeyPins.pin(host, port) != null
     }
 
-    /** Recovers the forwarder of a pinned origin after a JS reload dropped the module state. */
+    // Recovers the forwarder of a pinned origin after a JS reload dropped the module state.
     Function("forwarder") { origin: String ->
       val (host, port) = parseOrigin(origin)
       if (HostKeyPins.pin(host, port) == null) return@Function null
