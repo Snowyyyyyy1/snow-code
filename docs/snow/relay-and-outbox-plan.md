@@ -9,6 +9,7 @@
 ## 实施状态（2026-12-05）
 
 - [x] R1、R2、R2a、R3、R4 已合入 `feat/vps-relay`。R2b（浏览器 CA/CAA 路径）未实现；第一期文档明确只支持桌面和移动 App 的指纹配对。
+- [x] 以下两条 megabox 条目是 2026-12-05 当时的实测记录，不代表现在的部署位置。
 - [x] megabox 实测：生产 Docker 中转运行在 `relay.104.224.159.126.sslip.io:28443`（443 被现有 nginx 占用，未按要求改 nginx）；测试主机名 `mbp.104.224.159.126.sslip.io`，主机控制连接在线，空闲流池为 6。
 - [x] 真实链路：正确 host key pin 下经中转 HTTP `/api/auth/session` 返回 `authenticated:true`，WebSocket upgrade 成功；错误 pin 在 TLS 握手阶段拒绝（curl exit 90）。
 - [x] R3 验收：停掉测试主机后经真实中转暂存 5 个 workflow webhook；重启后 relay 按 deliveryId 顺序 ack，主机产生 5 个 completed workflow run，恰好各一次。此后的安全修复（`f26eb81cda`）让经中转的 workflow webhook 一律被拒，经中转的定时任务 webhook 必须带有效的第三方签名；这次实测是修复之前做的，修复后没有在真实中转上重做。
@@ -154,7 +155,7 @@ App 路径全部串行：R2 要用 R1 的中转，R2a 要用 R2 的配对指纹�
 
 ### R0b 真实环境（只剩浏览器路径）
 
-- [ ] 依赖：一条测试子域名；VPS 的 443 端口。megabox 的 443 和 80 已被 nginx 占用，要么换一台 VPS，要么让现有 nginx 按 SNI 分流（改它的配置要你同意）
+- [ ] 依赖：一条测试子域名；VPS 的 443 端口。megabox 的 443 和 80 已被 nginx 占用，要么换一台 VPS，要么让现有 nginx 按 SNI 分流（改它的配置要你同意）。现在有 `install.sh --behind-nginx` 加 `infra/vps-relay/nginx/` 的 stream 示例，改法见 `infra/vps-relay/README.md`
 - [ ] **CAA（第一项）**：给测试子域名加 CAA 后，换一个 ACME 账号向 Let's Encrypt staging 申请会被拒。这条不成立，浏览器路径就不成立
 - [ ] 经隧道签证书：主机用 TLS-ALPN-01 经 VPS 的 443 直通拿到 staging 证书，VPS 全程只转发字节
 - [ ] 设置耗时：从零开始（建 ACME 账号、加 CAA、等 DNS 生效、签证书）到浏览器连上，记录实际用时和卡点

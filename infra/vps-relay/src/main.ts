@@ -35,11 +35,15 @@ if (command === "secret" && argument && rest.length === 0) {
         return undefined;
       })
     : undefined;
-  await startRelay({
+  const relay = await startRelay({
     ...identity,
     ...(quic === undefined ? {} : { quicTransport: quic }),
     log: writeLog,
   });
+  // The first signal drains: hosts learn the relay is leaving and open streams get a grace period.
+  for (const signal of ["SIGTERM", "SIGINT"] as const) {
+    process.once(signal, () => void relay.drain().then(() => process.exit(0)));
+  }
 } else {
   process.stderr.write(`${USAGE}\n`);
   process.exitCode = 2;

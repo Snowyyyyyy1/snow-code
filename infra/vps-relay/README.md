@@ -42,9 +42,9 @@ The relay opens every stream: it sends SYN with the next ID (1, 2, 3, ... on tha
 
 **Closing.** FIN ends one direction after the DATA before it. RST ends both directions at once and drops buffered bytes. A stream is closed when both sides have sent FIN, or after any RST. DATA after the peer's FIN, or beyond the credit, resets the stream. RST codes: 1 cancelled, 2 refused (stream limit, draining, or wrong `serverName`), 3 protocol error, 4 flow control, 5 idle timeout. Unknown codes still reset. When the connection closes, every stream on it is reset locally on both ends, so clients see their connection drop and retry. The host dials the relay again on its own.
 
-**Flow control.** Each direction of each stream has its own credit, starting at 262,144 bytes. DATA spends one credit per byte. A sender without credit pauses that stream only. The receiver restores credit with WINDOW_UPDATE after it has passed the bytes on, and may grant more than it received to widen the window on a path with a long round trip; credit never exceeds 2^31−1. Only DATA is flow controlled, so a stalled stream cannot hold back control frames, and no stream can block another. Senders put control frames ahead of DATA and serve ready streams round robin, one frame at a time. A link also stops writing while its socket is full, so a slow peer cannot make the other end buffer without bound.
+**Flow control.** Each direction of each stream has its own credit, starting at 262,144 bytes. DATA spends one credit per byte. A sender without credit pauses that stream only. The receiver restores credit with WINDOW_UPDATE after it has passed the bytes on, and may grant more than it received to widen the window on a path with a long round trip; credit never exceeds 2^31−1. Only DATA is flow controlled, so a stalled stream cannot hold back control frames, and no stream can block another. Senders put control frames ahead of DATA and serve ready streams round robin, one frame at a time. A link also stops writing while its socket is full, so a slow peer cannot make the other end buffer without bound. Control frames queued behind a full socket are capped at 2 MiB; a peer that exceeds it, which only a PING flood without reading the PONGs can, loses its link.
 
-**Limits and liveness.** At most 256 streams are open on a link; a host answers a SYN beyond that with RST `refused`, and the relay never exceeds it. Either end sends PING when it has heard nothing for a while, answers PING at once with PONG, and closes the link after a longer silence. The PING/PONG pair also gives the round-trip time the relay logs. The relay resets a stream with RST `idle timeout` after a long silence in both directions. DRAIN means "open no more streams here": the sender finishes the streams already open, and the relay sends it to every host before it exits. A header the receiver cannot parse closes the connection.
+**Limits and liveness.** At most 256 streams are open on a link; a host answers a SYN beyond that with RST `refused`, and the relay never exceeds it. Each end sends a PING on a fixed interval (the relay every 20 seconds, a host every 10), answers PING at once with PONG, and closes the link after a longer silence (60 and 30 seconds). The PING/PONG pair also gives the round-trip time the relay logs. The relay resets a stream with RST `idle timeout` after a long silence in both directions. DRAIN means "open no more streams here": the sender finishes the streams already open, and the relay sends it to every host before it exits. A header the receiver cannot parse closes the connection.
 
 **Webhooks.** HOOKS_PENDING replaces the control socket's `hooks-pending` message. Held webhooks are still pulled and acked over the authenticated HTTPS endpoints below.
 
@@ -54,11 +54,11 @@ The relay opens every stream: it sends SYN with the next ID (1, 2, 3, ... on tha
 
 A host can reach the relay over one QUIC connection instead of the mux link. It is off on both ends until you turn it on, and the relay keeps serving TCP hosts either way. Only the host-to-relay leg changes: clients still connect over TCP and verify the host key as before.
 
-- **Turn it on.** Set `"quic": { "enabled": true }` in the relay config, publish the UDP port (`"443:443/udp"` in compose; the example and the installer already do), and allow it in the firewall. On the host, enable the `relay_quic` feature flag (`T3CODE_FEATURE_FLAGS=relay_quic`). Both sides must opt in; a host without the flag, or a relay without `quic`, just uses TCP.
+- **Turn it on.** Set `"quic": { "enabled": true }` in the relay config, publish the UDP port (`"443:443/udp"` in compose; the example and the installer already do; with `--behind-nginx` pass `--publish-udp` to publish public UDP 443, which needs UDP 443 free of an nginx HTTP/3 listener), and allow it in the firewall. On the host, enable the `relay_quic` feature flag (`T3CODE_FEATURE_FLAGS=relay_quic`). Both sides must opt in; a host without the flag, or a relay without `quic`, just uses TCP.
 - **Config keys.** `quic.port` is the UDP port (default: the TCP listen port). `quic.binary` is the sidecar path (default `/app/snw-relay-quic`, which the image provides). `quic.congestion` is `bbr` (default), `cubic` or `newreno`; BBR holds throughput under packet loss where CUBIC does not, and the measurements are in [docs/internals/05_remote.md](../../docs/internals/05_remote.md).
 - **How it behaves.** The relay runs the Rust sidecar (`native/relay-quic`) and gives it the relay certificate and the host list. A host authenticates on its first stream with `Authorization: SnowRelay <secret>` and the relay checks the SHA-256, as for TCP. Each client connection is one QUIC stream: the first message is the assignment JSON, then the client's raw ClientHello. ALPN is `snow-relay-quic/1`, TLS 1.3. A relay that cannot start the sidecar logs `quic-unavailable` and carries on with TCP.
 - **Fallback.** A host keeps its TCP link all the time and dials QUIC in the background with a 2 s timeout, backing off up to 5 minutes. If UDP is blocked, nothing is shown to users and nothing breaks. When a host's QUIC packets stop for about 3.5 s, the relay sends new clients over TCP again. Clients already on a QUIC stream are not moved; they reconnect.
-- **Logs.** `quic-listening`, `quic-host-up`, `quic-host-down`, and `quic-auth-reject` come from the sidecar. A spliced client logs `transport: "quic"` or `"pool"`, and `quic-fallback` marks a stream the sidecar refused.
+- **Logs.** `quic-listening`, `quic-host-up`, `quic-host-down`, and `quic-auth-reject` come from the sidecar. A spliced client logs `transport: "quic"`, `"mux"` or `"pool"`, and `quic-fallback` marks a stream the sidecar refused.
 - **Build.** `vp run build:relay-quic` at the repository root builds the sidecar for the machine you are on, and `vp run test:relay-quic` tests it. The image builds it for musl in its own stage.
 
 ## Build and run
@@ -79,8 +79,26 @@ The bundle carries every dependency in one file, so the runtime image is Node pl
 
 - `Dockerfile` builds from the repository root (`docker build -f infra/vps-relay/Dockerfile -t t3-vps-relay:local .`) and needs BuildKit, the default in every current Docker. `Dockerfile.dockerignore` narrows the context to the relay's dependency closure.
 - `docker-compose.yml` is an example layout: config and TLS read-only beside it, `hooks.sqlite` on a named volume. Keep `init: true` — as PID 1 Node never receives SIGTERM, so every stop would wait out the kill timeout.
-- `install.sh` is the one-command path for a Linux VPS: Docker when missing, certificate copy, image build, config with minted host secrets, compose startup.
+- `install.sh` is the one-command path for a Linux VPS: Docker when missing, certificate copy, image build, config with minted host secrets, compose startup. `--behind-nginx` is the variant for a VPS whose nginx already owns port 443 (see below).
 - [docs/user/self-hosted-relay.md](../../docs/user/self-hosted-relay.md) is the operator guide: DNS, certificates, secrets, upgrades, backup, webhooks, troubleshooting.
+
+## Sharing port 443 with nginx
+
+A VPS that already serves websites through nginx on 443 can share the port without giving up either side. `nginx/snow-relay-stream.conf` is an nginx `stream` block that reads each connection's SNI with `ssl_preread` and hands the relay's names to the relay on a loopback port. Every other name goes to the sites nginx already serves. nginx never decrypts anything. It sends one PROXY protocol v1 line to either backend first, so the relay's logs and the sites' access logs keep the real client address.
+
+```sh
+sudo infra/vps-relay/install.sh --behind-nginx --relay-name relay.example.com --host mini.example.com
+```
+
+The flag makes the relay listen on `127.0.0.1:28443` with `"proxyProtocol": true`, publishes that port on loopback only, and writes `/etc/vps-relay/nginx-stream.conf` with one `map` line per name. It never edits nginx. Against an existing config without `proxyProtocol`, or a config on port 443, it stops with the migration steps instead of half applying the flag (the same steps are in `docs/user/self-hosted-relay.md`). The sample's header lists the changes nginx needs: include the file at the top level, move each `listen 443 ssl` to `listen 127.0.0.1:8443 ssl proxy_protocol` with `real_ip_header proxy_protocol`, then reload. `listen.proxyProtocol` is trusted blindly, so the relay port must stay unreachable from outside: anyone who can reach it can forge a client address.
+
+**Why nginx in front, not the relay.** The alternative is a relay on 443 that forwards every name it does not own to nginx, with a PROXY line of its own so the sites keep client addresses. That puts every website connection through this Node program: an upgrade, a crash or a memory spike of the relay takes the sites down, and its bugs become the machine's front door. With nginx in front, the relay can stop or restart and the sites do not notice; only the relay's names fail fast. nginx's stream proxy is also the better-tested L4 path. The cost is one edit to the existing `server` blocks: their `listen` line moves to loopback with `proxy_protocol`. Only the nginx variant is built and tested.
+
+**Idle timeout.** `proxy_timeout` is the time a connection may be silent in both directions. nginx's default of 10 minutes also cuts long idle WebSockets of the existing sites, so the sample raises it to one hour. A mux link never goes silent for long: the host pings every 10 seconds and the relay every 20.
+
+**HTTP-01 and port 80.** nginx keeps port 80 too, so certbot must answer through nginx's web root (`certbot certonly --webroot -w <web root> -d relay.example.com`) instead of `--standalone`.
+
+`vp run verify:nginx` checks all of this against a real nginx in Docker: the sample parses; an existing site answers its own name, an unknown name and a client without SNI; the site sees the real client address and the relay logs the same one; two mux links and 50 concurrent clients work through nginx; an idle connection is cut at `proxy_timeout` while the mux links survive it; the site keeps answering while the relay is down; and the legacy pool transport works through nginx. It needs Docker and pulls the pinned `nginx:1.29-alpine` image, touches no other machine, and is not part of CI. IPv6 (`listen [::]:443`) is not exercised: the test container has none.
 
 ## Config
 
@@ -95,6 +113,10 @@ The bundle carries every dependency in one file, so the runtime image is Node pl
 ```
 
 Certificate and database paths are relative to the config file. `hooks` may be omitted; the database then defaults to `hooks.sqlite` beside the config.
+
+Two optional keys: `"mux": false` makes the relay answer the mux upgrade with `400`, so every host uses the legacy pool; `"listen": { "proxyProtocol": true }` makes every connection start with a PROXY protocol v1 line, as nginx `stream` sends it. With it set, a connection without that line is closed.
+
+On `SIGTERM` the relay sends DRAIN to every host and waits up to 8 seconds for open streams before it closes the links. Hosts redial on their own. The compose files (`docker-compose.yml` and the one `install.sh` writes) give the container 15 seconds to stop.
 
 ## Webhooks
 
@@ -111,3 +133,5 @@ JSON lines on stdout: SNI, peer address, ClientHello size, byte counts, and dura
 ## Measure
 
 `vp run bench` reports p50 WebSocket echo round trips on loopback, direct to a test host and through the relay. It shows the relay process's own cost, not a network's.
+
+Loopback hides what multiplexing changes, which is round trips. `vp run bench:links` (`scripts/bench-links.ts`) compares the legacy pool with mux for a burst of new connections, one bulk transfer, and idle cost per host; run it where loopback has a delay, for example in a Linux container with `tc qdisc add dev lo root netem delay 75ms` (150 ms round trip on every connection). `vp run bench:window` times one stream over a long path and shows why the receive window grows. Both print their usage in the file header.

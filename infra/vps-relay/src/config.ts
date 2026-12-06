@@ -14,7 +14,11 @@ export const RelayConfigFile = Schema.Struct({
   listen: Schema.Struct({
     host: Schema.String,
     port: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65_535 })),
+    /** Every connection starts with a PROXY protocol v1 line, as nginx `stream` sends with `proxy_protocol on`. */
+    proxyProtocol: Schema.optionalKey(Schema.Boolean),
   }),
+  /** `false` answers the mux upgrade with 400, which sends every host back to the legacy stream pool. */
+  mux: Schema.optionalKey(Schema.Boolean),
   /** SNI that reaches the relay's own agent endpoints instead of a host. */
   relayName: HostName,
   /** Paths relative to the config file. */
@@ -43,7 +47,12 @@ export interface RelayHostEntry {
 }
 
 export interface RelayIdentity {
-  readonly listen: { readonly host: string; readonly port: number };
+  readonly listen: {
+    readonly host: string;
+    readonly port: number;
+    readonly proxyProtocol?: boolean;
+  };
+  readonly mux?: boolean;
   readonly relayName: string;
   readonly tls: { readonly key: Buffer; readonly cert: Buffer };
   /** Absolute path of the SQLite file that holds webhooks no host has acked. */
@@ -78,7 +87,12 @@ export const parseRelayConfig = (text: string, configDirectory: string): RelayId
   }
   const read = (path: string) => NodeFS.readFileSync(NodePath.resolve(configDirectory, path));
   return {
-    listen: file.listen,
+    listen: {
+      host: file.listen.host,
+      port: file.listen.port,
+      proxyProtocol: file.listen.proxyProtocol ?? false,
+    },
+    mux: file.mux ?? true,
     relayName: file.relayName,
     tls: { key: read(file.tls.keyFile), cert: read(file.tls.certFile) },
     hooks: {

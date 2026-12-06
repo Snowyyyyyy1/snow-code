@@ -72,7 +72,7 @@ it("shows the reason a private-network server blocks the relay", async () => {
   await expect.element(screen.getByRole("switch")).toBeDisabled();
 });
 
-it("names the transport clients reach the host over", async () => {
+it("says when clients reach the host over QUIC", async () => {
   const hostKeyPin = HostKeyPin.make("sha256/" + "b".repeat(43));
   await using screen = await render(
     <VpsRelaySettingsSection
@@ -81,7 +81,8 @@ it("names the transport clients reach the host over", async () => {
       status={{
         state: "connected",
         poolSize: 6,
-        transport: "quic",
+        transport: "mux",
+        quic: true,
         endpoint: { httpBaseUrl: "https://mini.example.com/", hostKeyPin },
       }}
       canEdit
@@ -89,5 +90,5 @@ it("names the transport clients reach the host over", async () => {
   );
   await expect
     .element(screen.getByRole("status"))
-    .toHaveTextContent("Relay connected · Idle streams: 6 · Transport: QUIC");
+    .toHaveTextContent("Relay connected · Relay links: 6 · Using QUIC");
 });

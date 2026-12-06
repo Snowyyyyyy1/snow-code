@@ -1,0 +1,173 @@
+// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- node:https and the mux session run in Node callbacks; the Effect fiber owns this link only through its cleanup.
+import * as NodeHttps from "node:https";
+import * as NodeTls from "node:tls";
+
+import {
+  VPS_RELAY_AUTH_SCHEME,
+  VPS_RELAY_MUX_MAX_LINKS,
+  VPS_RELAY_MUX_PROTOCOL,
+  VPS_RELAY_STREAM_PATH,
+  type VpsRelayProblem,
+  VpsRelayMuxReset,
+} from "@t3tools/contracts";
+import { MuxSession } from "@t3tools/shared/relayMux";
+import * as Duration from "effect/Duration";
+import * as Option from "effect/Option";
+
+import {
+  DIAL_TIMEOUT_MS,
+  decodeAssignment,
+  problemOf,
+  problemOfStatus,
+  reconnectDelay,
+  type RelayLinkInput,
+} from "./relayLinkSupport.ts";
+import { terminateRelayTls } from "./relayTls.ts";
+
+const NO_BYTES = new Uint8Array();
+const KEEPALIVE_MS = 30_000;
+const PING_INTERVAL_MS = 10_000;
+const DEAD_AFTER_MS = 30_000;
+
+export interface MuxLinkHandlers {
+  /** The relay does not know `snow-relay-mux/1`. Nothing was opened, so the caller may use the legacy pool. */
+  readonly fallback: () => void;
+  /** No link is left. `connected` says whether any link ever came up. */
+  readonly fail: (problem: VpsRelayProblem, connected: boolean) => void;
+}
+
+/**
+ * Keeps up to two mux links to the relay. The first decides whether the relay speaks mux; the
+ * second is a standby that redials on its own, so one lost link never takes the host offline.
+ * Returns its close.
+ */
+export const openMuxLink = (input: RelayLinkInput, handlers: MuxLinkHandlers): (() => void) => {
+  const { relay } = input;
+  const headers = { authorization: `${VPS_RELAY_AUTH_SCHEME} ${relay.secret}` };
+  const sessions = new Set<MuxSession>();
+  const pending = new Set<ReturnType<typeof NodeHttps.request>>();
+  let standbyTimer: ReturnType<typeof setTimeout> | undefined;
+  let standbyAttempts = 0;
+  let connected = false;
+  let closed = false;
+
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    clearTimeout(standbyTimer);
+    for (const request of pending) request.destroy();
+    for (const session of sessions) session.close();
+  };
+  const fail = (problem: VpsRelayProblem) => {
+    if (closed) return;
+    close();
+    handlers.fail(problem, connected);
+  };
+  const report = (problem?: VpsRelayProblem) => input.onPoolChange(sessions.size, problem, "mux");
+
+  const scheduleStandby = (problem: VpsRelayProblem) => {
+    if (closed) return;
+    report(problem);
+    standbyAttempts += 1;
+    standbyTimer ??= setTimeout(
+      () => {
+        standbyTimer = undefined;
+        if (sessions.size < VPS_RELAY_MUX_MAX_LINKS && pending.size === 0) dial();
+      },
+      Duration.toMillis(reconnectDelay(standbyAttempts)),
+    );
+  };
+
+  /** A dial or a live link failed: give up when it was the last one, else redial the standby. */
+  const lost = (problem: VpsRelayProblem) =>
+    sessions.size === 0 && pending.size === 0 ? fail(problem) : scheduleStandby(problem);
+
+  const attach = (socket: NodeTls.TLSSocket, head: Buffer) => {
+    // The relay's first PING can ride in the same record as the 101.
+    if (head.length > 0) socket.unshift(head);
+    socket.setNoDelay(true);
+    socket.setKeepAlive(true, KEEPALIVE_MS);
+    const session = new MuxSession({
+      socket,
+      role: "host",
+      limits: { pingIntervalMs: PING_INTERVAL_MS, deadAfterMs: DEAD_AFTER_MS },
+      onHooksPending: input.onHooksPending,
+      onStream: (stream, bytes) => {
+        const assignment = decodeAssignment(bytes.toString("utf8"));
+        if (Option.isNone(assignment) || assignment.value.serverName !== relay.hostName) {
+          return stream.reset(VpsRelayMuxReset.Refused);
+        }
+        input.onClient(
+          terminateRelayTls({
+            raw: stream,
+            initial: NO_BYTES,
+            secureContext: input.secureContext,
+            clientAddress: assignment.value.clientAddress,
+          }),
+        );
+      },
+      onClose: () => {
+        sessions.delete(session);
+        lost("unreachable");
+      },
+    });
+    sessions.add(session);
+    connected = true;
+    standbyAttempts = 0;
+    report();
+    if (sessions.size < VPS_RELAY_MUX_MAX_LINKS) dial();
+  };
+
+  function dial() {
+    if (closed) return;
+    const request = NodeHttps.request(new URL(VPS_RELAY_STREAM_PATH, relay.endpoint), {
+      method: "GET",
+      agent: false,
+      rejectUnauthorized: true,
+      ca: input.ca,
+      headers: { ...headers, connection: "Upgrade", upgrade: VPS_RELAY_MUX_PROTOCOL },
+    });
+    pending.add(request);
+    const timeout = setTimeout(
+      () => request.destroy(Object.assign(new Error("Mux dial timed out"), { code: "ETIMEDOUT" })),
+      DIAL_TIMEOUT_MS,
+    );
+    const settle = () => {
+      clearTimeout(timeout);
+      pending.delete(request);
+    };
+    request.once("upgrade", (response, socket, head) => {
+      settle();
+      if (closed) return socket.destroy();
+      if (
+        !(socket instanceof NodeTls.TLSSocket) ||
+        response.statusCode !== 101 ||
+        response.headers.upgrade?.toLowerCase() !== VPS_RELAY_MUX_PROTOCOL
+      ) {
+        socket.destroy();
+        return lost("protocol");
+      }
+      attach(socket, head);
+    });
+    request.once("response", (response) => {
+      settle();
+      response.destroy();
+      if (response.statusCode === 400 && !connected) {
+        close();
+        return handlers.fallback();
+      }
+      const problem = problemOfStatus(response.statusCode);
+      if (problem === "unauthorized") return fail(problem);
+      lost(problem);
+    });
+    request.once("error", (error) => {
+      settle();
+      lost(problemOf(error));
+    });
+    request.once("close", settle);
+    request.end();
+  }
+
+  dial();
+  return close;
+};

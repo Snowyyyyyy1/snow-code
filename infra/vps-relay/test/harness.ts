@@ -45,6 +45,26 @@ export const pinOfCertificate = (der: Buffer | string) =>
     new NodeCrypto.X509Certificate(der).publicKey.export({ type: "spki", format: "der" }),
   );
 
+/** Resolves `when` once `check` holds. Fixtures call `notify` whenever the state `check` reads changes. */
+export class Watch {
+  readonly #waiters = new Set<() => void>();
+  readonly notify = () => {
+    for (const run of this.#waiters) run();
+  };
+
+  when(check: () => boolean): Promise<void> {
+    return new Promise((resolve) => {
+      const run = () => {
+        if (!check()) return;
+        this.#waiters.delete(run);
+        resolve();
+      };
+      this.#waiters.add(run);
+      run();
+    });
+  }
+}
+
 /** Relay log events, awaitable. Create the wait before the action that causes the event. */
 export class EventLog {
   readonly events: Array<RelayLogEvent> = [];
@@ -76,11 +96,17 @@ export interface TestRelay {
 
 export const startTestRelay = async (
   limits: Partial<RelayLimits> = {},
-  options: { readonly databaseFile?: string; readonly quicTransport?: QuicTransport } = {},
+  options: {
+    readonly databaseFile?: string;
+    readonly mux?: boolean;
+    readonly proxyProtocol?: boolean;
+    readonly quicTransport?: QuicTransport;
+  } = {},
 ): Promise<TestRelay> => {
   const log = new EventLog();
   const relay = await startRelay({
-    listen: { host: "127.0.0.1", port: 0 },
+    listen: { host: "127.0.0.1", port: 0, proxyProtocol: options.proxyProtocol ?? false },
+    mux: options.mux ?? true,
     relayName: TEST_IDENTITIES.relay.name,
     tls: {
       key: Buffer.from(TEST_IDENTITIES.relay.key),

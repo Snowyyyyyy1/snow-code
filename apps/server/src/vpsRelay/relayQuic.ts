@@ -7,24 +7,19 @@ import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
 import type * as NodeTls from "node:tls";
 
-import { VpsRelayStreamAssignment, type VpsRelaySettings } from "@t3tools/contracts";
+import type { VpsRelaySettings } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 
+import { decodeAssignment, readAssignmentLine } from "./relayLinkSupport.ts";
 import { terminateRelayTls } from "./relayTls.ts";
 
-const ASSIGNMENT_LINE_LIMIT = 4_096;
 const ASSIGNMENT_TIMEOUT_MS = 10_000;
 const RESTART_BASE_MS = 5_000;
 const RESTART_CAP_MS = 300_000;
 const STOP_TIMEOUT_MS = 2_000;
 /** A sidecar that ran this long was healthy, so its next restart starts from the base delay. */
 const HEALTHY_MS = 60_000;
-
-const decodeAssignment = Schema.decodeUnknownOption(
-  Schema.fromJsonString(VpsRelayStreamAssignment),
-);
 
 export interface RelayQuicInput {
   readonly binary: string;
@@ -71,16 +66,9 @@ const openRelayQuic = (input: RelayQuicInput): (() => void) => {
   const server = NodeNet.createServer((socket) => {
     socket.on("error", () => {});
     const timer = setTimeout(() => socket.destroy(), ASSIGNMENT_TIMEOUT_MS);
-    let line = Buffer.alloc(0);
-    const onData = (chunk: Buffer) => {
-      const newline = chunk.indexOf(0x0a);
-      const part = newline < 0 ? chunk : chunk.subarray(0, newline);
-      if (line.length + part.length > ASSIGNMENT_LINE_LIMIT) return socket.destroy();
-      line = Buffer.concat([line, part]);
-      if (newline < 0) return;
+    socket.once("close", () => clearTimeout(timer));
+    readAssignmentLine(socket, (line, rest) => {
       clearTimeout(timer);
-      socket.off("data", onData);
-      socket.pause();
       const assignment = decodeAssignment(line.toString("utf8"));
       // The relay speaks for the SNI it routed; a stream for another name is not ours.
       if (Option.isNone(assignment) || assignment.value.serverName !== input.relay.hostName) {
@@ -89,14 +77,12 @@ const openRelayQuic = (input: RelayQuicInput): (() => void) => {
       input.onClient(
         terminateRelayTls({
           raw: socket,
-          initial: chunk.subarray(newline + 1),
+          initial: rest,
           secureContext: input.secureContext,
           clientAddress: assignment.value.clientAddress,
         }),
       );
-    };
-    socket.once("close", () => clearTimeout(timer));
-    socket.on("data", onData);
+    });
   });
 
   const scheduleRestart = (lasted: number) => {

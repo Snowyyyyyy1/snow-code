@@ -15,7 +15,7 @@ import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as WebhookDelivery from "../scheduledTasks/webhookDelivery.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { reconnectDelay } from "./relayLink.ts";
+import { reconnectDelay } from "./relayLinkSupport.ts";
 import * as VpsRelay from "./VpsRelay.ts";
 import { advertisedHttpBaseUrl } from "./VpsRelay.ts";
 

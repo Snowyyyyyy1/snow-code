@@ -8,6 +8,7 @@ import * as NodePath from "node:path";
 
 import { describe, expect, it } from "vite-plus/test";
 
+import { FakeMuxHost } from "../test/muxHost.ts";
 import {
   FakeHost,
   SECRETS,
@@ -156,6 +157,78 @@ describe("relay routing over a QUIC transport", () => {
     const closed = NodeEvents.EventEmitter.once(hostEnd, "close");
     answer(relayEnd);
     await closed;
+  });
+});
+
+/** A client that says hello for the mini host, then waits for the relay to log what it did. */
+const helloAndWait = async (relay: Awaited<ReturnType<typeof startTestRelay>>, result: string) => {
+  const client = NodeNet.connect(relay.port, "127.0.0.1");
+  client.on("error", ignore);
+  await NodeEvents.EventEmitter.once(client, "connect");
+  client.write(await captureClientHello(MINI.name));
+  await expect.poll(() => relay.log.events.some((event) => event.result === result)).toBe(true);
+  client.destroy();
+};
+
+describe("a host the relay reaches over TCP and QUIC", () => {
+  it("falls back to the mux link, not the pool and not offline, when QUIC refuses the stream", async () => {
+    const behaviour = { up: true, refuse: true };
+    const quic = localTransport(() => host, behaviour);
+    await using relay = await startTestRelay({}, { quicTransport: quic.transport });
+    using host = new FakeMuxHost(MINI, relay.port, SECRETS.mini);
+    await host.connect();
+
+    const ws = await openEcho(await connectPinned(relay.port, MINI.name, MINI_PIN), MINI.name);
+    expect(await echo(ws, "mux")).toBe(`${MINI.name}:mux`);
+    expect(relay.log.events.some((event) => event.ev === "quic-fallback")).toBe(true);
+    expect(relay.log.events.find((event) => event.result === "spliced")).toMatchObject({
+      transport: "mux",
+    });
+    expect(relay.log.events.some((event) => event.result === "host-offline")).toBe(false);
+    ws.terminate();
+  });
+
+  it("prefers QUIC to a mux link while QUIC is up", async () => {
+    const quic = localTransport(() => host, { up: true, refuse: false });
+    await using relay = await startTestRelay({}, { quicTransport: quic.transport });
+    using host = new FakeMuxHost(MINI, relay.port, SECRETS.mini);
+    await host.connect();
+
+    const ws = await openEcho(await connectPinned(relay.port, MINI.name, MINI_PIN), MINI.name);
+    expect(await echo(ws, "quic")).toBe(`${MINI.name}:quic`);
+    expect(relay.log.events.find((event) => event.result === "spliced")).toMatchObject({
+      transport: "quic",
+    });
+    expect(host.assignments).toEqual([]);
+    ws.terminate();
+  });
+});
+
+describe("when the relay counts a host as offline", () => {
+  it("does so with no control socket, no mux link and no QUIC connection", async () => {
+    const quic = localTransport(() => host, { up: false, refuse: false });
+    await using relay = await startTestRelay({}, { quicTransport: quic.transport });
+    using host = new FakeHost(MINI, relay.port, SECRETS.mini);
+    await helloAndWait(relay, "host-offline");
+    expect(quic.opened).toHaveLength(0);
+  });
+
+  it("does so when QUIC is up but refuses and no TCP link exists", async () => {
+    const quic = localTransport(() => host, { up: true, refuse: true });
+    await using relay = await startTestRelay({}, { quicTransport: quic.transport });
+    using host = new FakeHost(MINI, relay.port, SECRETS.mini);
+    await helloAndWait(relay, "host-offline");
+    expect(relay.log.events.some((event) => event.ev === "quic-fallback")).toBe(true);
+  });
+
+  it("does not while QUIC alone is up", async () => {
+    const quic = localTransport(() => host, { up: true, refuse: false });
+    await using relay = await startTestRelay({}, { quicTransport: quic.transport });
+    using host = new FakeHost(MINI, relay.port, SECRETS.mini, { refill: false });
+    const ws = await openEcho(await connectPinned(relay.port, MINI.name, MINI_PIN), MINI.name);
+    expect(await echo(ws, "only quic")).toBe(`${MINI.name}:only quic`);
+    expect(relay.log.events.some((event) => event.result === "host-offline")).toBe(false);
+    ws.terminate();
   });
 });
 

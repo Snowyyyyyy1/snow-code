@@ -4,7 +4,6 @@ import {
   type EnvironmentId,
   type VpsRelayProblem,
   type VpsRelayStatus,
-  type VpsRelayTransport,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { msg, useGT, useMessages } from "gt-react";
@@ -29,12 +28,6 @@ const PROBLEMS = {
   certificate: msg("The relay endpoint's TLS certificate could not be verified."),
   protocol: msg("The relay returned an unexpected response."),
 } satisfies Record<VpsRelayProblem, string>;
-
-const TRANSPORTS = {
-  quic: msg("QUIC"),
-  "tcp-mux": msg("TCP, multiplexed"),
-  legacy: msg("TCP, stream pool"),
-} satisfies Record<VpsRelayTransport, string>;
 
 const STATUS = {
   blocked: msg("Relay blocked"),
@@ -162,11 +155,11 @@ export function VpsRelaySettingsSection({
             <div>
               {statusLabel}
               {status?.state === "connected"
-                ? gt` · Idle streams: ${{ count: status.poolSize }}`
+                ? status.transport === "mux"
+                  ? gt` · Relay links: ${{ count: status.poolSize }}`
+                  : gt` · Idle streams: ${{ count: status.poolSize }}`
                 : null}
-              {status?.state === "connected" && status.transport
-                ? gt` · Transport: ${{ name: messages(TRANSPORTS[status.transport]) }}`
-                : null}
+              {status?.state === "connected" && status.quic ? gt` · Using QUIC` : null}
             </div>
             {statusProblem ? <div>{statusProblem}</div> : null}
           </div>

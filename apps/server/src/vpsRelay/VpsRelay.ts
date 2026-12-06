@@ -28,7 +28,8 @@ import * as WebhookDelivery from "../scheduledTasks/webhookDelivery.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import { drainHeldHooksOnce, makeHeldHooksClient } from "./heldHooks.ts";
 import { loadHostIdentity } from "./hostIdentity.ts";
-import { connectRelayLink, reconnectDelay } from "./relayLink.ts";
+import { connectRelayLink } from "./relayLink.ts";
+import { reconnectDelay } from "./relayLinkSupport.ts";
 import { connectRelayQuic } from "./relayQuic.ts";
 import { resolveRelayQuicBinary } from "./relayQuicBinary.ts";
 
@@ -156,7 +157,13 @@ const make = Effect.gen(function* () {
     // QUIC runs beside the TCP link and never replaces it: the relay routes a client over QUIC only
     // while this host holds a live QUIC connection, and every other client takes the TCP link.
     let quicActive = false;
-    let pool: { readonly poolSize: number; readonly problem?: VpsRelayProblem } | undefined;
+    let pool:
+      | {
+          readonly poolSize: number;
+          readonly transport: "mux" | "pool";
+          readonly problem?: VpsRelayProblem;
+        }
+      | undefined;
     // A late report from this generation must not overwrite the next one's status.
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
@@ -170,7 +177,8 @@ const make = Effect.gen(function* () {
           state: "connected",
           endpoint,
           poolSize: pool.poolSize,
-          transport: quicActive ? "quic" : "legacy",
+          transport: pool.transport,
+          ...(quicActive ? { quic: true } : {}),
           ...(pool.problem === undefined ? {} : { problem: pool.problem }),
         }),
       );
@@ -206,8 +214,8 @@ const make = Effect.gen(function* () {
           secureContext,
           onClient,
           onHooksPending: () => Queue.offerUnsafe(hookWakes, undefined),
-          onPoolChange: (poolSize, problem) => {
-            pool = { poolSize, ...(problem === undefined ? {} : { problem }) };
+          onPoolChange: (poolSize, problem, transport) => {
+            pool = { poolSize, transport, ...(problem === undefined ? {} : { problem }) };
             publishConnected();
           },
         }),

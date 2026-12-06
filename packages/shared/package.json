@@ -251,6 +251,14 @@
       "types": "./src/dpop.ts",
       "import": "./src/dpop.ts"
     },
+    "./relayMux": {
+      "types": "./src/relayMux.ts",
+      "import": "./src/relayMux.ts"
+    },
+    "./relayMuxFrames": {
+      "types": "./src/relayMuxFrames.ts",
+      "import": "./src/relayMuxFrames.ts"
+    },
     "./hostKeyPin": {
       "types": "./src/hostKeyPin.ts",
       "import": "./src/hostKeyPin.ts"

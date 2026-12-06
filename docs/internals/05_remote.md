@@ -68,6 +68,38 @@ through `/api/preview/tunnel` on the environment's own origin:
   on Linux, `lsof` on macOS), and a connection whose owner cannot be read is refused. On Windows
   the listeners do not check the owner.
 
+## The VPS relay link is a mux, not a pool
+
+[`infra/vps-relay`](../../infra/vps-relay/README.md) carries a client's TLS bytes to a host that has
+no open port. The frame contract is [`vpsRelay.ts`](../../packages/contracts/src/vpsRelay.ts); both
+ends run the one implementation in [`relayMux.ts`](../../packages/shared/src/relayMux.ts).
+
+- **The relay opens the stream, so there is no demand round trip.** The old pool made a client wait
+  for the host to dial a spare connection whenever the pool ran dry. A mux host keeps one or two
+  links and the relay sends SYN plus the ClientHello at once. The legacy pool stays for old hosts
+  and old relays; a host falls back only when the relay answers `400` to the upgrade, never on
+  `401` or `503`.
+- **The receive window must grow.** A fixed 256 KiB window moves 256 KiB per round trip per
+  stream: 0.9 MiB/s at 150 ms, against about 10 MiB/s over 16 MiB with doubling up to 4 MiB
+  (`scripts/bench-window.ts`). The window grows only
+  when updates arrive faster than the round trip, and a per-link budget (32 MiB) stops the growth.
+  It does not cap what a full link can hold: 256 streams start with 256 KiB each, so 64 MiB of
+  received bytes can sit in memory at once. A payload that is a small part of its read chunk is
+  copied out of it, so a buffered byte never pins more than about two bytes of memory.
+- **Control frames skip credit.** PING, PONG, DRAIN and WINDOW_UPDATE never wait for window, and a
+  link stops writing while its socket is full. A stalled stream therefore delays neither another
+  stream nor the PING that detects a dead link. Nothing else limits them, so the queue of control
+  frames is bounded in bytes: a peer that floods PINGs and never reads the PONGs loses its link.
+- **The inner session is TLS 1.3 with ALPN `http/1.1`, never `h2`.** iOS `URLSessionWebSocketTask`
+  and Android OkHttp cannot open a WebSocket over HTTP/2. Session tickets work because every
+  connection shares one `SecureContext`; resumption saves the certificate signature, not a round
+  trip, since a TLS 1.3 handshake costs one either way.
+- **Trust in `proxyProtocol` is total.** With `listen.proxyProtocol` the relay believes the client
+  address in the first line. Bind it to loopback behind nginx `stream`, which owns port 443 and
+  leaves the existing sites alone when the relay stops. nginx's `proxy_timeout` (default 10
+  minutes) cuts idle WebSockets of those sites, so the sample raises it; the host pings a mux link every 10
+  seconds and the relay every 20, so it never goes silent.
+
 ## Access and process ownership are separate
 
 - Tailscale supplies an endpoint for normal pairing; auth remains the environment's responsibility.
@@ -93,7 +125,9 @@ feature flag and the relay needs `"quic": { "enabled": true }`.
   crashed server leaves no orphan. Bytes cross a unix socket. A sidecar that cannot start leaves the
   TCP link as it was.
 - **Fallback happens per new client.** The relay asks `isUp(host)` before each client and falls
-  back to the TCP pool when the sidecar refuses the stream. Open streams never move; they end with
+  back to the TCP link (`pickLink` mux, else a pooled idle stream, else the wait queue) when the
+  sidecar refuses the stream. A closing relay drops the client before it considers QUIC. A host
+  counts as offline only with no control socket, no mux link and no live QUIC connection. Open streams never move; they end with
   their QUIC connection and the client reconnects.
 - **Silent UDP needs its own detector.** quinn reports a dead peer only at the idle timeout (8 s).
   The relay samples the UDP receive count every 100 ms and treats a host as down after 3.5 s

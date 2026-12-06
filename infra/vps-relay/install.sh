@@ -10,6 +10,9 @@
 #   4. mints one secret per host and writes /etc/vps-relay/config.json
 #   5. writes /etc/vps-relay/docker-compose.yml and starts the service
 #
+# With --behind-nginx the relay does not take port 443: nginx keeps it and hands the relay's
+# names to a loopback port (see infra/vps-relay/nginx/snow-relay-stream.conf).
+#
 # What it cannot do, because no script on this machine can: point DNS at this
 # server and satisfy a certificate authority's domain check. Both are listed
 # as numbered steps in the output and in docs/user/self-hosted-relay.md.
@@ -26,6 +29,8 @@ CERT_GIVEN=0
 INSTALL_DOCKER=1
 FORCE_CONFIG=0
 SKIP_START=0
+BEHIND_NGINX=0
+PUBLISH_UDP=0
 PORT=""
 HOSTS=()
 
@@ -41,7 +46,15 @@ Options:
   --cert PATH           certificate chain PEM for the relay name
                         (default: /etc/letsencrypt/live/<relay-name>/fullchain.pem)
   --key PATH            private key PEM (default: privkey.pem beside the certificate)
-  --port N              public TCP port for the relay (default: existing port, or 443)
+  --port N              TCP port the relay listens on (default: existing port, or 443;
+                        28443 with --behind-nginx)
+  --behind-nginx        share port 443 with nginx: the relay listens on loopback and expects
+                        a PROXY protocol line from nginx `stream`. Writes
+                        /etc/vps-relay/nginx-stream.conf for you to include; nginx itself
+                        is never edited
+  --publish-udp         with --behind-nginx, also publish UDP 443 to the relay for the optional
+                        QUIC link (needs UDP 443 free: no nginx HTTP/3 listener). Without
+                        --behind-nginx the UDP port is always published
   --no-install-docker   fail instead of installing Docker when missing
   --force-config        overwrite an existing /etc/vps-relay/config.json
   --skip-start          write configuration but do not start the service
@@ -57,6 +70,8 @@ while [ $# -gt 0 ]; do
     --cert) need_value "$@"; CERT_FILE=$2; CERT_GIVEN=1; shift 2 ;;
     --key) need_value "$@"; KEY_FILE=$2; CERT_GIVEN=1; shift 2 ;;
     --port) need_value "$@"; PORT=$2; shift 2 ;;
+    --behind-nginx) BEHIND_NGINX=1; shift ;;
+    --publish-udp) PUBLISH_UDP=1; shift ;;
     --no-install-docker) INSTALL_DOCKER=0; shift ;;
     --force-config) FORCE_CONFIG=1; shift ;;
     --skip-start) SKIP_START=1; shift ;;
@@ -83,6 +98,25 @@ if [ -f "$CONFIG_DIR/config.json" ] && [ "$FORCE_CONFIG" = 0 ]; then
     PORT=$(grep -o '"port"[^,}]*' "$CONFIG_DIR/config.json" | sed 's/.*: *//; s/[^0-9].*$//' || true)
     grep -qE '^[0-9]+$' <<<"$PORT" || fail "could not read listen.port from $CONFIG_DIR/config.json; pass --port"
   fi
+  # A rerun keeps the sharing mode the first install chose. The flag cannot change it: only the
+  # config decides whether the relay expects a PROXY line.
+  if grep -qE '"proxyProtocol": *true' "$CONFIG_DIR/config.json"; then
+    BEHIND_NGINX=1
+  elif [ "$BEHIND_NGINX" = 1 ]; then
+    cat >&2 <<EOF
+error: --behind-nginx cannot change an existing relay: $CONFIG_DIR/config.json has no
+"proxyProtocol": true, so the relay would reject the PROXY line nginx sends.
+
+To move this relay behind nginx without new host secrets:
+  1. set "listen" in $CONFIG_DIR/config.json to
+       { "host": "0.0.0.0", "port": 28443, "proxyProtocol": true }
+  2. rerun this script with --behind-nginx (it republishes the port on loopback only)
+  3. include $CONFIG_DIR/nginx-stream.conf in nginx, move its sites to the loopback
+     listener the file's header describes, and reload nginx
+Or reinstall with --force-config, which mints new host secrets.
+EOF
+    exit 1
+  fi
   if [ ${#HOSTS[@]} -gt 0 ]; then
     say "note: $CONFIG_DIR/config.json exists and is kept; --host is ignored."
     say "      add hosts by editing the file or rerun with --force-config (mints new secrets)."
@@ -93,7 +127,10 @@ else
   [ -n "$RELAY_NAME" ] || fail "--relay-name is required (see --help)"
   [ ${#HOSTS[@]} -gt 0 ] || fail "at least one --host is required (see --help)"
 fi
-[ -n "$PORT" ] || PORT=443
+if [ -z "$PORT" ]; then
+  if [ "$BEHIND_NGINX" = 1 ]; then PORT=28443; else PORT=443; fi
+fi
+[ "$BEHIND_NGINX" = 0 ] || [ "$PORT" != 443 ] || fail "behind nginx the relay needs a port other than 443, which nginx owns (the default is 28443)"
 grep -qE "$HOSTNAME_RE" <<<"$RELAY_NAME" || fail "--relay-name must be a DNS name like relay.example.com"
 grep -qE '^[0-9]+$' <<<"$PORT" && [ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ] || fail "--port must be a TCP port number"
 for name in ${HOSTS[@]+"${HOSTS[@]}"}; do
@@ -131,17 +168,23 @@ if [ "$CERT_GIVEN" = 0 ] \
   KEY_FILE="$CONFIG_DIR/tls/relay.key"
 fi
 if [ ! -r "$CERT_FILE" ] || [ ! -r "${KEY_FILE:-/dev/null}" ]; then
+  if [ "$BEHIND_NGINX" = 1 ]; then
+    # nginx already owns port 80, so certbot answers through its web root.
+    CERTBOT_COMMAND="certbot certonly --webroot -w /var/www/html -d $RELAY_NAME   (your site's web root)"
+  else
+    CERTBOT_COMMAND="certbot certonly --standalone --http-01 -d $RELAY_NAME"
+  fi
   cat >&2 <<EOF
 error: no certificate for $RELAY_NAME found.
   looked at: $CERT_FILE and ${KEY_FILE:-<unset>}
 
 A host validates this certificate against the public CA system store, so a
 self-signed certificate will not do. The usual way is Let's Encrypt with the
-HTTP-01 challenge, which needs only port 80 free (the relay uses 443):
+HTTP-01 challenge, which needs only port 80:
 
   1. point an A/AAAA record for $RELAY_NAME at this server and wait for DNS
   2. apt-get install certbot   (or your distribution's package)
-  3. certbot certonly --standalone --http-01 -d $RELAY_NAME
+  3. $CERTBOT_COMMAND
   4. rerun this script
 
 If you terminate port 80 with something else, use DNS-01 or copy a certificate
@@ -178,6 +221,8 @@ chmod 0600 "$CONFIG_DIR/tls/relay.key"
 SECRET_LINES=()
 if [ "$EXISTING" = 0 ]; then
   HOST_ENTRIES=""
+  PROXY_PROTOCOL_FIELD=""
+  [ "$BEHIND_NGINX" = 0 ] || PROXY_PROTOCOL_FIELD=', "proxyProtocol": true'
   for name in "${HOSTS[@]}"; do
     OUT=$(docker run --rm "$IMAGE" secret "$name")
     SECRET=$(printf '%s\n' "$OUT" | sed -n '2s/^  //p')
@@ -192,7 +237,7 @@ if [ "$EXISTING" = 0 ]; then
   done
   cat > "$CONFIG_DIR/config.json" <<EOF
 {
-  "listen": { "host": "0.0.0.0", "port": $PORT },
+  "listen": { "host": "0.0.0.0", "port": $PORT$PROXY_PROTOCOL_FIELD },
   "relayName": "$RELAY_NAME",
   "tls": { "certFile": "tls/relay.crt", "keyFile": "tls/relay.key" },
   "hooks": { "databaseFile": "/var/lib/vps-relay/hooks.sqlite" },
@@ -206,6 +251,24 @@ fi
 
 # --- 5. Compose file and start -----------------------------------------------------
 
+PUBLISH=""
+[ "$BEHIND_NGINX" = 0 ] || PUBLISH="127.0.0.1:"
+# UDP is for the optional QUIC link; nothing listens on it until config.json sets "quic". Hosts
+# dial the port in the relay's endpoint URL, so behind nginx the public UDP port is 443 and maps to
+# the relay's port. That needs UDP 443 free (an nginx HTTP/3 listener would own it), so there it is
+# opt-in.
+UDP_PORT_LINE='      # UDP is for the optional QUIC link; nothing listens on it until config.json sets "quic".
+      - "'"$PORT:$PORT"'/udp"
+'
+if [ "$BEHIND_NGINX" = 1 ]; then
+  if [ "$PUBLISH_UDP" = 1 ]; then
+    UDP_PORT_LINE='      # Public UDP 443 for the optional QUIC link. Hosts dial the endpoint port, so it must stay 443.
+      - "443:'"$PORT"'/udp"
+'
+  else
+    UDP_PORT_LINE=""
+  fi
+fi
 cat > "$CONFIG_DIR/docker-compose.yml" <<EOF
 # Generated by install.sh. The control surface is:
 #   docker compose -f /etc/vps-relay/docker-compose.yml up -d|stop|logs -f|ps
@@ -218,10 +281,12 @@ services:
     # to PID 1), so without this every stop waits out the full kill timeout.
     init: true
     restart: unless-stopped
+    # Behind nginx the port is published on loopback only: anyone who reaches it could forge
+    # the client address in the PROXY line.
     ports:
-      - "$PORT:$PORT"
-      # UDP is for the optional QUIC link; nothing listens on it until config.json sets "quic".
-      - "$PORT:$PORT/udp"
+      - "$PUBLISH$PORT:$PORT"
+$UDP_PORT_LINE    # A stop lets the relay drain open streams (8 s) before Docker kills it.
+    stop_grace_period: 15s
     volumes:
       - /etc/vps-relay/config.json:/etc/vps-relay/config.json:ro
       - /etc/vps-relay/tls:/etc/vps-relay/tls:ro
@@ -229,11 +294,12 @@ services:
     healthcheck:
       # A TLS handshake against the relay name proves the listener and the
       # certificate both work, and logs nothing because no HTTP byte follows.
+      # With proxyProtocol on, the probe sends the PROXY line a front proxy would.
       test:
         - CMD
         - node
         - -e
-        - "const c=require('/etc/vps-relay/config.json');const s=require('node:tls').connect({host:'127.0.0.1',port:c.listen.port,servername:c.relayName,rejectUnauthorized:false},()=>process.exit(0));s.on('error',()=>process.exit(1))"
+        - "const c=require('/etc/vps-relay/config.json');const n=require('node:net').connect(c.listen.port,'127.0.0.1',()=>{if(c.listen.proxyProtocol)n.write('PROXY UNKNOWN\\\\r\\\\n');require('node:tls').connect({socket:n,servername:c.relayName,rejectUnauthorized:false},()=>process.exit(0)).on('error',()=>process.exit(1))});n.on('error',()=>process.exit(1))"
       interval: 30s
       timeout: 5s
       start_period: 5s
@@ -270,10 +336,34 @@ else
   say "The relay is installed and not started (--skip-start)."
   say "Start it with: docker compose -f $CONFIG_DIR/docker-compose.yml up -d"
 fi
-if [ "$PORT" = 443 ]; then
+# Behind nginx, clients and hosts still use 443; $PORT is only the loopback port.
+if [ "$PORT" = 443 ] || [ "$BEHIND_NGINX" = 1 ]; then
   ENDPOINT_URL="https://$RELAY_NAME"
 else
   ENDPOINT_URL="https://$RELAY_NAME:$PORT"
+fi
+NGINX_NOTE=""
+
+if [ "$BEHIND_NGINX" = 1 ]; then
+  # One map line per name the relay answers to, so no wildcard can capture a site's name.
+  MAP_LINES="        $RELAY_NAME  snow_relay;"
+  for name in $(grep -o '"name": *"[^"]*"' "$CONFIG_DIR/config.json" | sed 's/.*: *"//; s/"$//'); do
+    MAP_LINES="$MAP_LINES"$'\n'"        $name  snow_relay;"
+  done
+  awk -v map="$MAP_LINES" -v port="$PORT" '
+    /^ +\.?relay\.example\.com +snow_relay;/ { if (!done) print map; done = 1; next }
+    { sub(/127\.0\.0\.1:28443/, "127.0.0.1:" port); print }
+  ' "$REPO_ROOT/infra/vps-relay/nginx/snow-relay-stream.conf" > "$CONFIG_DIR/nginx-stream.conf"
+  # Ends with a newline, which leaves a blank line before the next section.
+  NGINX_NOTE="
+nginx keeps port 443 and hands the relay's names to 127.0.0.1:$PORT. Nothing in nginx
+was changed. To switch it over:
+  1. include $CONFIG_DIR/nginx-stream.conf at the top level of nginx.conf
+  2. move every existing \"listen 443 ssl\" to \"listen 127.0.0.1:8443 ssl proxy_protocol\"
+     and add \"set_real_ip_from 127.0.0.1; real_ip_header proxy_protocol;\" to those servers
+  3. nginx -t && nginx -s reload
+The header of $CONFIG_DIR/nginx-stream.conf explains each step.
+"
 fi
 
 if [ ${#SECRET_LINES[@]} -gt 0 ]; then
@@ -294,7 +384,7 @@ DNS checklist — no script can do this part for you:
   3. Keep port 80 reachable if you renew with certbot's HTTP-01, and copy the
      renewed certificate into $CONFIG_DIR/tls/ (a renewal hook can do this —
      see docs/user/self-hosted-relay.md).
-
+$NGINX_NOTE
 Webhooks for a host are accepted at:
   $ENDPOINT_URL/v1/hooks/<host>/<hookId>/<token>
 
