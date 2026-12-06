@@ -2149,6 +2149,336 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     }),
   );
 
+  it.effect(
+    "starts a fresh user turn during a completed turn's checkpoint capture while keeping provider-turn.start behind the capture",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const threadId = ThreadId.make("runtime-start-during-capture");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:create`),
+          threadId,
+          projectId: ProjectId.make("runtime-start-during-capture-project"),
+          title: "Start during capture",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:first`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:first`),
+          text: "First turn.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        const initial = yield* orchestrator.getThreadProjection(threadId);
+        const firstRun = initial.runs[0]!;
+        const scopeId = initial.checkpointScopes[0]!.id;
+        yield* outbox.cancelUnsettled({
+          threadId,
+          effectTypes: ["provider-turn.start", "thread-title.generate"],
+          reason: "provider start not under test",
+        });
+        const captureEffectId = `effect:checkpoint.capture:${firstRun.id}`;
+        const now = yield* DateTime.now;
+        yield* eventSink.writeWithEffects({
+          commandId: CommandId.make(`${threadId}:first-completed`),
+          events: [
+            {
+              id: EventId.make(`${threadId}:first-completed-event`),
+              type: "run.updated",
+              threadId,
+              runId: firstRun.id,
+              occurredAt: now,
+              payload: { ...firstRun, status: "completed", startedAt: now, completedAt: now },
+            },
+          ],
+          effects: [
+            {
+              id: captureEffectId,
+              commandId: CommandId.make(`${threadId}:capture`),
+              threadId,
+              request: { type: "checkpoint.capture", runId: firstRun.id, scopeId },
+              availableAt: DateTime.makeUnsafe(0),
+            },
+          ],
+        });
+        const workerId = "runtime-start-during-capture-worker";
+        const claimedCapture = yield* outbox.claimNext({ workerId });
+        assert.equal(Option.getOrThrow(claimedCapture).id, captureEffectId);
+
+        const secondCommandId = CommandId.make(`${threadId}:second`);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: secondCommandId,
+          threadId,
+          messageId: MessageId.make(`${threadId}:second`),
+          text: "Follow up while capture is slow.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        const afterSecond = yield* orchestrator.getThreadProjection(threadId);
+        const secondRun = afterSecond.runs.find((candidate) => candidate.ordinal === 2)!;
+        assert.equal(secondRun.status, "starting");
+        const secondStartEffect = (yield* outbox.listByCommandId(secondCommandId)).find(
+          (effect) =>
+            effect.request.type === "provider-turn.start" && effect.request.runId === secondRun.id,
+        );
+        assert.isDefined(secondStartEffect);
+        assert.equal(secondStartEffect!.status, "pending");
+
+        // While checkpoint.capture is running, this thread's provider-turn.start cannot be claimed.
+        const whileCapturing = yield* outbox.claimNext({ workerId: `${workerId}-2` });
+        if (Option.isSome(whileCapturing)) {
+          assert.notEqual(whileCapturing.value.threadId, threadId);
+        }
+        assert.equal(Option.getOrThrow(yield* outbox.get(secondStartEffect!.id)).status, "pending");
+
+        assert.isTrue(yield* outbox.succeed({ effectId: captureEffectId, workerId }));
+        yield* outbox.cancelUnsettled({
+          threadId,
+          effectTypes: ["provider-turn.start"],
+          reason: "cleanup test effects",
+        });
+      }),
+  );
+
+  it.effect(
+    "promotes an already-queued run on explicit queued-run.start while checkpoint capture runs, and still holds fresh sends behind a pending steer",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const threadId = ThreadId.make("runtime-send-now-during-capture");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:create`),
+          threadId,
+          projectId: ProjectId.make("runtime-send-now-during-capture-project"),
+          title: "Send now during capture",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:first`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:first`),
+          text: "First turn.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:queued`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:queued`),
+          text: "Queued turn.",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+        });
+        const initial = yield* orchestrator.getThreadProjection(threadId);
+        const firstRun = initial.runs.find((candidate) => candidate.ordinal === 1)!;
+        const queuedRun = initial.runs.find((candidate) => candidate.ordinal === 2)!;
+        const scopeId = initial.checkpointScopes[0]!.id;
+        yield* outbox.cancelUnsettled({
+          threadId,
+          effectTypes: ["provider-turn.start", "thread-title.generate"],
+          reason: "provider start not under test",
+        });
+        const captureEffectId = `effect:checkpoint.capture:${firstRun.id}`;
+        const now = yield* DateTime.now;
+        yield* eventSink.writeWithEffects({
+          commandId: CommandId.make(`${threadId}:first-completed`),
+          events: [
+            {
+              id: EventId.make(`${threadId}:first-completed-event`),
+              type: "run.updated",
+              threadId,
+              runId: firstRun.id,
+              occurredAt: now,
+              payload: { ...firstRun, status: "completed", startedAt: now, completedAt: now },
+            },
+          ],
+          effects: [
+            {
+              id: captureEffectId,
+              commandId: CommandId.make(`${threadId}:capture`),
+              threadId,
+              request: { type: "checkpoint.capture", runId: firstRun.id, scopeId },
+              availableAt: DateTime.makeUnsafe(0),
+            },
+          ],
+        });
+        const workerId = "runtime-send-now-during-capture-worker";
+        assert.equal(Option.getOrThrow(yield* outbox.claimNext({ workerId })).id, captureEffectId);
+
+        yield* orchestrator.dispatch({
+          type: "queued-run.start",
+          commandId: CommandId.make(`${threadId}:send-now`),
+          threadId,
+          runId: queuedRun.id,
+        });
+        const afterSendNow = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(
+          afterSendNow.runs.find((candidate) => candidate.id === queuedRun.id)?.status,
+          "starting",
+        );
+        const startEffects = yield* outbox.listByCommandId(
+          CommandId.make(`command:system:start-queued:${queuedRun.id}`),
+        );
+        assert.equal(startEffects.length, 1);
+        assert.equal(startEffects[0]!.request.type, "provider-turn.start");
+        assert.equal(startEffects[0]!.status, "pending");
+
+        assert.isTrue(yield* outbox.succeed({ effectId: captureEffectId, workerId }));
+        yield* outbox.cancelUnsettled({
+          threadId,
+          effectTypes: ["provider-turn.start"],
+          reason: "cleanup test effects",
+        });
+
+        // A pending unread steer on a completed run still keeps a fresh send queued behind capture.
+        const steerThreadId = ThreadId.make("runtime-steer-during-capture");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${steerThreadId}:create`),
+          threadId: steerThreadId,
+          projectId: ProjectId.make("runtime-steer-during-capture-project"),
+          title: "Steer during capture",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${steerThreadId}:first`),
+          threadId: steerThreadId,
+          messageId: MessageId.make(`${steerThreadId}:first`),
+          text: "First turn.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        const steerInitial = yield* orchestrator.getThreadProjection(steerThreadId);
+        const steerFirstRun = steerInitial.runs[0]!;
+        const steerScopeId = steerInitial.checkpointScopes[0]!.id;
+        const steerCaptureId = `effect:checkpoint.capture:${steerFirstRun.id}`;
+        yield* outbox.cancelUnsettled({
+          threadId: steerThreadId,
+          effectTypes: ["provider-turn.start", "thread-title.generate"],
+          reason: "provider start not under test",
+        });
+        yield* eventSink.writeWithEffects({
+          commandId: CommandId.make(`${steerThreadId}:first-completed-with-steer`),
+          events: [
+            {
+              id: EventId.make(`${steerThreadId}:first-completed-event`),
+              type: "run.updated",
+              threadId: steerThreadId,
+              runId: steerFirstRun.id,
+              occurredAt: now,
+              payload: { ...steerFirstRun, status: "completed", startedAt: now, completedAt: now },
+            },
+            {
+              id: EventId.make(`${steerThreadId}:pending-steer-item`),
+              type: "turn-item.updated",
+              threadId: steerThreadId,
+              runId: steerFirstRun.id,
+              nodeId: steerFirstRun.rootNodeId!,
+              providerInstanceId: modelSelection.instanceId,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make(`${steerThreadId}:pending-steer`),
+                threadId: steerThreadId,
+                runId: steerFirstRun.id,
+                nodeId: steerFirstRun.rootNodeId!,
+                providerThreadId: steerFirstRun.providerThreadId!,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 2,
+                status: "pending",
+                title: null,
+                startedAt: null,
+                completedAt: null,
+                updatedAt: now,
+                type: "user_message",
+                messageId: MessageId.make(`${steerThreadId}:steer-msg`),
+                inputIntent: "steer",
+                text: "Unread steer.",
+                attachments: [],
+                createdBy: "user",
+                creationSource: "web",
+              },
+            },
+          ],
+          effects: [
+            {
+              id: steerCaptureId,
+              commandId: CommandId.make(`${steerThreadId}:capture`),
+              threadId: steerThreadId,
+              request: {
+                type: "checkpoint.capture",
+                runId: steerFirstRun.id,
+                scopeId: steerScopeId,
+              },
+              availableAt: DateTime.makeUnsafe(0),
+            },
+          ],
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${steerThreadId}:second`),
+          threadId: steerThreadId,
+          messageId: MessageId.make(`${steerThreadId}:second`),
+          text: "Sent after unread steer.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        const afterSteerSecond = yield* orchestrator.getThreadProjection(steerThreadId);
+        assert.equal(
+          afterSteerSecond.runs.find((candidate) => candidate.ordinal === 2)?.status,
+          "queued",
+        );
+        yield* outbox.cancelUnsettled({
+          threadId: steerThreadId,
+          effectTypes: ["checkpoint.capture"],
+          reason: "cleanup test effects",
+        });
+      }),
+  );
+
   // regression: one coordinator's busy lock held up every other coordinator's question wake
   it.effect("wakes an idle coordinator for its task's question while another's lock is busy", () =>
     Effect.gen(function* () {

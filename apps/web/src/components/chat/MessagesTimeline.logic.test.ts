@@ -670,6 +670,12 @@ describe("deriveMessagesTimelineRows", () => {
     });
     expect(ended.some((row) => row.kind === "thinking")).toBe(false);
 
+    const queued = deriveMessagesTimelineRows({
+      ...input,
+      latestRun: { ...input.latestRun, status: "queued" },
+    });
+    expect(queued.some((row) => row.kind === "thinking")).toBe(false);
+
     const streamingReply = deriveMessagesTimelineRows({
       ...input,
       timelineEntries: [

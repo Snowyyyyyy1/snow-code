@@ -2001,10 +2001,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return false;
   });
 
+  type CaptureHoldPolicy = "hold" | "start_if_queue_empty" | "start_queued";
+
   // Runs in every command transaction; avoid reading thousands of finished leaf nodes.
   const readCommandProjection = (
     threadId: ThreadId,
     recent?: ProjectionRecordFilter["recentCommandRuns"],
+    captureHoldPolicy: CaptureHoldPolicy = "hold",
   ) =>
     projectionStore
       .getThreadRecords(
@@ -2046,17 +2049,44 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           visibleTurnItems: [],
           updatedAt: records.thread.updatedAt,
         })),
-        Effect.flatMap(holdRunAwaitingCapture),
+        Effect.flatMap((projection) => holdRunAwaitingCapture(projection, captureHoldPolicy)),
         Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
       );
 
-  // Commands decide as if the latest run were still `waiting` until its turn-end capture commits:
-  // the capture keeps the thread's effect lane, and steers and queued turns must line up behind it.
+  const hasPendingSteersForRun = Effect.fn("Orchestrator.hasPendingSteersForRun")(function* (
+    projection: Pick<OrchestrationV2ThreadProjection, "thread" | "turnItems">,
+    runId: RunId,
+  ) {
+    if (
+      projection.turnItems.some(
+        (item) => item.type === "user_message" && item.runId === runId && item.status === "pending",
+      )
+    ) {
+      return true;
+    }
+    const unsettledSteers = yield* effectOutbox
+      .listUnsettledSteerEffectIds(projection.thread.id)
+      .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>));
+    return unsettledSteers.length > 0;
+  });
+
+  // Commands decide as if the latest run were still `waiting` until its turn-end capture commits,
+  // unless a fresh turn or explicit queue start has no pending steers ahead of it — the outbox
+  // lane still serializes `provider-turn.start` behind the capture.
   const holdRunAwaitingCapture = Effect.fn("Orchestrator.holdRunAwaitingCapture")(function* (
     projection: OrchestrationV2ThreadProjection,
+    policy: CaptureHoldPolicy = "hold",
   ) {
     const latest = latestStartedRun(projection.runs);
     if (latest === undefined || !(yield* awaitsCheckpointCapture(latest))) return projection;
+    if (
+      policy === "start_queued" ||
+      (policy === "start_if_queue_empty" && !projection.runs.some((run) => run.status === "queued"))
+    ) {
+      if (!(yield* hasPendingSteersForRun(projection, latest.id))) {
+        return projection;
+      }
+    }
     return {
       ...projection,
       runs: projection.runs.map((run) =>
@@ -2164,6 +2194,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       threadId: ThreadId,
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
       recent?: ProjectionRecordFilter["recentCommandRuns"],
+      captureHoldPolicy: CaptureHoldPolicy = "hold",
     ) {
       const pending = (yield* Ref.get(events)).filter((event) => event.threadId === threadId);
       const created = pending.find(
@@ -2175,7 +2206,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // A thread created here has no stored row: create and fork refuse used ids, delegation derives a fresh one.
       let projection: OrchestrationV2ThreadProjection;
       if (created === undefined) {
-        projection = yield* readCommandProjection(threadId, recent);
+        projection = yield* readCommandProjection(threadId, recent, captureHoldPolicy);
       } else {
         projection = emptyProjection(created);
       }
@@ -2735,7 +2766,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (runId) => (runId === undefined ? [] : [runId]),
         ),
       };
-      let projection = yield* readCommandProjection(threadId, recentRuns);
+      const captureHoldPolicy: CaptureHoldPolicy =
+        options?.userStarted === true ? "start_queued" : "hold";
+      let projection = yield* readCommandProjection(threadId, recentRuns, captureHoldPolicy);
       if (
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
@@ -2747,7 +2780,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
 
       if (yield* cancelStaleQuestionWakes(projection)) {
-        projection = yield* readCommandProjection(threadId, recentRuns);
+        projection = yield* readCommandProjection(threadId, recentRuns, captureHoldPolicy);
       }
       let storedQueuedRun =
         options?.queuedRunId === undefined
@@ -2762,7 +2795,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* writeSystemEvents(
           queuedRunCancellationEvents(projection, storedQueuedRun, yield* DateTime.now),
         );
-        projection = yield* readCommandProjection(threadId, recentRuns);
+        projection = yield* readCommandProjection(threadId, recentRuns, captureHoldPolicy);
         storedQueuedRun = nextQueuedRun(projection);
       }
       // A wake that outlived some of its pull requests tells only the current ones.
@@ -2784,7 +2817,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         ]);
         const runId = storedQueuedRun.id;
-        projection = yield* readCommandProjection(threadId, recentRuns);
+        projection = yield* readCommandProjection(threadId, recentRuns, captureHoldPolicy);
         storedQueuedRun = projection.runs.find((run) => run.id === runId);
       }
       if (storedQueuedRun === undefined) {
@@ -3010,7 +3043,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (selectionChanged &&
           projection.thread.modelSelection.instanceId !== queuedRun.providerInstanceId)
       ) {
-        projection = yield* readCommandProjection(threadId);
+        projection = yield* readCommandProjection(threadId, undefined, captureHoldPolicy);
       }
       const switchPlan =
         selectionChanged || switchFromActiveProvider
@@ -7846,6 +7879,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? [command.dispatchMode.targetRunId]
         : []),
     ].flatMap((runId) => (runId === undefined ? [] : [runId]));
+    const captureHoldPolicy: CaptureHoldPolicy =
+      command.explicitQueue !== true &&
+      command.idleCompaction === undefined &&
+      command.delegatedCompletion === undefined &&
+      command.notification === undefined &&
+      command.steerFollowUpOfRunId === undefined
+        ? "start_if_queue_empty"
+        : "hold";
     // Idle compaction's busy check looks for a delegated result's message under any old run.
     let projection = yield* getProjectionWithPendingEvents(
       command.threadId,
@@ -7863,6 +7904,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : {}),
           }
         : undefined,
+      captureHoldPolicy,
     );
     if (command.steerFollowUpOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
@@ -7910,7 +7952,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       activeProviderInstanceId !==
         (command.modelSelection ?? projection.thread.modelSelection).instanceId
     ) {
-      projection = yield* getProjectionWithPendingEvents(command.threadId, events);
+      projection = yield* getProjectionWithPendingEvents(
+        command.threadId,
+        events,
+        undefined,
+        captureHoldPolicy,
+      );
     }
     if (command.manualContinuationOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.manualContinuationOfRunId);
