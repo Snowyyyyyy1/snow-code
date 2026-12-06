@@ -13,6 +13,7 @@ import {
   planComposerTurn,
   deriveAvailableRevertTurnCounts,
   deriveThreadPendingBackgroundTasks,
+  deriveTimelineWorking,
   snapshotComposerSend,
 } from "./ChatView.logic";
 import { resolveThreadErrorBanner } from "./ChatView.logic";
@@ -1009,5 +1010,37 @@ describe("snapshotComposerSend", () => {
     const fragment = '    if ready:\n        print("go")';
     expect(snapshotComposerSend(contents(`\n  \n${fragment}\n\n`)).messageText).toBe(fragment);
     expect(snapshotComposerSend(contents("  one line  ")).messageText).toBe("one line");
+  });
+});
+
+describe("deriveTimelineWorking", () => {
+  it("does not treat a queued-only connecting runtime as working", () => {
+    expect(
+      deriveTimelineWorking({
+        phase: "connecting",
+        runtimeStatus: "queued",
+        isSendBusy: false,
+        isCompacting: false,
+        runlessWorkStartedAt: null,
+      }),
+    ).toBe(false);
+    expect(
+      deriveTimelineWorking({
+        phase: "connecting",
+        runtimeStatus: "starting",
+        isSendBusy: false,
+        isCompacting: false,
+        runlessWorkStartedAt: null,
+      }),
+    ).toBe(true);
+    expect(
+      deriveTimelineWorking({
+        phase: "connecting",
+        runtimeStatus: "preparing",
+        isSendBusy: false,
+        isCompacting: false,
+        runlessWorkStartedAt: null,
+      }),
+    ).toBe(true);
   });
 });

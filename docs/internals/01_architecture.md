@@ -54,8 +54,9 @@ recorded provider duration.
 
 A run is `completed` when its provider turn ends; the turn-end checkpoint is captured afterwards as
 an outbox effect on the thread's effect lane. Until that capture commits, readers treat the missing
-checkpoint as pending, and command decisions still see the run as `waiting`, so steers, queued
-turns, rollback and restore line up behind the capture.
+checkpoint as pending, and steers, automatic queued turns, rollback, and restore line up behind the
+capture. A fresh turn or explicit queue start with no pending steers ahead of it starts immediately
+as `starting`, while the outbox lane still serializes `provider-turn.start` behind the capture.
 
 Checkpoints use hidden Git refs so workspace snapshots never add commits to the user's branch.
 Reverting a checkpoint must coordinate workspace state with the provider conversation: if the
