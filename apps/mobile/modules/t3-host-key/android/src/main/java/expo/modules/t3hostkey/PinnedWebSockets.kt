@@ -20,11 +20,18 @@ internal class PinnedWebSockets(private val emit: (String, Map<String, Any>) -> 
   @Synchronized
   fun connect(address: String, protocols: List<String>): Int {
     val request = Request.Builder().url(address)
-    if (protocols.isNotEmpty()) request.header("Sec-WebSocket-Protocol", protocols.joinToString(", "))
+    if (protocols.isNotEmpty()) {
+      request.header(
+        "Sec-WebSocket-Protocol",
+        protocols.joinToString(", ")
+      )
+    }
     val upgrade = request.build()
     val host = upgrade.url.host
     val port = upgrade.url.port
-    require(upgrade.url.isHttps && HostKeyPins.pin(host, port) != null) { "A pinned socket needs a WSS origin" }
+    require(upgrade.url.isHttps && HostKeyPins.pin(host, port) != null) {
+      "A pinned socket needs a WSS origin"
+    }
 
     val trust = PinnedTrustManager(host, port)
     val client = OkHttpClient.Builder()
@@ -36,36 +43,47 @@ internal class PinnedWebSockets(private val emit: (String, Map<String, Any>) -> 
       .build()
     val id = nextId.getAndIncrement()
     clients[id] = client
-    sockets[id] = client.newWebSocket(upgrade, object : WebSocketListener() {
-      override fun onOpen(webSocket: WebSocket, response: Response) {
-        emit("open", mapOf("id" to id))
-      }
+    sockets[id] = client.newWebSocket(
+      upgrade,
+      object : WebSocketListener() {
+        override fun onOpen(webSocket: WebSocket, response: Response) {
+          emit("open", mapOf("id" to id))
+        }
 
-      override fun onMessage(webSocket: WebSocket, text: String) {
-        emit("message", mapOf("id" to id, "text" to text))
-      }
+        override fun onMessage(webSocket: WebSocket, text: String) {
+          emit("message", mapOf("id" to id, "text" to text))
+        }
 
-      override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-        emit("message", mapOf("id" to id, "dataBase64" to bytes.base64()))
-      }
+        override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+          emit("message", mapOf("id" to id, "dataBase64" to bytes.base64()))
+        }
 
-      override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-        webSocket.close(1000, null)
-      }
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+          webSocket.close(1000, null)
+        }
 
-      override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-        finish(id, code, reason, true)
-      }
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+          finish(id, code, reason, true)
+        }
 
-      override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-        val message = if (HostKeyPins.hasMismatch(host, port)) "host key mismatch" else "WebSocket connection failed"
-        synchronized(this@PinnedWebSockets) {
-          if (!sockets.containsKey(id)) return
-          emit("error", mapOf("id" to id, "message" to message))
-          finish(id, 1006, message, false)
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+          val message = if (HostKeyPins.hasMismatch(
+              host,
+              port
+            )
+          ) {
+            "host key mismatch"
+          } else {
+            "WebSocket connection failed"
+          }
+          synchronized(this@PinnedWebSockets) {
+            if (!sockets.containsKey(id)) return
+            emit("error", mapOf("id" to id, "message" to message))
+            finish(id, 1006, message, false)
+          }
         }
       }
-    })
+    )
     return id
   }
 

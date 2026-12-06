@@ -48,7 +48,8 @@ object HostKeyPins {
 
   /** `sha256/` plus unpadded base64url of SHA-256 over the certificate's DER SubjectPublicKeyInfo. */
   fun pinOf(certificate: X509Certificate): String =
-    "sha256/" + base64Url(MessageDigest.getInstance("SHA-256").digest(certificate.publicKey.encoded))
+    "sha256/" +
+      base64Url(MessageDigest.getInstance("SHA-256").digest(certificate.publicKey.encoded))
 
   private fun key(host: String, port: Int) = "${host.lowercase()}:$port"
 
@@ -73,7 +74,9 @@ object HostKeyPins {
 class HostKeyMismatchException(host: String, port: Int) :
   CertificateException("The host key of $host:$port does not match its pin")
 
-private class PostQuantumSocketFactory(private val delegate: SSLSocketFactory) : SSLSocketFactory() {
+private class PostQuantumSocketFactory(
+  private val delegate: SSLSocketFactory
+) : SSLSocketFactory() {
   override fun getDefaultCipherSuites(): Array<String> = delegate.defaultCipherSuites
 
   override fun getSupportedCipherSuites(): Array<String> = delegate.supportedCipherSuites
@@ -86,7 +89,12 @@ private class PostQuantumSocketFactory(private val delegate: SSLSocketFactory) :
   override fun createSocket(host: String, port: Int): Socket =
     delegate.createSocket(host, port).withNamedGroups()
 
-  override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket =
+  override fun createSocket(
+    host: String,
+    port: Int,
+    localHost: InetAddress,
+    localPort: Int
+  ): Socket =
     delegate.createSocket(host, port, localHost, localPort).withNamedGroups()
 
   override fun createSocket(address: InetAddress, port: Int): Socket =
@@ -96,7 +104,7 @@ private class PostQuantumSocketFactory(private val delegate: SSLSocketFactory) :
     address: InetAddress,
     port: Int,
     localAddress: InetAddress,
-    localPort: Int,
+    localPort: Int
   ): Socket = delegate.createSocket(address, port, localAddress, localPort).withNamedGroups()
 
   private fun Socket.withNamedGroups(): Socket {
@@ -121,14 +129,16 @@ private class PostQuantumSocketFactory(private val delegate: SSLSocketFactory) :
 }
 
 /** This TLS context can only authenticate the origin it was built for. */
-internal class PinnedTrustManager(private val host: String, private val port: Int) : X509TrustManager {
+internal class PinnedTrustManager(
+  private val host: String,
+  private val port: Int
+) : X509TrustManager {
   override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
     requireKey(chain.firstOrNull())
   }
 
-  override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {
+  override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String): Unit =
     throw CertificateException("Client certificates are not accepted")
-  }
 
   override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
 

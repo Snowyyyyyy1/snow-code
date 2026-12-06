@@ -25,11 +25,15 @@ object Fixtures {
 
   private fun pem(name: String): ByteArray =
     Base64.getMimeDecoder().decode(
-      File(directory, "$name.pem").readLines().filterNot { it.startsWith("-----") }.joinToString(""),
+      File(directory, "$name.pem").readLines().filterNot {
+        it.startsWith("-----")
+      }.joinToString(""),
     )
 
   fun certificate(name: String): X509Certificate =
-    CertificateFactory.getInstance("X.509").generateCertificate(pem("$name-cert").inputStream()) as X509Certificate
+    CertificateFactory.getInstance(
+      "X.509"
+    ).generateCertificate(pem("$name-cert").inputStream()) as X509Certificate
 
   fun tlsContext(name: String): SSLContext {
     val key = KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(pem("$name-key")))
@@ -37,7 +41,9 @@ object Fixtures {
       load(null)
       setKeyEntry("host", key, CharArray(0), arrayOf(certificate(name)))
     }
-    val keys = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(store, CharArray(0)) }
+    val keys = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply {
+      init(store, CharArray(0))
+    }
     return SSLContext.getInstance("TLS").apply { init(keys.keyManagers, null, null) }
   }
 }
@@ -47,17 +53,23 @@ object Fixtures {
  * an upgrade on `/ws` echoes raw bytes. Counts every request head it decrypted.
  */
 class Origin(name: String) : AutoCloseable {
-  private val server = (Fixtures.tlsContext(name).serverSocketFactory
-    .createServerSocket(0, 50, InetAddress.getByName("127.0.0.1")) as SSLServerSocket)
+  private val server = (
+    Fixtures.tlsContext(name).serverSocketFactory
+      .createServerSocket(0, 50, InetAddress.getByName("127.0.0.1")) as SSLServerSocket
+    )
     .apply { enabledProtocols = arrayOf("TLSv1.3") }
   val port: Int = server.localPort
+
   @Volatile var requests = 0
 
   init {
     thread(isDaemon = true) {
       while (!server.isClosed) {
         val socket = runCatching { server.accept() as SSLSocket }.getOrNull() ?: break
-        thread(isDaemon = true) { runCatching { serve(socket) }; socket.close() }
+        thread(isDaemon = true) {
+          runCatching { serve(socket) }
+          socket.close()
+        }
       }
     }
   }
@@ -70,9 +82,16 @@ class Origin(name: String) : AutoCloseable {
       requests += 1
       val lines = head.split("\r\n")
       val path = lines.first().split(' ')[1]
-      val hostHeader = lines.firstOrNull { it.startsWith("Host:", ignoreCase = true) }?.substringAfter(':')?.trim()
+      val hostHeader = lines.firstOrNull {
+        it.startsWith("Host:", ignoreCase = true)
+      }?.substringAfter(':')?.trim()
       if (path == "/ws") {
-        output.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: test\r\nConnection: Upgrade\r\n\r\n".toByteArray())
+        output.write(
+          (
+            "HTTP/1.1 101 Switching Protocols\r\n" +
+              "Upgrade: test\r\nConnection: Upgrade\r\n\r\n"
+            ).toByteArray()
+        )
         output.flush()
         val buffer = ByteArray(1024)
         while (true) {
@@ -120,7 +139,12 @@ class LocalClient(port: Int) : AutoCloseable {
       head.append(byte.toChar())
     }
     val status = head.split(' ').getOrNull(1)?.toIntOrNull() ?: -1
-    val length = Regex("Content-Length: (\\d+)", RegexOption.IGNORE_CASE).find(head)?.groupValues?.get(1)?.toInt() ?: 0
+    val length =
+      Regex(
+        "Content-Length: (\\d+)",
+        RegexOption.IGNORE_CASE
+      ).find(head)?.groupValues?.get(1)?.toInt()
+        ?: 0
     return status to String(input.readNBytes(length))
   }
 

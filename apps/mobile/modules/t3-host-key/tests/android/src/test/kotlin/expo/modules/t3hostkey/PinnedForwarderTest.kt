@@ -24,22 +24,31 @@ class PinnedForwarderTest {
   @Test
   fun rewritesRequestsToThePinnedOrigin() {
     val rewritten = forwarder.rewriteRequest(
-      head("GET /tok/a?b HTTP/1.1\r\nHost: 127.0.0.1:0\r\nOrigin: $local\r\nReferer: $local/tok/page\r\nExpect: 100-continue\r\n\r\n"),
+      head(
+        "GET /tok/a?b HTTP/1.1\r\nHost: 127.0.0.1:0\r\nOrigin: $local\r\nReferer: $local/tok/page\r\nExpect: 100-continue\r\n\r\n"
+      ),
     )!!
     assertEquals("GET /a?b HTTP/1.1", rewritten.startLine)
     assertEquals("mini.example:8443", rewritten.value("Host"))
     assertEquals("https://mini.example:8443", rewritten.value("Origin"))
     assertEquals("https://mini.example:8443/page", rewritten.value("Referer"))
     assertNull(rewritten.value("Expect"))
-    val foreign = forwarder.rewriteRequest(head("GET /tok/ HTTP/1.1\r\nOrigin: https://evil.example\r\n\r\n"))!!
+    val foreign = forwarder.rewriteRequest(
+      head("GET /tok/ HTTP/1.1\r\nOrigin: https://evil.example\r\n\r\n")
+    )!!
     assertEquals("https://evil.example", foreign.value("Origin"))
   }
 
   @Test
   fun refusesRequestsThatCouldLeaveThePinnedOrigin() {
     for (line in listOf(
-      "GET /a HTTP/1.1", "GET /tokx HTTP/1.1", "CONNECT /tok HTTP/1.1", "GET /tok//evil.example/ HTTP/1.1",
-      "GET /tok/a\\b HTTP/1.1", "GET /tok/a HTTP/2", "GET /tok/a",
+      "GET /a HTTP/1.1",
+      "GET /tokx HTTP/1.1",
+      "CONNECT /tok HTTP/1.1",
+      "GET /tok//evil.example/ HTTP/1.1",
+      "GET /tok/a\\b HTTP/1.1",
+      "GET /tok/a HTTP/2",
+      "GET /tok/a",
     )) {
       assertNull(line, forwarder.rewriteRequest(head("$line\r\n\r\n")))
     }
@@ -48,7 +57,10 @@ class PinnedForwarderTest {
   @Test
   fun keepsRedirectsBehindTheForwarder() {
     fun location(value: String) =
-      forwarder.rewriteResponse(head("HTTP/1.1 302 Found\r\nLocation: $value\r\n\r\n"), "/dir/page").value("Location")
+      forwarder.rewriteResponse(
+        head("HTTP/1.1 302 Found\r\nLocation: $value\r\n\r\n"),
+        "/dir/page"
+      ).value("Location")
     assertEquals("$local/tok/dir/next", location("next"))
     assertEquals("$local/tok/x?y#z", location("/x?y#z"))
     assertEquals("$local/tok/x", location("https://mini.example:8443/x"))
@@ -58,7 +70,9 @@ class PinnedForwarderTest {
     assertNull(location("https://user@mini.example:8443/x"))
     assertNull(location("http://[bad"))
     val cors = forwarder.rewriteResponse(
-      head("HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: https://mini.example:8443\r\nReferrer-Policy: unsafe-url\r\n\r\n"),
+      head(
+        "HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: https://mini.example:8443\r\nReferrer-Policy: unsafe-url\r\n\r\n"
+      ),
       "/",
     )
     assertEquals(local, cors.value("Access-Control-Allow-Origin"))
@@ -80,9 +94,15 @@ class PinnedForwarderTest {
     assertNull(HttpHead.parse("GET / HTTP/1.1\r\nName: a\u0000b\r\n\r\n".toByteArray()))
     assertNull(HttpHead.parse("GET / HTTP/1.1\r\nno-colon\r\n\r\n".toByteArray()))
 
-    assertEquals(Framing.None, head("HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n").responseFraming("HEAD"))
+    assertEquals(
+      Framing.None,
+      head("HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n").responseFraming("HEAD")
+    )
     assertEquals(Framing.None, head("HTTP/1.1 204 No Content\r\n\r\n").responseFraming("GET"))
-    assertEquals(Framing.Chunked, head("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n").responseFraming("GET"))
+    assertEquals(
+      Framing.Chunked,
+      head("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n").responseFraming("GET")
+    )
     assertEquals(Framing.UntilClose, head("HTTP/1.1 200 OK\r\n\r\n").responseFraming("GET"))
 
     assertEquals(26L, PinnedForwarder.chunkSize("1a\r\n".toByteArray()))
@@ -102,11 +122,18 @@ class PinnedForwarderTest {
       try {
         LocalClient(port).use { client ->
           assertEquals(200 to "hello host=127.0.0.1:${origin.port}", client.request("/tok/hello"))
-          assertEquals("a kept-alive client reuses the upstream", 200, client.request("/tok/hello").first)
+          assertEquals(
+            "a kept-alive client reuses the upstream",
+            200,
+            client.request("/tok/hello").first
+          )
         }
         LocalClient(port).use { client -> assertEquals(403, client.request("/hello").first) }
         LocalClient(port).use { client ->
-          assertEquals(101, client.request("/tok/ws", "Upgrade: test\r\nConnection: Upgrade\r\n").first)
+          assertEquals(
+            101,
+            client.request("/tok/ws", "Upgrade: test\r\nConnection: Upgrade\r\n").first
+          )
           client.output.write("after upgrade".toByteArray())
           client.output.flush()
           assertEquals("after upgrade", client.readExactly("after upgrade".length))
@@ -125,7 +152,9 @@ class PinnedForwarderTest {
       val live = PinnedForwarder("127.0.0.1", impostor.port, "tok")
       val port = live.ensureListening()
       try {
-        LocalClient(port).use { client -> assertEquals(502 to "host key mismatch", client.request("/tok/hello")) }
+        LocalClient(port).use { client ->
+          assertEquals(502 to "host key mismatch", client.request("/tok/hello"))
+        }
         assertTrue(HostKeyPins.hasMismatch("127.0.0.1", impostor.port))
         LocalClient(port).use { client -> assertEquals(502, client.request("/tok/hello").first) }
         assertEquals(0, impostor.requests)
