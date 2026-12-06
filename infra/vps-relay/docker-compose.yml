@@ -27,6 +27,8 @@ services:
     # to PID 1), so without this every stop waits out the full kill timeout.
     init: true
     restart: unless-stopped
+    # A stop lets the relay drain open streams (8 s) before Docker kills it.
+    stop_grace_period: 15s
     ports:
       - "443:443"
     volumes:

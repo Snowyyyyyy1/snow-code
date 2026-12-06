@@ -105,7 +105,7 @@ Certificate and database paths are relative to the config file. `hooks` may be o
 
 Two optional keys: `"mux": false` makes the relay answer the mux upgrade with `400`, so every host uses the legacy pool; `"listen": { "proxyProtocol": true }` makes every connection start with a PROXY protocol v1 line, as nginx `stream` sends it. With it set, a connection without that line is closed.
 
-On `SIGTERM` the relay sends DRAIN to every host and waits up to 8 seconds for open streams before it closes the links. Hosts redial on their own. `docker-compose.yml` gives the container 15 seconds to stop.
+On `SIGTERM` the relay sends DRAIN to every host and waits up to 8 seconds for open streams before it closes the links. Hosts redial on their own. The compose files (`docker-compose.yml` and the one `install.sh` writes) give the container 15 seconds to stop.
 
 ## Webhooks
 
