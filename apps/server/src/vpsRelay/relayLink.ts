@@ -11,7 +11,6 @@ import {
   VPS_RELAY_STREAM_PROTOCOL,
   VpsRelayControlMessage,
   VpsRelayProblem,
-  VpsRelayStreamAssignment,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -19,9 +18,12 @@ import * as Schema from "effect/Schema";
 
 import { openMuxLink } from "./muxRelayLink.ts";
 import {
+  ASSIGNMENT_LINE_LIMIT,
   DIAL_TIMEOUT_MS,
+  decodeAssignment,
   problemOf,
   problemOfStatus,
+  readAssignmentLine,
   type RelayLinkInput,
 } from "./relayLinkSupport.ts";
 import { terminateRelayTls } from "./relayTls.ts";
@@ -41,13 +43,9 @@ const POOL_SIZE = 6;
 const MAX_STREAMS = 32;
 const STREAM_RETRY_MS = 2_000;
 const HEARTBEAT_MS = 30_000;
-const ASSIGNMENT_LINE_LIMIT = 4_096;
 
 const decodeControlMessage = Schema.decodeUnknownOption(
   Schema.fromJsonString(VpsRelayControlMessage),
-);
-const decodeAssignment = Schema.decodeUnknownOption(
-  Schema.fromJsonString(VpsRelayStreamAssignment),
 );
 
 /** Reads one control frame: stream demand grows the pool, held webhooks wake the drain. */
@@ -112,42 +110,35 @@ const openPoolLink = (
     idle.add(socket);
     socket.setNoDelay(true);
     socket.setKeepAlive(true, HEARTBEAT_MS);
-    let line = Buffer.alloc(0);
-    const onData = (chunk: Buffer) => {
-      const newline = chunk.indexOf(0x0a);
-      const part = newline < 0 ? chunk : chunk.subarray(0, newline);
-      if (line.length + part.length > ASSIGNMENT_LINE_LIMIT) return socket.destroy();
-      line = Buffer.concat([line, part]);
-      if (newline < 0) return;
-
-      socket.off("data", onData);
-      socket.off("close", onIdleClose);
-      socket.pause();
-      idle.delete(socket);
-      const assignment = decodeAssignment(line.toString("utf8"));
-      if (Option.isNone(assignment) || assignment.value.serverName !== relay.hostName) {
-        socket.destroy();
-        return retryPool("protocol");
-      }
-      reportPool();
-      fill();
-      input.onClient(
-        terminateRelayTls({
-          raw: socket,
-          initial: chunk.subarray(newline + 1),
-          secureContext: input.secureContext,
-          clientAddress: assignment.value.clientAddress,
-        }),
-      );
-    };
     const onIdleClose = () => {
       idle.delete(socket);
       retryPool("unreachable");
     };
-    socket.on("data", onData);
     socket.once("close", onIdleClose);
     socket.on("error", () => {});
-    if (head.length > 0) onData(head);
+    readAssignmentLine(
+      socket,
+      (line, rest) => {
+        socket.off("close", onIdleClose);
+        idle.delete(socket);
+        const assignment = decodeAssignment(line.toString("utf8"));
+        if (Option.isNone(assignment) || assignment.value.serverName !== relay.hostName) {
+          socket.destroy();
+          return retryPool("protocol");
+        }
+        reportPool();
+        fill();
+        input.onClient(
+          terminateRelayTls({
+            raw: socket,
+            initial: rest,
+            secureContext: input.secureContext,
+            clientAddress: assignment.value.clientAddress,
+          }),
+        );
+      },
+      head,
+    );
     if (idle.has(socket)) reportPool();
   };
 

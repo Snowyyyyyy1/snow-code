@@ -1,0 +1,8 @@
+{
+  "role": "host",
+  "relay": "relay.example.com:443",
+  "serverName": "relay.example.com",
+  "secret": "s3cret",
+  "socket": "/run/host.sock",
+  "caFiles": ["/run/relay-ca.pem"]
+}

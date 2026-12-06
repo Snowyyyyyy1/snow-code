@@ -1,0 +1,24 @@
+# Example deployment of the iroh relay that Snow Code direct connections use.
+# Operator notes are in README.md beside this file.
+#
+# Expected layout beside this file:
+#   iroh-relay.toml     copied from iroh-relay.toml.example
+#   tls/fullchain.pem   certificate chain for the relay host name
+#   tls/privkey.pem     its private key
+#
+# The container runs as uid 1000, so these files must be readable by that uid.
+
+name: t3-iroh-relay
+
+services:
+  relay:
+    image: t3-iroh-relay:local
+    build: .
+    init: true
+    restart: unless-stopped
+    ports:
+      - "8443:8443/tcp"
+      - "7842:7842/udp"
+    volumes:
+      - ./iroh-relay.toml:/etc/iroh-relay/iroh-relay.toml:ro
+      - ./tls:/etc/iroh-relay/tls:ro

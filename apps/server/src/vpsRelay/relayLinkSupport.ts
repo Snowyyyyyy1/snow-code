@@ -1,9 +1,45 @@
+import type * as NodeNet from "node:net";
 import type * as NodeTls from "node:tls";
 
-import type { VpsRelayProblem, VpsRelaySettings } from "@t3tools/contracts";
+import {
+  VpsRelayStreamAssignment,
+  type VpsRelayProblem,
+  type VpsRelaySettings,
+} from "@t3tools/contracts";
 import * as Duration from "effect/Duration";
+import * as Schema from "effect/Schema";
 
 export const DIAL_TIMEOUT_MS = 10_000;
+export const ASSIGNMENT_LINE_LIMIT = 4_096;
+
+export const decodeAssignment = Schema.decodeUnknownOption(
+  Schema.fromJsonString(VpsRelayStreamAssignment),
+);
+
+/**
+ * Reads up to the first newline of a stream that carries a line, then the client's TLS bytes. It
+ * pauses the socket and hands over the line with whatever followed it. A longer line destroys the
+ * socket. `head` holds bytes already read from it.
+ */
+export const readAssignmentLine = (
+  socket: NodeNet.Socket,
+  onLine: (line: Buffer, rest: Buffer) => void,
+  head?: Buffer,
+) => {
+  let line = Buffer.alloc(0);
+  const onData = (chunk: Buffer) => {
+    const newline = chunk.indexOf(0x0a);
+    const part = newline < 0 ? chunk : chunk.subarray(0, newline);
+    if (line.length + part.length > ASSIGNMENT_LINE_LIMIT) return socket.destroy();
+    line = Buffer.concat([line, part]);
+    if (newline < 0) return;
+    socket.off("data", onData);
+    socket.pause();
+    onLine(line, chunk.subarray(newline + 1));
+  };
+  socket.on("data", onData);
+  if (head !== undefined && head.length > 0) onData(head);
+};
 
 /** Waits before the next dial: doubling from one second to a 30 second cap. */
 export const reconnectDelay = (attempt: number): Duration.Duration =>

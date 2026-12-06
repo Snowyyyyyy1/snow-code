@@ -20,6 +20,7 @@ import {
   type VpsRelayStatus,
 } from "@t3tools/contracts";
 import { hostKeyPinFromSpkiDer } from "@t3tools/shared/hostKeyPin";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -446,6 +447,7 @@ describe("VpsRelay", () => {
           ServerConfig.layerTest(process.cwd(), { prefix: "t3-vps-relay-link-test-" }),
           ServerSettings.layerTest({ vpsRelay: settings }),
           ManagedPolicy.layerTest(),
+          FeatureFlags.layerTest(),
           layerWebhookDelivery(deliver),
           Layer.mock(SessionStore.SessionStore)({
             cookieName: "test",
@@ -473,7 +475,7 @@ describe("VpsRelay", () => {
   it.live("dials again after the relay drops its control connection", () =>
     Effect.gen(function* () {
       const relay = yield* FakeRelay.start();
-      const states = yield* Effect.gen(function* () {
+      const seen = yield* Effect.gen(function* () {
         const service = yield* VpsRelay.VpsRelay;
         const seen: Array<VpsRelayStatus | undefined> = [];
         const connected = yield* Deferred.make<void>();
@@ -490,10 +492,18 @@ describe("VpsRelay", () => {
         first.terminate();
         yield* relay.until(() => relay.control !== first && relay.idle.length === 6);
         yield* Fiber.join(watcher);
-        return seen.map((status) =>
-          status?.state === "connecting" ? `connecting:${status.problem ?? ""}` : status?.state,
-        );
+        return seen;
       }).pipe(Effect.provide(statusLayer(settingsFor(relay))));
+      const states = seen.map((status) =>
+        status?.state === "connecting" ? `connecting:${status.problem ?? ""}` : status?.state,
+      );
+      // Without the QUIC sidecar the pooled TCP streams are the transport.
+      for (const status of seen) {
+        if (status?.state === "connected") {
+          expect(status.transport).toBe("pool");
+          expect(status.quic).toBeUndefined();
+        }
+      }
       expect(states.at(-1)).toBe("connected");
       expect(states).toContain("connecting:unreachable");
     }),

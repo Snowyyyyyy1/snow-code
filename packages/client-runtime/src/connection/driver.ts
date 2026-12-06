@@ -20,6 +20,7 @@ import { ConnectionTransientError } from "./model.ts";
 import { isHostCredentialRefusal } from "./errors.ts";
 import * as ConnectionResolver from "./resolver.ts";
 import { trustHostKey } from "./hostKeyTrust.ts";
+import { irohRouteBaseUrl } from "./iroh.ts";
 import {
   connectionRouteId,
   connectionRoutes,
@@ -288,6 +289,21 @@ export const make = Effect.gen(function* () {
     );
 
   const checkRoute = (entry: ConnectionCatalogEntry, route: ConnectionRoute) => {
+    if (route.target._tag === "IrohConnectionTarget") {
+      // Waits at most the warm timeout: an iroh route that is not up yet loses its head start.
+      return irohRouteBaseUrl(route).pipe(
+        Effect.flatMap(
+          Option.match({
+            onNone: () => Effect.succeed<RouteCheck>("silent"),
+            onSome: (httpBaseUrl) =>
+              checkDescriptor(httpBaseUrl, entry.target.environmentId, false),
+          }),
+        ),
+        Effect.withSpan("ConnectionDriver.checkRoute", {
+          attributes: { "connection.target.kind": route.target._tag },
+        }),
+      );
+    }
     const httpBaseUrl = routeHttpBaseUrl(route);
     if (httpBaseUrl === null) return Effect.succeed<RouteCheck>("unchecked");
     return trustHostKey(httpBaseUrl, routeHostKeyPin(route)).pipe(

@@ -281,6 +281,7 @@ export const make = Effect.gen(function* () {
       ...(hostPlatform === "win32" ? {} : { localServerStop: true }),
       previewTunnelSetting: true,
       vpsRelaySetting: true,
+      irohDirectSetting: true,
       environmentIcon: true,
       projectCloneTracking: true,
       projectOrganization: true,

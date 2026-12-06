@@ -364,6 +364,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     };
   },
   trustHostKeyPin: (input) => ipcRenderer.invoke(IpcChannels.TRUST_HOST_KEY_PIN_CHANNEL, input),
+  openIrohForwarder: (input) => ipcRenderer.invoke(IpcChannels.OPEN_IROH_FORWARDER_CHANNEL, input),
   onHostKeyPinMismatch: (listener) => {
     const wrappedListener = (_event: Electron.IpcRendererEvent, mismatch: unknown) => {
       if (typeof mismatch !== "object" || mismatch === null) return;

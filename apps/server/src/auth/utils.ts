@@ -181,7 +181,7 @@ function resolveClientIpAddress(request: HttpServerRequest.HttpServerRequest): s
   return forwarded && NodeNet.isIP(forwarded) !== 0 ? forwarded : peer;
 }
 
-export type AuthRequestMetadata = AuthClientMetadata & { readonly route?: "relay" };
+export type AuthRequestMetadata = AuthClientMetadata & { readonly route?: "relay" | "p2p" };
 
 export function deriveAuthClientMetadata(input: {
   readonly request: HttpServerRequest.HttpServerRequest;

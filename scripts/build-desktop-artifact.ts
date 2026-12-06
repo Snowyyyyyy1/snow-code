@@ -472,7 +472,7 @@ export class ResourceMonitorBuildOutputMissingError extends Schema.TaggedError<R
   },
 ) {
   override get message(): string {
-    return `Resource monitor build for ${this.rustTarget} did not produce ${this.binaryPath}.`;
+    return `Native sidecar build for ${this.rustTarget} did not produce ${this.binaryPath}.`;
   }
 }
 
@@ -1101,6 +1101,16 @@ export const DESKTOP_EXTRA_RESOURCES = [
   {
     from: "apps/desktop/prod-resources/resource-monitor",
     to: "resource-monitor",
+  },
+  {
+    from: "apps/desktop/prod-resources/iroh",
+    to: "iroh",
+  },
+] as const;
+export const RELAY_QUIC_EXTRA_RESOURCES = [
+  {
+    from: "apps/desktop/prod-resources/relay-quic",
+    to: "relay-quic",
   },
 ] as const;
 export const LINUX_CAPTURE_EXTRA_RESOURCES = [
@@ -2361,7 +2371,33 @@ export const stageLinuxCaptureHelper = Effect.fn("stageLinuxCaptureHelper")(func
   }
 });
 
-export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* (input: {
+/** A Rust sidecar shipped beside the app: its crate under native/ and its resources directory. */
+export interface NativeSidecar {
+  readonly crate: string;
+  readonly resource: string;
+  readonly name: string;
+}
+
+export const RESOURCE_MONITOR_SIDECAR: NativeSidecar = {
+  crate: "resource-monitor",
+  resource: "resource-monitor",
+  name: "t3-resource-monitor",
+};
+
+export const IROH_SIDECAR: NativeSidecar = {
+  crate: "iroh-direct",
+  resource: "iroh",
+  name: "t3-iroh",
+};
+
+export const RELAY_QUIC_SIDECAR: NativeSidecar = {
+  crate: "relay-quic",
+  resource: "relay-quic",
+  name: "snw-relay-quic",
+};
+
+export const stageNativeSidecar = Effect.fn("stageNativeSidecar")(function* (input: {
+  readonly sidecar: NativeSidecar;
   readonly repoRoot: string;
   readonly stageResourcesDir: string;
   readonly platform: typeof BuildPlatform.Type;
@@ -2370,8 +2406,9 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const manifestPath = path.join(input.repoRoot, "native/resource-monitor/Cargo.toml");
-  const executableName = resourceMonitorExecutableName(input.platform);
+  const { sidecar } = input;
+  const manifestPath = path.join(input.repoRoot, "native", sidecar.crate, "Cargo.toml");
+  const executableName = input.platform === "win" ? `${sidecar.name}.exe` : sidecar.name;
   const rustTargets = resolveResourceMonitorRustTargets(input.platform, input.arch);
   const reuseResourceMonitor = yield* Config.Boolean("T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR").pipe(
     Config.withDefault(false),
@@ -2395,7 +2432,7 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
           shell: spawnCommand.shell,
         }),
         {
-          label: `cargo build resource monitor (${rustTarget})`,
+          label: `cargo build ${sidecar.name} (${rustTarget})`,
           verbose: input.verbose,
         },
       );
@@ -2403,7 +2440,9 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
 
     const binaryPath = path.join(
       input.repoRoot,
-      "native/resource-monitor/target",
+      "native",
+      sidecar.crate,
+      "target",
       rustTarget,
       "release",
       executableName,
@@ -2417,12 +2456,12 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
       });
     }
     if (reuseResourceMonitor) {
-      yield* Effect.log(`[desktop-artifact] Reusing cached resource monitor (${rustTarget}).`);
+      yield* Effect.log(`[desktop-artifact] Reusing cached ${sidecar.name} (${rustTarget}).`);
     }
     builtBinaries.push(binaryPath);
   }
 
-  const destinationDirectory = path.join(input.stageResourcesDir, "resource-monitor");
+  const destinationDirectory = path.join(input.stageResourcesDir, sidecar.resource);
   const destinationPath = path.join(destinationDirectory, executableName);
   yield* fs.remove(destinationDirectory, { recursive: true, force: true }).pipe(Effect.ignore);
   yield* fs.makeDirectory(destinationDirectory, { recursive: true });
@@ -2433,7 +2472,7 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
     yield* runCommand(
       ChildProcess.make("lipo", ["-create", ...builtBinaries, "-output", destinationPath]),
       {
-        label: "lipo resource monitor universal binary",
+        label: `lipo ${sidecar.name} universal binary`,
         verbose: input.verbose,
       },
     );
@@ -2859,6 +2898,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         }),
     extraResources: [
       ...DESKTOP_EXTRA_RESOURCES,
+      ...(platform !== "win" ? RELAY_QUIC_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
@@ -3872,13 +3912,21 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   if (options.platform !== "win") {
     yield* fs.copy(distDirs.serverDist, path.join(stageAppDir, "apps/server/dist"));
   }
-  yield* stageResourceMonitor({
-    repoRoot,
-    stageResourcesDir,
-    platform: options.platform,
-    arch: options.arch,
-    verbose: options.verbose,
-  });
+  for (const sidecar of [
+    RESOURCE_MONITOR_SIDECAR,
+    IROH_SIDECAR,
+    // Unix only: a Windows build ships without it and the relay stays on TCP.
+    ...(options.platform === "win" ? [] : [RELAY_QUIC_SIDECAR]),
+  ]) {
+    yield* stageNativeSidecar({
+      sidecar,
+      repoRoot,
+      stageResourcesDir,
+      platform: options.platform,
+      arch: options.arch,
+      verbose: options.verbose,
+    });
+  }
   if (options.platform === "linux") {
     for (const backend of ["kde", "hyprland"] as const)
       yield* stageLinuxCaptureHelper({

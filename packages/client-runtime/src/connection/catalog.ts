@@ -1,4 +1,9 @@
-import { DesktopSshEnvironmentTargetSchema, EnvironmentId, HostKeyPin } from "@t3tools/contracts";
+import {
+  DesktopSshEnvironmentTargetSchema,
+  EnvironmentId,
+  HostKeyPin,
+  IrohDirectEndpoint,
+} from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -42,7 +47,24 @@ export class SshConnectionProfile extends Schema.TaggedClass<SshConnectionProfil
   },
 ) {}
 
-export const ConnectionProfile = Schema.Union([BearerConnectionProfile, SshConnectionProfile]);
+/**
+ * Where an iroh route dials. The node id came from the host over an authenticated route, and QUIC's
+ * TLS proves the node that answers holds its key, so neither the relay nor the network can stand
+ * in for the host.
+ */
+export class IrohConnectionProfile extends Schema.TaggedClass<IrohConnectionProfile>()(
+  "IrohConnectionProfile",
+  {
+    ...ConnectionProfileBase,
+    endpoint: IrohDirectEndpoint,
+  },
+) {}
+
+export const ConnectionProfile = Schema.Union([
+  BearerConnectionProfile,
+  SshConnectionProfile,
+  IrohConnectionProfile,
+]);
 export type ConnectionProfile = typeof ConnectionProfile.Type;
 
 export interface ConnectionRoute {

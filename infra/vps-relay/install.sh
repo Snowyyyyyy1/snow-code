@@ -30,6 +30,7 @@ INSTALL_DOCKER=1
 FORCE_CONFIG=0
 SKIP_START=0
 BEHIND_NGINX=0
+QUIC=0
 PORT=""
 HOSTS=()
 
@@ -51,6 +52,10 @@ Options:
                         a PROXY protocol line from nginx `stream`. Writes
                         /etc/vps-relay/nginx-stream.conf for you to include; nginx itself
                         is never edited
+  --quic                build the optional QUIC sidecar (compiles Rust; about 2 GB of memory),
+                        publish its UDP port and, on a new install, enable it in config.json.
+                        UDP 443 must be free, so this does not work next to an nginx HTTP/3
+                        listener. A rerun without the flag keeps QUIC if the config enables it
   --no-install-docker   fail instead of installing Docker when missing
   --force-config        overwrite an existing /etc/vps-relay/config.json
   --skip-start          write configuration but do not start the service
@@ -67,6 +72,7 @@ while [ $# -gt 0 ]; do
     --key) need_value "$@"; KEY_FILE=$2; CERT_GIVEN=1; shift 2 ;;
     --port) need_value "$@"; PORT=$2; shift 2 ;;
     --behind-nginx) BEHIND_NGINX=1; shift ;;
+    --quic) QUIC=1; shift ;;
     --no-install-docker) INSTALL_DOCKER=0; shift ;;
     --force-config) FORCE_CONFIG=1; shift ;;
     --skip-start) SKIP_START=1; shift ;;
@@ -84,6 +90,7 @@ HOSTNAME_RE='^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$'
 
 if [ -f "$CONFIG_DIR/config.json" ] && [ "$FORCE_CONFIG" = 0 ]; then
   EXISTING=1
+  QUIC_NOTE_EXISTING=0
   # An upgrade run only needs the relay name for certificate lookup; read it back.
   if [ -z "$RELAY_NAME" ]; then
     RELAY_NAME=$(grep -o '"relayName"[^,}]*' "$CONFIG_DIR/config.json" | sed 's/.*: *"//; s/"$//' || true)
@@ -112,6 +119,12 @@ Or reinstall with --force-config, which mints new host secrets.
 EOF
     exit 1
   fi
+  # A rerun keeps QUIC when the config turned it on, so an upgrade cannot silently drop it.
+  if tr -d '\n' < "$CONFIG_DIR/config.json" | grep -qE '"quic" *: *\{[^}]*"enabled" *: *true'; then
+    QUIC=1
+  elif [ "$QUIC" = 1 ]; then
+    QUIC_NOTE_EXISTING=1
+  fi
   if [ ${#HOSTS[@]} -gt 0 ]; then
     say "note: $CONFIG_DIR/config.json exists and is kept; --host is ignored."
     say "      add hosts by editing the file or rerun with --force-config (mints new secrets)."
@@ -119,6 +132,7 @@ EOF
   fi
 else
   EXISTING=0
+  QUIC_NOTE_EXISTING=0
   [ -n "$RELAY_NAME" ] || fail "--relay-name is required (see --help)"
   [ ${#HOSTS[@]} -gt 0 ] || fail "at least one --host is required (see --help)"
 fi
@@ -196,9 +210,24 @@ openssl x509 -in "$CERT_FILE" -noout -checkend 86400 >/dev/null 2>&1 \
 
 # --- 3. Build the image ----------------------------------------------------------
 
-say "building $IMAGE from $REPO_ROOT (first build takes a few minutes)..."
+# QUIC listens on UDP. Hosts dial the port in the relay's endpoint URL, so behind nginx the public
+# UDP port is 443 and maps to the relay's loopback port. Check before the build that nothing else
+# holds it: a taken port would stop the container from starting, and a rerun must not take a
+# working relay down.
+UDP_PUBLIC=$PORT
+[ "$BEHIND_NGINX" = 0 ] || UDP_PUBLIC=443
+if [ "$QUIC" = 1 ]; then
+  own=$(docker ps -q --filter "label=com.docker.compose.project=t3-vps-relay" --filter "publish=$UDP_PUBLIC/udp" 2>/dev/null || true)
+  if [ -z "$own" ] && command -v ss >/dev/null 2>&1 && [ -n "$(ss -H -lun "sport = :$UDP_PUBLIC" 2>/dev/null)" ]; then
+    fail "UDP port $UDP_PUBLIC is already in use (an nginx \"listen $UDP_PUBLIC quic\" listener is the usual cause). QUIC needs it free; rerun without --quic to keep the relay on TCP only."
+  fi
+fi
+
+TARGET=relay
+[ "$QUIC" = 0 ] || TARGET=relay-quic
+say "building $IMAGE ($TARGET) from $REPO_ROOT (first build takes a few minutes)..."
 export DOCKER_BUILDKIT=1
-docker build --pull -f "$REPO_ROOT/infra/vps-relay/Dockerfile" -t "$IMAGE" "$REPO_ROOT" \
+docker build --pull --target "$TARGET" -f "$REPO_ROOT/infra/vps-relay/Dockerfile" -t "$IMAGE" "$REPO_ROOT" \
   || fail "image build failed (output above)"
 
 # --- 4. Configuration ------------------------------------------------------------
@@ -218,6 +247,8 @@ if [ "$EXISTING" = 0 ]; then
   HOST_ENTRIES=""
   PROXY_PROTOCOL_FIELD=""
   [ "$BEHIND_NGINX" = 0 ] || PROXY_PROTOCOL_FIELD=', "proxyProtocol": true'
+  QUIC_FIELD=""
+  [ "$QUIC" = 0 ] || QUIC_FIELD=$',\n  "quic": { "enabled": true }'
   for name in "${HOSTS[@]}"; do
     OUT=$(docker run --rm "$IMAGE" secret "$name")
     SECRET=$(printf '%s\n' "$OUT" | sed -n '2s/^  //p')
@@ -235,7 +266,7 @@ if [ "$EXISTING" = 0 ]; then
   "listen": { "host": "0.0.0.0", "port": $PORT$PROXY_PROTOCOL_FIELD },
   "relayName": "$RELAY_NAME",
   "tls": { "certFile": "tls/relay.crt", "keyFile": "tls/relay.key" },
-  "hooks": { "databaseFile": "/var/lib/vps-relay/hooks.sqlite" },
+  "hooks": { "databaseFile": "/var/lib/vps-relay/hooks.sqlite" }$QUIC_FIELD,
   "hosts": [$HOST_ENTRIES
   ]
 }
@@ -248,6 +279,12 @@ fi
 
 PUBLISH=""
 [ "$BEHIND_NGINX" = 0 ] || PUBLISH="127.0.0.1:"
+UDP_PORT_LINE=""
+if [ "$QUIC" = 1 ]; then
+  UDP_PORT_LINE='      # UDP for the QUIC link. Hosts dial the endpoint port, so the public side stays '"$UDP_PUBLIC"'.
+      - "'"$UDP_PUBLIC:$PORT"'/udp"
+'
+fi
 cat > "$CONFIG_DIR/docker-compose.yml" <<EOF
 # Generated by install.sh. The control surface is:
 #   docker compose -f /etc/vps-relay/docker-compose.yml up -d|stop|logs -f|ps
@@ -264,7 +301,7 @@ services:
     # the client address in the PROXY line.
     ports:
       - "$PUBLISH$PORT:$PORT"
-    # A stop lets the relay drain open streams (8 s) before Docker kills it.
+$UDP_PORT_LINE    # A stop lets the relay drain open streams (8 s) before Docker kills it.
     stop_grace_period: 15s
     volumes:
       - /etc/vps-relay/config.json:/etc/vps-relay/config.json:ro
@@ -343,6 +380,12 @@ was changed. To switch it over:
   3. nginx -t && nginx -s reload
 The header of $CONFIG_DIR/nginx-stream.conf explains each step.
 "
+fi
+
+if [ "$QUIC_NOTE_EXISTING" = 1 ]; then
+  say ""
+  say "QUIC: the image has the sidecar and UDP $UDP_PUBLIC is published, but $CONFIG_DIR/config.json is kept"
+  say "      as it is. Add \"quic\": { \"enabled\": true } to it and restart to turn QUIC on."
 fi
 
 if [ ${#SECRET_LINES[@]} -gt 0 ]; then

@@ -26,6 +26,16 @@ export const RelayConfigFile = Schema.Struct({
   /** Held webhooks live here. Omitted means `hooks.sqlite` beside the config file. */
   hooks: Schema.optionalKey(Schema.Struct({ databaseFile: Schema.NonEmptyString })),
   hosts: Schema.Array(Schema.Struct({ name: HostName, secretSha256: Sha256Hex })),
+  /** QUIC to hosts, off unless `enabled`. Needs the `snw-relay-quic` binary and UDP on `port`. */
+  quic: Schema.optionalKey(
+    Schema.Struct({
+      enabled: Schema.optionalKey(Schema.Boolean),
+      /** UDP port. Omitted means the TCP listen port. */
+      port: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65_535 }))),
+      binary: Schema.optionalKey(Schema.NonEmptyString),
+      congestion: Schema.optionalKey(Schema.Literals(["cubic", "bbr", "newreno"])),
+    }),
+  ),
 });
 export type RelayConfigFile = typeof RelayConfigFile.Type;
 
@@ -48,7 +58,15 @@ export interface RelayIdentity {
   /** Absolute path of the SQLite file that holds webhooks no host has acked. */
   readonly hooks: { readonly databaseFile: string };
   readonly hosts: ReadonlyArray<RelayHostEntry>;
+  /** Present only when the config turns QUIC on. */
+  readonly quic?: {
+    readonly port: number;
+    readonly binary: string;
+    readonly congestion?: "cubic" | "bbr" | "newreno";
+  };
 }
+
+export const DEFAULT_QUIC_BINARY = "/app/snw-relay-quic";
 
 export const sha256 = (secret: string): Buffer =>
   NodeCrypto.createHash("sha256").update(secret).digest();
@@ -84,6 +102,15 @@ export const parseRelayConfig = (text: string, configDirectory: string): RelayId
       name: host.name,
       secretSha256: Buffer.from(host.secretSha256, "hex"),
     })),
+    ...(file.quic?.enabled
+      ? {
+          quic: {
+            port: file.quic.port ?? file.listen.port,
+            binary: file.quic.binary ?? DEFAULT_QUIC_BINARY,
+            ...(file.quic.congestion === undefined ? {} : { congestion: file.quic.congestion }),
+          },
+        }
+      : {}),
   };
 };
 

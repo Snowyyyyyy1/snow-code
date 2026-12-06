@@ -23,6 +23,8 @@ services:
     build:
       context: ../..
       dockerfile: infra/vps-relay/Dockerfile
+      # `relay-quic` also builds the optional QUIC sidecar, which compiles Rust (about 2 GB of memory).
+      target: relay
     # Node as PID 1 never receives SIGTERM (Linux delivers no unhandled signal
     # to PID 1), so without this every stop waits out the full kill timeout.
     init: true
@@ -31,6 +33,9 @@ services:
     stop_grace_period: 15s
     ports:
       - "443:443"
+      # The optional QUIC link needs target `relay-quic`, "quic": { "enabled": true } in config.json
+      # and this line. UDP 443 must be free; an nginx HTTP/3 listener would own it.
+      # - "443:443/udp"
     volumes:
       - ./config.json:/etc/vps-relay/config.json:ro
       - ./tls:/etc/vps-relay/tls:ro

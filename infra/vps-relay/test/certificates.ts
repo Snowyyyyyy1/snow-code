@@ -21,6 +21,28 @@ On0+8We86TLq3kQ=
 -----END CERTIFICATE-----
 `,
   },
+  /** The relay name again with an end-entity certificate: QUIC peers verify with webpki, which refuses the CA certificate above as a server certificate. */
+  relayEndEntity: {
+    name: "relay.snow.test",
+    key: `-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgmxqYC2+4IUzlB2Fn
+bpQudyIEOw+ILIo9Euo2z1NuGwmhRANCAAShGGSV16tpocNG7tLW1xnOYlHRRFLE
+8n/I+Nbu60yFBpSlborUo5boq4NUVRMgTFEnJRx/ny4Ff4lWOutgDB1v
+-----END PRIVATE KEY-----
+`,
+    cert: `-----BEGIN CERTIFICATE-----
+MIIBgzCCASmgAwIBAgIUP3DXL/H0Z9GyDdlKs6DBuXoDhwIwCgYIKoZIzj0EAwIw
+GjEYMBYGA1UEAwwPcmVsYXkuc25vdy50ZXN0MCAXDTI2MTIwNjAxNDEyN1oYDzIx
+MjYxMTEyMDE0MTI3WjAaMRgwFgYDVQQDDA9yZWxheS5zbm93LnRlc3QwWTATBgcq
+hkjOPQIBBggqhkjOPQMBBwNCAAShGGSV16tpocNG7tLW1xnOYlHRRFLE8n/I+Nbu
+60yFBpSlborUo5boq4NUVRMgTFEnJRx/ny4Ff4lWOutgDB1vo0swSTAdBgNVHQ4E
+FgQUIPN3nH2FmwTadtJX3TRFNPvggYgwGgYDVR0RBBMwEYIPcmVsYXkuc25vdy50
+ZXN0MAwGA1UdEwEB/wQCMAAwCgYIKoZIzj0EAwIDSAAwRQIhAMlTjyVMb0QfPFGY
+3cFRYdksNwxrNa7nM9+cXlsVGXg/AiA8KMAc5gXAFNXGRlqi8Qie0SgFtWVma3fh
+w7igK1M1NA==
+-----END CERTIFICATE-----
+`,
+  },
   mini: {
     name: "mini.snow.test",
     key: `-----BEGIN PRIVATE KEY-----

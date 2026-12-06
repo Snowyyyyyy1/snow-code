@@ -9,15 +9,14 @@ import {
   VPS_RELAY_STREAM_PATH,
   type VpsRelayProblem,
   VpsRelayMuxReset,
-  VpsRelayStreamAssignment,
 } from "@t3tools/contracts";
 import { MuxSession } from "@t3tools/shared/relayMux";
 import * as Duration from "effect/Duration";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 
 import {
   DIAL_TIMEOUT_MS,
+  decodeAssignment,
   problemOf,
   problemOfStatus,
   reconnectDelay,
@@ -25,9 +24,6 @@ import {
 } from "./relayLinkSupport.ts";
 import { terminateRelayTls } from "./relayTls.ts";
 
-const decodeAssignment = Schema.decodeUnknownOption(
-  Schema.fromJsonString(VpsRelayStreamAssignment),
-);
 const NO_BYTES = new Uint8Array();
 const KEEPALIVE_MS = 30_000;
 const PING_INTERVAL_MS = 10_000;

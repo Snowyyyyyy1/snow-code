@@ -93,6 +93,7 @@ import * as DeviceService from "./device/DeviceService.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as VpsRelay from "./vpsRelay/VpsRelay.ts";
+import * as IrohDirect from "./irohDirect/IrohDirect.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as BotImport from "./bots/BotImport.ts";
@@ -978,6 +979,10 @@ it.live.each([
         Layer.mock(ExternalLauncher.ExternalLauncher)({}),
         Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
         Layer.mock(VpsRelay.VpsRelay)({ status: Effect.undefined, statusChanges: Stream.empty }),
+        Layer.mock(IrohDirect.IrohDirect)({
+          status: Effect.undefined,
+          statusChanges: Stream.empty,
+        }),
         Layer.mock(DirectEndpoints.DirectEndpoints)({}),
         Layer.mock(ServerEnvironment.ServerEnvironment)({}),
         Layer.mock(VcsProcess.VcsProcess)({
@@ -1111,6 +1116,10 @@ it.effect.each([
             ).pipe(Effect.as(targets)),
         }),
         Layer.mock(VpsRelay.VpsRelay)({ status: Effect.undefined, statusChanges: Stream.empty }),
+        Layer.mock(IrohDirect.IrohDirect)({
+          status: Effect.undefined,
+          statusChanges: Stream.empty,
+        }),
         Layer.mock(DirectEndpoints.DirectEndpoints)({
           resolveAvailable: () => Effect.succeed(discovery === "direct-cached" ? endpoints : bound),
           resolve: () =>
@@ -1368,6 +1377,10 @@ it.effect("access changes made while the snapshot loads reach the client after i
                 status: Effect.undefined,
                 statusChanges: Stream.empty,
               }),
+              Layer.mock(IrohDirect.IrohDirect)({
+                status: Effect.undefined,
+                statusChanges: Stream.empty,
+              }),
               Layer.mock(DirectEndpoints.DirectEndpoints)({}),
               Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
                 namedProjectsRoot: "/unused",
@@ -1525,6 +1538,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
         resolveSettledTargets: () => Effect.succeed([]),
       }),
       Layer.mock(VpsRelay.VpsRelay)({ status: Effect.undefined, statusChanges: Stream.empty }),
+      Layer.mock(IrohDirect.IrohDirect)({ status: Effect.undefined, statusChanges: Stream.empty }),
       Layer.mock(DirectEndpoints.DirectEndpoints)({
         resolve: () => Effect.succeed([]),
         resolveAvailable: () => Effect.succeed([]),
@@ -1898,6 +1912,10 @@ it.effect(
           Layer.mock(UsageLimitSources.UsageLimitSources)({}),
           Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
           Layer.mock(VpsRelay.VpsRelay)({ status: Effect.undefined, statusChanges: Stream.empty }),
+          Layer.mock(IrohDirect.IrohDirect)({
+            status: Effect.undefined,
+            statusChanges: Stream.empty,
+          }),
           Layer.mock(DirectEndpoints.DirectEndpoints)({}),
           Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
           Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
@@ -1989,6 +2007,10 @@ it.effect(
           Layer.mock(UsageLimitSources.UsageLimitSources)({}),
           Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
           Layer.mock(VpsRelay.VpsRelay)({ status: Effect.undefined, statusChanges: Stream.empty }),
+          Layer.mock(IrohDirect.IrohDirect)({
+            status: Effect.undefined,
+            statusChanges: Stream.empty,
+          }),
           Layer.mock(DirectEndpoints.DirectEndpoints)({}),
           Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
           Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
@@ -2074,6 +2096,7 @@ it.effect("a git action that fails partway still refreshes the repository status
       Layer.mock(UsageLimitSources.UsageLimitSources)({}),
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
       Layer.mock(VpsRelay.VpsRelay)({ status: Effect.undefined, statusChanges: Stream.empty }),
+      Layer.mock(IrohDirect.IrohDirect)({ status: Effect.undefined, statusChanges: Stream.empty }),
       Layer.mock(DirectEndpoints.DirectEndpoints)({}),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
       Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
@@ -2154,6 +2177,7 @@ it.effect("a publish whose push fails still refreshes the new remote", () =>
       Layer.mock(UsageLimitSources.UsageLimitSources)({}),
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
       Layer.mock(VpsRelay.VpsRelay)({ status: Effect.undefined, statusChanges: Stream.empty }),
+      Layer.mock(IrohDirect.IrohDirect)({ status: Effect.undefined, statusChanges: Stream.empty }),
       Layer.mock(DirectEndpoints.DirectEndpoints)({}),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
       Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
@@ -2731,6 +2755,7 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
       Layer.mock(UsageLimitSources.UsageLimitSources)({}),
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
       Layer.mock(VpsRelay.VpsRelay)({ status: Effect.undefined, statusChanges: Stream.empty }),
+      Layer.mock(IrohDirect.IrohDirect)({ status: Effect.undefined, statusChanges: Stream.empty }),
       Layer.mock(DirectEndpoints.DirectEndpoints)({}),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
       Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
@@ -2929,6 +2954,7 @@ const makeWorkflowClient = Effect.fn("test.makeWorkflowClient")(function* (
     Layer.mock(UsageLimitSources.UsageLimitSources)({}),
     Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
     Layer.mock(VpsRelay.VpsRelay)({ status: Effect.undefined, statusChanges: Stream.empty }),
+    Layer.mock(IrohDirect.IrohDirect)({ status: Effect.undefined, statusChanges: Stream.empty }),
     Layer.mock(DirectEndpoints.DirectEndpoints)({}),
     Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
     Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
@@ -2999,6 +3025,7 @@ const makeAcpRegistryClient = Effect.fn("test.makeAcpRegistryClient")(function* 
     Layer.mock(UsageLimitSources.UsageLimitSources)({}),
     Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
     Layer.mock(VpsRelay.VpsRelay)({ status: Effect.undefined, statusChanges: Stream.empty }),
+    Layer.mock(IrohDirect.IrohDirect)({ status: Effect.undefined, statusChanges: Stream.empty }),
     Layer.mock(DirectEndpoints.DirectEndpoints)({}),
     Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
     Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),

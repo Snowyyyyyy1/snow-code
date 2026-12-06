@@ -400,9 +400,14 @@ export const SessionCredentialError = Schema.Union([
 export type SessionCredentialError = typeof SessionCredentialError.Type;
 
 const RELAY_SESSION_PREFIX = "relay:";
+const P2P_SESSION_PREFIX = "p2p:";
 
 export const isRelaySession = (sessionId: AuthSessionId): boolean =>
   sessionId.startsWith(RELAY_SESSION_PREFIX);
+
+/** A direct iroh peer holds no client address, so the issuing route is the only way to tell it is remote. */
+export const isP2pSession = (sessionId: AuthSessionId): boolean =>
+  sessionId.startsWith(P2P_SESSION_PREFIX);
 
 export class SessionStore extends Context.Service<
   SessionStore,
@@ -415,7 +420,9 @@ export class SessionStore extends Context.Service<
       readonly method?: ServerAuthSessionMethod;
       readonly scopes?: ReadonlyArray<AuthEnvironmentScope>;
       readonly client?: AuthClientMetadata;
-      readonly route?: "relay";
+      // The session ID records the route (`relay:` or `p2p:`). Turning the VPS relay off revokes only
+      // `relay:` sessions; a policy against remote clients revokes both.
+      readonly route?: "relay" | "p2p";
       readonly proofKeyThumbprint?: string;
       readonly runtimeModeCeiling?: RuntimeMode;
       readonly peerLink?: boolean;
@@ -758,7 +765,11 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError((cause) => new SessionCredentialIssueError({ cause })));
       // Record the issuing route in the signed, persisted session ID without an IP or schema change.
       const sessionId = AuthSessionId.make(
-        input?.route === "relay" ? RELAY_SESSION_PREFIX + uuid : uuid,
+        input?.route === "relay"
+          ? RELAY_SESSION_PREFIX + uuid
+          : input?.route === "p2p"
+            ? P2P_SESSION_PREFIX + uuid
+            : uuid,
       );
       const issuedAt = yield* DateTime.now;
       const expiresAt = DateTime.add(issuedAt, {

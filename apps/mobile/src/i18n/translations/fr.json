@@ -10,6 +10,8 @@
   "5c9546c1890c92e4": "Paramètres",
   "1c044052eb832c83": ["Connectez-vous à ", ["product"], " pour connecter cet environnement."],
   "7869c8cfc8bfe524": ["La session ", ["product"], " n’est pas disponible."],
+  "a1511217e06dbbc8": "La clé d’hôte a changé. Appairez à nouveau cet environnement avec un nouveau lien.",
+  "6d02323181b62c96": "Cette app n’a pas pu lancer la vérification de la clé d’hôte.",
   "037a4916bf2b0460": ["Impossible de décoder le catalogue de connexions local : ", ["cause"]],
   "10120b5d944f12a4": ["Impossible d’encoder le catalogue de connexions local : ", ["cause"]],
   "cca73d77b4caa2c8": ["Impossible de charger le catalogue de connexions local : ", ["cause"]],
@@ -7185,6 +7187,12 @@
     ["connectionId"],
     " n’est pas une connexion SSH."
   ],
+  "ea024f4d75087b2c": [
+    "Le profil de connexion ",
+    ["connectionId"],
+    " n’est pas une connexion directe."
+  ],
+  "ebd4e1b311fb4461": "La connexion directe à cet environnement n’est pas encore prête.",
   "05d5d32d5a866e9e": "Tailscale HTTPS",
   "ef14eca641b5417e": "Lien distant",
   "8e52844c1ee827e5": ["La connexion à ", ["host"], " a échoué de manière inattendue."],

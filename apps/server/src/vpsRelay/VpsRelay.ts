@@ -5,9 +5,11 @@ import {
   isVpsRelayCredential,
   type VpsRelayEndpoint,
   type VpsRelayLan,
+  type VpsRelayProblem,
   type VpsRelaySettings,
   type VpsRelayStatus,
 } from "@t3tools/contracts";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -31,6 +33,8 @@ import { loadHostIdentity } from "./hostIdentity.ts";
 import { listenPinnedLan } from "./pinnedLan.ts";
 import { connectRelayLink } from "./relayLink.ts";
 import { reconnectDelay } from "./relayLinkSupport.ts";
+import { connectRelayQuic } from "./relayQuic.ts";
+import { resolveRelayQuicBinary } from "./relayQuicBinary.ts";
 import { isLoopbackHost } from "../startupAccess.ts";
 
 /** Held hooks poll on this cadence; a hooks-pending control message wakes the drain sooner. */
@@ -71,6 +75,7 @@ const make = Effect.gen(function* () {
   const webhookDelivery = yield* WebhookDelivery.WebhookDelivery;
   const sink = yield* VpsRelayConnectionSink;
   const sessions = yield* SessionStore.SessionStore;
+  const featureFlags = yield* FeatureFlags.FeatureFlags;
   const directEndpoints = yield* DirectEndpoints.DirectEndpoints;
   const path = yield* Path.Path;
   const statusRef = yield* SubscriptionRef.make<VpsRelayStatus | undefined>(undefined);
@@ -181,6 +186,58 @@ const make = Effect.gen(function* () {
       }
     }).pipe(Effect.forkScoped);
 
+    // QUIC runs beside the TCP link and never replaces it: the relay routes a client over QUIC only
+    // while this host holds a live QUIC connection, and every other client takes the TCP link.
+    let quicActive = false;
+    let pool:
+      | {
+          readonly poolSize: number;
+          readonly transport: "mux" | "pool";
+          readonly problem?: VpsRelayProblem;
+        }
+      | undefined;
+    // A late report from this generation must not overwrite the next one's status.
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        pool = undefined;
+      }),
+    );
+    const publishConnected = () => {
+      if (pool === undefined) return;
+      runSync(
+        setStatus({
+          state: "connected",
+          endpoint,
+          poolSize: pool.poolSize,
+          ...lanStatus,
+          transport: pool.transport,
+          ...(quicActive ? { quic: true } : {}),
+          ...(pool.problem === undefined ? {} : { problem: pool.problem }),
+        }),
+      );
+    };
+    if (featureFlags.relayQuic) {
+      const binary = yield* resolveRelayQuicBinary();
+      if (Option.isNone(binary)) {
+        yield* Effect.logInfo(
+          "The VPS relay QUIC transport is on but has no binary here; using TCP.",
+        );
+      } else {
+        yield* connectRelayQuic({
+          binary: binary.value,
+          relay,
+          secureContext,
+          onClient,
+          onActiveChange: (active) => {
+            quicActive = active;
+            publishConnected();
+          },
+          log: (message, fields) => runSync(Effect.logDebug(message, fields)),
+          warn: (message, fields) => runSync(Effect.logWarning(message, fields)),
+        }).pipe(Effect.forkScoped);
+      }
+    }
+
     yield* setStatus({ state: "connecting", endpoint, ...lanStatus });
     let attempt = 0;
     while (true) {
@@ -191,19 +248,13 @@ const make = Effect.gen(function* () {
           secureContext,
           onClient,
           onHooksPending: () => Queue.offerUnsafe(hookWakes, undefined),
-          onPoolChange: (poolSize, problem, transport) =>
-            runSync(
-              setStatus({
-                state: "connected",
-                endpoint,
-                poolSize,
-                ...lanStatus,
-                transport,
-                ...(problem === undefined ? {} : { problem }),
-              }),
-            ),
+          onPoolChange: (poolSize, problem, transport) => {
+            pool = { poolSize, transport, ...(problem === undefined ? {} : { problem }) };
+            publishConnected();
+          },
         }),
       );
+      pool = undefined;
       const elapsed = (yield* Clock.monotonicTimeNanos) - startedAt;
       attempt = disconnected.connected && elapsed >= 30_000_000_000n ? 1 : attempt + 1;
       const { problem } = disconnected;

@@ -126,3 +126,24 @@ it.each([
   );
   await expect.element(screen.getByRole("status")).toHaveTextContent(`Connecting to relay…${text}`);
 });
+
+it("says when clients reach the host over QUIC", async () => {
+  const hostKeyPin = HostKeyPin.make("sha256/" + "b".repeat(43));
+  await using screen = await render(
+    <VpsRelaySettingsSection
+      environmentId={environmentId}
+      saved={saved}
+      status={{
+        state: "connected",
+        poolSize: 6,
+        transport: "mux",
+        quic: true,
+        endpoint: { httpBaseUrl: "https://mini.example.com/", hostKeyPin },
+      }}
+      canEdit
+    />,
+  );
+  await expect
+    .element(screen.getByRole("status"))
+    .toHaveTextContent("Relay connected · Relay links: 6 · Using QUIC");
+});

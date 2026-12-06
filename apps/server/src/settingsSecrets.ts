@@ -4,6 +4,7 @@ import {
   CloudSpeechCredentials,
   CodexSettings,
   EasDeviceHostConfig,
+  IrohDirectSettings,
   type ProviderInstanceConfig,
   type ProviderInstanceId,
   SECRET_REDACTED,
@@ -48,6 +49,7 @@ const voiceSecretFields = secretSettingsFields(CloudSpeechCredentials);
 const easDeviceHostSecretFields = secretSettingsFields(EasDeviceHostConfig);
 const simlockDeviceHostSecretFields = secretSettingsFields(SimlockDeviceHostConfig);
 const vpsRelaySecretFields = secretSettingsFields(VpsRelaySettings);
+const irohDirectSecretFields = secretSettingsFields(IrohDirectSettings);
 const encode = (value: string) => Buffer.from(value, "utf8").toString("base64url");
 
 export interface SettingsSecret {
@@ -262,6 +264,11 @@ function mapSecretFieldGroups(
       vpsRelaySecretFields,
       () => "vps-relay-secret",
     ) as ServerSettings["vpsRelay"],
+    irohDirect: mapFields(
+      settings.irohDirect,
+      irohDirectSecretFields,
+      () => "iroh-direct-relay-token",
+    ) as ServerSettings["irohDirect"],
   };
 }
 
@@ -375,5 +382,6 @@ export function withoutRedirectedSecrets(
       rebound(host, simlockHosts.get(host.id), "agentToken", "gatewayUrl"),
     ),
     vpsRelay: rebound(next.vpsRelay, current.vpsRelay, "secret", "endpoint"),
+    irohDirect: rebound(next.irohDirect, current.irohDirect, "relayToken", "relayUrl"),
   };
 }

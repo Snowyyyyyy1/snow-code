@@ -197,6 +197,7 @@ import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as VpsRelay from "./vpsRelay/VpsRelay.ts";
+import * as IrohDirect from "./irohDirect/IrohDirect.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as AuthHttp from "./auth/http.ts";
 import * as ReplayMarkers from "./auth/replayMarkers.ts";
@@ -430,6 +431,9 @@ const layerHttpServer = Layer.unwrap(
     const relayConnectionSink = Layer.succeed(VpsRelay.VpsRelayConnectionSink, {
       accept: (socket) => server.emit("connection", socket),
     });
+    const irohConnectionSink = Layer.succeed(IrohDirect.IrohDirectConnectionSink, {
+      accept: (socket) => server.emit("connection", socket),
+    });
     return NodeHttpServer.layer(() => server, {
       host: bindHost,
       port: config.port,
@@ -443,6 +447,7 @@ const layerHttpServer = Layer.unwrap(
       Layer.merge(layerSpawner),
       Layer.merge(layerFileSystem),
       Layer.merge(relayConnectionSink),
+      Layer.merge(irohConnectionSink),
     );
   }),
 ).pipe(
@@ -1516,6 +1521,12 @@ const layerMakeServer = Layer.unwrap(
       // propagate outward and the runtime services satisfy them.
       Layer.provideMerge(
         VpsRelay.layer.pipe(Layer.provide(layerServerSettings), Layer.provide(ManagedPolicy.layer)),
+      ),
+      Layer.provideMerge(
+        IrohDirect.layer.pipe(
+          Layer.provide(layerServerSettings),
+          Layer.provide(ManagedPolicy.layer),
+        ),
       ),
       Layer.provideMerge(layerRuntimeServices),
       // One gateway for the sessions that route through it and the /mcp/up route that serves them.

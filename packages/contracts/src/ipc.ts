@@ -6,6 +6,7 @@ import { SnapShotSource } from "./chatAttachment.ts";
 import { EnvironmentId, PortSchema, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { BrowserProfileId } from "./browserProfile.ts";
 import { HostKeyPin } from "./vpsRelay.ts";
+import type { IrohDirectEndpoint } from "./irohDirect.ts";
 import type {
   BrowserImportResult,
   BrowserImportSource,
@@ -1279,6 +1280,11 @@ export interface DesktopBridge {
     origin: string;
     hostKeyPin: HostKeyPin;
   }) => Promise<DesktopHostKeyPinTrustResult>;
+  /** Loopback URL of a direct (iroh) route to a host, or null when it is not up within the timeout. */
+  openIrohForwarder?: (input: {
+    endpoint: IrohDirectEndpoint;
+    timeoutMs: number;
+  }) => Promise<string | null>;
   /** Reports a refused TLS key. */
   onHostKeyPinMismatch?: (listener: (mismatch: DesktopHostKeyPinMismatch) => void) => () => void;
   cliCommand: {

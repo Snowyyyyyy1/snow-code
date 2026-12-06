@@ -43,7 +43,10 @@ const EXTRA_OWNERS = [
     ["@t3tools/mobile-nitro"],
   ],
 ];
-const RUST = /^native\/(resource-monitor|kde-snap-shot|hyprland-snap-shot)\//;
+const RUST =
+  /^native\/(resource-monitor|kde-snap-shot|hyprland-snap-shot|iroh-direct|relay-quic)\//;
+// The Rust job runs the relay's tests against the real sidecar, so relay changes trigger it too.
+const RELAY_QUIC_TESTED = /^infra\/vps-relay\//;
 
 // These tests read other packages without declaring dependencies.
 const TEST_ONLY_DEPS = {
@@ -144,7 +147,7 @@ function decide(files, packages, full) {
   let rust = false;
 
   for (const file of files ?? []) {
-    if (RUST.test(file)) rust = true;
+    if (RUST.test(file) || RELAY_QUIC_TESTED.test(file)) rust = true;
     const owners = ownersOf(file, packages);
     if (owners === null) {
       everything = true;

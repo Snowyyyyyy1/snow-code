@@ -15,6 +15,7 @@ import {
 import {
   BearerConnectionTarget,
   type ConnectionTarget,
+  IrohConnectionTarget,
   PrimaryConnectionTarget,
   RelayConnectionTarget,
   SshConnectionTarget,
@@ -28,6 +29,7 @@ export type ConnectionRouteKind =
   | "lan"
   | "tailnet"
   | "vpn"
+  | "p2p"
   | "public"
   | "ssh";
 
@@ -41,6 +43,7 @@ export function connectionRouteId(target: ConnectionTarget): string {
       return RELAY_ROUTE_ID;
     case "BearerConnectionTarget":
     case "SshConnectionTarget":
+    case "IrohConnectionTarget":
       return target.connectionId;
   }
 }
@@ -83,6 +86,8 @@ export function targetWithLabel(target: ConnectionTarget, label: string): Connec
       return new RelayConnectionTarget({ ...target, label });
     case "SshConnectionTarget":
       return new SshConnectionTarget({ ...target, label });
+    case "IrohConnectionTarget":
+      return new IrohConnectionTarget({ ...target, label });
   }
 }
 
@@ -125,6 +130,8 @@ export function connectionRouteKind(route: ConnectionRoute): ConnectionRouteKind
       return "relay";
     case "SshConnectionTarget":
       return "ssh";
+    case "IrohConnectionTarget":
+      return "p2p";
     case "PrimaryConnectionTarget":
     case "BearerConnectionTarget": {
       const hostname = routeHostname(route);
@@ -159,14 +166,16 @@ export function isNearbyAddress(httpBaseUrl: string): boolean {
   }
 }
 
+// A direct QUIC path beats any relay, but Tailscale already gives one without a relay round trip.
 const ROUTE_KIND_RANK: Record<ConnectionRouteKind, number> = {
   loopback: 0,
   lan: 1,
   tailnet: 2,
   vpn: 2,
-  public: 3,
-  ssh: 4,
-  relay: 5,
+  p2p: 3,
+  public: 4,
+  ssh: 5,
+  relay: 6,
 };
 
 export function insertRoute(
@@ -236,6 +245,8 @@ function connectionRouteLabel(route: ConnectionRoute): string {
         : "Tailscale";
     case "vpn":
       return "VPN";
+    case "p2p":
+      return "P2P";
     case "ssh": {
       const profile = Option.getOrNull(route.profile);
       return profile?._tag === "SshConnectionProfile"
@@ -263,6 +274,12 @@ export function connectionRouteAddress(route: ConnectionRoute): string | null {
   if (route.target._tag === "SshConnectionTarget") {
     const profile = Option.getOrNull(route.profile);
     return profile?._tag === "SshConnectionProfile" ? profile.target.alias : null;
+  }
+  if (route.target._tag === "IrohConnectionTarget") {
+    const profile = Option.getOrNull(route.profile);
+    return profile?._tag === "IrohConnectionProfile"
+      ? `${profile.endpoint.nodeId.slice(0, 12)}…`
+      : null;
   }
   return routeHttpBaseUrl(route);
 }
@@ -348,6 +365,8 @@ export function mergeLearnedRoutes(input: {
     }),
   );
   const kept = saved.flatMap((route): ReadonlyArray<ConnectionRoute> => {
+    // The host reports its iroh endpoint apart from these addresses.
+    if (route.target._tag === "IrohConnectionTarget") return [route];
     const url = routeHttpBaseUrl(route);
     if (!isLearned(route)) {
       return [
@@ -506,12 +525,17 @@ function learnedConnectionId(
 
 export function credentialConnectionId(connectionId: string): string {
   const at = connectionId.indexOf("@");
-  return connectionId.startsWith("learned:") && at !== -1
+  return (connectionId.startsWith("learned:") || connectionId.startsWith(IROH_ROUTE_PREFIX)) &&
+    at !== -1
     ? connectionId.slice(at + 1)
     : connectionId;
 }
 
+export const IROH_ROUTE_PREFIX = "iroh:";
+
+/** A learned route, or an iroh route: both borrow another route's credential and come back on their own. */
 export function isLearned(route: ConnectionRoute): boolean {
+  if (route.target._tag === "IrohConnectionTarget") return true;
   const profile = Option.getOrNull(route.profile);
   return profile?._tag === "BearerConnectionProfile" && profile.learned === true;
 }

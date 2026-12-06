@@ -8,6 +8,7 @@
     "bench:links": "node scripts/bench-links.ts",
     "bench:window": "node scripts/bench-window.ts",
     "verify:nginx": "node scripts/verify-nginx.ts",
+    "verify:install": "bash scripts/verify-install.sh",
     "test": "vp test run --config ../../vite.config.ts --dir .",
     "typecheck": "effect-tsgo tsrs --noEmit"
   },

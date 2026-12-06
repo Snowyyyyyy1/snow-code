@@ -119,3 +119,103 @@ ends run the one implementation in [`relayMux.ts`](../../packages/shared/src/rel
 - Remote servers outlive client releases. Clients negotiate features via advertised capabilities
   rather than assuming version parity. Process replacement uses the
   [update protocol](./07_server-updates.md).
+
+## Direct (P2P) connections
+
+A host can offer a `p2p` route over [iroh](https://github.com/n0-computer/iroh): QUIC between the
+app and the host, hole punched through a self-hosted relay
+([infra/iroh-relay](../../infra/iroh-relay/README.md)), relayed until a direct path works. It ranks
+after LAN, Tailscale and VPN and before public addresses and relays. Web clients never get it.
+
+- **Off by default, and a server setting.** Turning it on binds UDP sockets and holds a relay
+  connection, so a host does neither until its owner enables it in Settings → Access. Private-network
+  mode and a managed policy that bars remote clients keep it off. No n0 relay, DNS discovery or
+  port mapping is ever contacted: the relay comes from settings, and the crate builds without
+  `portmapper`.
+- **A sidecar, not a native addon.** [`native/iroh-direct`](../../native/iroh-direct) builds
+  `t3-iroh`, which the server and the desktop main process run as a child over stdio JSON lines,
+  like the resource monitor. A crash or a leaked socket stays in that process, and Electron and Node
+  ABI changes never rebuild it. Mobile links the same crate as a library through a small C ABI
+  (JNI on Android) whose forwarder state the app polls, so no callback crosses the boundary.
+  `apps/mobile/modules/t3-iroh/scripts/build-iroh.sh` builds it; release builds run it, and a
+  build without it reports the module unavailable, so the app never offers the route.
+- **Streams arrive tagged, never on loopback.** The host sidecar bridges each QUIC stream to a
+  private socket (0600) the server listens on, and the server tags those connections
+  (`RelayRoute` kind `p2p`) before HTTP sees them. A forwarded request therefore cannot pass
+  loopback or `X-Forwarded-For` trust; it authenticates with the client's bearer like any remote
+  request.
+- **The node id is the pin, learned over an authenticated channel.** Apps take the host's node id
+  and relays from the server config of a route that authenticates the host: https (CA or host key
+  pin, which includes a VPS relay route), Tailscale (a host inside the tailnet: a `*.ts.net` name,
+  `100.64.0.0/10` or `fd7a:115c:a1e0::/48`, because the `tailscale` label itself is data a plain
+  http report could set), SSH, or an iroh route. They never take it over any other plain http
+  route, and such a session can neither set nor replace it, because the pin guards every later
+  direct connection. T3 Connect routes hold no credential on the device, so they learn
+  nothing. Apps dial only that node id, and QUIC's TLS proves the key, so the relay is untrusted
+  transport. The route borrows the credential of the route it was learned over and goes away with
+  it, or when the host turns direct connections off. Pairing does not carry the node id.
+- **Rotating the node id.** The key lives in `<stateDir>/iroh/secret.key`. Deleting it while the
+  server is stopped gives the host a new node id. Apps that also have another route learn the new
+  one on their next connection over it; an app whose only route is `p2p` cannot, and must be
+  paired again. The relay token rotates the same way: apps that reach the host another way
+  receive it with the status.
+- **The relay token is not a key to the host.** It admits a client to the relay. Anyone who knows
+  the node id can try to reach the host, and only its bearer auth stops them. The server still
+  sends the token only to sessions that may operate the host, because read-only sessions (guest
+  links) have no use for a direct route. The settings redact it the same way.
+- **The loopback forwarder serves requests that name it.** Its first request on each connection
+  must carry `Host: 127.0.0.1:<port>`, which stops a web page that rebinds its own name to
+  loopback. Any other app on the same device can still connect to the port, as it can to any
+  loopback listener, and then needs the host's bearer to get anywhere. A per-start path token
+  would add little beyond that.
+- **No third-party DNS.** The relay's name is looked up with the system resolver alone. iroh's
+  default falls back to public resolvers, and the sidecar turns that off, so the relay's name
+  never reaches Cloudflare, Google or Quad9. Behind a proxy that answers DNS with fake IPs
+  (Clash or Surge Fake-IP), set the relay's IP address in settings: it answers every lookup of the
+  relay's name.
+- **Mobile surfaces.** `apps/mobile` links the library. `apps/mobile-nitro` offers no iroh
+  transport on purpose: it never shows a `p2p` route and keeps its existing routes, which is the
+  smaller change until that client needs the speedup.
+- **Panics.** The sidecar aborts on a panic and its parent restarts it. The mobile library builds
+  with the `mobile` profile, which unwinds, and every FFI entry point catches a panic, so a bug
+  ends the direct route and not the app.
+- **Warm in the background, fall back fast.** The desktop and mobile apps run one forwarder per host on loopback.
+  A route check gives it 800 ms to have a QUIC connection up; otherwise the route counts as silent
+  and the driver moves on after its usual head start. The forwarder keeps dialing, so a later
+  better-route check can switch to it, and it exits after two idle minutes.
+
+## The relay leg can run on QUIC
+
+A host and a VPS relay can talk over one QUIC connection beside the TCP link. The relay opens one
+stream per client, and each stream carries what a `snow-relay-mux/1` stream carries: the assignment
+JSON, then the client's TLS bytes. Clients still reach the relay over TCP and check the host key
+pin as before, so no client changes. It is off by default: the host needs the `relay_quic` feature
+flag and the relay needs `"quic": { "enabled": true }`. Measurements, tuning and the reasons for
+BBR are in [relay-quic.md](../operations/06_relay-quic.md).
+
+- **A Rust sidecar, not a Node addon.** Node has no QUIC module. A native addon would need a
+  prebuild per Node ABI and target for Electron, the CLI's single executable and the relay image
+  alike; [`native/relay-quic`](../../native/relay-quic) is one executable per target. Each side
+  spawns it and writes its configuration as one JSON line on stdin. The sidecar exits when stdin
+  closes, so a crashed server leaves no orphan. Both sides restart a sidecar that dies, and
+  `isUp` is false until the new process reports the host.
+- **QUIC never replaces the TCP link.** The relay asks `isUp(host)` for each new client and falls
+  back to TCP (`pickLink` mux, else a pooled idle stream, else the wait queue) when the sidecar
+  refuses. A closing relay drops the client before it considers QUIC. A host is offline only with
+  no control socket, no mux link and no live QUIC connection. Open streams never move; they end
+  with their QUIC connection and the client reconnects. A drain waits for open QUIC streams like
+  it waits for mux links.
+- **Silent UDP needs its own detector.** quinn reports a dead peer only at its idle timeout. The
+  relay samples the UDP receive count and stops using a host that has been silent for 2.5
+  keep-alive intervals. Change the keep-alive and the threshold together.
+- **Unauthenticated UDP is bounded before any state exists.** The relay answers an unvalidated
+  address with a Retry, caps handshakes in flight, and rate-limits the rejection log.
+- **The relay leg gives up post-quantum key exchange.** rustls with the `ring` provider has no
+  ML-KEM, so this leg negotiates a classical group. The client-to-host TLS inside the stream is
+  unchanged and keeps its own negotiation.
+- **Trust matches the TCP link.** The sidecar trusts Mozilla's roots plus `NODE_EXTRA_CA_CERTS`,
+  or only the configured CA, as Node does. It must not read the operating system's store, which can
+  hold roots Node would reject.
+- **The tunnel socket needs its own error listener.** A write to a stream whose far end is gone
+  raises EPIPE on the unix socket, and nothing else listens once piping starts. Without the
+  listener one failed stream ends the relay process.

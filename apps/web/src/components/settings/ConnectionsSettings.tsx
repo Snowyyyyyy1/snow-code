@@ -40,6 +40,7 @@ import {
   resolveLocalVersionStatusLabel,
   resolveTailscaleServeBaseUrl,
 } from "./ConnectionsSettings.logic";
+import { IrohDirectSettingsSection } from "./IrohDirectSettingsSection";
 import { VpsRelaySettingsSection } from "./VpsRelaySettingsSection";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { useAccessEnvironment } from "./useAccessEnvironment";
@@ -1450,6 +1451,16 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               environmentId={accessEnvironmentId}
               saved={accessServerConfig.settings.vpsRelay}
               status={relayStatus}
+              canEdit={canWriteAccess}
+            />
+          ) : null}
+          {accessServerConfig?.environment.capabilities.irohDirectSetting &&
+          (canReadAccess || canWriteAccess) ? (
+            <IrohDirectSettingsSection
+              key={accessEnvironmentId}
+              environmentId={accessEnvironmentId}
+              saved={accessServerConfig.settings.irohDirect}
+              status={accessServerConfig.irohDirect}
               canEdit={canWriteAccess}
             />
           ) : null}
