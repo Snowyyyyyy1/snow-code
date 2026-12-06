@@ -18,6 +18,7 @@ private const val MAX_LINE_BYTES = 8 * 1024
 private const val READ_CHUNK_BYTES = 64 * 1024
 private const val MAX_CLIENTS = 64
 private const val MAX_IDLE_UPSTREAMS = 6
+
 // The host keeps idle sockets for 95 s; a reused one the relay dropped is retried once.
 private const val UPSTREAM_IDLE_MS = 60_000L
 private const val UPSTREAM_CONNECT_TIMEOUT_MS = 15_000
@@ -35,10 +36,17 @@ private val idleWatchdogScheduler = Executors.newSingleThreadScheduledExecutor {
 private class IdleWatchdog(private val timeoutMs: Long, private val client: Wire) {
   private val upstreamLock = Any()
   private var upstream: Wire? = null
+
   @Volatile private var lastActivity = System.nanoTime()
+
   @Volatile private var stopped = false
   private val checkMs = maxOf(25L, timeoutMs / 2)
-  private val task = idleWatchdogScheduler.scheduleWithFixedDelay(::closeWhenIdle, timeoutMs, checkMs, TimeUnit.MILLISECONDS)
+  private val task = idleWatchdogScheduler.scheduleWithFixedDelay(
+    ::closeWhenIdle,
+    timeoutMs,
+    checkMs,
+    TimeUnit.MILLISECONDS
+  )
 
   fun activity() {
     lastActivity = System.nanoTime()
@@ -77,7 +85,7 @@ internal class PinnedForwarder(
   val port: Int,
   private val token: String,
   private val requestHeadTimeoutMs: Long = REQUEST_HEAD_TIMEOUT_MS,
-  private val transferIdleTimeoutMs: Long = TRANSFER_IDLE_TIMEOUT_MS,
+  private val transferIdleTimeoutMs: Long = TRANSFER_IDLE_TIMEOUT_MS
 ) {
   private var server: ServerSocket? = null
   private var boundPort = 0
@@ -86,7 +94,8 @@ internal class PinnedForwarder(
   private val tlsFactory by lazy(trust::socketFactory)
   private val idle = ArrayDeque<Pair<Wire, Long>>()
 
-  private val authority = (if (':' in host) "[$host]" else host) + (if (port == 443) "" else ":$port")
+  private val authority =
+    (if (':' in host) "[$host]" else host) + (if (port == 443) "" else ":$port")
   private val upstreamOrigin = "https://$authority"
   private val localOrigin get() = "http://127.0.0.1:$boundPort"
 
@@ -113,6 +122,7 @@ internal class PinnedForwarder(
     }
   }
 
+  @Suppress("LoopWithTooManyJumpStatements")
   private fun accept(server: ServerSocket) {
     while (!server.isClosed) {
       val socket = runCatching { server.accept() }.getOrNull() ?: break
@@ -132,6 +142,7 @@ internal class PinnedForwarder(
     }
   }
 
+  @Suppress("ReturnCount")
   private fun serve(client: Wire) {
     val watchdog = IdleWatchdog(transferIdleTimeoutMs, client)
     client.onActivity = watchdog::activity
@@ -154,11 +165,12 @@ internal class PinnedForwarder(
   }
 
   /** Sends one request and relays its response. Returns whether the client may send another. */
+  @Suppress("ReturnCount")
   private fun exchange(
     request: HttpHead,
     upstreamHead: HttpHead,
     client: Wire,
-    watchdog: IdleWatchdog,
+    watchdog: IdleWatchdog
   ): Boolean {
     if (HostKeyPins.hasMismatch(host, port)) {
       client.write(response("502 Bad Gateway", "host key mismatch"))
@@ -173,8 +185,19 @@ internal class PinnedForwarder(
     val (upstream, response) = try {
       send(upstreamHead, requestFraming, client, watchdog)
     } catch (error: IOException) {
-      val mismatch = generateSequence<Throwable>(error) { it.cause }.any { it is HostKeyMismatchException }
-      client.write(if (mismatch) response("502 Bad Gateway", "host key mismatch") else response("502 Bad Gateway"))
+      val mismatch = generateSequence<Throwable>(error) {
+        it.cause
+      }.any { it is HostKeyMismatchException }
+      client.write(
+        if (mismatch) {
+          response(
+            "502 Bad Gateway",
+            "host key mismatch"
+          )
+        } else {
+          response("502 Bad Gateway")
+        }
+      )
       return false
     }
 
@@ -194,7 +217,13 @@ internal class PinnedForwarder(
       throw error
     }
     watchdog.unwatchUpstream(upstream)
-    if (framing != Framing.UntilClose && !response.closesConnection) release(upstream) else upstream.close()
+    if (framing != Framing.UntilClose &&
+      !response.closesConnection
+    ) {
+      release(upstream)
+    } else {
+      upstream.close()
+    }
     return framing != Framing.UntilClose && !request.closesConnection
   }
 
@@ -206,7 +235,7 @@ internal class PinnedForwarder(
     head: HttpHead,
     framing: Framing,
     client: Wire,
-    watchdog: IdleWatchdog,
+    watchdog: IdleWatchdog
   ): Pair<Wire, HttpHead> {
     var allowReuse = true
     while (true) {
@@ -220,12 +249,17 @@ internal class PinnedForwarder(
       } catch (error: IOException) {
         watchdog.unwatchUpstream(upstream)
         upstream.close()
-        if (pooled == null || framing != Framing.None || head.method !in setOf("GET", "HEAD")) throw error
+        if (pooled == null || framing != Framing.None ||
+          head.method !in setOf("GET", "HEAD")
+        ) {
+          throw error
+        }
         allowReuse = false
       }
     }
   }
 
+  @Suppress("ThrowsCount", "TooGenericExceptionCaught", "InstanceOfCheckForException")
   private fun openTls(): Wire {
     val plain = Socket()
     try {
@@ -245,6 +279,7 @@ internal class PinnedForwarder(
   }
 
   /** Interim responses other than 101 go straight to the client. */
+  @Suppress("ThrowsCount")
   private fun finalResponseHead(upstream: Wire, client: Wire): HttpHead {
     while (true) {
       val bytes = upstream.readHead() ?: throw ForwarderException("upstream closed")
@@ -270,7 +305,13 @@ internal class PinnedForwarder(
 
   private fun release(wire: Wire) {
     val kept = synchronized(idle) {
-      if (idle.size >= MAX_IDLE_UPSTREAMS) false else idle.addLast(wire to System.currentTimeMillis()).let { true }
+      if (idle.size >=
+        MAX_IDLE_UPSTREAMS
+      ) {
+        false
+      } else {
+        idle.addLast(wire to System.currentTimeMillis()).let { true }
+      }
     }
     if (!kept) wire.close()
   }
@@ -279,6 +320,7 @@ internal class PinnedForwarder(
    * The token leaves the path, and the host sees its own name in Host, Origin and Referer, so
    * its origin checks pass for pages loaded through here.
    */
+  @Suppress("ReturnCount")
   fun rewriteRequest(request: HttpHead): HttpHead? {
     val (method, target, version) = request.requestLine ?: return null
     val path = strip(token, target) ?: return null
@@ -290,14 +332,21 @@ internal class PinnedForwarder(
     head.value("Referer")?.let { referer ->
       val tokenBase = "$local/$token"
       when {
-        referer.startsWith(tokenBase) -> head.set("Referer", upstreamOrigin + referer.removePrefix(tokenBase))
-        referer.startsWith("$local/") -> head.set("Referer", upstreamOrigin + referer.removePrefix(local))
+        referer.startsWith(tokenBase) -> head.set(
+          "Referer",
+          upstreamOrigin + referer.removePrefix(tokenBase)
+        )
+        referer.startsWith("$local/") -> head.set(
+          "Referer",
+          upstreamOrigin + referer.removePrefix(local)
+        )
       }
     }
     if (request.expectsContinue) head.remove("Expect")
     return head
   }
 
+  @Suppress("ComplexCondition")
   fun rewriteResponse(response: HttpHead, target: String): HttpHead {
     val head = response.copy()
     val local = localOrigin
@@ -313,7 +362,11 @@ internal class PinnedForwarder(
         head.set("Location", "$local/$token${url.encodedPath}$query$fragment")
       }
     }
-    if (head.value("Access-Control-Allow-Origin") == upstreamOrigin) head.set("Access-Control-Allow-Origin", local)
+    if (head.value("Access-Control-Allow-Origin") ==
+      upstreamOrigin
+    ) {
+      head.set("Access-Control-Allow-Origin", local)
+    }
     head.set("Referrer-Policy", "no-referrer")
     return head
   }
@@ -333,8 +386,12 @@ internal class PinnedForwarder(
     }
 
     private fun response(status: String, body: String = ""): ByteArray =
-      "HTTP/1.1 $status\r\nContent-Length: ${body.toByteArray().size}\r\nConnection: close\r\n\r\n$body".toByteArray()
+      (
+        "HTTP/1.1 $status\r\nContent-Length: ${body.toByteArray().size}\r\n" +
+          "Connection: close\r\n\r\n$body"
+        ).toByteArray()
 
+    @Suppress("NestedBlockDepth")
     fun copyBody(framing: Framing, source: Wire, sink: Wire) {
       when (framing) {
         Framing.None -> Unit
@@ -366,9 +423,17 @@ internal class PinnedForwarder(
       }
     }
 
+    @Suppress("ComplexCondition")
     fun chunkSize(line: ByteArray): Long? {
-      val digits = String(line, Charsets.ISO_8859_1).substringBefore(';').substringBefore('\r').trim()
-      if (digits.isEmpty() || digits.length > 15 || !digits.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) return null
+      val digits = String(
+        line,
+        Charsets.ISO_8859_1
+      ).substringBefore(';').substringBefore('\r').trim()
+      if (digits.isEmpty() || digits.length > 15 ||
+        !digits.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+      ) {
+        return null
+      }
       return digits.toLongOrNull(16)
     }
 
@@ -408,7 +473,7 @@ internal sealed class Framing {
 /** An HTTP/1.1 head. Field bytes are kept as Latin-1 so every byte survives the round trip. */
 internal class HttpHead private constructor(
   val startLine: String,
-  private val fields: MutableList<Pair<String, String>>,
+  private val fields: MutableList<Pair<String, String>>
 ) {
   fun copy(startLine: String = this.startLine) = HttpHead(startLine, fields.toMutableList())
 
@@ -434,7 +499,9 @@ internal class HttpHead private constructor(
       return parts[1].toIntOrNull()
     }
 
-  fun value(name: String): String? = fields.firstOrNull { it.first.equals(name, ignoreCase = true) }?.second
+  fun value(name: String): String? = fields.firstOrNull {
+    it.first.equals(name, ignoreCase = true)
+  }?.second
 
   private fun tokens(name: String): List<String> =
     fields.filter { it.first.equals(name, ignoreCase = true) }
@@ -453,9 +520,11 @@ internal class HttpHead private constructor(
   val expectsContinue: Boolean get() = "100-continue" in tokens("Expect")
 
   val closesConnection: Boolean
-    get() = "close" in tokens("Connection") || startLine.endsWith("HTTP/1.0") || startLine.startsWith("HTTP/1.0")
+    get() = "close" in tokens("Connection") || startLine.endsWith("HTTP/1.0") ||
+      startLine.startsWith("HTTP/1.0")
 
   /** Null when the framing is malformed. */
+  @Suppress("ReturnCount")
   fun requestFraming(): Framing? {
     val encodings = tokens("Transfer-Encoding")
     val lengths = fields.filter { it.first.equals("Content-Length", ignoreCase = true) }
@@ -468,17 +537,24 @@ internal class HttpHead private constructor(
     return if (count == 0L) Framing.None else Framing.Length(count)
   }
 
+  @Suppress("ReturnCount", "ComplexCondition")
   fun responseFraming(requestMethod: String): Framing {
     val status = status ?: return Framing.UntilClose
-    if (requestMethod == "HEAD" || status in 100..199 || status == 204 || status == 304) return Framing.None
+    if (requestMethod == "HEAD" || status in 100..199 || status == 204 ||
+      status == 304
+    ) {
+      return Framing.None
+    }
     val encodings = tokens("Transfer-Encoding")
     if (encodings.lastOrNull() == "chunked") return Framing.Chunked
     if (encodings.isNotEmpty()) return Framing.UntilClose
-    val length = value("Content-Length")?.toLongOrNull()?.takeIf { it >= 0 } ?: return Framing.UntilClose
+    val length =
+      value("Content-Length")?.toLongOrNull()?.takeIf { it >= 0 } ?: return Framing.UntilClose
     return if (length == 0L) Framing.None else Framing.Length(length)
   }
 
   companion object {
+    @Suppress("ReturnCount", "ComplexCondition")
     fun parse(bytes: ByteArray): HttpHead? {
       val lines = String(bytes, Charsets.ISO_8859_1).split("\r\n").dropLastWhile { it.isEmpty() }
       val first = lines.firstOrNull()?.takeIf { it.isNotEmpty() } ?: return null
@@ -488,7 +564,11 @@ internal class HttpHead private constructor(
         if (colon <= 0) return null
         val name = line.substring(0, colon)
         val value = line.substring(colon + 1)
-        if (!name.all { it in '!'..'~' } || !value.all { it == '\t' || it.code >= 32 && it.code != 127 }) return null
+        if (!name.all { it in '!'..'~' } ||
+          !value.all { it == '\t' || (it.code >= 32 && it.code != 127) }
+        ) {
+          return null
+        }
         fields.add(name to value.trim())
       }
       return HttpHead(first, fields)
@@ -502,6 +582,7 @@ internal class Wire(private val socket: Socket, val pin: String? = null) {
   private val output = socket.getOutputStream()
   private var buffer = ByteArray(READ_CHUNK_BYTES)
   private var length = 0
+
   @Volatile var onActivity: (() -> Unit)? = null
 
   fun close() = runCatching { socket.close() }.let { }
@@ -510,6 +591,7 @@ internal class Wire(private val socket: Socket, val pin: String? = null) {
   fun takeBuffered(): ByteArray = consume(length)
 
   /** Null when the peer closed before sending anything. `timeoutMs` is a total head deadline. */
+  @Suppress("NestedBlockDepth")
   fun readHead(timeoutMs: Long? = null): ByteArray? {
     val previousTimeout = socket.soTimeout
     val deadline = timeoutMs?.let { System.nanoTime() + it * 1_000_000L }
