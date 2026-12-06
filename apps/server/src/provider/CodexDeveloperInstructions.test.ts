@@ -99,6 +99,28 @@ describe("Codex orchestration context", () => {
     // The ACP terminal fallback is ACP-only; Codex agents never need it.
     NodeAssert.ok(!orchestration.includes("acp-mcp-call"));
   });
+
+  it("switches to t3_thread_launch dispatch on bot main threads that hand work off", () => {
+    const context = buildCodexAdditionalContext(
+      { model: "gpt-6.1-sol" },
+      { browser: true, device: false, botMainThreadHandoff: true },
+    );
+    const orchestration = Object.entries(context)
+      .filter(([key]) => key.startsWith("t3_code_orchestration_"))
+      .map(([, entry]) => entry.value)
+      .join("\n");
+
+    NodeAssert.ok(orchestration.includes("follow `<work_style>`"));
+    NodeAssert.ok(orchestration.includes("Use `t3_thread_launch` for dispatched work"));
+    NodeAssert.ok(orchestration.includes("`t3_thread_launch`'s `modelSelection`"));
+    NodeAssert.ok(!orchestration.includes("only when the user asks for a new thread"));
+    NodeAssert.ok(!orchestration.includes("delegate_task"));
+    for (const entry of Object.values(context)) {
+      NodeAssert.ok(
+        Buffer.byteLength(entry.value, "utf8") <= CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES,
+      );
+    }
+  });
 });
 
 describe("Codex device context", () => {

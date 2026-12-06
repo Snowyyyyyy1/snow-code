@@ -5513,3 +5513,98 @@ describe("OrchestratorMcpService private bots", () => {
     }).pipe(Effect.provide(service)),
   );
 });
+
+describe("bot main thread delegate_task guard", () => {
+  const threadsBot = BotId.make("11111111-1111-4111-8111-111111111111");
+  const mixedBot = BotId.make("22222222-2222-4222-8222-222222222222");
+  const hereBot = BotId.make("33333333-3333-4333-8333-333333333333");
+  const threadsMain = ThreadId.make("thread:main-threads");
+  const mixedMain = ThreadId.make("thread:main-mixed");
+  const hereMain = ThreadId.make("thread:main-here");
+  const botChild = ThreadId.make("thread:bot-child");
+
+  const bots = new Map<BotId, Bot>([
+    [threadsBot, { id: threadsBot, workStyle: "threads", mainThreadId: threadsMain } as Bot],
+    [mixedBot, { id: mixedBot, workStyle: "mixed", mainThreadId: mixedMain } as Bot],
+    [hereBot, { id: hereBot, workStyle: "here", mainThreadId: hereMain } as Bot],
+  ]);
+  const botShell = (id: ThreadId, botId: BotId) => ({
+    ...liveThreadShell(id),
+    tags: [botThreadTag(botId)],
+  });
+  const shells = new Map<ThreadId, OrchestrationV2ThreadShell>([
+    [threadsMain, botShell(threadsMain, threadsBot)],
+    [mixedMain, botShell(mixedMain, mixedBot)],
+    [hereMain, botShell(hereMain, hereBot)],
+    [botChild, botShell(botChild, threadsBot)],
+  ]);
+  const service = OrchestratorMcpService.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.mock(BotStore.BotStore)({
+          list: Effect.succeed([...bots.values()]),
+          get: (id) => {
+            const found = bots.get(id);
+            return found ? Effect.succeed(found) : Effect.fail(new Error("not found") as never);
+          },
+        }),
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadShell: (id) => Effect.succeed(shells.get(id) ?? null),
+          getThreadRecords: (id) => {
+            const shell = shells.get(id);
+            return shell === undefined
+              ? Effect.die(`no thread ${id}`)
+              : Effect.succeed(idleThreadProjection(shell));
+          },
+        }),
+        Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+        Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+        ServerSettings.layerTest(),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+          list: () => Effect.succeed([]),
+        }),
+        Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+      ),
+    ),
+  );
+  const scopeFor = (threadId: ThreadId) => ({
+    environmentId: EnvironmentId.make("env:local"),
+    capabilities: new Set(["orchestration"] as const),
+    issuedAt: 0,
+    requestNamespace: `req:${threadId}`,
+    thread: {
+      threadId,
+      providerSessionId: `sess:${threadId}`,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+    },
+    client: undefined,
+  });
+
+  it.effect(
+    "rejects delegate_task on threads/mixed bot main threads and allows here/child threads",
+    () =>
+      Effect.gen(function* () {
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+        for (const mainId of [threadsMain, mixedMain]) {
+          const error = yield* mcp
+            .delegateTask(scopeFor(mainId), { task: "Inspect the repo" })
+            .pipe(Effect.flip);
+          assert.equal(error.code, "invalid_request");
+          assert.include(error.message, "t3_thread_launch");
+        }
+        // `here` main threads and bot child threads pass the guard (and only fail later because no run is active).
+        for (const allowedId of [hereMain, botChild]) {
+          const error = yield* mcp
+            .delegateTask(scopeFor(allowedId), { task: "Inspect the repo" })
+            .pipe(Effect.flip);
+          assert.equal(error.code, "parent_not_active");
+        }
+      }).pipe(Effect.provide(service)),
+  );
+});

@@ -3120,6 +3120,24 @@ const make = Effect.gen(function* () {
       };
     }),
     delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(function* (callerScope, input) {
+      const rejectBotMainThreadDelegation = Effect.fn(
+        "OrchestratorMcpService.rejectBotMainThreadDelegation",
+      )(function* (thread: {
+        readonly id: ThreadId;
+        readonly tags?: ReadonlyArray<string> | undefined;
+      }) {
+        const botId = botIdFromThreadTags(thread.tags);
+        if (botId === undefined) return;
+        const bot = (yield* botStore.list.pipe(Effect.orElseSucceed(() => []))).find(
+          (candidate) => candidate.id === botId,
+        );
+        if (bot !== undefined && bot.mainThreadId === thread.id && bot.workStyle !== "here") {
+          return yield* failure(
+            "invalid_request",
+            "delegate_task is not available on a bot's main thread. Use t3_thread_launch instead (check orchestrator_capabilities and pass modelSelection for another provider or model).",
+          );
+        }
+      });
       const title = firstLineTitle(input.title);
       const environmentId =
         input.target === undefined
@@ -3128,6 +3146,12 @@ const make = Effect.gen(function* () {
       if (input.target !== undefined && environmentId !== undefined) {
         yield* requireCapability(callerScope);
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
+        const callerRecord = yield* loadCallerRecords(scope.thread.threadId, []).pipe(
+          Effect.orElseSucceed(() => undefined),
+        );
+        if (callerRecord !== undefined) {
+          yield* rejectBotMainThreadDelegation(callerRecord.thread);
+        }
         // The task's child runs as an ordinary thread there; this thread keeps the task.
         const { taskId } = yield* remoteDelegation.delegate(scope, {
           ...input,
@@ -3139,6 +3163,7 @@ const make = Effect.gen(function* () {
           : readTask(scope, taskId, false, true);
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
+      yield* rejectBotMainThreadDelegation(parent.thread);
       if (
         input.target?.projectId !== undefined &&
         input.target.projectId !== parent.thread.projectId

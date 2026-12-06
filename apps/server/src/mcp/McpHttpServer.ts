@@ -47,6 +47,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
+import * as BotStore from "../bots/BotStore.ts";
 import * as McpClientInput from "./McpClientInput.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
@@ -318,6 +319,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
+  const botStore = yield* Effect.serviceOption(BotStore.BotStore);
   const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
   // Auth runs once per request, so a response that streams on ends when the outside client's
   // session is revoked or expires. `events/stream` ends itself first with
@@ -359,16 +361,39 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
             Effect.orElseSucceed(() => undefined),
           ),
   });
-  // Listing only, so a short staleness is fine: memory tools read the thread's tags per call.
+  // Listing only, so a short staleness is fine: handlers read the thread and bot live per call.
   const botOfThread = yield* Cache.make({
     capacity: 1_000,
     timeToLive: BOT_LOOKUP_TTL,
-    lookup: (threadId: ThreadId): Effect.Effect<BotId | undefined> =>
+    lookup: (
+      threadId: ThreadId,
+    ): Effect.Effect<{
+      readonly botId: BotId | undefined;
+      readonly botMainThreadHandoff: boolean;
+    }> =>
       Option.isNone(projections)
-        ? Effect.undefined
+        ? Effect.succeed({ botId: undefined, botMainThreadHandoff: false })
         : projections.value.getThreadShell(threadId).pipe(
-            Effect.map((thread) => botIdFromThreadTags(thread?.tags)),
-            Effect.orElseSucceed(() => undefined),
+            Effect.flatMap((thread) => {
+              const botId = botIdFromThreadTags(thread?.tags);
+              if (botId === undefined || Option.isNone(botStore)) {
+                return Effect.succeed({ botId, botMainThreadHandoff: false });
+              }
+              return botStore.value.list.pipe(
+                Effect.map((bots) => {
+                  const bot = bots.find((candidate) => candidate.id === botId);
+                  return {
+                    botId,
+                    botMainThreadHandoff:
+                      bot !== undefined &&
+                      bot.mainThreadId === threadId &&
+                      bot.workStyle !== "here",
+                  };
+                }),
+                Effect.orElseSucceed(() => ({ botId, botMainThreadHandoff: false })),
+              );
+            }),
+            Effect.orElseSucceed(() => ({ botId: undefined, botMainThreadHandoff: false })),
           ),
   });
   const authenticateRequest = Effect.fn("McpHttpServer.authenticateRequest")(function* (
@@ -415,7 +440,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
             Effect.timeoutOption(FORGE_LOOKUP_WAIT),
             Effect.map(Option.getOrUndefined),
           );
-    const botId =
+    const botContext =
       limited.thread === undefined
         ? undefined
         : yield* Cache.get(botOfThread, limited.thread.threadId);
@@ -426,7 +451,8 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       workflows,
       origin,
       ...(forge === undefined ? {} : { forge }),
-      ...(botId === undefined ? {} : { botId }),
+      ...(botContext?.botId === undefined ? {} : { botId: botContext.botId }),
+      ...(botContext?.botMainThreadHandoff ? { botMainThreadHandoff: true } : {}),
       ...(toolExposure === undefined ? {} : { toolExposure }),
     };
   });
@@ -1414,6 +1440,22 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
     registrations,
   }).pipe(Layer.provide(layerMcpAuthMiddleware));
 
+export const layerBotMainThreadToolVisibility = McpServer.visibility(
+  Effect.succeed(
+    Effect.fnUntraced(function* ({ method, target }: McpServer.MiddlewareOptions) {
+      if (
+        method !== "tools/list" ||
+        !McpInvocationContext.BOT_MAIN_THREAD_HIDDEN_TOOLS.has(target)
+      ) {
+        return true;
+      }
+      const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
+      return Option.getOrUndefined(scope)?.botMainThreadHandoff !== true;
+    }),
+  ),
+  { global: true },
+);
+
 /** Every tool the T3 MCP server advertises. AgentContextBudget.test.ts measures this set. */
 export const layerTools = Layer.mergeAll(
   layerPreviewToolkit,
@@ -1434,6 +1476,7 @@ export const layerTools = Layer.mergeAll(
   layerMessageToolkit,
   layerMemoryToolkit,
   layerBotsToolkit,
+  layerBotMainThreadToolVisibility,
 );
 
 const enabledWhenFallbackClient = {
@@ -1456,6 +1499,15 @@ const isToolRegistrationEnabled = (
   return enabledWhen(client?.initializePayload ?? enabledWhenFallbackClient);
 };
 
+const isToolHiddenOnBotMainThread = (name: string): boolean => {
+  if (!McpInvocationContext.BOT_MAIN_THREAD_HIDDEN_TOOLS.has(name)) return false;
+  const fiber = Fiber.getCurrent();
+  const scope = fiber
+    ? Context.getOrUndefined(fiber.context, McpInvocationContext.McpInvocationContext)
+    : undefined;
+  return scope?.botMainThreadHandoff === true;
+};
+
 const layerToolExposure = Layer.effect(
   McpToolExposure.McpToolExposure,
   Effect.gen(function* () {
@@ -1466,7 +1518,8 @@ const layerToolExposure = Layer.effect(
           name: tool.name,
           description: tool.description ?? "",
           inputSchema: tool.inputSchema,
-          isEnabled: () => isToolRegistrationEnabled(annotations),
+          isEnabled: () =>
+            isToolRegistrationEnabled(annotations) && !isToolHiddenOnBotMainThread(tool.name),
         })),
       () => server.notifications["notifications/tools/list_changed"]({}),
     );
