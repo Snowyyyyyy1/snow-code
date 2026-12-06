@@ -127,7 +127,9 @@ describe("a mux host", () => {
       relayAuthorization(SECRETS.mini),
       VPS_RELAY_MUX_PROTOCOL,
     );
-    if (answer.status !== 101) throw new Error(`mux refused with ${answer.status}`);
+    if (answer.status !== 101 || !("socket" in answer)) {
+      throw new Error(`mux refused with ${answer.status}`);
+    }
     answer.socket.resume();
     const silentGone = NodeEvents.EventEmitter.once(answer.socket, "close");
     const answered = host.pongs;
