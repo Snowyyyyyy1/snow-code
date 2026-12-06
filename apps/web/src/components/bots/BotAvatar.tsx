@@ -7,7 +7,13 @@ import {
   type BotAvatarState,
   type BotCharacterFrame,
 } from "@t3tools/client-runtime/bot-activity";
-import type { BotAvatar as BotAvatarValue, BotId, EnvironmentId } from "@t3tools/contracts";
+import {
+  type BotAvatar as BotAvatarValue,
+  type BotAvatarMaterial,
+  botAvatarMaterial,
+  type BotId,
+  type EnvironmentId,
+} from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { CheckIcon } from "lucide-react";
 import {
@@ -21,6 +27,7 @@ import {
 
 import { useAssetUrlState } from "~/assets/assetUrls";
 import { cn } from "~/lib/utils";
+import { attachMaterial } from "./avatarMaterialLoop";
 import { useBotCharacterRenderer } from "./botCharacterRenderer";
 
 const SIZES = {
@@ -52,6 +59,8 @@ const boxOf = (size: BotAvatarSize) => {
 
 // Below this a character's motion is illegible, so it rests and gets the same marks as a picture.
 const CHARACTER_MOTION_MIN_PX = 28;
+// Below this a text material holds under ten glyph columns and reads as stray symbols, so it draws solid.
+const MATERIAL_MIN_PX = 48;
 
 const initial = (displayName: string) => displayName.slice(0, 1).toUpperCase();
 
@@ -308,6 +317,7 @@ function CharacterAvatar({
     <AvatarFrame size={size} activity={activity} state={state} marked={!moves} plain>
       <Character
         renderer={renderer}
+        material={px >= MATERIAL_MIN_PX ? botAvatarMaterial(look) : "solid"}
         frame={{
           look: { shape: look.shape, color: look.color },
           state: moves ? state : "idle",
@@ -320,12 +330,15 @@ function CharacterAvatar({
 
 function Character({
   renderer,
+  material,
   frame,
 }: {
   readonly renderer: BotCharacterRenderer;
+  readonly material: BotAvatarMaterial;
   readonly frame: BotCharacterFrame;
 }) {
   const host = useRef<HTMLSpanElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
   const handle = useRef<BotCharacterHandle | null>(null);
   const drawn = useRef<BotCharacterFrame | null>(null);
   const mount = useEffectEvent((element: HTMLElement) => {
@@ -364,5 +377,16 @@ function Character({
     drawn.current = next;
     handle.current.update(next);
   }, [shape, color, state, size]);
-  return <span ref={host} className="block size-full" />;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- copies the hidden character into the canvas as text
+  useEffect(() => {
+    if (material === "solid" || host.current === null || canvas.current === null) return;
+    return attachMaterial({ host: host.current, canvas: canvas.current, material, size });
+  }, [material, size]);
+  // The host stays the first child whatever the material, so the mounted character survives a switch.
+  return (
+    <span className="relative block size-full">
+      <span ref={host} className={cn("block size-full", material !== "solid" && "invisible")} />
+      {material === "solid" ? null : <canvas ref={canvas} className="absolute inset-0 size-full" />}
+    </span>
+  );
 }

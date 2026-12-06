@@ -681,6 +681,8 @@ function CharacterAvatarPicker(props: {
   const { renderer } = props;
   const shape = props.avatar?.shape ?? renderer.shapes[0]?.id ?? "";
   const color = props.avatar?.color ?? renderer.colors[0]?.id ?? "";
+  // This app draws every material solid, but an edit here keeps the one picked elsewhere.
+  const material = props.avatar?.material === undefined ? {} : { material: props.avatar.material };
   return (
     <View className="gap-3">
       <View
@@ -695,7 +697,9 @@ function CharacterAvatarPicker(props: {
             accessibilityLabel={option.label}
             accessibilityState={{ checked: option.id === shape, disabled: props.disabled }}
             disabled={props.disabled}
-            onPress={() => props.onChange({ kind: "character", shape: option.id, color })}
+            onPress={() =>
+              props.onChange({ kind: "character", shape: option.id, color, ...material })
+            }
             className={cn(
               "items-center justify-center rounded-xl border-2 active:opacity-70",
               option.id === shape ? "border-foreground" : "border-transparent",
@@ -709,7 +713,7 @@ function CharacterAvatarPicker(props: {
         colors={renderer.colors}
         selected={color}
         disabled={props.disabled}
-        onSelect={(next) => props.onChange({ kind: "character", shape, color: next })}
+        onSelect={(next) => props.onChange({ kind: "character", shape, color: next, ...material })}
       />
     </View>
   );

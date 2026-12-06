@@ -73,9 +73,21 @@ export const BotAvatar = Schema.Union([
     kind: Schema.Literal("character"),
     shape: TrimmedNonEmptyString.check(Schema.isMaxLength(32)),
     color: TrimmedNonEmptyString.check(Schema.isMaxLength(32)),
+    // Open like shape and color, so a client that predates a material still reads the bot.
+    material: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(32))),
   }),
 ]);
 export type BotAvatar = typeof BotAvatar.Type;
+
+/** What a character is drawn in: its own vector art, or that art resampled into text. */
+export const BOT_AVATAR_MATERIALS = ["solid", "ascii", "braille"] as const;
+export type BotAvatarMaterial = (typeof BOT_AVATAR_MATERIALS)[number];
+
+/** The material to draw; a missing or unknown one draws solid. */
+export const botAvatarMaterial = (
+  avatar: Extract<BotAvatar, { kind: "character" }>,
+): BotAvatarMaterial =>
+  BOT_AVATAR_MATERIALS.find((material) => material === avatar.material) ?? "solid";
 
 /** Bot pictures: the formats every client can draw, and the largest upload the server keeps. */
 export const BOT_AVATAR_IMAGE_MIME_TYPES = [

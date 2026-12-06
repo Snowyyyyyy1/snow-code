@@ -1,7 +1,10 @@
 import {
   BOT_AVATAR_IMAGE_MAX_BYTES,
   BOT_AVATAR_IMAGE_MIME_TYPES,
+  BOT_AVATAR_MATERIALS,
   type BotAvatar as BotAvatarValue,
+  type BotAvatarMaterial,
+  botAvatarMaterial,
   type BotId,
   type EnvironmentId,
 } from "@t3tools/contracts";
@@ -28,6 +31,9 @@ interface Picture {
 }
 
 const MAX_MEGABYTES = BOT_AVATAR_IMAGE_MAX_BYTES / (1024 * 1024);
+
+// Large enough that each choice draws in its material.
+const MATERIAL_PREVIEW_PX = 64;
 
 const SWATCH_CLASSNAME =
   "size-6 cursor-pointer rounded-full outline-none ring-inset focus-visible:ring-2 focus-visible:ring-ring aria-checked:ring-2 aria-checked:ring-foreground";
@@ -282,10 +288,40 @@ export function BotAvatarField({
                   />
                 ))}
               </div>
+              <div role="radiogroup" aria-label={gt`Material`} className="flex flex-wrap gap-1.5">
+                {BOT_AVATAR_MATERIALS.map((material) => (
+                  <button
+                    key={material}
+                    type="button"
+                    role="radio"
+                    aria-checked={botAvatarMaterial(character) === material}
+                    className="flex cursor-pointer flex-col items-center gap-1 rounded-lg p-1.5 text-xs text-muted-foreground outline-none ring-inset hover:text-foreground hover:ring-1 hover:ring-border focus-visible:ring-2 focus-visible:ring-ring aria-checked:text-foreground aria-checked:ring-2 aria-checked:ring-foreground"
+                    onClick={() => chooseCharacter({ ...character, material })}
+                  >
+                    <BotAvatar
+                      avatar={{ ...character, material }}
+                      displayName={displayName}
+                      size={MATERIAL_PREVIEW_PX}
+                    />
+                    {materialLabel(gt, material)}
+                  </button>
+                ))}
+              </div>
             </div>
           ) : null}
         </div>
       </div>
     </div>
   );
+}
+
+function materialLabel(gt: ReturnType<typeof useGT>, material: BotAvatarMaterial): string {
+  switch (material) {
+    case "solid":
+      return gt({ context: "bot avatar material: the character's own drawing" })`Solid`;
+    case "ascii":
+      return gt({ context: "bot avatar material: drawn in ASCII characters" })`ASCII`;
+    case "braille":
+      return gt({ context: "bot avatar material: drawn in braille dots" })`Braille`;
+  }
 }
