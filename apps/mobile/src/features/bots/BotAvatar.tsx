@@ -296,8 +296,26 @@ export function botAvatarStateLabel(
       return gt({ context: "a bot's status" })`Thinking`;
     case "working":
       return gt({ context: "a bot's status" })`Working`;
+    case "browsing":
+      return gt`Browsing the web`;
     case "searching":
       return gt({ context: "a bot's status" })`Searching`;
+    case "reading":
+      return gt`Reading files`;
+    case "viewing":
+      return gt`Looking at an image`;
+    case "editing":
+      return gt`Editing files`;
+    case "testing":
+      return gt`Running tests`;
+    case "building":
+      return gt({ context: "a bot's status: building or installing" })`Building`;
+    case "committing":
+      return gt`Committing changes`;
+    case "operating":
+      return gt`Using a device`;
+    case "delegating":
+      return gt`Delegating work`;
     case "recalling":
       return gt`Recalling memories`;
     case "remembering":

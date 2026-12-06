@@ -27,7 +27,16 @@ export function botAvatarMark(state: BotAvatarState): BotAvatarMark | null {
     case "arrived":
     case "thinking":
     case "working":
+    case "browsing":
     case "searching":
+    case "reading":
+    case "viewing":
+    case "editing":
+    case "testing":
+    case "building":
+    case "committing":
+    case "operating":
+    case "delegating":
     case "recalling":
     case "remembering":
     case "consulting":
