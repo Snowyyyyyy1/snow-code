@@ -326,7 +326,7 @@ export function mergeLearnedRoutes(input: {
     if (endpoint.hostKeyPin !== undefined) {
       if (url.protocol !== "https:" || !input.canPinHostKeys) continue;
       // One environment has one host key; a different one is not this host's to vouch for.
-      if (vouchedPins.size > 0 && !vouchedPins.has(endpoint.hostKeyPin)) continue;
+      if (!vouchedPins.has(endpoint.hostKeyPin)) continue;
       pins.set(url.origin, endpoint.hostKeyPin);
     }
     reported.set(url.origin, url);

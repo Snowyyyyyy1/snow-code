@@ -421,10 +421,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     generation: 0,
     routes: new Map<string, SilentRoute>() as ReadonlyMap<string, SilentRoute>,
   });
+  // A silence or a failed switch was seen on one network; a new network re-checks every route.
   const forgetSilentRoutes = Ref.update(silentRoutes, ({ generation }) => ({
     generation: generation + 1,
     routes: new Map(),
-  }));
+  })).pipe(Effect.andThen(Ref.set(routeCooldowns, new Map())));
 
   const makeRouteLearner = Effect.fnUntraced(function* (
     learn: NonNullable<EnvironmentSupervisorOptions["learnRoutes"]>,

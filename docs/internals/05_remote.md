@@ -18,9 +18,13 @@ execution model.
   and never let a token paired over HTTPS downgrade to plain HTTP. A learned HTTPS route that the
   host reports with a host key pin counts only on a device whose pins cover one host and port
   (the mobile apps; desktop Chromium pins a whole hostname, so it never learns one). The pin
-  arrives over the authenticated live session. When that session's route is itself pinned, the
-  reported pin must match it, since one environment has one key. The VPS relay's LAN listener is
-  reached this way, so a self-signed LAN address carries the same identity as the relay route.
+  arrives over the authenticated live session, and it must match a pin the user paired (the
+  session's own or a saved route's): one environment has one key, and a client never trusts a key
+  on first sight. With no paired pin, no pinned address is learned. The VPS relay's LAN listener
+  is reached this way, so a self-signed LAN address carries the same identity as the relay route.
+- **`--private-network-only` limits the direct port, not the relay.** The relay is a separate entry
+  the user turned on, as T3 Connect is beside `--lan`, so its connections are served and still need
+  a credential. A managed policy that excludes remote clients is what keeps the relay off.
 - Pull request routing trust covers the saved route set: adding or changing a route revokes trust;
   reordering does not.
 

@@ -475,6 +475,12 @@ export default defineConfig(({ command, mode }) => {
     },
     experimental: {
       bundledDev,
+      // The EPUB reader page also loads under a loopback forwarder's `/<token>` prefix, where an
+      // absolute `/assets/...` would lose the token. Only the app's own index keeps absolute URLs.
+      renderBuiltUrl: (filename, { hostId, hostType }) => {
+        if (hostType !== "html") return { relative: true };
+        return hostId.endsWith("epub-preview.html") ? `./${filename}` : undefined;
+      },
     },
     server: {
       host,

@@ -444,15 +444,20 @@ describe("pinned LAN routes", () => {
     expect(pinOf(rekeyed(PIN))).toBe(PIN);
   });
 
-  it("learns any reported key when no route of the entry is pinned", () => {
+  it("never trusts a reported key on first sight when no route of the entry is pinned", () => {
     const plainLan = direct("lan", "http://192.168.1.10:3773/");
     const routes = mergeLearnedRoutes({
       entry: { target: plainLan.target, profile: plainLan.profile, enabled: true },
       activeRoute: plainLan,
-      reported: [{ kind: "lan", httpBaseUrl: "https://192.168.1.10:3774/", hostKeyPin: OTHER_PIN }],
+      reported: [
+        { kind: "lan", httpBaseUrl: "https://192.168.1.10:3774/", hostKeyPin: OTHER_PIN },
+        { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" },
+      ],
       allowInsecure: true,
       canPinHostKeys: true,
     });
-    expect(routes?.map((route) => routeHostKeyPin(route))).toContain(OTHER_PIN);
+    const urls = routes?.map((route) => routeHttpBaseUrl(route)) ?? [];
+    expect(urls).toContain("http://100.101.102.103:3773/");
+    expect(urls).not.toContain("https://192.168.1.10:3774/");
   });
 });

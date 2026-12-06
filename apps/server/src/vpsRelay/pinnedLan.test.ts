@@ -11,12 +11,19 @@ import { vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 
 const servers = vi.hoisted((): Array<import("node:net").Server> => []);
+// No interface here has a public address, so the listener's accepted sockets report one instead.
+const spoof = vi.hoisted(() => ({ remoteAddress: undefined as string | undefined }));
 vi.mock("node:net", async (importOriginal) => {
   const net = await importOriginal<typeof import("node:net")>();
   return {
     ...net,
-    createServer: (...args: Parameters<typeof net.createServer>) => {
-      const server = net.createServer(...args);
+    createServer: (onConnection: (socket: import("node:net").Socket) => void) => {
+      const server = net.createServer((socket) => {
+        if (spoof.remoteAddress !== undefined) {
+          Object.defineProperty(socket, "remoteAddress", { value: spoof.remoteAddress });
+        }
+        onConnection(socket);
+      });
       servers.push(server);
       return server;
     },
@@ -134,6 +141,32 @@ describe("listenPinnedLan", () => {
       });
 
       expect(() => servers.at(-1)!.emit("error", new Error("EMFILE"))).not.toThrow();
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("closes a real connection from a public address before any TLS byte", () =>
+    Effect.gen(function* () {
+      const admitted: Array<NodeTls.TLSSocket> = [];
+      const listener = yield* listenPinnedLan({
+        host: "127.0.0.1",
+        preferredPort: 0,
+        secureContext,
+        onClient: (socket) => admitted.push(socket),
+      });
+      spoof.remoteAddress = "203.0.113.7";
+      yield* Effect.addFinalizer(() => Effect.sync(() => void (spoof.remoteAddress = undefined)));
+
+      const received = yield* Effect.callback<Array<Buffer>, Error>((resume) => {
+        const chunks: Array<Buffer> = [];
+        const client = NodeNet.connect(listener.port, "127.0.0.1");
+        client.on("connect", () => client.write("GET / HTTP/1.1\r\n\r\n"));
+        client.on("data", (chunk) => chunks.push(chunk));
+        client.on("error", () => resume(Effect.succeed(chunks)));
+        client.on("close", () => resume(Effect.succeed(chunks)));
+      });
+
+      expect(received).toEqual([]);
+      expect(admitted).toEqual([]);
     }).pipe(Effect.scoped),
   );
 
