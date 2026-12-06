@@ -140,9 +140,11 @@ after LAN, Tailscale and VPN and before public addresses and relays. Web clients
   request.
 - **The node id is the pin, learned over an authenticated channel.** Apps take the host's node id
   and relays from the server config of a route that authenticates the host: https (CA or host key
-  pin, which includes a VPS relay route), Tailscale, SSH, or an iroh route. They never take it over
-  plain http, and a plain http session can neither set nor replace it, because the pin guards every
-  later direct connection. T3 Connect routes hold no credential on the device, so they learn
+  pin, which includes a VPS relay route), Tailscale (a host inside the tailnet: a `*.ts.net` name,
+  `100.64.0.0/10` or `fd7a:115c:a1e0::/48`, because the `tailscale` label itself is data a plain
+  http report could set), SSH, or an iroh route. They never take it over any other plain http
+  route, and such a session can neither set nor replace it, because the pin guards every later
+  direct connection. T3 Connect routes hold no credential on the device, so they learn
   nothing. Apps dial only that node id, and QUIC's TLS proves the key, so the relay is untrusted
   transport. The route borrows the credential of the route it was learned over and goes away with
   it, or when the host turns direct connections off. Pairing does not carry the node id.
@@ -165,6 +167,9 @@ after LAN, Tailscale and VPN and before public addresses and relays. Web clients
   never reaches Cloudflare, Google or Quad9. Behind a proxy that answers DNS with fake IPs
   (Clash or Surge Fake-IP), set the relay's IP address in settings: it answers every lookup of the
   relay's name.
+- **Mobile surfaces.** `apps/mobile` links the library. `apps/mobile-nitro` offers no iroh
+  transport on purpose: it never shows a `p2p` route and keeps its existing routes, which is the
+  smaller change until that client needs the speedup.
 - **Panics.** The sidecar aborts on a panic and its parent restarts it. The mobile library builds
   with the `mobile` profile, which unwinds, and every FFI entry point catches a panic, so a bug
   ends the direct route and not the app.

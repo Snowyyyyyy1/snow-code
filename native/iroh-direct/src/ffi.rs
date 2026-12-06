@@ -48,6 +48,11 @@ struct Forwarder {
     state: Arc<Mutex<State>>,
 }
 
+/// The state a panic left behind is still a whole `State`, so a poisoned lock is read through.
+fn lock_state(state: &Mutex<State>) -> MutexGuard<'_, State> {
+    state.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 fn runtime() -> &'static tokio::runtime::Runtime {
     static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
     RUNTIME.get_or_init(|| {
@@ -107,7 +112,7 @@ fn start(config: &str) -> Result<serde_json::Value> {
         let state = state.clone();
         runtime().spawn(async move {
             while let Some(event) = received.recv().await {
-                let mut state = state.lock().expect("state lock");
+                let mut state = lock_state(&state);
                 match event {
                     Event::Path { direct, rtt_ms } => {
                         state.connected = true;
@@ -144,7 +149,7 @@ fn state(id: u64) -> State {
             ..State::default()
         };
     };
-    let state = forwarder.state.lock().expect("state lock").clone();
+    let state = lock_state(&forwarder.state).clone();
     if state.stopped {
         forwarders.remove(&id);
     }
@@ -166,8 +171,23 @@ fn start_json(config: &str) -> String {
 }
 
 fn state_json(id: u64) -> String {
-    guarded(stopped, || {
-        serde_json::to_string(&state(id)).expect("state serializes")
+    guarded(
+        || {
+            // A forwarder whose state cannot be read is dropped, so the app starts a new one.
+            forwarders().remove(&id);
+            stopped()
+        },
+        || serde_json::to_string(&state(id)).expect("state serializes"),
+    )
+}
+
+fn start_c(config: *const c_char) -> String {
+    if config.is_null() {
+        return serde_json::json!({ "error": "no config" }).to_string();
+    }
+    guarded(panicked, || {
+        let config = unsafe { CStr::from_ptr(config) }.to_string_lossy();
+        start_json(&config)
     })
 }
 
@@ -189,10 +209,7 @@ fn into_c_string(value: String) -> *mut c_char {
 /// `config` must be a valid NUL-terminated UTF-8 string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn t3_iroh_start(config: *const c_char) -> *mut c_char {
-    let config = unsafe { CStr::from_ptr(config) }
-        .to_string_lossy()
-        .into_owned();
-    into_c_string(start_json(&config))
+    into_c_string(start_c(config))
 }
 
 /// Dials the host in the background unless the QUIC connection is up.
@@ -243,9 +260,9 @@ mod android {
                     context.as_obj().as_raw().cast(),
                 );
             }
-            // Both must stay valid for the life of the process.
-            std::mem::forget(context);
-            std::mem::forget(vm);
+            // The global reference must stay valid for the life of the process. The VM handle is
+            // only a pointer, so it needs no such care.
+            let _leaked = std::mem::ManuallyDrop::new(context);
         });
     }
 
@@ -303,6 +320,29 @@ mod android {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_null_config_is_an_error_not_a_crash() {
+        let answer = unsafe { t3_iroh_start(std::ptr::null()) };
+        let text = unsafe { CStr::from_ptr(answer) }
+            .to_str()
+            .unwrap()
+            .to_owned();
+        unsafe { t3_iroh_string_free(answer) };
+        assert!(text.contains("no config"), "{text}");
+    }
+
+    #[test]
+    fn a_poisoned_state_lock_is_read_through() {
+        let state = Arc::new(Mutex::new(State::default()));
+        let poisoner = state.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = poisoner.lock().unwrap();
+            panic!("poison");
+        })
+        .join();
+        assert!(!lock_state(&state).stopped);
+    }
 
     #[test]
     fn a_panicking_entry_point_answers_its_fallback() {

@@ -100,6 +100,33 @@ describe("mergeIrohRoute", () => {
     );
   });
 
+  it("does not take a tailscale label on a plain http route outside the tailnet", () => {
+    const relabeled = bearerRoute(
+      "paired-lan",
+      "http://192.168.1.20:3773/",
+      undefined,
+      "tailscale",
+    );
+    const lookalike = bearerRoute(
+      "paired-evil",
+      "http://tailscale.evil.example/",
+      undefined,
+      "tailscale",
+    );
+
+    for (const activeRoute of [relabeled, lookalike]) {
+      expect(
+        mergeIrohRoute({ routes: [activeRoute], activeRoute, status: online("a") }),
+      ).toBeNull();
+    }
+    for (const host of ["http://host.tail1234.ts.net/", "http://[fd7a:115c:a1e0::1]:3773/"]) {
+      const inside = bearerRoute("paired-ts", host, undefined, "tailscale");
+      expect(
+        mergeIrohRoute({ routes: [inside], activeRoute: inside, status: online("a") }),
+      ).not.toBeNull();
+    }
+  });
+
   it("removes the direct route once the host turns direct connections off", () => {
     const routes = mergeIrohRoute({
       routes: [publicRoute],

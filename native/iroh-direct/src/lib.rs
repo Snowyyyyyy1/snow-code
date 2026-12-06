@@ -13,7 +13,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::{TcpListener, TcpStream},
-    sync::{Mutex, Notify, mpsc},
+    sync::{Mutex, Notify, Semaphore, mpsc},
 };
 
 #[cfg(feature = "ffi")]
@@ -146,25 +146,43 @@ async fn bind_with(
 }
 
 /// Loads the host's secret key, or creates it with owner-only permissions on first use, so the
-/// node id that pairing pins survives restarts.
+/// node id that pairing pins survives restarts. The key is written whole to a private temporary
+/// file and linked into place, so a reader never sees a partial key and two starters agree on one.
 pub fn load_or_create_secret_key(path: &PathBuf) -> Result<SecretKey> {
-    match std::fs::read(path) {
-        Ok(bytes) => {
-            let bytes: [u8; 32] = bytes
-                .as_slice()
-                .try_into()
-                .map_err(|_| "the iroh secret key file must hold 32 bytes")?;
-            Ok(SecretKey::from_bytes(&bytes))
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let key = SecretKey::generate();
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent)?;
+    loop {
+        match std::fs::read(path) {
+            Ok(bytes) => {
+                let bytes: [u8; 32] = bytes
+                    .as_slice()
+                    .try_into()
+                    .map_err(|_| "the iroh secret key file must hold 32 bytes")?;
+                return Ok(SecretKey::from_bytes(&bytes));
             }
-            write_private_file(path, &key.to_bytes())?;
-            Ok(key)
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                let key = SecretKey::generate();
+                let mut temporary = path.clone().into_os_string();
+                static COUNTER: AtomicU64 = AtomicU64::new(0);
+                temporary.push(format!(
+                    ".{}-{}.tmp",
+                    std::process::id(),
+                    COUNTER.fetch_add(1, Ordering::Relaxed)
+                ));
+                let temporary = PathBuf::from(temporary);
+                write_private_file(&temporary, &key.to_bytes())?;
+                let linked = std::fs::hard_link(&temporary, path);
+                let _ = std::fs::remove_file(&temporary);
+                match linked {
+                    Ok(()) => return Ok(key),
+                    // Another starter won; read its key.
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(error) => return Err(error.into()),
+                }
+            }
+            Err(error) => return Err(error.into()),
         }
-        Err(error) => Err(error.into()),
     }
 }
 
@@ -182,7 +200,12 @@ fn write_private_file(path: &PathBuf, bytes: &[u8]) -> Result<()> {
 
 #[cfg(not(unix))]
 fn write_private_file(path: &PathBuf, bytes: &[u8]) -> Result<()> {
-    std::fs::write(path, bytes)?;
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    file.write_all(bytes)?;
     Ok(())
 }
 
@@ -203,15 +226,47 @@ impl Upstream {
     }
 }
 
+/// What one host serves at once. A peer past either limit waits (streams) or is refused
+/// (connections), so a flood of peers or streams cannot exhaust the process's descriptors.
+#[derive(Debug, Clone, Copy)]
+pub struct HostLimits {
+    pub connections: usize,
+    pub streams_per_connection: usize,
+}
+
+impl Default for HostLimits {
+    fn default() -> Self {
+        Self {
+            connections: 32,
+            streams_per_connection: 64,
+        }
+    }
+}
+
 /// Accepts connections until the endpoint closes and bridges every stream to `upstream`.
 pub async fn serve_host(endpoint: Endpoint, upstream: Upstream, events: EventSink) {
+    serve_host_with(endpoint, upstream, events, HostLimits::default()).await;
+}
+
+async fn serve_host_with(
+    endpoint: Endpoint,
+    upstream: Upstream,
+    events: EventSink,
+    limits: HostLimits,
+) {
     let _ = events.send(Event::Ready {
         node_id: endpoint.id().to_string(),
     });
     tokio::spawn(report_home_relay(endpoint.clone(), events));
+    let connections = Arc::new(Semaphore::new(limits.connections));
     while let Some(incoming) = endpoint.accept().await {
+        let Ok(connection_permit) = connections.clone().try_acquire_owned() else {
+            incoming.refuse();
+            continue;
+        };
         let upstream = upstream.clone();
         tokio::spawn(async move {
+            let _connection_permit = connection_permit;
             let Ok(connection) = incoming.await else {
                 return;
             };
@@ -219,9 +274,17 @@ pub async fn serve_host(endpoint: Endpoint, upstream: Upstream, events: EventSin
                 connection.close(1u32.into(), b"unsupported protocol");
                 return;
             }
-            while let Ok((send, recv)) = connection.accept_bi().await {
+            let streams = Arc::new(Semaphore::new(limits.streams_per_connection));
+            loop {
+                let Ok(stream_permit) = streams.clone().acquire_owned().await else {
+                    return;
+                };
+                let Ok((send, recv)) = connection.accept_bi().await else {
+                    return;
+                };
                 let upstream = upstream.clone();
                 tokio::spawn(async move {
+                    let _stream_permit = stream_permit;
                     match upstream.connect().await {
                         Ok(stream) => splice(stream, send, recv).await,
                         Err(error) => {
@@ -281,26 +344,47 @@ struct Link {
     endpoint: Endpoint,
     target: EndpointAddr,
     connection: Mutex<Option<Connection>>,
+    dial_timeout: Duration,
+    /// Dials that failed, and why the last one did. A caller that queued behind a dial which then
+    /// failed takes that failure instead of dialing again, so a dead host costs one timeout, not
+    /// one per waiting connection.
+    failed_dials: AtomicU64,
+    last_failure: std::sync::Mutex<String>,
     events: EventSink,
 }
 
 impl Link {
     async fn connection(self: &Arc<Self>) -> Result<Connection> {
+        let failures_seen = self.failed_dials.load(Ordering::SeqCst);
         let mut current = self.connection.lock().await;
         if let Some(connection) = current.as_ref()
             && connection.close_reason().is_none()
         {
             return Ok(connection.clone());
         }
-        let connection = tokio::time::timeout(
-            DIAL_TIMEOUT,
+        if self.failed_dials.load(Ordering::SeqCst) != failures_seen {
+            let reason = self.last_failure.lock().expect("failure lock").clone();
+            return Err(reason.into());
+        }
+        let dialed = tokio::time::timeout(
+            self.dial_timeout,
             self.endpoint.connect(self.target.clone(), ALPN),
         )
-        .await
-        .map_err(|_| "timed out dialing the host")??;
+        .await;
+        let connection = match dialed {
+            Ok(Ok(connection)) => connection,
+            Ok(Err(error)) => return Err(self.dial_failed(error.to_string())),
+            Err(_) => return Err(self.dial_failed("timed out dialing the host".to_owned())),
+        };
         tokio::spawn(report_paths(connection.clone(), self.events.clone()));
         *current = Some(connection.clone());
         Ok(connection)
+    }
+
+    fn dial_failed(&self, reason: String) -> Error {
+        *self.last_failure.lock().expect("failure lock") = reason.clone();
+        self.failed_dials.fetch_add(1, Ordering::SeqCst);
+        reason.into()
     }
 
     async fn warm(self: &Arc<Self>) {
@@ -378,13 +462,14 @@ impl Client {
 
 /// Starts a loopback forwarder and warms the QUIC connection in the background.
 pub async fn start_client(options: ClientOptions, events: EventSink) -> Result<Client> {
-    start_client_with(options, events, None).await
+    start_client_with(options, events, None, DIAL_TIMEOUT).await
 }
 
 async fn start_client_with(
     options: ClientOptions,
     events: EventSink,
     relay_tls: Option<iroh::tls::CaTlsConfig>,
+    dial_timeout: Duration,
 ) -> Result<Client> {
     let relays = parse_relays(&options.network.relays)?;
     let endpoint = bind_with(
@@ -413,6 +498,9 @@ async fn start_client_with(
         endpoint,
         target,
         connection: Mutex::new(None),
+        dial_timeout,
+        failed_dials: AtomicU64::new(0),
+        last_failure: std::sync::Mutex::new(String::new()),
         events: events.clone(),
     });
     let client = Client {
@@ -554,11 +642,12 @@ async fn read_head(socket: &mut TcpStream) -> std::io::Result<Vec<u8>> {
     }
 }
 
-fn head_names_host(head: &[u8], port: u16) -> bool {
-    let Ok(text) = std::str::from_utf8(head) else {
+fn head_names_host(buffered: &[u8], port: u16) -> bool {
+    // Only the head is text. The body that may follow it in the buffer is arbitrary bytes.
+    let Some(end) = buffered.windows(4).position(|window| window == b"\r\n\r\n") else {
         return false;
     };
-    let Some((head, _)) = text.split_once("\r\n\r\n") else {
+    let Ok(head) = std::str::from_utf8(&buffered[..end]) else {
         return false;
     };
     let expected = format!("127.0.0.1:{port}");
@@ -791,6 +880,15 @@ mod tests {
         node_id: EndpointId,
         idle_stop: Option<Duration>,
     ) -> (Client, mpsc::UnboundedReceiver<Event>) {
+        start_forwarder_with(relay, node_id, idle_stop, DIAL_TIMEOUT).await
+    }
+
+    async fn start_forwarder_with(
+        relay: &RelaySpec,
+        node_id: EndpointId,
+        idle_stop: Option<Duration>,
+        dial_timeout: Duration,
+    ) -> (Client, mpsc::UnboundedReceiver<Event>) {
         let (events, received) = mpsc::unbounded_channel();
         let client = start_client_with(
             ClientOptions {
@@ -805,6 +903,7 @@ mod tests {
             },
             events,
             Some(iroh::tls::CaTlsConfig::insecure_skip_verify()),
+            dial_timeout,
         )
         .await
         .unwrap();
@@ -990,6 +1089,43 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn connections_queued_behind_a_failing_dial_share_its_failure() {
+        let dir = tempdir();
+        let (relay, _server) = relay().await;
+        let (_host, _node_id) = start_host(&relay, echo_upstream(dir.path())).await;
+        let dial = Duration::from_millis(1500);
+        let (client, _events) =
+            start_forwarder_with(&relay, SecretKey::generate().public(), None, dial).await;
+        let port = client.port;
+
+        let started = Instant::now();
+        let attempts: Vec<_> = (0..4)
+            .map(|_| tokio::spawn(async move { round_trip(port, &request(port, b"x")).await }))
+            .collect();
+        for attempt in attempts {
+            assert!(attempt.await.unwrap().is_empty());
+        }
+        // Four dials one after another would take four timeouts.
+        assert!(
+            started.elapsed() < dial * 3,
+            "waiting connections dialed one after another: {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_binary_request_body_reaches_the_host_unchanged() {
+        let dir = tempdir();
+        let (relay, _server) = relay().await;
+        let (_host, node_id) = start_host(&relay, echo_upstream(dir.path())).await;
+        let (client, _events) = start_forwarder(&relay, node_id, None).await;
+
+        let body: Vec<u8> = (0..=255u8).chain([0xff, 0xfe, 0xc0, 0x80]).collect();
+        let sent = request(client.port, &body);
+        assert_eq!(round_trip(client.port, &sent).await, sent);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_forwarder_only_bridges_requests_that_name_it_as_their_host() {
         let dir = tempdir();
         let (relay, _server) = relay().await;
@@ -1154,6 +1290,91 @@ mod tests {
             let mode = std::fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+    }
+
+    #[test]
+    fn racing_starters_agree_on_one_complete_secret_key() {
+        let dir = tempdir();
+        let path = dir.path().join("iroh").join("secret.key");
+        let keys: Vec<_> = (0..8)
+            .map(|_| {
+                let path = path.clone();
+                std::thread::spawn(move || load_or_create_secret_key(&path).unwrap().public())
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect();
+        assert!(keys.windows(2).all(|pair| pair[0] == pair[1]));
+        assert_eq!(std::fs::read(&path).unwrap().len(), 32);
+        let leftovers = std::fs::read_dir(path.parent().unwrap()).unwrap().count();
+        assert_eq!(leftovers, 1, "a temporary key file was left behind");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_host_serves_no_more_streams_at_once_than_its_limit() {
+        let dir = tempdir();
+        let (relay, _server) = relay().await;
+        let path = dir.path().join("slow.sock");
+        let listener = tokio::net::UnixListener::bind(&path).unwrap();
+        let current = Arc::new(AtomicUsize::new(0));
+        let most = Arc::new(AtomicUsize::new(0));
+        {
+            let (current, most) = (current.clone(), most.clone());
+            tokio::spawn(async move {
+                while let Ok((mut stream, _)) = listener.accept().await {
+                    let (current, most) = (current.clone(), most.clone());
+                    tokio::spawn(async move {
+                        most.fetch_max(
+                            current.fetch_add(1, Ordering::SeqCst) + 1,
+                            Ordering::SeqCst,
+                        );
+                        tokio::time::sleep(Duration::from_millis(300)).await;
+                        let (mut read, mut write) = stream.split();
+                        let _ = tokio::io::copy(&mut read, &mut write).await;
+                        current.fetch_sub(1, Ordering::SeqCst);
+                    });
+                }
+            });
+        }
+        let network = NetworkOptions {
+            relays: vec![relay.clone()],
+            proxy_url: None,
+        };
+        let host = bind_with(
+            SecretKey::generate(),
+            &network,
+            vec![ALPN.to_vec()],
+            Some(iroh::tls::CaTlsConfig::insecure_skip_verify()),
+        )
+        .await
+        .unwrap();
+        let node_id = host.id();
+        let (events, _received) = mpsc::unbounded_channel();
+        tokio::spawn(serve_host_with(
+            host,
+            Upstream(path),
+            events,
+            HostLimits {
+                connections: 4,
+                streams_per_connection: 2,
+            },
+        ));
+        let (client, _events) = start_forwarder(&relay, node_id, None).await;
+        let port = client.port;
+
+        let attempts: Vec<_> = (0..6)
+            .map(|index| {
+                tokio::spawn(async move {
+                    let sent = request(port, &[index]);
+                    assert_eq!(round_trip(port, &sent).await, sent);
+                })
+            })
+            .collect();
+        for attempt in attempts {
+            attempt.await.unwrap();
+        }
+        assert_eq!(most.load(Ordering::SeqCst), 2);
     }
 
     struct TempDir(PathBuf);

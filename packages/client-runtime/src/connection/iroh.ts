@@ -1,4 +1,5 @@
 import { irohEndpointKey, type IrohDirectStatus } from "@t3tools/contracts";
+import { isSharedAddressSpaceHost, isTailnetHost } from "@t3tools/shared/hostClassification";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -23,6 +24,15 @@ const IROH_WARM_TIMEOUT_MS = 800;
 export const irohStatusKey = (status: IrohDirectStatus | undefined) =>
   status?.state === "online" ? irohEndpointKey(status.endpoint) : (status?.state ?? "off");
 
+function isInsideTailnet(httpBaseUrl: string): boolean {
+  try {
+    const { hostname } = new URL(httpBaseUrl);
+    return isTailnetHost(hostname) || isSharedAddressSpaceHost(hostname);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The credential an iroh route can borrow from the route it was learned over, if any. The route's
  * channel must authenticate the host (TLS, Tailscale, SSH or iroh itself): the learned node id is
@@ -37,8 +47,11 @@ function lendableCredential(route: ConnectionRoute): string | undefined {
       if (profile?._tag !== "BearerConnectionProfile" || profile.authorization !== undefined) {
         return undefined;
       }
+      // The `tailscale` label is a field a plain http report could set, so it counts only for a
+      // host that sits inside the tailnet.
       const authenticated =
-        profile.network === "tailscale" || profile.httpBaseUrl.startsWith("https:");
+        profile.httpBaseUrl.startsWith("https:") ||
+        (profile.network === "tailscale" && isInsideTailnet(profile.httpBaseUrl));
       return authenticated ? credentialConnectionId(target.connectionId) : undefined;
     }
     case "SshConnectionTarget":

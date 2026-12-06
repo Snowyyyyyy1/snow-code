@@ -11,7 +11,9 @@ import { relayRouteFromRequestSource } from "./vpsRelay/relayRoute.ts";
 export const requestUrl = (request: HttpServerRequest.HttpServerRequest): Option.Option<URL> =>
   HttpServerRequest.toURL(
     request.protocol !== "https" &&
-      (relayRouteFromRequestSource(request.source) !== undefined ||
+      // A direct iroh peer signs for the loopback http URL of its own forwarder, so only a VPS
+      // relay connection, which the relay's TLS fronts, reads as https.
+      (relayRouteFromRequestSource(request.source)?.kind === "relay" ||
         request.headers["x-forwarded-proto"] === "https")
       ? request.modify({ protocol: "https" })
       : request,
