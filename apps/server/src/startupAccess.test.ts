@@ -135,18 +135,34 @@ describe("closeNonPrivateNetworkConnections", () => {
     }),
   );
 
-  it.effect("serves a connection the VPS relay handed in, which never reached the port", () =>
+  it.effect("serves a connection the VPS relay handed in and still closes any other", () =>
     Effect.gen(function* () {
       const server = NodeHttp.createServer();
       yield* closeNonPrivateNetworkConnections(server);
 
-      // A relay stream has no addresses of its own, like an unconnected socket.
-      const socket = new NodeNet.Socket();
-      tagRelayRoute(socket, { kind: "relay", clientAddress: undefined, keyExchange: undefined });
-      server.emit("connection", socket);
+      // A relay stream has no addresses of its own, like an unconnected socket. The tag, set only
+      // by the code that wraps the relay stream, is the one thing that tells the two apart.
+      const throughRelay = new NodeNet.Socket();
+      tagRelayRoute(throughRelay, {
+        kind: "relay",
+        clientAddress: undefined,
+        keyExchange: undefined,
+      });
+      const direct = new NodeNet.Socket();
+      // A public peer on the port, which `--lan` exists to refuse.
+      const publicPeer = new NodeNet.Socket();
+      Object.defineProperties(publicPeer, {
+        localAddress: { value: "192.168.1.20" },
+        remoteAddress: { value: "203.0.113.7" },
+      });
+      for (const socket of [throughRelay, direct, publicPeer]) server.emit("connection", socket);
 
-      expect(socket.destroyed).toBe(false);
-      socket.destroy();
+      expect([throughRelay.destroyed, direct.destroyed, publicPeer.destroyed]).toEqual([
+        false,
+        true,
+        true,
+      ]);
+      throughRelay.destroy();
     }),
   );
 });

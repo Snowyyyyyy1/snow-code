@@ -252,7 +252,7 @@ with `GET`, `POST`, `PUT`, or `PATCH` and any query string. The host fills in th
 
 ## Security notes
 
-- **"Private network only" does not cover the relay.** A server started with `--private-network-only` (or `--lan`) limits who can reach its own port. The relay is a separate way in that you turned on, so its connections are still served, and they still need a paired device's credentials. To cut the host off from the internet completely, also turn off **Enable VPS relay**.
+- **"Private network only" does not cover the relay.** A server started with `--lan`, and a background service unless `T3CODE_LAN=false` turns it off, listens on private networks only: that limits who can reach its own port. The relay is a separate way in that you turned on, so its connections are still served, and they still need a paired device's credentials. To cut the host off from the internet completely, also turn off **Enable VPS relay**.
 - **The relay can read webhook bodies.** Require third-party webhook signatures everywhere; a valid signature is the only thing that proves a relayed webhook is genuine.
 - The container runs as uid 1000, not root. The TLS key must be readable by that uid (the installer arranges this), which means a user account with the same uid on the VPS could read it too — normal for single-purpose VPSes, worth knowing on shared machines.
 - One secret per host, and never reuse a secret across hosts or relays. The relay refuses duplicate names and shared hashes at startup.

@@ -22,9 +22,10 @@ execution model.
   session's own or a saved route's): one environment has one key, and a client never trusts a key
   on first sight. With no paired pin, no pinned address is learned. The VPS relay's LAN listener
   is reached this way, so a self-signed LAN address carries the same identity as the relay route.
-- **`--private-network-only` limits the direct port, not the relay.** The relay is a separate entry
-  the user turned on, as T3 Connect is beside `--lan`, so its connections are served and still need
-  a credential. A managed policy that excludes remote clients is what keeps the relay off.
+- **`--lan` (`privateNetworkOnly`) limits the direct port, not the relay.** A background service runs
+  in this mode by default. The relay is a separate entry the user turned on, as T3 Connect is
+  beside `--lan`, so its connections are served and still need a credential. A managed policy that
+  excludes remote clients is what keeps the relay off.
 - Pull request routing trust covers the saved route set: adding or changing a route revokes trust;
   reordering does not.
 

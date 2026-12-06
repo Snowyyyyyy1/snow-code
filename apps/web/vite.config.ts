@@ -21,6 +21,7 @@ import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses
 import { botCharacterPlugin } from "./vite/botCharacter";
 import { tailwindPlugins } from "./vite/tailwind";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
+import { renderBuiltUrl } from "./src/viteBuild/renderBuiltUrl";
 import { formatAppDisplayName, resolveWebAppStageLabel } from "./src/branding.logic";
 
 const repoEnv = loadRepoEnv();
@@ -475,12 +476,7 @@ export default defineConfig(({ command, mode }) => {
     },
     experimental: {
       bundledDev,
-      // The EPUB reader page also loads under a loopback forwarder's `/<token>` prefix, where an
-      // absolute `/assets/...` would lose the token. Only the app's own index keeps absolute URLs.
-      renderBuiltUrl: (filename, { hostId, hostType }) => {
-        if (hostType !== "html") return { relative: true };
-        return hostId.endsWith("epub-preview.html") ? `./${filename}` : undefined;
-      },
+      renderBuiltUrl,
     },
     server: {
       host,
