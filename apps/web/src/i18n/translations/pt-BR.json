@@ -21034,6 +21034,7 @@
   "a2e74d42ddd81638": "Segredo do relay",
   "c6da3dcd04d34bb9": "Segredo salvo",
   "ef81e9de944ddf54": "Insira uma origem HTTPS, um nome de host DNS diferente e um segredo válido para o relay.",
+  "c48aed6f279d4a73": [" · Relay links: ", ["count"]],
   "314b2c60002df738": [" · Conexões disponíveis: ", ["count"]],
   "dbde1ae85ca28171": "Impressão digital da chave do host",
   "cddc988a3dec56bf": "Usa o commit mais recente do branch remoto rastreado pelo branch base, mesmo que o nome seja diferente. Caso contrário, usa o branch de mesmo nome no origin. Usa seu branch local se esse branch remoto não existir.",

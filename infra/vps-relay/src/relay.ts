@@ -8,17 +8,22 @@ import type * as NodeStream from "node:stream";
 import {
   VPS_RELAY_AUTH_SCHEME,
   VPS_RELAY_CONTROL_PATH,
+  VPS_RELAY_MUX_MAX_LINKS,
+  VPS_RELAY_MUX_MAX_STREAMS,
+  VPS_RELAY_MUX_PROTOCOL,
   VPS_RELAY_STREAM_PATH,
   VPS_RELAY_STREAM_PROTOCOL,
   VpsRelayControlMessage,
   VpsRelayStreamAssignment,
 } from "@t3tools/contracts";
+import { MuxSession } from "@t3tools/shared/relayMux";
 import * as Schema from "effect/Schema";
 import { WebSocketServer, type WebSocket } from "ws";
 
 import { ClientHelloBuffer } from "./clientHello.ts";
 import { sha256, type RelayIdentity } from "./config.ts";
 import { createHookRoutes } from "./hookRoutes.ts";
+import { readProxyHeader } from "./proxyProtocol.ts";
 
 const encodeAssignment = Schema.encodeSync(Schema.fromJsonString(VpsRelayStreamAssignment));
 const encodeControl = Schema.encodeSync(Schema.fromJsonString(VpsRelayControlMessage));
@@ -35,6 +40,15 @@ export interface RelayLimits {
   readonly maxIdleStreams: number;
   /** Control sockets get a ping, agent TCP connections a keepalive probe, at this interval. */
   readonly keepaliveIntervalMs: number;
+  /** Streams one mux link carries. A host refuses a SYN past its own limit too. */
+  readonly maxLinkStreams: number;
+  /** A mux link gets a PING this often, and closes after `muxDeadAfterMs` of silence. */
+  readonly muxPingIntervalMs: number;
+  readonly muxDeadAfterMs: number;
+  /** A mux stream that carries no byte either way this long is reset. */
+  readonly streamIdleMs: number;
+  /** `drain` waits this long for open streams before it closes the links. */
+  readonly drainGraceMs: number;
 }
 
 export const DEFAULT_LIMITS: RelayLimits = {
@@ -44,6 +58,11 @@ export const DEFAULT_LIMITS: RelayLimits = {
   waitTimeoutMs: 10_000,
   maxIdleStreams: 32,
   keepaliveIntervalMs: 30_000,
+  maxLinkStreams: VPS_RELAY_MUX_MAX_STREAMS,
+  muxPingIntervalMs: 20_000,
+  muxDeadAfterMs: 60_000,
+  streamIdleMs: 600_000,
+  drainGraceMs: 8_000,
 };
 
 /** Metadata only: never payload bytes or secrets. */
@@ -56,6 +75,8 @@ export interface RelayOptions extends RelayIdentity {
 
 export interface Relay {
   readonly port: number;
+  /** Stops taking clients, tells every mux host to open no more streams, and closes after the grace period. */
+  readonly drain: () => Promise<void>;
   readonly close: () => Promise<void>;
 }
 
@@ -64,8 +85,14 @@ interface IdleStream {
   readonly detach: () => void;
 }
 
+interface MuxLink {
+  readonly id: number;
+  readonly session: MuxSession;
+}
+
 interface WaitingClient {
   readonly assign: (stream: IdleStream) => void;
+  readonly assignMux: (link: MuxLink) => void;
   readonly drop: (result: string) => void;
 }
 
@@ -78,6 +105,7 @@ interface HostState {
   readonly name: string;
   readonly secretSha256: Buffer;
   control: ControlLink | null;
+  readonly links: Set<MuxLink>;
   readonly idle: Array<IdleStream>;
   readonly waiting: Array<WaitingClient>;
   /** Streams asked for on the control socket and not yet arrived. Never above `waiting.length`. */
@@ -104,10 +132,14 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
   const hosts = new Map<string, HostState>(
     options.hosts.map((entry) => [
       entry.name,
-      { ...entry, control: null, idle: [], waiting: [], demanded: 0 },
+      { ...entry, control: null, links: new Set(), idle: [], waiting: [], demanded: 0 },
     ]),
   );
   const rawSockets = new Set<NodeNet.Socket>();
+  const useProxyProtocol = options.listen.proxyProtocol === true;
+  let linkSequence = 0;
+  let closing = false;
+  let onLinksGone: (() => void) | undefined;
 
   const authenticate = (header: string | undefined): Authentication => {
     if (!header) return { _tag: "Rejected", reason: "missing" };
@@ -124,16 +156,34 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
     return match ? { _tag: "Accepted", host: match } : { _tag: "Rejected", reason: "secret" };
   };
 
+  /** The least loaded link that can open another stream. */
+  const pickLink = (host: HostState): MuxLink | undefined => {
+    let best: MuxLink | undefined;
+    for (const link of host.links) {
+      if (
+        link.session.available &&
+        (!best || link.session.streamCount < best.session.streamCount)
+      ) {
+        best = link;
+      }
+    }
+    return best;
+  };
+
   const notifyPending = (hostName: string, count: number) => {
     const host = hosts.get(hostName);
-    if (count === 0 || !host?.control) return;
-    host.control.socket.send(encodeControl({ type: "hooks-pending", count }));
+    if (count === 0 || !host) return;
+    const link = [...host.links].findLast((candidate) => !candidate.session.closed);
+    if (link) link.session.sendHooksPending(count);
+    else if (host.control)
+      host.control.socket.send(encodeControl({ type: "hooks-pending", count }));
+    else return;
     log({ ev: "hooks-pending", host: hostName, count });
   };
 
   const requestStreams = (host: HostState) => {
     const missing = host.waiting.length - host.demanded;
-    if (missing <= 0 || !host.control) return;
+    if (missing <= 0 || !host.control || host.links.size > 0) return;
     host.demanded += missing;
     host.control.socket.send(encodeControl({ type: "demand", count: missing }));
     log({ ev: "demand", host: host.name, count: missing });
@@ -151,8 +201,56 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
       stream.detach();
       stream.socket.destroy();
     }
-    for (const client of host.waiting.splice(0)) client.drop("host-offline");
+    if (host.links.size === 0) {
+      for (const client of host.waiting.splice(0)) client.drop("host-offline");
+    }
     host.demanded = 0;
+  };
+
+  const serveWaiting = (host: HostState) => {
+    for (let link = pickLink(host); link && host.waiting.length > 0; link = pickLink(host)) {
+      host.waiting.shift()!.assignMux(link);
+    }
+  };
+
+  const attachMux = (host: HostState, socket: NodeStream.Duplex, from: string | null) => {
+    const link: MuxLink = {
+      id: ++linkSequence,
+      session: new MuxSession({
+        socket,
+        role: "relay",
+        limits: {
+          maxStreams: limits.maxLinkStreams,
+          pingIntervalMs: limits.muxPingIntervalMs,
+          deadAfterMs: limits.muxDeadAfterMs,
+          streamIdleMs: limits.streamIdleMs,
+        },
+        onDrain: () => log({ ev: "link-drain", host: host.name, link: link.id }),
+        onClose: (reason) => {
+          host.links.delete(link);
+          log({ ev: "link-down", host: host.name, link: link.id, reason, links: host.links.size });
+          if (host.links.size === 0 && !host.control) takeOffline(host, reason);
+          if (onLinksGone && [...hosts.values()].every((entry) => entry.links.size === 0))
+            onLinksGone();
+        },
+      }),
+    };
+    host.links.add(link);
+    for (const oldest of host.links) {
+      if (host.links.size <= VPS_RELAY_MUX_MAX_LINKS) break;
+      log({ ev: "link-evicted", host: host.name, link: oldest.id });
+      oldest.session.close();
+    }
+    log({
+      ev: "host-up",
+      host: host.name,
+      transport: "mux",
+      link: link.id,
+      from,
+      links: host.links.size,
+    });
+    notifyPending(host.name, hooks.pendingCount(host.name));
+    serveWaiting(host);
   };
 
   const attachControl = (host: HostState, socket: WebSocket, from: string | null) => {
@@ -161,7 +259,7 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
     host.control = link;
     host.demanded = 0;
     previous?.socket.close(1000, "replaced");
-    log({ ev: "host-up", host: host.name, from, replaced: previous !== null });
+    log({ ev: "host-up", host: host.name, transport: "pool", from, replaced: previous !== null });
     socket.on("error", ignore);
     socket.on("pong", () => {
       link.alive = true;
@@ -169,7 +267,7 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
     socket.on("close", () => {
       if (host.control !== link) return;
       host.control = null;
-      takeOffline(host, "control-closed");
+      if (host.links.size === 0) takeOffline(host, "control-closed");
     });
     requestStreams(host);
     notifyPending(host.name, hooks.pendingCount(host.name));
@@ -225,9 +323,18 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
       );
     }
     if (path !== VPS_RELAY_STREAM_PATH) return refuse(socket, 404);
-    if (request.headers.upgrade?.toLowerCase() !== VPS_RELAY_STREAM_PROTOCOL || head.length > 0) {
-      return refuse(socket, 400);
+    const protocol = request.headers.upgrade?.toLowerCase();
+    if (head.length > 0) return refuse(socket, 400);
+    if (protocol === VPS_RELAY_MUX_PROTOCOL && options.mux !== false) {
+      if (closing) return refuse(socket, 503);
+      socket.write(
+        `HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: ${VPS_RELAY_MUX_PROTOCOL}\r\n\r\n`,
+      );
+      request.socket.setNoDelay(true);
+      request.socket.setKeepAlive(true, limits.keepaliveIntervalMs);
+      return attachMux(host, socket, from);
     }
+    if (protocol !== VPS_RELAY_STREAM_PROTOCOL) return refuse(socket, 400);
     if (host.waiting.length === 0 && host.idle.length >= limits.maxIdleStreams) {
       return refuse(socket, 429);
     }
@@ -239,9 +346,10 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
 
   const acceptClient = (socket: NodeNet.Socket) => {
     const startedAt = performance.now();
-    const from = socket.remoteAddress ?? null;
+    let from = socket.remoteAddress ?? null;
     const hello = new ClientHelloBuffer(limits.maxHelloBytes);
-    let phase: "hello" | "waiting" | "done" = "hello";
+    let phase: "proxy" | "hello" | "waiting" | "done" = useProxyProtocol ? "proxy" : "hello";
+    let proxyBytes = Buffer.alloc(0);
     let serverName: string | null = null;
     let helloBytes = 0;
     let waitingOn: HostState | null = null;
@@ -305,7 +413,52 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
       tunnel.once("close", finish);
     };
 
-    const client: WaitingClient = { assign, drop };
+    const assignMux = (link: MuxLink) => {
+      const host = waitingOn ?? hosts.get(serverName ?? "");
+      if (serverName === null || !host) return;
+      detach();
+      const streamId = NodeCrypto.randomUUID();
+      const tunnel = link.session.openStream(
+        Buffer.from(encodeAssignment({ streamId, serverName, clientAddress: from })),
+      );
+      tunnel.on("error", ignore);
+      tunnel.write(hello.received);
+      socket.setKeepAlive(true, limits.keepaliveIntervalMs);
+      socket.pipe(tunnel);
+      tunnel.pipe(socket);
+      log({
+        ev: "client",
+        result: "spliced",
+        sni: serverName,
+        streamId,
+        link: link.id,
+        from,
+        helloBytes,
+        waitedMs: elapsedMs(startedAt),
+      });
+      let finished = false;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        socket.destroy();
+        tunnel.destroy();
+        log({
+          ev: "splice-end",
+          sni: serverName,
+          streamId,
+          link: link.id,
+          up: socket.bytesRead,
+          down: socket.bytesWritten,
+          rtt: link.session.measuredRtt === undefined ? null : Math.round(link.session.measuredRtt),
+          ms: elapsedMs(startedAt),
+        });
+        serveWaiting(host);
+      };
+      socket.once("close", finish);
+      tunnel.once("close", finish);
+    };
+
+    const client: WaitingClient = { assign, assignMux, drop };
 
     const route = () => {
       clearTimeout(timer);
@@ -320,18 +473,34 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
       }
       const host = hosts.get(serverName);
       if (!host) return drop("unknown-host");
-      if (!host.control) return drop("host-offline");
-      const stream = host.idle.pop();
+      if (closing) return drop("relay-draining");
+      const link = pickLink(host);
+      if (link) return assignMux(link);
+      if (!host.control && host.links.size === 0) return drop("host-offline");
+      const stream = host.links.size === 0 ? host.idle.pop() : undefined;
       if (stream) return assign(stream);
       if (host.waiting.length >= limits.maxWaitingClients) return drop("queue-full");
       phase = "waiting";
       waitingOn = host;
       timer = setTimeout(() => drop("wait-timeout"), limits.waitTimeoutMs);
       host.waiting.push(client);
+      log({ ev: "client-queued", host: host.name, waiting: host.waiting.length });
       requestStreams(host);
     };
 
-    const onData = (chunk: Buffer) => {
+    const onData = (received: Buffer) => {
+      let chunk = received;
+      if (phase === "proxy") {
+        proxyBytes = Buffer.concat([proxyBytes, chunk]);
+        const header = readProxyHeader(proxyBytes);
+        if (header._tag === "Invalid") return drop("proxy-protocol");
+        if (header._tag === "Incomplete") return;
+        from = header.address ?? from;
+        chunk = proxyBytes.subarray(header.length);
+        proxyBytes = Buffer.alloc(0);
+        phase = "hello";
+        if (chunk.length === 0) return;
+      }
       const state = hello.push(chunk);
       if (state._tag === "Invalid") return drop(state.reason);
       if (state._tag === "Complete" && phase === "hello") {
@@ -414,16 +583,42 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
     hosts: hosts.size,
   });
 
+  const closeOnce = async () => {
+    clearInterval(keepalive);
+    const closed = new Promise<void>((resolve) => publicServer.close(() => resolve()));
+    for (const host of hosts.values()) {
+      host.control?.socket.terminate();
+      for (const link of host.links) link.session.close();
+    }
+    for (const socket of rawSockets) socket.destroy();
+    controlServer.close();
+    await closed;
+    hooks.close();
+  };
+  let closeRun: Promise<void> | undefined;
+  const close = () => (closeRun ??= closeOnce());
+
   return {
     port: address.port,
-    close: async () => {
-      clearInterval(keepalive);
-      const closed = new Promise<void>((resolve) => publicServer.close(() => resolve()));
-      for (const host of hosts.values()) host.control?.socket.terminate();
-      for (const socket of rawSockets) socket.destroy();
-      controlServer.close();
-      await closed;
-      hooks.close();
+    drain: async () => {
+      if (closing) return;
+      closing = true;
+      publicServer.close();
+      if ([...hosts.values()].some((host) => host.links.size > 0)) {
+        const gone = new Promise<void>((resolve) => {
+          onLinksGone = resolve;
+        });
+        for (const host of hosts.values()) {
+          for (const link of host.links) link.session.drain();
+        }
+        log({ ev: "drain", graceMs: limits.drainGraceMs });
+        await Promise.race([
+          gone,
+          new Promise((resolve) => setTimeout(resolve, limits.drainGraceMs)),
+        ]);
+      }
+      await close();
     },
+    close,
   };
 };

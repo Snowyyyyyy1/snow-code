@@ -36,11 +36,12 @@ services:
     healthcheck:
       # A TLS handshake against the relay name proves the listener and the
       # certificate both work, and logs nothing because no HTTP byte follows.
+      # With proxyProtocol on, the probe sends the PROXY line a front proxy would.
       test:
         - CMD
         - node
         - -e
-        - "const c=require('/etc/vps-relay/config.json');const s=require('node:tls').connect({host:'127.0.0.1',port:c.listen.port,servername:c.relayName,rejectUnauthorized:false},()=>process.exit(0));s.on('error',()=>process.exit(1))"
+        - "const c=require('/etc/vps-relay/config.json');const n=require('node:net').connect(c.listen.port,'127.0.0.1',()=>{if(c.listen.proxyProtocol)n.write('PROXY UNKNOWN\\r\\n');require('node:tls').connect({socket:n,servername:c.relayName,rejectUnauthorized:false},()=>process.exit(0)).on('error',()=>process.exit(1))});n.on('error',()=>process.exit(1))"
       interval: 30s
       timeout: 5s
       start_period: 5s

@@ -145,6 +145,12 @@ class FakeRelay {
             return;
           }
           if (request.url !== VPS_RELAY_STREAM_PATH) return socket.destroy();
+          if (request.headers.upgrade !== VPS_RELAY_STREAM_PROTOCOL) {
+            socket.end(
+              "HTTP/1.1 400 Bad Request\r\nconnection: close\r\ncontent-length: 0\r\n\r\n",
+            );
+            return;
+          }
           socket.write(
             `HTTP/1.1 101 Switching Protocols\r\nconnection: Upgrade\r\nupgrade: ${VPS_RELAY_STREAM_PROTOCOL}\r\n\r\n`,
           );

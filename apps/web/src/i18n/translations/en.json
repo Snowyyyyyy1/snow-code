@@ -20752,6 +20752,7 @@
   "a2e74d42ddd81638": "Relay secret",
   "c6da3dcd04d34bb9": "Secret saved",
   "ef81e9de944ddf54": "Enter an HTTPS origin, a different DNS host name, and a valid relay secret.",
+  "c48aed6f279d4a73": [" · Relay links: ", ["count"]],
   "314b2c60002df738": [" · Idle streams: ", ["count"]],
   "dbde1ae85ca28171": "Host key pin",
   "cddc988a3dec56bf": "Uses the latest commit of the base branch’s tracked remote branch, even if its name differs. Otherwise uses the same-named branch on origin. Uses your local branch if that remote branch is missing.",

@@ -22492,6 +22492,7 @@
   "a2e74d42ddd81638": "Sekret przekaźnika",
   "c6da3dcd04d34bb9": "Sekret zapisany",
   "ef81e9de944ddf54": "Wpisz źródło HTTPS, inną nazwę hosta DNS i prawidłowy sekret przekaźnika.",
+  "c48aed6f279d4a73": [" · Relay links: ", ["count"]],
   "314b2c60002df738": [" · Wolne połączenia: ", ["count"]],
   "dbde1ae85ca28171": "Odcisk klucza hosta",
   "cddc988a3dec56bf": "Używa najnowszego commita gałęzi zdalnej śledzonej przez gałąź bazową, nawet gdy jej nazwa się różni. W przeciwnym razie używa gałęzi o tej samej nazwie na origin. Jeśli takiej gałęzi zdalnej nie ma, używa Twojej gałęzi lokalnej.",
