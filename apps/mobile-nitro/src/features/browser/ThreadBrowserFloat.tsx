@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, PreviewSessionSnapshot, ThreadId } from "@t3tools/contracts";
+import { previewPdfAssetUrl } from "@t3tools/shared/preview";
 import { useState } from "react";
 import { View } from "nitro-ui-renderer";
 
@@ -9,7 +10,6 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { pinnedPreviewPdfUrl } from "./previewPdf.ts";
 import { PreviewStream } from "./PreviewStream.tsx";
 import { useAppForeground, useIsFocused } from "../../lib/screenState.ts";
 
@@ -111,7 +111,7 @@ function FloatingBrowserPlayer(props: {
             tabId={props.tab.tabId}
             pdfUri={
               props.tab.navStatus._tag === "Success"
-                ? pinnedPreviewPdfUrl(props.tab.navStatus.url, httpBaseUrl)
+                ? previewPdfAssetUrl(props.tab.navStatus.url, httpBaseUrl)
                 : null
             }
             interactive={false}

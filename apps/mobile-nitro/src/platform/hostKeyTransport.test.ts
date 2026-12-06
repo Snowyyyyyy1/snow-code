@@ -26,6 +26,7 @@ import {
   isPinnedForwarderUrl,
   isPinnedSocket,
   pinnedHostFetch,
+  pinnedHostUrlOrNull,
   pinnedHubAccess,
   trustPinnedHost,
 } from "./hostKeyTransport.ts";
@@ -79,4 +80,22 @@ it("gives native sockets a ws: forwarder address and marks forwarder URLs as app
   });
   expect(isPinnedForwarderUrl(access.httpBase)).toBe(true);
   expect(isPinnedForwarderUrl("https://192.168.1.10:3774/hub")).toBe(false);
+});
+
+it("gives a pinned host's file URL only through a live forwarder", async () => {
+  native.mismatch = false;
+  native.listening = true;
+  await trustPinnedHost("https://192.168.1.10:3774/", pin);
+  const pdf = "https://192.168.1.10:3774/api/assets/signed/a.pdf?sig=1";
+
+  expect(pinnedHostUrlOrNull(pdf)).toBe(
+    "http://127.0.0.1:41234/launch-token/api/assets/signed/a.pdf?sig=1",
+  );
+  expect(pinnedHostUrlOrNull("https://relay.example.com/a.pdf")).toBe(
+    "https://relay.example.com/a.pdf",
+  );
+  // A pin that outlived a JS reload has no forwarder until the next trust.
+  native.pinned.add("https://lost.example.com");
+  native.listening = false;
+  expect(pinnedHostUrlOrNull("https://lost.example.com/a.pdf")).toBeNull();
 });

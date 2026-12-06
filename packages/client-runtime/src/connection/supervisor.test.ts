@@ -1968,6 +1968,60 @@ describe("EnvironmentSupervisor routes", () => {
     }),
   );
 
+  it.effect("drops a failed switch's cooldown when the network changed while it ran", () =>
+    Effect.gen(function* () {
+      const lanReachable = yield* Ref.make(false);
+      const lanConnects = yield* Ref.make(0);
+      const harness = yield* makeHarness({
+        checkRoute: (route) =>
+          route.target._tag === "BearerConnectionTarget"
+            ? Ref.get(lanReachable).pipe(
+                Effect.map((reachable) => (reachable ? "answered" : "silent")),
+              )
+            : Effect.succeed("unchecked"),
+        prepare: (_attempt, target) =>
+          target._tag !== "BearerConnectionTarget"
+            ? Effect.succeed(preparedFor(target))
+            : Ref.get(lanReachable).pipe(
+                Effect.flatMap((reachable) =>
+                  reachable
+                    ? Ref.updateAndGet(lanConnects, (count) => count + 1).pipe(
+                        // The first attempt is still dialing when the network changes.
+                        Effect.tap((count) =>
+                          count === 1 ? Effect.sleep("10 seconds") : Effect.void,
+                        ),
+                        Effect.andThen(Effect.fail(transient("LAN socket refused."))),
+                      )
+                    : Effect.fail(transient("LAN is gone.")),
+                ),
+              ),
+        preflight: (route) =>
+          route.target._tag === "BearerConnectionTarget"
+            ? Ref.get(lanReachable).pipe(
+                Effect.map((reachable) => (reachable ? "ready" : "silent")),
+              )
+            : Effect.succeed("ready"),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+      yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "connected" && state.generation === 1,
+      );
+
+      yield* Ref.set(lanReachable, true);
+      yield* harness.wake("network-changed");
+      yield* Effect.repeat(Ref.get(lanConnects), { until: (count) => count > 0 });
+      yield* harness.wake("network-changed");
+      yield* TestClock.adjust("10 seconds");
+
+      // The failure belongs to the old network, so the next periodic check tries the LAN again.
+      for (let tick = 0; tick < 70; tick += 1) yield* TestClock.adjust("1 second");
+      expect(yield* Ref.get(lanConnects)).toBeGreaterThan(1);
+    }),
+  );
+
   it.effect.each(["network-changed"] as const)("checks a silent LAN route again on %s", (reason) =>
     Effect.gen(function* () {
       const lanReachable = yield* Ref.make(false);

@@ -81,7 +81,7 @@ const make = Effect.gen(function* () {
   const runSync = Effect.runSyncWith(yield* Effect.context<never>());
   const identityDirectory = path.join(config.stateDir, "vps-relay");
   // A relay connection is remote, so a policy that keeps remote clients out keeps the relay off.
-  // A private-network-only listener does not: it limits who reaches the port, and the relay is
+  // A `--lan` (private-network-only) listener does not: it limits who reaches the port, and the relay is
   // a separate entry the user turned on, as T3 Connect is beside `--lan`.
   const blockedBy = ManagedLimits.allowsRemoteClients(policy)
     ? undefined

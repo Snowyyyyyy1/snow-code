@@ -1236,7 +1236,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     if (routeFollowsWifi) yield* watchRouteQuality(lease).pipe(Effect.forkScoped);
     // A move to another route, connecting beside this session. It closes with the attempt
     // unless it is handed over.
-    let pendingSwitch: { readonly routeId: string; readonly fiber: Replacement } | undefined;
+    let pendingSwitch:
+      | { readonly routeId: string; readonly fiber: Replacement; readonly generation: number }
+      | undefined;
     yield* Effect.addFinalizer(() =>
       Effect.suspend(() => {
         const running = pendingSwitch;
@@ -1255,6 +1257,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       if (route === undefined) return;
       pendingSwitch = {
         routeId,
+        generation: (yield* Ref.get(silentRoutes)).generation,
         fiber: yield* connectSwitch(lease, latest, route).pipe(Effect.forkIn(supervisorScope)),
       };
     });
@@ -1272,6 +1275,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       pendingSwitch = undefined;
       if (settled === undefined) return false;
       if (Exit.isFailure(exit)) {
+        // A network change since the switch began cleared every cooldown; this failure is about
+        // the old network, so it must not write one back.
+        if ((yield* Ref.get(silentRoutes)).generation !== settled.generation) return false;
         const until =
           (yield* Clock.monotonicTimeNanos) + BigInt(BETTER_ROUTE_COOLDOWN_MS) * 1_000_000n;
         yield* Ref.update(routeCooldowns, (current) =>

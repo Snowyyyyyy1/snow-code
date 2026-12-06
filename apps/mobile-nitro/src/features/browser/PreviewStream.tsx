@@ -12,6 +12,7 @@ import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type
 import { Text, View } from "nitro-ui-renderer";
 
 import { m, m as resolveNow, useMessages } from "../../i18n/messages.ts";
+import { pinnedHostUrlOrNull } from "../../platform/hostKeyTransport.ts";
 import { copyText, t3Platform } from "../../platform/native.ts";
 import { usePreviewStreamAccess } from "../../state/preview.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
@@ -203,7 +204,10 @@ function PreviewStreamDocumentView(
     readonly onRecoverProcess: () => boolean;
   },
 ) {
-  const { compact, background, pdfUri, onRetry, onRecoverProcess, configuration, ref } = props;
+  const { compact, background, onRetry, onRecoverProcess, configuration, ref } = props;
+  // The WebView checks only the system CA: a pinned host's PDF goes through its forwarder, and
+  // without a live one it is not shown. Every caller passes the host's own URL.
+  const pdfSource = props.pdfUri ? pinnedHostUrlOrNull(props.pdfUri) : null;
   const theme = useTheme();
   const m = useMessages();
   const run = useRef<RunScript | null>(null);
@@ -472,9 +476,9 @@ function PreviewStreamDocumentView(
           onLoadError={() => fail(m(msg("Browser viewer could not load. Reconnect to try again.")))}
           onTerminate={processTerminated}
         />
-        {pdfUri ? (
+        {pdfSource ? (
           <View layout={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}>
-            <WebView key={pdfUri} source={{ url: pdfUri }} layout={{ flex: 1 }} />
+            <WebView key={pdfSource} source={{ url: pdfSource }} layout={{ flex: 1 }} />
           </View>
         ) : null}
       </View>
