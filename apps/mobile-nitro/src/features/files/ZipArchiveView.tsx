@@ -44,6 +44,7 @@ import {
   zipFolderLabel,
   type ZipEntry,
 } from "./zipTree.ts";
+import { platformFetch } from "../../platform/globals.ts";
 
 export function isZipFile(file: { readonly name: string; readonly mimeType?: string }) {
   const mime = file.mimeType?.split(";", 1)[0]?.trim().toLowerCase();
@@ -190,7 +191,7 @@ function ZipArchiveSession(props: {
           retry: false,
         };
       }
-      const response = await fetch(url, { signal: abort.signal });
+      const response = await platformFetch(url, { signal: abort.signal });
       if (!response.ok) {
         return {
           status: "failed" as const,

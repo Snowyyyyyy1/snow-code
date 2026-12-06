@@ -407,13 +407,19 @@ export function selectPairingEndpoint(
   );
 }
 
-/** A loopback server advertises a direct endpoint only once its Tailscale Serve URL answers. */
+/**
+ * A loopback server advertises a direct endpoint only once its Tailscale Serve URL answers. A
+ * pinned endpoint (VPS relay LAN direct) serves only apps that check its key, not browsers.
+ */
 export function isServerNetworkAccessible(input: {
   readonly authPolicy: ServerAuthPolicy | null;
   readonly directEndpoints: ReadonlyArray<ServerDirectEndpoint> | undefined;
 }): boolean {
   if (input.authPolicy === "remote-reachable") return true;
-  return input.authPolicy === "loopback-browser" && (input.directEndpoints?.length ?? 0) > 0;
+  return (
+    input.authPolicy === "loopback-browser" &&
+    (input.directEndpoints?.some((endpoint) => endpoint.hostKeyPin === undefined) ?? false)
+  );
 }
 
 export function isTailscaleHttpsEndpoint(endpoint: AdvertisedEndpoint): boolean {

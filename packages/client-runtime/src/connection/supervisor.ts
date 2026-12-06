@@ -1218,8 +1218,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       Stream.runForEach(() => requestBetterRouteCheck(lease)),
       Effect.forkScoped,
     );
-    yield* watchRouteQuality(lease).pipe(Effect.forkScoped);
     const routeKind = yield* leaseRouteKind(lease);
+    // Only a route bound to one Wi-Fi fades or strands this way; the rest skip the periodic
+    // probes, which keep a phone's radio awake.
+    const routeFollowsWifi = routeKind === "lan";
+    if (routeFollowsWifi) yield* watchRouteQuality(lease).pipe(Effect.forkScoped);
     // A move to another route, connecting beside this session. It closes with the attempt
     // unless it is handed over.
     let pendingSwitch: { readonly routeId: string; readonly fiber: Replacement } | undefined;
@@ -1342,7 +1345,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       // leaves the Wi-Fi the LAN route needs, so it races a replacement like a resume does.
       const armReplacement = Effect.fnUntraced(function* (signal: ConnectedLeaseSignal) {
         if (replacement !== undefined || replacementDue !== undefined) return;
-        if (!isMobileResume(signal) && !isNetworkPathChange(signal)) return;
+        if (!isMobileResume(signal) && !(isNetworkPathChange(signal) && routeFollowsWifi)) return;
         replacementAfterResume = isMobileResume(signal);
         replacementDue = yield* Effect.forkChild(Effect.sleep(RESUME_REPLACEMENT_AFTER));
       });

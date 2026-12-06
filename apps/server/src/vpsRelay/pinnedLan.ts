@@ -46,8 +46,36 @@ const listen = (server: NodeNet.Server, host: string, port: number) =>
     };
     server.once("error", onError);
     server.once("listening", onListening);
-    server.listen(port, host);
+    try {
+      server.listen(port, host);
+    } catch (cause) {
+      server.off("error", onError);
+      server.off("listening", onListening);
+      resume(Effect.fail(new PinnedLanListenError({ host, port, cause })));
+    }
   });
+
+interface PinnedLanClients {
+  readonly secureContext: NodeTls.SecureContext;
+  readonly onClient: (socket: NodeTls.TLSSocket) => void;
+}
+
+/** Closes a peer outside the private network before any TLS byte; wraps the rest in TLS. */
+export const admitPinnedLanClient = (raw: NodeNet.Socket, input: PinnedLanClients): void => {
+  if (!acceptsPrivateNetworkConnection(raw)) {
+    raw.destroy();
+    return;
+  }
+  const socket = new NodeTls.TLSSocket(raw, {
+    isServer: true,
+    secureContext: input.secureContext,
+    ALPNProtocols: ["http/1.1"],
+  });
+  const timer = setTimeout(() => socket.destroy(), HANDSHAKE_TIMEOUT_MS);
+  socket.once("secure", () => clearTimeout(timer));
+  socket.once("close", () => clearTimeout(timer));
+  input.onClient(socket);
+};
 
 /**
  * Accepts TLS on the private network with the same key and certificate the relay route uses, so a
@@ -55,32 +83,20 @@ const listen = (server: NodeNet.Server, host: string, port: number) =>
  * are closed before any TLS byte. Each handshake hands the socket to `onClient`, the same sink
  * relay connections use, so both reach one HTTP server. The listener closes with the scope.
  */
-export const listenPinnedLan = Effect.fn("VpsRelay.listenPinnedLan")(function* (input: {
-  readonly host: string;
-  readonly preferredPort: number;
-  readonly secureContext: NodeTls.SecureContext;
-  readonly onClient: (socket: NodeTls.TLSSocket) => void;
-}) {
-  const server = NodeNet.createServer((raw) => {
-    if (!acceptsPrivateNetworkConnection(raw)) {
-      raw.destroy();
-      return;
-    }
-    const socket = new NodeTls.TLSSocket(raw, {
-      isServer: true,
-      secureContext: input.secureContext,
-      ALPNProtocols: ["http/1.1"],
-    });
-    const timer = setTimeout(() => socket.destroy(), HANDSHAKE_TIMEOUT_MS);
-    socket.once("secure", () => clearTimeout(timer));
-    socket.once("close", () => clearTimeout(timer));
-    input.onClient(socket);
-  });
+export const listenPinnedLan = Effect.fn("VpsRelay.listenPinnedLan")(function* (
+  input: PinnedLanClients & { readonly host: string; readonly preferredPort: number },
+) {
+  const server = NodeNet.createServer((raw) => admitPinnedLanClient(raw, input));
   yield* Effect.addFinalizer(() => Effect.sync(() => server.close()));
   // Another server can hold the preferred port; any free port still serves, since clients learn
   // the port from the endpoints this host advertises.
   const port = yield* listen(server, input.host, input.preferredPort).pipe(
     Effect.catch(() => listen(server, input.host, 0)),
+  );
+  // Accept errors such as EMFILE come after listening; unhandled, they would crash the server.
+  const runSync = Effect.runSyncWith(yield* Effect.context<never>());
+  server.on("error", (cause) =>
+    runSync(Effect.logWarning("The pinned LAN listener failed to accept a connection", { cause })),
   );
   return { host: input.host, port } satisfies PinnedLanListener;
 });

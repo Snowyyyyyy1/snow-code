@@ -1,10 +1,15 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
+import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
+import { layerRemoteHttpClient } from "../rpc/http.ts";
 import * as RpcSession from "../rpc/session.ts";
+import { BearerConnectionProfile } from "./catalog.ts";
+import * as ConnectionResolver from "./resolver.ts";
 import type { ConnectionCatalogEntry } from "./catalog.ts";
 import * as ConnectionDriver from "./driver.ts";
 import {
@@ -15,6 +20,57 @@ import {
   SshConnectionTarget,
   type PreparedConnection,
 } from "./model.ts";
+
+const LAN_TARGET = new BearerConnectionTarget({
+  environmentId: EnvironmentId.make("environment-1"),
+  label: "Test environment",
+  connectionId: "lan",
+});
+const LAN_ENTRY: ConnectionCatalogEntry = {
+  target: LAN_TARGET,
+  profile: Option.some(
+    new BearerConnectionProfile({
+      connectionId: LAN_TARGET.connectionId,
+      environmentId: LAN_TARGET.environmentId,
+      label: LAN_TARGET.label,
+      httpBaseUrl: "https://192.168.1.10:3774/",
+      wsBaseUrl: "wss://192.168.1.10:3774/",
+    }),
+  ),
+  enabled: true,
+};
+
+/** The real driver, with a host at the LAN address that names `environmentId` in its descriptor. */
+const realDriver = (environmentId: string, prepared: Array<string>) =>
+  ConnectionDriver.layer.pipe(
+    Layer.provide([
+      layerRemoteHttpClient((input) =>
+        Promise.resolve(
+          String(input).endsWith("/.well-known/t3/environment")
+            ? Response.json({
+                environmentId,
+                label: "Test environment",
+                platform: { os: "linux", arch: "x64" },
+                serverVersion: "0.0.0-test",
+                capabilities: { repositoryIdentity: true },
+              })
+            : new Response(null, { status: 404 }),
+        ),
+      ),
+      Layer.mock(ConnectionResolver.ConnectionResolver)({
+        prepare: (entry) => {
+          prepared.push(entry.target._tag);
+          return Effect.fail(
+            new ConnectionTransientError({ reason: "network", detail: "stop after prepare" }),
+          );
+        },
+      }),
+      Layer.mock(RpcSession.RpcSessionFactory)({}),
+      Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({
+        rememberCheckedDescriptor: () => Effect.void,
+      }),
+    ]),
+  );
 
 const sshTarget = (connectionId: string) =>
   new SshConnectionTarget({
@@ -31,6 +87,26 @@ const ENTRY: ConnectionCatalogEntry = {
 };
 
 describe("ConnectionDriver", () => {
+  it.effect.each([
+    ["another environment", "environment-2", []],
+    ["this environment", "environment-1", ["BearerConnectionTarget"]],
+  ] as const)(
+    "a route switch prepares credentials only when the route answers for %s",
+    ([, answeredBy, expected]) => {
+      const prepared: Array<string> = [];
+      return Effect.gen(function* () {
+        const driver = yield* ConnectionDriver.ConnectionDriver;
+        const exit = yield* Effect.exit(
+          Effect.scoped(
+            driver.connectRoute(LAN_ENTRY, { target: LAN_TARGET, profile: LAN_ENTRY.profile }),
+          ),
+        );
+        expect(Exit.isFailure(exit)).toBe(true);
+        expect(prepared).toEqual(expected);
+      }).pipe(Effect.provide(realDriver(answeredBy, prepared)));
+    },
+  );
+
   it.effect("a silent route's network failure does not hide an answered route's refusal", () =>
     Effect.gen(function* () {
       const refused = new ConnectionBlockedError({

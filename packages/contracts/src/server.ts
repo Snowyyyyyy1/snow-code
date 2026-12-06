@@ -888,6 +888,14 @@ export const VpsRelayEndpoint = Schema.Struct({
 });
 export type VpsRelayEndpoint = typeof VpsRelayEndpoint.Type;
 
+/** The pinned LAN listener while LAN direct is on; absent when it is off. */
+export const VpsRelayLan = Schema.Union([
+  Schema.Struct({ state: Schema.Literal("listening"), port: NonNegativeInt }),
+  /** No port could be opened; the relay still serves. */
+  Schema.Struct({ state: Schema.Literal("failed") }),
+]);
+export type VpsRelayLan = typeof VpsRelayLan.Type;
+
 export const VpsRelayStatus = Schema.Union([
   Schema.Struct({ state: Schema.Literal("blocked"), blockedBy: VpsRelayBlocker }),
   Schema.Struct({
@@ -895,6 +903,7 @@ export const VpsRelayStatus = Schema.Union([
     endpoint: VpsRelayEndpoint,
     /** The last failure, until a connection succeeds. */
     problem: Schema.optionalKey(VpsRelayProblem),
+    lan: Schema.optionalKey(VpsRelayLan),
   }),
   Schema.Struct({
     state: Schema.Literal("connected"),
@@ -902,6 +911,7 @@ export const VpsRelayStatus = Schema.Union([
     /** Idle streams this host keeps open so clients connect without waiting for a dial. */
     poolSize: NonNegativeInt,
     problem: Schema.optionalKey(VpsRelayProblem),
+    lan: Schema.optionalKey(VpsRelayLan),
   }),
   Schema.Struct({ state: Schema.Literal("failed"), problem: VpsRelayProblem }),
 ]);

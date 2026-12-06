@@ -63,19 +63,29 @@ export function isPinnedAddress(address: string): boolean {
   return pinnedRoute(address) !== null;
 }
 
+/**
+ * `address` rewritten through its pinned origin's loopback forwarder, or `address` itself when
+ * the origin is not pinned. Throws when a pinned origin has no live forwarder: fail closed.
+ */
+export function pinnedHostUrl(address: string): string {
+  const route = pinnedRoute(address);
+  if (route === null) return address;
+  const { url, forwarder } = route;
+  if (forwarder === undefined) throw new HostKeyForwarderUnavailableError({});
+  return `${forwarder.forwarderOrigin}/${forwarder.token}${url.pathname}${url.search}${url.hash}`;
+}
+
 /** Sends requests to a pinned origin through its loopback forwarder; others go to `fetchFn`. */
 export function pinnedHostFetch(fetchFn: typeof globalThis.fetch): typeof globalThis.fetch {
   return async (input, init) => {
     const address =
       typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    const route = pinnedRoute(address);
-    if (route === null) return fetchFn(input, init);
-    const { url, origin, forwarder } = route;
-    if (forwarder === undefined) throw new HostKeyForwarderUnavailableError({});
+    const forwarded = pinnedHostUrl(address);
+    if (forwarded === address) return fetchFn(input, init);
+    const origin = new URL(address).origin;
     const assertHostKey = () => {
       if (t3Platform().hostKeyMismatch(origin)) throw new HostKeyMismatchError({});
     };
-    const forwarded = `${forwarder.forwarderOrigin}/${forwarder.token}${url.pathname}${url.search}${url.hash}`;
     assertHostKey();
     try {
       return await fetchFn(

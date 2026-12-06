@@ -21012,6 +21012,8 @@
   "c6da3dcd04d34bb9": "Secreto guardado",
   "ef81e9de944ddf54": "Introduce un origen HTTPS, un nombre DNS distinto y un secreto de relé válido.",
   "314b2c60002df738": [" · Conexiones disponibles: ", ["count"]],
+  "7731951457190b13": ["LAN direct listening on port ", ["port"]],
+  "e54f89a6e1f0c63b": "LAN direct could not open a port. Check the server log.",
   "dbde1ae85ca28171": "Huella de la clave del host",
   "cddc988a3dec56bf": "Usa el último commit de la rama remota a la que sigue la rama base, aunque su nombre sea distinto. Si no, usa la rama con el mismo nombre en origin. Usa tu rama local si falta esa rama remota.",
   "16c4d5f3c37666d0": "Restablecer los worktrees nuevos empiezan desde el remoto al valor predeterminado",

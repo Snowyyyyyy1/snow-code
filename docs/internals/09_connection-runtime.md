@@ -14,14 +14,14 @@ consume the runtime. Keeping retry and session ownership here prevents competing
 - Foregrounding, network changes, explicit retries, offline reports, and a request the socket
   leaves unanswered probe the established session rather than blindly reconnecting (OS offline
   reports are often wrong, especially for loopback). Only a failed probe replaces the socket, with
-  one exception: a socket that died while a phone was suspended gives no close event, so a mobile
-  resume connects a replacement beside a probe that is slow to answer, and whichever answers first
-  wins. On mobile, a passed probe also keeps
+  two exceptions where the socket can die without a close event: a phone resuming from suspension,
+  and a network change under a LAN route (the interface it used may be gone). Both connect a
+  replacement beside a probe that is slow to answer, and whichever answers first wins. On mobile, a passed probe also keeps
   shell and thread subscriptions as they are: a socket that answers it has delivered every earlier
   update.
 - Moving a live session to another route never drops it first. The new route connects beside the
-  live session (a better-ranked route that answers, or the next route while the live one stays
-  slower than 800 ms for two samples in a row), and the next attempt adopts it once it is ready.
+  live session (a better-ranked route that answers, or, from a LAN route only, the next route while
+  the live one stays slower than 800 ms for two samples in a row), and the next attempt adopts it once it is ready.
   The old session drains for a few seconds so requests in flight finish, and durable
   subscriptions follow the new session. A failed move leaves the live session alone and cools
   that route down; a network change re-checks every route at once.

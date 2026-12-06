@@ -20762,6 +20762,8 @@
   "c6da3dcd04d34bb9": "Secret saved",
   "ef81e9de944ddf54": "Enter an HTTPS origin, a different DNS host name, and a valid relay secret.",
   "314b2c60002df738": [" · Idle streams: ", ["count"]],
+  "7731951457190b13": ["LAN direct listening on port ", ["port"]],
+  "e54f89a6e1f0c63b": "LAN direct could not open a port. Check the server log.",
   "dbde1ae85ca28171": "Host key pin",
   "cddc988a3dec56bf": "Uses the latest commit of the base branch’s tracked remote branch, even if its name differs. Otherwise uses the same-named branch on origin. Uses your local branch if that remote branch is missing.",
   "16c4d5f3c37666d0": "Reset new worktrees start from remote to default",

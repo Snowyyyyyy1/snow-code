@@ -98,5 +98,11 @@ export class HostKeyPinTrust extends Context.Service<
       readonly origin: string;
       readonly hostKeyPin: HostKeyPin;
     }) => Effect.Effect<void, ConnectionAttemptError>;
+    /**
+     * Whether a pin covers only its origin's host and port. A transport that pins a whole hostname
+     * (Chromium checks certificates by hostname) must not learn a pinned LAN route: the pin would
+     * also govern every other service on that address.
+     */
+    readonly pinsEachPort: boolean;
   }
 >()("@t3tools/client-runtime/platform/capabilities/HostKeyPinTrust") {}

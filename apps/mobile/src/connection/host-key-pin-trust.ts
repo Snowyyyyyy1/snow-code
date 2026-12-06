@@ -14,6 +14,7 @@ const isHostKeyMismatch = Schema.is(HostKeyMismatchError);
 export const layerHostKeyPinTrust = Layer.succeed(
   ClientCapabilities.HostKeyPinTrust,
   ClientCapabilities.HostKeyPinTrust.of({
+    pinsEachPort: true,
     trust: Effect.fn("ClientCapabilities.HostKeyPinTrust.trust")(({ origin, hostKeyPin }) =>
       Effect.tryPromise({
         try: () => trustPinnedHost(origin, hostKeyPin),

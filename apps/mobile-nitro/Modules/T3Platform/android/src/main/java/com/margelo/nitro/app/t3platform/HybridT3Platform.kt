@@ -41,6 +41,7 @@ import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.renderer.AndroidHost
 import java.io.File
 import java.math.BigInteger
+import java.net.Inet4Address
 import java.net.URI
 import java.nio.ByteBuffer
 import java.security.AlgorithmParameters
@@ -1046,11 +1047,12 @@ private object AndroidDeviceSignals {
       capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "wired"
       else -> "other"
     }
-    // Another Wi-Fi keeps the transport; its gateway and this device's address tell them apart.
+    // Another Wi-Fi keeps the transport; its gateway and this device's IPv4 address tell them
+    // apart. IPv6 privacy addresses rotate on the same network, so they stay out.
     val link = network?.let { cm.getLinkProperties(it) }
     val signature = listOfNotNull(
       link?.routes?.mapNotNull { it.gateway?.hostAddress }?.filter { it != "0.0.0.0" && it != "::" },
-      link?.linkAddresses?.map { it.toString() },
+      link?.linkAddresses?.filter { it.address is Inet4Address }?.map { it.toString() },
     ).flatten().sorted().joinToString(",")
     return NetworkPath("online", kind, signature)
   }

@@ -2,13 +2,14 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
 import * as NodeHttps from "node:https";
+import * as NodeNet from "node:net";
 import * as NodeTls from "node:tls";
 
 import { hostKeyPinFromSpkiDer } from "@t3tools/shared/hostKeyPin";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
-import { listenPinnedLan } from "./pinnedLan.ts";
+import { admitPinnedLanClient, listenPinnedLan } from "./pinnedLan.ts";
 import { issueSelfSignedCertificate } from "./selfSignedCertificate.ts";
 
 const { privateKey, publicKey } = NodeCrypto.generateKeyPairSync("ec", {
@@ -93,4 +94,14 @@ describe("listenPinnedLan", () => {
       expect(second.port).toBeGreaterThan(0);
     }).pipe(Effect.scoped),
   );
+
+  it("closes a peer outside the private network before any TLS", () => {
+    const admitted: Array<NodeTls.TLSSocket> = [];
+    // Node reports no addresses for an unconnected socket, which no private network vouches for.
+    const raw = new NodeNet.Socket();
+    admitPinnedLanClient(raw, { secureContext, onClient: (socket) => admitted.push(socket) });
+
+    expect(raw.destroyed).toBe(true);
+    expect(admitted).toEqual([]);
+  });
 });
