@@ -1,5 +1,6 @@
 import {
   AuthOrchestrationOperateScope,
+  type Bot,
   type EnvironmentId,
   type ScopedThreadRef,
   type ThreadId,
@@ -16,7 +17,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react";
-import { ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon, MessagesSquareIcon, Settings2Icon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -28,6 +29,7 @@ import {
 import { flushSync } from "react-dom";
 import { isTrailingDoubleClick } from "../Sidebar.logic";
 import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
@@ -50,7 +52,10 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
+import { BotAvatar } from "../bots/BotAvatar";
 import { ThreadBotBadge } from "../bots/ThreadBotBadge";
+import { useBotDispatchedThreads, useThreadBot, useThreadBotActivity } from "../../state/bots";
+import { useRightPanelStore } from "../../rightPanelStore";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 interface ChatHeaderProps {
@@ -76,6 +81,109 @@ function resolveRenameCommit(input: {
   if (trimmed.length === 0) return { action: "reject-empty" };
   if (trimmed === input.originalTitle) return { action: "noop" };
   return { action: "commit", title: trimmed };
+}
+
+function BotMainThreadHeader({
+  bot,
+  threadRef,
+  rightPanelOpen,
+  onContextMenu,
+}: {
+  readonly bot: Bot;
+  readonly threadRef: ScopedThreadRef;
+  readonly rightPanelOpen: boolean;
+  readonly onContextMenu: (event: ReactMouseEvent) => void;
+}) {
+  const gt = useGT();
+  const activity = useThreadBotActivity(threadRef);
+  const dispatchedThreads = useBotDispatchedThreads(
+    threadRef.environmentId,
+    bot.id,
+    bot.mainThreadId,
+  );
+  const toggleBotInspector = () => {
+    useRightPanelStore.getState().toggle(threadRef, "bot-inspector");
+  };
+  const toggleBotThreads = () => {
+    useRightPanelStore.getState().toggle(threadRef, "bot-threads");
+  };
+  return (
+    <div
+      data-testid="bot-main-thread-header"
+      className={cn(
+        "flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
+        // Below sm the panel toggles grow to 32px, so the three of them need more room.
+        rightPanelOpen ? "pr-10" : "pr-28 sm:pr-24",
+      )}
+      onContextMenu={onContextMenu}
+    >
+      <div className="flex min-w-0 flex-1 items-center">
+        <SharedTooltipTrigger
+          render={
+            <button
+              type="button"
+              aria-label={gt`Bot inspector for ${{ name: bot.displayName }}`}
+              onClick={toggleBotInspector}
+              className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-2 rounded-md px-1.5 py-0.5 text-left transition-colors hover:bg-accent/60 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            />
+          }
+          label={gt`Bot inspector`}
+        >
+          <BotAvatar
+            avatar={bot.avatar}
+            displayName={bot.displayName}
+            source={{ environmentId: threadRef.environmentId, botId: bot.id }}
+            activity={activity}
+            size="base"
+          />
+          <h2
+            className="min-w-0 truncate text-sm font-medium text-foreground"
+            dir={textDirection(bot.displayName)}
+          >
+            {bot.displayName}
+          </h2>
+        </SharedTooltipTrigger>
+      </div>
+      <div className="flex shrink-0 items-center gap-1">
+        <GuestShareIndicator threadRef={threadRef} />
+        <SharedTooltipTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost-muted"
+              size="xs"
+              data-testid="bot-header-threads-button"
+              aria-label={gt`Bot threads (${{ count: dispatchedThreads.length }})`}
+              onClick={toggleBotThreads}
+            />
+          }
+          label={gt`Bot threads`}
+        >
+          <MessagesSquareIcon aria-hidden />
+          <span>
+            <T>
+              Threads (<Var>{dispatchedThreads.length}</Var>)
+            </T>
+          </span>
+        </SharedTooltipTrigger>
+        <SharedTooltipTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost-muted"
+              size="icon-xs"
+              data-testid="bot-header-inspector-button"
+              aria-label={gt`Bot settings`}
+              onClick={toggleBotInspector}
+            />
+          }
+          label={gt`Bot inspector`}
+        >
+          <Settings2Icon aria-hidden />
+        </SharedTooltipTrigger>
+      </div>
+    </div>
+  );
 }
 
 export const ChatHeader = memo(function ChatHeader({
@@ -105,6 +213,9 @@ export const ChatHeader = memo(function ChatHeader({
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
   const [collapseParentTitle, setCollapseParentTitle] = useState(false);
   const activeThreadRef = scopeThreadRef(activeThreadEnvironmentId, activeThreadId);
+  const activeThreadBot = useThreadBot(isServerThread ? activeThreadRef : null);
+  const isBotMainThread =
+    activeThreadBot !== null && activeThreadBot.mainThreadId === activeThreadId;
   const canOperateThread = useEnvironmentScope(
     activeThreadEnvironmentId,
     AuthOrchestrationOperateScope,
@@ -166,7 +277,7 @@ export const ChatHeader = memo(function ChatHeader({
       stopObserving();
     };
   }, [
-    // Title, font and rename changes resize the breadcrumb text without resizing the list, so it re-measures.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Title, font and rename changes resize the breadcrumb text without resizing the list, so it re-measures.
     activeProjectName,
     activeThreadTitle,
     parentThreadLink,
@@ -270,6 +381,16 @@ export const ChatHeader = memo(function ChatHeader({
       closeRename();
     }
   };
+  if (isBotMainThread) {
+    return (
+      <BotMainThreadHeader
+        bot={activeThreadBot}
+        threadRef={activeThreadRef}
+        rightPanelOpen={rightPanelOpen}
+        onContextMenu={handleHeaderContextMenu}
+      />
+    );
+  }
   return (
     <div
       ref={breadcrumbContainerRef}

@@ -34,8 +34,18 @@ const RIGHT_PANEL_KINDS = [
   "thread",
   "linked-thread",
   "workflow-run",
+  "bot-inspector",
+  "bot-threads",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
+
+export type BotInspectorSection =
+  | "overview"
+  | "identity"
+  | "memories"
+  | "capabilities"
+  | "routines"
+  | "channels";
 
 export type PullRequestDetailTab = "summary" | "guide" | "timeline" | "code";
 
@@ -119,6 +129,15 @@ export type RightPanelSurface =
       environmentId: string;
       runId: string;
       title: string;
+    }
+  | {
+      id: "bot-inspector";
+      kind: "bot-inspector";
+      section?: BotInspectorSection;
+    }
+  | {
+      id: "bot-threads";
+      kind: "bot-threads";
     };
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
@@ -245,6 +264,8 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     target: { environmentId: string; runId: string; title: string },
   ) => void;
+  openBotInspector: (ref: ScopedThreadRef, section?: BotInspectorSection) => void;
+  setBotInspectorSection: (ref: ScopedThreadRef, section: BotInspectorSection) => void;
   setPullRequestDetailTab: (
     ref: ScopedThreadRef,
     surfaceId: string,
@@ -341,6 +362,10 @@ const singletonSurface = (
       return { id: "pull-requests", kind };
     case "device":
       return { id: "device", kind };
+    case "bot-inspector":
+      return { id: "bot-inspector", kind };
+    case "bot-threads":
+      return { id: "bot-threads", kind };
   }
 };
 
@@ -1115,6 +1140,44 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             };
           }),
         ),
+      openBotInspector: (ref, section) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const surface: RightPanelSurface = {
+              id: "bot-inspector",
+              kind: "bot-inspector",
+              ...(section === undefined ? {} : { section }),
+            };
+            const next = upsertSurface(current, surface);
+            if (section === undefined) return next;
+            return {
+              ...next,
+              surfaces: next.surfaces.map((entry) =>
+                entry.id === "bot-inspector" && entry.kind === "bot-inspector"
+                  ? { ...entry, section }
+                  : entry,
+              ),
+            };
+          }),
+        ),
+      setBotInspectorSection: (ref, section) =>
+        set((state) => {
+          const threadKey = scopedThreadKey(ref);
+          const existing = state.byThreadKey[threadKey]?.surfaces.find(
+            (surface) => surface.id === "bot-inspector",
+          );
+          if (existing?.kind !== "bot-inspector" || (existing.section ?? "overview") === section) {
+            return state;
+          }
+          return automaticUpdate(state, threadKey, (current) => ({
+            ...current,
+            surfaces: current.surfaces.map((surface) =>
+              surface.id === "bot-inspector" && surface.kind === "bot-inspector"
+                ? { ...surface, section }
+                : surface,
+            ),
+          }));
+        }),
       setPullRequestDetailTab: (ref, surfaceId, detailTab) =>
         set((state) => {
           const threadKey = scopedThreadKey(ref);

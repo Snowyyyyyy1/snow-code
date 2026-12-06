@@ -225,6 +225,8 @@ export const BotMemoryEntry = Schema.Struct({
   /** The entry's line in the memory index. */
   description: SingleLine(200),
   body: Schema.String.check(Schema.isMaxLength(BOT_MEMORY_BODY_MAX_LENGTH)),
+  /** When true, grouped under Pinned / Always in chat in the inspector. */
+  pinned: Schema.optionalKey(Schema.Boolean),
   /** Set by the server on every write; a writer's own value is ignored. */
   updatedAt: Schema.optionalKey(IsoDateTime),
   /** Set by the server when a bot writes from its thread; absent for the user's edits. */

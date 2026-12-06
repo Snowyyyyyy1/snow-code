@@ -890,6 +890,10 @@ function ThreadRouteContent(
     selectedThread?.environmentId ?? null,
     selectedThread?.source.tags,
   );
+  const isSelectedBotMainThread =
+    selectedThread !== null &&
+    selectedThreadBot !== null &&
+    selectedThreadBot.mainThreadId === selectedThread.id;
   // A linked environment's delegated task names its parent; other linked work its origin.
   const headerOriginLabel =
     delegatedFrom !== null
@@ -1443,12 +1447,16 @@ function ThreadRouteContent(
         header={
           props.inspectorPresentation ? null : (
             <ThreadRouteHeader
-              title={selectedThread.title}
-              project={selectedThreadProject}
+              title={isSelectedBotMainThread ? selectedThreadBot.displayName : selectedThread.title}
+              project={isSelectedBotMainThread ? null : selectedThreadProject}
               statusLabel={threadStatusLabel}
               environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}
               originLabel={headerOriginLabel}
-              botName={selectedThreadBot === null ? null : botLabel(selectedThreadBot)}
+              botName={
+                selectedThreadBot === null || isSelectedBotMainThread
+                  ? null
+                  : botLabel(selectedThreadBot)
+              }
               gitControls={threadGitControlProps}
               hasThreadCwd={selectedThreadCwd !== null}
               cwd={requiresWorktreePath ? selectedThreadWorktreePath : selectedThreadCwd}

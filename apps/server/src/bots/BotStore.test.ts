@@ -1,17 +1,20 @@
-import { BOT_AVATAR_IMAGE_MAX_BYTES, BotId } from "@t3tools/contracts";
+import { BOT_AVATAR_IMAGE_MAX_BYTES, BotId, botThreadTag, ThreadId } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
+import { resolveBotIdentity } from "./identity.ts";
 import * as BotStore from "./BotStore.ts";
 
 const UNKNOWN_BOT = BotId.make("00000000-0000-4000-8000-000000000000");
@@ -444,6 +447,260 @@ describe("BotStore", () => {
             });
             assert.deepEqual(unchanged.avatar, saved.avatar);
             assert.isTrue(yield* fs.exists(yield* avatarPath(bot.id, assetId)));
+          }),
+        ),
+      ),
+    );
+  });
+
+  describe("disk hot-reload", () => {
+    const FIXED_TIMESTAMP = "2026-01-01T00:00:00.000Z";
+
+    const nextSnapshot = <A>(queue: Queue.Queue<A>) =>
+      Queue.take(queue).pipe(Effect.timeout(Duration.seconds(3)));
+
+    const takeUntil = <A>(queue: Queue.Queue<A>, predicate: (value: A) => boolean) =>
+      Effect.gen(function* () {
+        while (true) {
+          const item = yield* nextSnapshot(queue);
+          if (predicate(item)) return item;
+        }
+      });
+
+    it.live("reloads edited bot.json on disk, streams changes, and updates resolved identity", () =>
+      withTempDir((baseDir) =>
+        withStore(
+          baseDir,
+          Effect.gen(function* () {
+            const fs = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            const bots = yield* BotStore.BotStore;
+            const { botsDir } = yield* ServerConfig.ServerConfig;
+
+            const created = yield* bots.create({
+              displayName: "Lumi",
+              persona: "Original persona.",
+              rules: "Original rule.",
+            });
+            const seen = yield* Queue.unbounded<
+              ReadonlyArray<{
+                readonly id: BotId;
+                readonly displayName: string;
+                readonly persona: string;
+              }>
+            >();
+            const watcherFiber = yield* bots.streamChanges.pipe(
+              Stream.runForEach((list) => Queue.offer(seen, list)),
+              Effect.forkChild,
+            );
+            const initial = yield* nextSnapshot(seen);
+            assert.equal(initial[0]?.persona, "Original persona.");
+
+            const botFile = path.join(botsDir, created.id, "bot.json");
+            const diskBot = JSON.parse(yield* fs.readFileString(botFile));
+            yield* fs.writeFileString(
+              botFile,
+              JSON.stringify(
+                {
+                  ...diskBot,
+                  displayName: "Lumi Prime",
+                  persona: "Updated persona from disk.",
+                  rules: "Updated rule from disk.",
+                },
+                null,
+                2,
+              ),
+            );
+
+            const streamed = yield* takeUntil(
+              seen,
+              (list) => list[0]?.persona === "Updated persona from disk.",
+            );
+            assert.equal(streamed[0]?.displayName, "Lumi Prime");
+
+            const reloaded = yield* bots.get(created.id);
+            assert.equal(reloaded.displayName, "Lumi Prime");
+            assert.equal(reloaded.rules, "Updated rule from disk.");
+
+            const identity = yield* resolveBotIdentity(bots, undefined, {
+              id: ThreadId.make("thread-hot-reload"),
+              tags: [botThreadTag(created.id)],
+            });
+            assert.isDefined(identity);
+            assert.include(identity.text, "Updated persona from disk.");
+            assert.include(identity.text, "Updated rule from disk.");
+            assert.include(identity.text, '"Lumi Prime"');
+
+            yield* Fiber.interrupt(watcherFiber);
+          }),
+        ),
+      ),
+    );
+
+    it.live(
+      "ignores malformed/partial writes without dropping the bot and recovers on valid JSON",
+      () =>
+        withTempDir((baseDir) =>
+          withStore(
+            baseDir,
+            Effect.gen(function* () {
+              const fs = yield* FileSystem.FileSystem;
+              const path = yield* Path.Path;
+              const bots = yield* BotStore.BotStore;
+              const { botsDir } = yield* ServerConfig.ServerConfig;
+
+              const stable = yield* bots.create({ displayName: "Stable", persona: "Steady." });
+              const sentinel = yield* bots.create({ displayName: "Sentinel", persona: "Before." });
+              const seen =
+                yield* Queue.unbounded<
+                  ReadonlyArray<{ readonly id: BotId; readonly persona: string }>
+                >();
+              const watcherFiber = yield* bots.streamChanges.pipe(
+                Stream.runForEach((list) => Queue.offer(seen, list)),
+                Effect.forkChild,
+              );
+              yield* nextSnapshot(seen);
+
+              const stableFile = path.join(botsDir, stable.id, "bot.json");
+              const sentinelFile = path.join(botsDir, sentinel.id, "bot.json");
+              const stableDisk = JSON.parse(yield* fs.readFileString(stableFile));
+              const sentinelDisk = JSON.parse(yield* fs.readFileString(sentinelFile));
+
+              // Corrupt stable's bot.json while triggering a valid reload via sentinel.
+              yield* fs.writeFileString(stableFile, '{ "id": "truncated');
+              yield* fs.writeFileString(
+                sentinelFile,
+                JSON.stringify({ ...sentinelDisk, persona: "After." }, null, 2),
+              );
+              const afterCorrupt = yield* takeUntil(seen, (list) =>
+                list.some((bot) => bot.id === sentinel.id && bot.persona === "After."),
+              );
+              assert.equal(afterCorrupt.find((bot) => bot.id === stable.id)?.persona, "Steady.");
+
+              // Once valid JSON lands, it hot-reloads cleanly.
+              yield* fs.writeFileString(
+                stableFile,
+                JSON.stringify({ ...stableDisk, persona: "Recovered." }, null, 2),
+              );
+              yield* takeUntil(seen, (list) =>
+                list.some((bot) => bot.id === stable.id && bot.persona === "Recovered."),
+              );
+              assert.equal((yield* bots.get(stable.id)).persona, "Recovered.");
+
+              yield* Fiber.interrupt(watcherFiber);
+            }),
+          ),
+        ),
+    );
+
+    it.live("reloads newly added and removed bot directories on disk", () =>
+      withTempDir((baseDir) =>
+        withStore(
+          baseDir,
+          Effect.gen(function* () {
+            const fs = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            const bots = yield* BotStore.BotStore;
+            const { botsDir } = yield* ServerConfig.ServerConfig;
+
+            const seen =
+              yield* Queue.unbounded<
+                ReadonlyArray<{ readonly id: BotId; readonly displayName: string }>
+              >();
+            const watcherFiber = yield* bots.streamChanges.pipe(
+              Stream.runForEach((list) => Queue.offer(seen, list)),
+              Effect.forkChild,
+            );
+            assert.deepEqual(yield* nextSnapshot(seen), []);
+
+            const externalId = BotId.make(yield* newUuid);
+            const externalDir = path.join(botsDir, externalId);
+            yield* fs.makeDirectory(externalDir, { recursive: true });
+            yield* fs.writeFileString(
+              path.join(externalDir, "bot.json"),
+              JSON.stringify(
+                {
+                  id: externalId,
+                  displayName: "External",
+                  avatar: { kind: "emoji", emoji: "🛰️", color: "#0ea5e9" },
+                  persona: "Added on disk.",
+                  rules: "",
+                  modelChain: [],
+                  primary: false,
+                  private: false,
+                  workStyle: "threads",
+                  mainThreadId: null,
+                  capabilities: {
+                    skills: "inherit",
+                    mcp: "inherit",
+                    tools: "inherit",
+                    skillAllow: [],
+                    mcpAllow: [],
+                    toolAllow: [],
+                  },
+                  toolPermissions: {},
+                  createdAt: FIXED_TIMESTAMP,
+                  updatedAt: FIXED_TIMESTAMP,
+                },
+                null,
+                2,
+              ),
+            );
+
+            const added = yield* takeUntil(seen, (list) =>
+              list.some((bot) => bot.id === externalId),
+            );
+            assert.equal(added.find((bot) => bot.id === externalId)?.displayName, "External");
+
+            yield* fs.remove(externalDir, { recursive: true });
+            const afterDelete = yield* takeUntil(
+              seen,
+              (list) => !list.some((bot) => bot.id === externalId),
+            );
+            assert.deepEqual(afterDelete, []);
+
+            yield* Fiber.interrupt(watcherFiber);
+          }),
+        ),
+      ),
+    );
+
+    it.live("does not emit duplicate changes on self-writes", () =>
+      withTempDir((baseDir) =>
+        withStore(
+          baseDir,
+          Effect.gen(function* () {
+            const fs = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            const bots = yield* BotStore.BotStore;
+            const { botsDir } = yield* ServerConfig.ServerConfig;
+
+            const created = yield* bots.create({ displayName: "SelfWrite", persona: "Initial." });
+            const seen =
+              yield* Queue.unbounded<
+                ReadonlyArray<{ readonly displayName: string; readonly persona: string }>
+              >();
+            const watcherFiber = yield* bots.streamChanges.pipe(
+              Stream.runForEach((list) => Queue.offer(seen, list)),
+              Effect.forkChild,
+            );
+            yield* nextSnapshot(seen);
+
+            yield* bots.update({ id: created.id, displayName: "SelfWrite Updated" });
+            const updated = yield* nextSnapshot(seen);
+            assert.equal(updated[0]?.displayName, "SelfWrite Updated");
+
+            // The next emitted snapshot must come from the external edit, with no duplicate self-write in between.
+            const botFile = path.join(botsDir, created.id, "bot.json");
+            const diskBot = JSON.parse(yield* fs.readFileString(botFile));
+            yield* fs.writeFileString(
+              botFile,
+              JSON.stringify({ ...diskBot, persona: "Disk Edit." }, null, 2),
+            );
+            const afterDiskEdit = yield* nextSnapshot(seen);
+            assert.equal(afterDiskEdit[0]?.persona, "Disk Edit.");
+
+            yield* Fiber.interrupt(watcherFiber);
           }),
         ),
       ),

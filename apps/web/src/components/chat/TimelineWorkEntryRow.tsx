@@ -45,13 +45,16 @@ import { useMcpServerIcon } from "./McpServerIconsContext";
 import { McpSignInCard } from "./McpSignInCard";
 import * as DateTime from "effect/DateTime";
 import {
+  BrainIcon,
   ChevronRightIcon,
   CircleAlertIcon,
   ExternalLinkIcon,
   XIcon,
   RotateCcwIcon,
 } from "lucide-react";
+import { Badge } from "../ui/badge";
 import { Button, InlineButton } from "../ui/button";
+import { useRightPanelStore } from "../../rightPanelStore";
 import { useAssetUrls } from "../../assets/assetUrls";
 import { observeResize } from "../../lib/observeResize";
 import { useThreadShell } from "../../state/entities";
@@ -593,6 +596,33 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     payload?.type === "dynamic_tool"
       ? claudeSkillInvocation(payload.toolName, payload.input)
       : undefined;
+  const bareToolName =
+    payload?.type === "dynamic_tool" && payload.toolName !== null
+      ? (payload.toolName.split("__").at(-1) ?? payload.toolName)
+      : null;
+  const memoryChangeKind =
+    bareToolName === "memory_write"
+      ? "updated"
+      : bareToolName === "memory_delete"
+        ? "removed"
+        : null;
+  const memoryUpdatedBadge =
+    memoryChangeKind !== null && threadRef !== null ? (
+      <button
+        type="button"
+        data-testid="timeline-memory-updated-badge"
+        onClick={(event) => {
+          event.stopPropagation();
+          useRightPanelStore.getState().openBotInspector(threadRef, "memories");
+        }}
+        className="inline-flex shrink-0 cursor-pointer items-center focus-visible:outline-hidden"
+      >
+        <Badge variant="outline" size="sm">
+          <BrainIcon className="size-3" />
+          {memoryChangeKind === "updated" ? <T>Memory updated</T> : <T>Memory removed</T>}
+        </Badge>
+      </button>
+    ) : null;
   const fileRead = toolGroupAction(workEntry) === "read";
   const plainOutput = fileRead
     ? workEntryReadOutput(workEntry, workspaceRoot)
@@ -737,7 +767,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                   : undefined
               }
               className={cn(
-                answerPreview || mcpSignIn ? "min-w-0" : "min-w-0 flex-1",
+                answerPreview || mcpSignIn || memoryUpdatedBadge ? "min-w-0" : "min-w-0 flex-1",
                 wrapLabel ? "whitespace-pre-wrap select-text! wrap-anywhere" : "truncate",
                 headingClass,
               )}
@@ -775,6 +805,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               </span>
             ) : null}
             {mcpSignIn}
+            {memoryUpdatedBadge}
           </p>
         </div>
       }

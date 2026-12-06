@@ -39,6 +39,12 @@ const DevicePanel = lazy(() =>
   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
+const BotInspectorPanel = lazy(() =>
+  import("../bots/BotInspectorPanel").then((module) => ({ default: module.BotInspectorPanel })),
+);
+const BotThreadsPanel = lazy(() =>
+  import("../bots/BotThreadsPanel").then((module) => ({ default: module.BotThreadsPanel })),
+);
 
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
@@ -269,6 +275,22 @@ export function RightPanelSurfaceContent(props: {
               useRightPanelStore.getState().show(threadRef);
             }}
           />
+        </Suspense>
+      );
+    case "bot-inspector":
+      return (
+        <Suspense fallback={null}>
+          <BotInspectorPanel
+            threadRef={threadRef}
+            environmentId={props.environmentId}
+            section={surface.section ?? "overview"}
+          />
+        </Suspense>
+      );
+    case "bot-threads":
+      return (
+        <Suspense fallback={null}>
+          <BotThreadsPanel threadRef={threadRef} environmentId={props.environmentId} />
         </Suspense>
       );
     case "files":
