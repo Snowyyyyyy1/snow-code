@@ -1,16 +1,54 @@
 # VPS relay
 
-A self-hosted relay that lets clients reach Snow Code hosts with no open port at home. Each host dials out and keeps a pool of streams open to the relay. The relay reads only the SNI of each client's ClientHello, then splices the client's raw bytes onto a stream of that host. The host terminates TLS with its own key, so the relay carries only ciphertext and holds no host key. Apps check the host key against the pin they learned at pairing. The wire contract is `packages/contracts/src/vpsRelay.ts`.
+A self-hosted relay that lets clients reach Snow Code hosts with no open port at home. Each host dials out and keeps one or two multiplexed TLS connections open to the relay. The relay reads only the SNI of each client's ClientHello, then opens a stream to that host on one of those connections and splices the client's raw bytes onto it. The host terminates TLS with its own key, so the relay carries only ciphertext and holds no host key. Apps check the host key against the pin they learned at pairing. The wire contract is `packages/contracts/src/vpsRelay.ts`.
 
 One TCP port serves everything:
 
-- SNI equal to `relayName`: the relay terminates TLS 1.3 with its own certificate and serves the agent endpoints (control WebSocket and pooled streams). Hosts authenticate with `Authorization: SnowRelay <secret>`.
-- SNI of a registered, online host: the client is spliced to an idle stream. With none idle, the relay asks the host for more on its control socket and queues the client for a bounded time.
+- SNI equal to `relayName`: the relay terminates TLS 1.3 with its own certificate and serves the agent endpoints (the mux upgrade, plus the legacy control WebSocket and pooled streams). Hosts authenticate with `Authorization: SnowRelay <secret>`.
+- SNI of a registered, online host: the relay opens a stream on one of that host's links and splices the client onto it. A mux host needs no round trip for that. A legacy host takes an idle pooled stream, or the relay asks it for more on its control socket and queues the client for a bounded time.
 - Anything else (unknown name, offline host, no SNI, not TLS): the connection is closed before any byte is sent back.
 
 Webhooks reach the relay name over its own HTTPS endpoint, because the relay cannot read a host's TLS traffic. The relay holds each accepted webhook in a SQLite file until the host acks it, so a webhook survives an offline host and a relay restart.
 
 Routing looks at the SNI only, so a host's own `acme-tls/1` handshakes pass through untouched.
+
+## Multiplexed transport (`snow-relay-mux/1`)
+
+**Negotiation.** The host sends `GET /v1/agent/stream` over TLS 1.3 with `Connection: Upgrade`, `Upgrade: snow-relay-mux/1` and `Authorization: SnowRelay <secret>`. The relay answers `101` and echoes the token; both sides then exchange the binary frames below until the connection closes. A relay that does not know the token answers `400`, and only then does the host fall back to the legacy control WebSocket and `snow-relay-stream/1` pool. `401` (bad secret) and `503` (relay shutting down) never trigger the fallback. A new relay still serves legacy hosts; its config key `"mux": false` makes it answer `400`, which forces every host onto the legacy pool. Any pairing of old and new host with old and new relay works.
+
+**Links.** A host keeps one link, and may keep a second so that losing one link never takes it offline. The relay serves at most two links per host and closes the oldest when a third arrives. It opens each new stream on the link with fewer open streams. Authentication is the same header as before; the relay stores only the SHA-256.
+
+**Frames.** Every frame is a nine-byte header followed by the payload, all integers big-endian:
+
+```
+type u8 | stream ID u32 | payload length u32 | payload
+```
+
+| Type | Name          | Sender | Stream ID | Payload                                       |
+| ---: | ------------- | ------ | --------- | --------------------------------------------- |
+|    1 | SYN           | relay  | nonzero   | assignment JSON, UTF-8, at most 4096 bytes    |
+|    2 | DATA          | both   | nonzero   | 1 to 16,375 bytes of the client's TLS session |
+|    3 | FIN           | both   | nonzero   | empty                                         |
+|    4 | RST           | both   | nonzero   | u32 code                                      |
+|    5 | WINDOW_UPDATE | both   | nonzero   | u32 credit increment, at least 1              |
+|    6 | PING          | both   | 0         | eight opaque bytes                            |
+|    7 | PONG          | both   | 0         | the PING payload                              |
+|    8 | DRAIN         | both   | 0         | empty                                         |
+|    9 | HOOKS_PENDING | relay  | 0         | u32 count of held webhooks, at least 1        |
+
+The relay opens every stream: it sends SYN with the next ID (1, 2, 3, ... on that connection, never reused) and then the client's raw bytes, starting with the ClientHello, as DATA. It does not wait for an answer. The host terminates TLS on the stream. A host never sends SYN or HOOKS_PENDING.
+
+**Assignment.** The SYN payload is the JSON that the pooled protocol writes as its first line, `{"streamId","serverName","clientAddress"}`. `streamId` is an opaque relay-made string for correlation in logs and is not the header's numeric ID. `serverName` is the SNI the client sent and must equal the authenticated host's name; a host resets any stream where it does not. `clientAddress` is the peer address the relay saw, or `null`. It is for display only. Receivers ignore unknown fields. Any later transport, such as QUIC, carries the same JSON as the first message of a stream, followed by the same client bytes.
+
+**Closing.** FIN ends one direction after the DATA before it. RST ends both directions at once and drops buffered bytes. A stream is closed when both sides have sent FIN, or after any RST. DATA after the peer's FIN, or beyond the credit, resets the stream. RST codes: 1 cancelled, 2 refused (stream limit, draining, or wrong `serverName`), 3 protocol error, 4 flow control, 5 idle timeout. Unknown codes still reset. When the connection closes, every stream on it is reset locally on both ends, so clients see their connection drop and retry. The host dials the relay again on its own.
+
+**Flow control.** Each direction of each stream has its own credit, starting at 262,144 bytes. DATA spends one credit per byte. A sender without credit pauses that stream only. The receiver restores credit with WINDOW_UPDATE after it has passed the bytes on, and may grant more than it received to widen the window on a path with a long round trip; credit never exceeds 2^31−1. Only DATA is flow controlled, so a stalled stream cannot hold back control frames, and no stream can block another. Senders put control frames ahead of DATA and serve ready streams round robin, one frame at a time. A link also stops writing while its socket is full, so a slow peer cannot make the other end buffer without bound.
+
+**Limits and liveness.** At most 256 streams are open on a link; a host answers a SYN beyond that with RST `refused`, and the relay never exceeds it. Either end sends PING when it has heard nothing for a while, answers PING at once with PONG, and closes the link after a longer silence. The PING/PONG pair also gives the round-trip time the relay logs. The relay resets a stream with RST `idle timeout` after a long silence in both directions. DRAIN means "open no more streams here": the sender finishes the streams already open, and the relay sends it to every host before it exits. A header the receiver cannot parse closes the connection.
+
+**Webhooks.** HOOKS_PENDING replaces the control socket's `hooks-pending` message. Held webhooks are still pulled and acked over the authenticated HTTPS endpoints below.
+
+**Inner TLS.** The session between client and host stays TLS 1.3 with ALPN `http/1.1`. The relay never offers `h2`: iOS `URLSessionWebSocketTask` and Android OkHttp do not speak WebSocket over HTTP/2 (RFC 8441), so negotiating it would break those clients.
 
 ## Build and run
 
