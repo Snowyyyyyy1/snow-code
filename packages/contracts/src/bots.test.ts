@@ -2,7 +2,13 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
-import { BotCreateInput, BotUpdateInput, privateBotExceedsRuntimeMode } from "./bots.ts";
+import {
+  BotAvatar,
+  BotCreateInput,
+  BotUpdateInput,
+  botAvatarMaterial,
+  privateBotExceedsRuntimeMode,
+} from "./bots.ts";
 
 const VALID_BOT_ID = "00000000-0000-4000-8000-000000000000";
 
@@ -35,5 +41,17 @@ describe("bot contracts", () => {
     assert.isTrue(privateBotExceedsRuntimeMode({ private: true }, "full-access"));
     assert.isFalse(privateBotExceedsRuntimeMode({ private: true }, "auto"));
     assert.isFalse(privateBotExceedsRuntimeMode({ private: false }, "full-access"));
+  });
+
+  it("draws a character solid unless it names a material this client knows", () => {
+    const decode = Schema.decodeUnknownSync(BotAvatar);
+    const materialOf = (avatar: unknown) => {
+      const decoded = decode(avatar);
+      return decoded.kind === "character" ? botAvatarMaterial(decoded) : null;
+    };
+    const look = { kind: "character", shape: "blob", color: "blue" };
+    assert.strictEqual(materialOf(look), "solid");
+    assert.strictEqual(materialOf({ ...look, material: "braille" }), "braille");
+    assert.strictEqual(materialOf({ ...look, material: "hologram" }), "solid");
   });
 });
