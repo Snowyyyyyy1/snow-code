@@ -2,13 +2,17 @@
 //! JNI exports below. A forwarder is addressed by id and its state is polled, so no callback and
 //! no Rust object crosses the boundary. Strings in and out are UTF-8 JSON; free returned ones with
 //! `t3_iroh_string_free`.
+//!
+//! The mobile build uses the `mobile` profile, which unwinds: every entry point catches a panic
+//! and answers as if the forwarder had stopped, so a bug here ends a direct route, not the app.
 
 use std::{
     collections::HashMap,
     ffi::{CStr, CString, c_char},
     net::SocketAddr,
+    panic::{AssertUnwindSafe, catch_unwind},
     sync::{
-        Arc, Mutex, OnceLock,
+        Arc, Mutex, MutexGuard, OnceLock, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
     time::Duration,
@@ -56,9 +60,30 @@ fn runtime() -> &'static tokio::runtime::Runtime {
     })
 }
 
-fn forwarders() -> &'static Mutex<HashMap<u64, Forwarder>> {
+/// The forwarders by id. A panic that held the lock leaves the map itself consistent.
+fn forwarders() -> MutexGuard<'static, HashMap<u64, Forwarder>> {
     static FORWARDERS: OnceLock<Mutex<HashMap<u64, Forwarder>>> = OnceLock::new();
-    FORWARDERS.get_or_init(Default::default)
+    FORWARDERS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Runs an entry point, answering `fallback` if it panics instead of unwinding into the caller.
+fn guarded<T>(fallback: impl FnOnce() -> T, run: impl FnOnce() -> T) -> T {
+    catch_unwind(AssertUnwindSafe(run)).unwrap_or_else(|_| fallback())
+}
+
+fn panicked() -> String {
+    serde_json::json!({ "error": "t3-iroh panicked" }).to_string()
+}
+
+fn stopped() -> String {
+    serde_json::to_string(&State {
+        stopped: true,
+        ..State::default()
+    })
+    .expect("state serializes")
 }
 
 fn start(config: &str) -> Result<serde_json::Value> {
@@ -99,23 +124,20 @@ fn start(config: &str) -> Result<serde_json::Value> {
     static NEXT_ID: AtomicU64 = AtomicU64::new(1);
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let port = client.port;
-    forwarders()
-        .lock()
-        .expect("forwarders lock")
-        .insert(id, Forwarder { client, state });
+    forwarders().insert(id, Forwarder { client, state });
     Ok(serde_json::json!({ "id": id, "port": port }))
 }
 
 fn warm(id: u64) {
     let _runtime = runtime().enter();
-    if let Some(forwarder) = forwarders().lock().expect("forwarders lock").get(&id) {
+    if let Some(forwarder) = forwarders().get(&id) {
         forwarder.client.warm();
     }
 }
 
 /// A stopped forwarder is forgotten once its state was read.
 fn state(id: u64) -> State {
-    let mut forwarders = forwarders().lock().expect("forwarders lock");
+    let mut forwarders = forwarders();
     let Some(forwarder) = forwarders.get(&id) else {
         return State {
             stopped: true,
@@ -131,20 +153,30 @@ fn state(id: u64) -> State {
 
 fn stop(id: u64) {
     let _runtime = runtime().enter();
-    if let Some(forwarder) = forwarders().lock().expect("forwarders lock").remove(&id) {
+    if let Some(forwarder) = forwarders().remove(&id) {
         forwarder.client.stop();
     }
 }
 
 fn start_json(config: &str) -> String {
-    match start(config) {
+    guarded(panicked, || match start(config) {
         Ok(started) => started.to_string(),
         Err(error) => serde_json::json!({ "error": error.to_string() }).to_string(),
-    }
+    })
 }
 
 fn state_json(id: u64) -> String {
-    serde_json::to_string(&state(id)).expect("state serializes")
+    guarded(stopped, || {
+        serde_json::to_string(&state(id)).expect("state serializes")
+    })
+}
+
+fn warm_guarded(id: u64) {
+    guarded(|| (), || warm(id));
+}
+
+fn stop_guarded(id: u64) {
+    guarded(|| (), || stop(id));
 }
 
 fn into_c_string(value: String) -> *mut c_char {
@@ -157,14 +189,16 @@ fn into_c_string(value: String) -> *mut c_char {
 /// `config` must be a valid NUL-terminated UTF-8 string.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn t3_iroh_start(config: *const c_char) -> *mut c_char {
-    let config = unsafe { CStr::from_ptr(config) }.to_string_lossy();
+    let config = unsafe { CStr::from_ptr(config) }
+        .to_string_lossy()
+        .into_owned();
     into_c_string(start_json(&config))
 }
 
 /// Dials the host in the background unless the QUIC connection is up.
 #[unsafe(no_mangle)]
 pub extern "C" fn t3_iroh_warm(id: u64) {
-    warm(id);
+    warm_guarded(id);
 }
 
 /// Returns `{"connected","direct","rttMs","stopped"}`.
@@ -175,7 +209,7 @@ pub extern "C" fn t3_iroh_state(id: u64) -> *mut c_char {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn t3_iroh_stop(id: u64) {
-    stop(id);
+    stop_guarded(id);
 }
 
 /// # Safety
@@ -183,7 +217,7 @@ pub extern "C" fn t3_iroh_stop(id: u64) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn t3_iroh_string_free(value: *mut c_char) {
     if !value.is_null() {
-        drop(unsafe { CString::from_raw(value) });
+        guarded(|| (), || drop(unsafe { CString::from_raw(value) }));
     }
 }
 
@@ -195,8 +229,8 @@ mod android {
         sys::{jlong, jstring},
     };
 
-    /// iroh reads Android's DNS servers through JNI, and with `panic = "abort"` it cannot fall
-    /// back when no context was installed, so the first start installs the app's context.
+    /// iroh reads Android's DNS servers through JNI and has no other source of them, so the first
+    /// start installs the app's context.
     fn install_context(env: &mut JNIEnv, context: &JObject) {
         static INSTALLED: std::sync::Once = std::sync::Once::new();
         INSTALLED.call_once(|| {
@@ -227,15 +261,13 @@ mod android {
         context: JObject,
         config: JString,
     ) -> jstring {
-        install_context(&mut env, &context);
-        let config: String = match env.get_string(&config) {
-            Ok(config) => config.into(),
-            Err(error) => {
-                let message = serde_json::json!({ "error": error.to_string() }).to_string();
-                return java_string(&mut env, message);
+        let started = super::guarded(super::panicked, || {
+            install_context(&mut env, &context);
+            match env.get_string(&config) {
+                Ok(config) => super::start_json(&String::from(config)),
+                Err(error) => serde_json::json!({ "error": error.to_string() }).to_string(),
             }
-        };
-        let started = super::start_json(&config);
+        });
         java_string(&mut env, started)
     }
 
@@ -245,7 +277,7 @@ mod android {
         _class: JClass,
         id: jlong,
     ) {
-        super::warm(id as u64);
+        super::warm_guarded(id as u64);
     }
 
     #[unsafe(no_mangle)]
@@ -264,6 +296,36 @@ mod android {
         _class: JClass,
         id: jlong,
     ) {
-        super::stop(id as u64);
+        super::stop_guarded(id as u64);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panicking_entry_point_answers_its_fallback() {
+        assert_eq!(
+            guarded(panicked, || -> String { panic!("bug") }),
+            panicked()
+        );
+        let state: serde_json::Value =
+            serde_json::from_str(&guarded(stopped, || panic!("bug"))).unwrap();
+        assert_eq!(state["stopped"], true);
+    }
+
+    #[test]
+    fn the_mobile_profile_unwinds_so_entry_points_can_catch_panics() {
+        let manifest = include_str!("../Cargo.toml");
+        let (_, mobile) = manifest
+            .split_once("[profile.mobile]\n")
+            .expect("a mobile profile");
+        let section = mobile.split("\n[").next().unwrap_or_default();
+        assert!(
+            section
+                .lines()
+                .any(|line| line.trim() == r#"panic = "unwind""#)
+        );
     }
 }

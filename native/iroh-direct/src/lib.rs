@@ -564,7 +564,9 @@ fn head_names_host(head: &[u8], port: u16) -> bool {
     let expected = format!("127.0.0.1:{port}");
     let mut hosts = head.split("\r\n").skip(1).filter_map(|line| {
         let (name, value) = line.split_once(':')?;
-        name.trim().eq_ignore_ascii_case("host").then(|| value.trim())
+        name.trim()
+            .eq_ignore_ascii_case("host")
+            .then(|| value.trim())
     });
     hosts.next() == Some(expected.as_str()) && hosts.next().is_none()
 }
@@ -654,7 +656,8 @@ impl Resolver for RelayResolver {
             let answers = match this.pinned(&host) {
                 Some(addresses) => only_v4(addresses.iter().copied()),
                 None => {
-                    let answers = only_v4(this.system.lookup_ipv4(host.clone(), DNS_TIMEOUT).await?);
+                    let answers =
+                        only_v4(this.system.lookup_ipv4(host.clone(), DNS_TIMEOUT).await?);
                     if !answers.is_empty() && answers.iter().all(|address| is_fake_ip(*address)) {
                         eprintln!(
                             "t3-iroh: {host} resolves to a Fake-IP address; set the relay's IP address in its settings"
@@ -779,7 +782,11 @@ mod tests {
 
     /// A request head naming the forwarder as its host, then `body`.
     fn request(port: u16, body: &[u8]) -> Vec<u8> {
-        [format!("POST / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").as_bytes(), body].concat()
+        [
+            format!("POST / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").as_bytes(),
+            body,
+        ]
+        .concat()
     }
 
     async fn round_trip(port: u16, message: &[u8]) -> Vec<u8> {
@@ -830,7 +837,10 @@ mod tests {
         tokio::spawn(serve_host(host.clone(), upstream.clone(), events));
         let (client, mut client_events) = start_forwarder(&relay, secret_key.public(), None).await;
         let port = client.port;
-        assert_eq!(round_trip(port, &request(port, b"one")).await, request(port, b"one"));
+        assert_eq!(
+            round_trip(port, &request(port, b"one")).await,
+            request(port, b"one")
+        );
 
         host.close().await;
         loop {
@@ -848,7 +858,10 @@ mod tests {
         .unwrap();
         let (events, _received) = mpsc::unbounded_channel();
         tokio::spawn(serve_host(restarted, upstream, events));
-        assert_eq!(round_trip(port, &request(port, b"two")).await, request(port, b"two"));
+        assert_eq!(
+            round_trip(port, &request(port, b"two")).await,
+            request(port, b"two")
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -868,7 +881,8 @@ mod tests {
         held.read_exact(&mut echoed).await.unwrap();
         tokio::time::sleep(idle * 3).await;
         assert!(
-            std::iter::from_fn(|| events.try_recv().ok()).all(|event| !matches!(event, Event::Stopped { .. })),
+            std::iter::from_fn(|| events.try_recv().ok())
+                .all(|event| !matches!(event, Event::Stopped { .. })),
             "stopped while a loopback connection was open"
         );
 
@@ -927,7 +941,10 @@ mod tests {
             None,
         ));
 
-        assert_eq!(round_trip(port, &request(port, b"after")).await, request(port, b"after"));
+        assert_eq!(
+            round_trip(port, &request(port, b"after")).await,
+            request(port, b"after")
+        );
         stop.notify_one();
         let stopped = tokio::time::timeout(Duration::from_secs(5), async {
             while let Some(event) = events.recv().await {
@@ -951,12 +968,22 @@ mod tests {
 
         let rebound = format!("GET / HTTP/1.1\r\nHost: attacker.example:{port}\r\n\r\n");
         let answer = round_trip(port, rebound.as_bytes()).await;
-        assert!(answer.starts_with(b"HTTP/1.1 421"), "{}", String::from_utf8_lossy(&answer));
-        let doubled = format!(
-            "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nhost: attacker.example\r\n\r\n"
+        assert!(
+            answer.starts_with(b"HTTP/1.1 421"),
+            "{}",
+            String::from_utf8_lossy(&answer)
         );
-        assert!(round_trip(port, doubled.as_bytes()).await.starts_with(b"HTTP/1.1 421"));
-        assert_eq!(round_trip(port, &request(port, b"ok")).await, request(port, b"ok"));
+        let doubled =
+            format!("GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nhost: attacker.example\r\n\r\n");
+        assert!(
+            round_trip(port, doubled.as_bytes())
+                .await
+                .starts_with(b"HTTP/1.1 421")
+        );
+        assert_eq!(
+            round_trip(port, &request(port, b"ok")).await,
+            request(port, b"ok")
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -986,7 +1013,10 @@ mod tests {
         let resolver = RelayResolver::new(&[RelaySpec {
             url: "https://Relay.Example.invalid".into(),
             token: None,
-            addresses: vec!["203.0.113.7".parse().unwrap(), "2001:db8::7".parse().unwrap()],
+            addresses: vec![
+                "203.0.113.7".parse().unwrap(),
+                "2001:db8::7".parse().unwrap(),
+            ],
         }])
         .unwrap();
 

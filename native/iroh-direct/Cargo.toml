@@ -45,6 +45,12 @@ panic = "abort"
 strip = true
 opt-level = "s"
 
+# The mobile library: a panic unwinds to the FFI entry points, which catch it (see src/ffi.rs).
+# The desktop and server sidecar keep `abort`; its parent restarts it.
+[profile.mobile]
+inherits = "release"
+panic = "unwind"
+
 [dev-dependencies]
 iroh = { version = "=1.6.0", default-features = false, features = ["tls-ring", "test-utils"] }
 iroh-relay = { version = "=1.6.0", default-features = false, features = ["server"] }

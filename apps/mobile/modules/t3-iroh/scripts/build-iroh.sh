@@ -22,7 +22,7 @@ die() {
 }
 
 build_staticlib() {
-  IPHONEOS_DEPLOYMENT_TARGET=18.0 cargo rustc --locked --release --lib --crate-type staticlib \
+  IPHONEOS_DEPLOYMENT_TARGET=18.0 cargo rustc --locked --profile mobile --lib --crate-type staticlib \
     --features ffi --manifest-path "${CRATE_DIR}/Cargo.toml" --target "$1"
 }
 
@@ -34,7 +34,7 @@ build_ios() {
   for target in "${targets[@]}"; do
     log "building ${target}"
     build_staticlib "${target}"
-    args+=(-library "${CRATE_DIR}/target/${target}/release/libt3_iroh.a" -headers "${headers}")
+    args+=(-library "${CRATE_DIR}/target/${target}/mobile/libt3_iroh.a" -headers "${headers}")
   done
   rm -rf "${MODULE_DIR}/Vendor/T3IrohFFI.xcframework"
   mkdir -p "${MODULE_DIR}/Vendor"
@@ -58,10 +58,10 @@ build_android() {
     AR_aarch64_linux_android="${toolchain}/llvm-ar" \
     CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="${toolchain}/aarch64-linux-android${ANDROID_API}-clang" \
     CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384" \
-    cargo rustc --locked --release --lib --crate-type cdylib --features ffi \
+    cargo rustc --locked --profile mobile --lib --crate-type cdylib --features ffi \
     --manifest-path "${CRATE_DIR}/Cargo.toml" --target aarch64-linux-android
   mkdir -p "${MODULE_DIR}/android/jniLibs/arm64-v8a"
-  cp "${CRATE_DIR}/target/aarch64-linux-android/release/libt3_iroh.so" \
+  cp "${CRATE_DIR}/target/aarch64-linux-android/mobile/libt3_iroh.so" \
     "${MODULE_DIR}/android/jniLibs/arm64-v8a/"
   log "wrote android/jniLibs/arm64-v8a/libt3_iroh.so"
 }
