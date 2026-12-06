@@ -40,7 +40,7 @@ Only pushes to `main` and `sync/**` save caches: the Vite+ task cache, the Vites
 
 ## Release caches
 
-`snow-release.yml` keeps three compiler caches. Only `main` and `snw-v*` tags write them.
+`snow-release.yml` keeps three compiler caches. Only `main` writes them to GitHub Actions' 10 GB cache—tag runs (`snw-v*`) read `main`'s warm caches without writing tag-scoped copies that future tags cannot read and that would evict `main`.
 
 | Cache                                          | Size    | Keyed by                     |
 | ---------------------------------------------- | ------- | ---------------------------- |
@@ -48,9 +48,59 @@ Only pushes to `main` and `sync/**` save caches: the Vite+ task cache, the Vites
 | Gradle build cache (Android)                   | ~150 MB | `pnpm-lock.yaml` and the SHA |
 | ccache for the NDK (Android)                   | ~130 MB | `pnpm-lock.yaml`             |
 
-GitHub scopes a tag's caches to that tag, so the next release cannot read them. A release reads warm caches only after a build-only run on `main` saved them: `gh workflow run snow-release.yml -R Snowyyyyyy1/snow-code --ref main`. Without one, the mobile jobs build cold.
+A release reads warm caches after a build-only run on `main` saved them: `gh workflow run snow-release.yml -R Snowyyyyyy1/snow-code --ref main`. Without one, the mobile jobs build cold.
 
-All caches share the repository's 10 GB, and GitHub evicts the least recently used. setup-gradle's own cache stays off: it saved 2.4 GB of downloaded dependencies and evicted `main`'s other caches.
+All caches share the repository's 10 GB, and GitHub evicts the least recently used. `setup-gradle`'s own cache stays off (it saved 2.4 GB of downloaded dependencies and evicted `main`'s other caches), and non-`main` release runs pass `save-pnpm-store: false` so filtered installs do not duplicate pnpm stores.
+
+Optional external cache backends keep large build caches off GitHub's 10 GB quota:
+
+- **Rust (`sccache` on S3/R2):** set repository variables `SNOW_SCCACHE_BUCKET` (plus optional `SNOW_SCCACHE_ENDPOINT`, `SNOW_SCCACHE_REGION`) and secrets `SNOW_SCCACHE_ACCESS_KEY_ID` / `SNOW_SCCACHE_SECRET_ACCESS_KEY`. When `SNOW_SCCACHE_BUCKET` is set, Rust jobs use `sccache` and skip `Swatinem/rust-cache`.
+- **Android Gradle remote build cache:** set repository variable `SNOW_GRADLE_CACHE_URL` (plus optional secrets `SNOW_GRADLE_CACHE_USER` / `SNOW_GRADLE_CACHE_PASSWORD`). When set, Gradle uses the remote HTTP build cache and skips GitHub's Gradle cache save.
+
+## On-demand release builds
+
+Pushing a `snw-vX.Y.Z` tag keeps the default behavior and builds every package group (`desktop-cli` + `android` + `ios`).
+
+When only desktop, server, web, or CLI code changed, trigger `snow-release.yml` via `workflow_dispatch` with `targets=desktop-cli` (or `skip_mobile=true`) to produce the macOS DMG, npm launcher, CLI archives, and VPS relay QUIC sidecars in ~5 minutes without waiting ~40 minutes for mobile:
+
+```sh
+# Fast ~5 min desktop + CLI draft release (skips Android & iOS)
+gh workflow run snow-release.yml -R Snowyyyyyy1/snow-code \
+  --ref main -f tag=snw-v0.3.0 -f targets=desktop-cli
+
+# Later, append or refresh only iOS or Android into the same draft release
+gh workflow run snow-release.yml -R Snowyyyyyy1/snow-code \
+  --ref main -f tag=snw-v0.3.0 -f targets=ios
+```
+
+`draft_release` merges new asset hashes into the draft's existing `SHA256SUMS` (replacing matching filenames and preserving untouched entries) and regenerates release notes from the combined asset list. Published releases are never modified.
+
+## Local / Mac mini native builds (~4 min)
+
+When native mobile code changes, build the signed Android APK and/or unsigned iOS IPA directly on a local Apple silicon Mac or over SSH on Mac mini (keeping all repo checkouts and caches on `/Volumes/970pro-1T/snw-bench`, never on the internal SSD), then upload straight to the draft GitHub Release. Mac mini is **not** registered as a public-repo GitHub Runner.
+
+```sh
+# 1. Dry-run: print full plan and verify toolchain + disk without building or uploading
+pnpm run release:native -- --platform both --host local --tag snw-v0.3.0 --dry-run
+pnpm run release:native -- --platform both --host macmini --tag snw-v0.3.0 --dry-run
+
+# 2. Warm native build on Mac mini (/Volumes/970pro-1T/snw-bench) + SHA256 verify + upload
+export SNW_ANDROID_KEYSTORE_BASE64="$(base64 < /path/to/release.jks | tr -d '\n')"
+export SNW_ANDROID_KEYSTORE_PASSWORD="..."
+export SNW_ANDROID_KEY_ALIAS="..."
+export SNW_ANDROID_KEY_PASSWORD="..."
+pnpm run release:native -- --platform both --host macmini --tag snw-v0.3.0 --upload
+
+# 3. Build iOS only on this Mac and merge into an existing draft release
+pnpm run release:native -- --platform ios --host local --tag snw-v0.3.0 --upload
+```
+
+Security guarantees for Android release signing:
+
+- Passwords are read only from `SNW_ANDROID_*` environment variables (or streamed over SSH stdin for `macmini`) and injected inside the Gradle JVM via an ephemeral `--init-script`.
+- Persistent `gradle.properties` is never modified and no plaintext password is ever written to disk or passed in process `argv`.
+- Any decoded ephemeral keystore lives in a `0700` temp directory (`0600` file) cleaned up automatically by `Effect.scoped` locally and `trap ... EXIT INT TERM` on `macmini`.
+- `--upload` verifies every artifact's SHA-256, merges into the draft release's `SHA256SUMS`, uploads with `gh release upload --clobber`, and refuses to touch a published release unless `--allow-published` is passed explicitly.
 
 ## Upstream sync
 
