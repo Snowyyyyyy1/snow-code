@@ -1,0 +1,4 @@
+module T3IrohFFI {
+    header "t3_iroh.h"
+    export *
+}

@@ -32,6 +32,9 @@ use tokio::{
     sync::{Mutex, Notify, mpsc},
 };
 
+#[cfg(feature = "ffi")]
+pub mod ffi;
+
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type Result<T> = std::result::Result<T, Error>;
 
