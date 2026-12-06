@@ -4,11 +4,11 @@ import { clamp } from "./math.ts";
 export interface Paint {
   /** The body's main colour; also the swatch. */
   readonly body: string;
-  /** The top of the body's gradient. */
+  /** Highlights inside a glyph. */
   readonly light: string;
-  /** The bottom of the body's gradient and glyph folds. */
+  /** Glyph folds and shadows. */
   readonly shade: string;
-  /** Eyes, mouth and glyph lines. */
+  /** Glyph lines. Eyes and mouth are holes, not ink. */
   readonly ink: string;
   /** Glass, paper and screens inside a glyph. */
   readonly paper: string;
@@ -27,9 +27,9 @@ interface Hue {
 }
 
 // Picked in OKLCH so every body sits near the same perceived weight; yellow runs lighter because
-// a dark yellow reads as olive.
+// a dark yellow reads as olive. Blue is measured from the app's current Lumi, rgb(16 132 254).
 const HUES: ReadonlyArray<Hue> = [
-  { id: "blue", label: "Blue", l: 0.7, c: 0.135, h: 252 },
+  { id: "blue", label: "Blue", l: 0.624, c: 0.2039, h: 255.6 },
   { id: "teal", label: "Teal", l: 0.74, c: 0.105, h: 196 },
   { id: "green", label: "Green", l: 0.75, c: 0.13, h: 150 },
   { id: "yellow", label: "Yellow", l: 0.85, c: 0.135, h: 92 },

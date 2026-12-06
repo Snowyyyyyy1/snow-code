@@ -89,6 +89,17 @@ const EYE_TRAVEL_X = 0.15;
 const EYE_TRAVEL_Y = 0.11;
 const FACE_TRAVEL_X = 0.1;
 const FACE_TRAVEL_Y = 0.07;
+// How far a full body turn swings the face sideways, in body units.
+const FACE_TURN = 0.22;
+// The body's radius and ground line in the 100-unit view box: a resting Lumi fills 60% of it, centred.
+const BODY_RADIUS = 30;
+const GROUND = 80;
+// Glyph eye seats are sized for eyes this long, the default face's.
+const GLYPH_EYE_LENGTH = 0.34;
+// How far below the eye pair the mouth sits, in face units.
+const MOUTH_DROP = 0.3;
+// How far from the body centre an eye's edge may travel, in body units.
+const EYE_ROOM = 0.9;
 const MOOD_FACE: Readonly<Record<AttentionMood, Expression | null>> = {
   shy: "content",
   excited: "joyful",
@@ -596,20 +607,18 @@ export class Character {
     return points;
   }
 
-  /** The current drawing. `idPrefix` keeps gradient ids unique when several characters share a page. */
+  /** The current drawing. `idPrefix` keeps mask ids unique when several characters share a page. */
   scene(idPrefix = "character"): ReadonlyArray<SceneNode> {
     const pose = this.pose;
     const paint = this.paint;
     const detail = detailFor(this.size);
-    const radius = this.still ? 42 : 29;
-    const ground = this.still ? 91 : 79;
     const stretch = 1 + pose.stretch;
     const widen = 1 / Math.sqrt(Math.max(0.3, stretch));
-    const grow = radius * (1 + pose.scale);
+    const grow = BODY_RADIUS * (1 + pose.scale);
     const xVelocity = this.springs.get("x")?.velocity ?? 0;
     const lean = this.quiet ? 0 : clamp(xVelocity * 8, -9, 9);
     const transform = [
-      translate(50 + pose.x * radius, ground + pose.y * radius),
+      translate(50 + pose.x * BODY_RADIUS, GROUND + pose.y * BODY_RADIUS),
       rotate(pose.rot),
       skewX(lean),
       scale(grow * widen, grow * stretch),
@@ -621,72 +630,62 @@ export class Character {
     const outline = glyph
       ? mixOutlines(this.body.outline, this.glyphPoints(glyph), morph)
       : this.body.outline;
-    const fill = `${idPrefix}-fill`;
-    const nodes: Array<SceneNode> = [
-      {
-        key: "defs",
-        tag: "defs",
-        attrs: {},
-        children: [
-          {
-            key: "gradient",
-            tag: "linearGradient",
-            attrs: { id: fill, x1: 0, y1: 0, x2: 0, y2: 1 },
-            children: [
-              { key: "s0", tag: "stop", attrs: { offset: 0, "stop-color": paint.light } },
-              { key: "s1", tag: "stop", attrs: { offset: 0.55, "stop-color": paint.body } },
-              { key: "s2", tag: "stop", attrs: { offset: 1, "stop-color": paint.shade } },
-            ],
-          },
-        ],
-      },
-    ];
-    if (!this.still && detail !== "small") {
-      const lift = clamp(-pose.y, 0, 0.6);
-      nodes.push({
-        key: "shadow",
-        tag: "ellipse",
-        attrs: {
-          cx: num(50 + pose.x * radius),
-          cy: num(ground + 1.5),
-          rx: num(radius * 0.72 * (1 - lift * 0.5) * widen),
-          ry: num(radius * 0.08),
-          fill: paint.ink,
-          opacity: num(0.12 * (1 - lift)),
-        },
-      });
-    }
-    const bodyChildren: Array<SceneNode> = [
-      {
-        key: "silhouette",
-        tag: "path",
-        attrs: { d: smoothClosedPath(outline), fill: `url(#${fill})` },
-      },
+    const face = this.face(glyph, morph, detail);
+    const holes = `${idPrefix}-face`;
+    const solid: Array<SceneNode> = [
+      { key: "silhouette", tag: "path", attrs: { d: smoothClosedPath(outline), fill: paint.body } },
     ];
     if (glyph) {
-      bodyChildren.push({
+      solid.push({
         key: `detail-${glyph.id}`,
         tag: "g",
         attrs: { opacity: num(smoothstep((morph - 0.55) / 0.4)) },
         children: glyph.details({ t: this.shown.glyphT, paint, detail }),
       });
     }
-    bodyChildren.push(this.faceNode(glyph, morph, detail));
-    nodes.push({
-      key: "body",
-      tag: "g",
-      attrs: { transform: matrix(transform) },
-      children: bodyChildren,
-    });
-    return nodes;
+    const bodyChildren: Array<SceneNode> = [
+      { key: "solid", tag: "g", attrs: { mask: `url(#${holes})` }, children: solid },
+    ];
+    if (face.cheeks) bodyChildren.push(face.cheeks);
+    return [
+      {
+        key: "defs",
+        tag: "defs",
+        attrs: {},
+        children: [
+          {
+            key: "mask",
+            tag: "mask",
+            attrs: { id: holes },
+            children: [
+              {
+                key: "keep",
+                tag: "rect",
+                attrs: { x: -4, y: -4, width: 8, height: 8, fill: "#fff" },
+              },
+              face.holes,
+            ],
+          },
+        ],
+      },
+      { key: "body", tag: "g", attrs: { transform: matrix(transform) }, children: bodyChildren },
+    ];
   }
 
-  private faceNode(glyph: Glyph | null, morph: number, detail: Detail): SceneNode {
+  /**
+   * The face in body units. Eyes and mouth are holes cut through the body, so the page shows
+   * through them as in the app's Lumi; cheeks are paint on top.
+   */
+  private face(
+    glyph: Glyph | null,
+    morph: number,
+    detail: Detail,
+  ): { holes: SceneNode; cheeks: SceneNode | null } {
     const pose = this.pose;
     const paint = this.paint;
     const face = this.faceParams();
     const seat = this.body.face;
-    let x = 0;
+    let x = seat.x;
     let y = seat.y;
     let size = seat.scale;
     let alpha = 1;
@@ -696,7 +695,8 @@ export class Character {
       const u = smoothstep(morph);
       x = lerp(x, glyph.eyes.x, u);
       y = lerp(y, glyph.eyes.y, u);
-      size = lerp(size, glyph.eyes.scale, u);
+      // Glyph seats size eyes of the reference length, so every body's eyes fit a glyph alike.
+      size = lerp(size, (glyph.eyes.scale * GLYPH_EYE_LENGTH) / seat.eyeLength, u);
     } else if (glyph) {
       alpha = 1 - smoothstep((morph - 0.2) / 0.35);
       lids = Math.max(lids, smoothstep((morph - 0.05) / 0.3));
@@ -706,64 +706,96 @@ export class Character {
     const turn = clamp(pose.turn, -1, 1);
     const gx = clamp(pose.gx, -1, 1);
     const gy = clamp(pose.gy, -1, 1);
-    const gap = seat.gap * (1 - 0.12 * Math.abs(turn));
+    const spread = 1 - 0.12 * Math.abs(turn);
+    // Eye centres stay this far from the body centre, minus their half-width: a face that sits
+    // near the edge (Lumi's looks up and right) only travels part of the way towards it.
+    const reach = Math.min(
+      ...seat.eyes.map((eye) => {
+        const cx = x + eye.x * size;
+        const cy = y + eye.y * size;
+        const ox = turn * FACE_TURN + gx * (FACE_TRAVEL_X + EYE_TRAVEL_X * size);
+        const oy = gy * (FACE_TRAVEL_Y + EYE_TRAVEL_Y * size);
+        const limit = EYE_ROOM - (seat.eyeWidth / 2) * eye.width * size;
+        const oo = ox * ox + oy * oy;
+        const co = cx * ox + cy * oy;
+        const room = cx * cx + cy * cy - limit * limit;
+        if (oo < 1e-9 || (cx + ox) ** 2 + (cy + oy) ** 2 <= limit * limit) return 1;
+        return clamp((-co + Math.sqrt(Math.max(0, co * co - oo * room))) / oo, 0, 1);
+      }),
+    );
+    const lookX = gx * reach;
+    const lookY = gy * reach;
+    const swing = turn * reach;
     const weight = detail === "full" ? 1 : detail === "medium" ? 1.3 : 1.7;
-    const children: Array<SceneNode> = [];
-    for (const side of [-1, 1] as const) {
-      children.push({
+    const holes: Array<SceneNode> = seat.eyes.map((eye, index) => {
+      const side = index === 0 ? -1 : 1;
+      return {
         key: side < 0 ? "eyeL" : "eyeR",
         tag: "path",
         attrs: {
-          transform: `translate(${num((side * gap) / 2 + gx * EYE_TRAVEL_X)} ${num(gy * EYE_TRAVEL_Y)}) rotate(${num(eyeAngle(face, side))})`,
-          d: eyePath({ face, side, gazeX: gx, gazeY: gy, lids }),
-          fill: paint.ink,
+          transform: `translate(${num(eye.x * spread + lookX * EYE_TRAVEL_X)} ${num(eye.y + lookY * EYE_TRAVEL_Y)}) rotate(${num(eyeAngle(face, side, eye.angle))})`,
+          d: eyePath({
+            face,
+            side,
+            gazeX: gx,
+            gazeY: gy,
+            lids,
+            width: seat.eyeWidth,
+            length: seat.eyeLength,
+            narrow: eye.width,
+          }),
+          fill: "#000",
         },
-      });
-    }
+      };
+    });
     const mouthAlpha =
       face.mouthAlpha *
       (1 - morph) *
       (detail === "small" ? smoothstep((face.mouthAlpha - 0.5) / 0.3) : 1);
     if (mouthAlpha > 0.01) {
-      children.push({
+      // Below the eye pair's midpoint, square to the line between the eyes.
+      const [left, right] = seat.eyes;
+      const lean = Math.atan2(right.y - left.y, right.x - left.x);
+      const mouthX = (left.x + right.x) / 2 - Math.sin(lean) * MOUTH_DROP;
+      const mouthY = (left.y + right.y) / 2 + Math.cos(lean) * MOUTH_DROP;
+      holes.push({
         key: "mouth",
         tag: "path",
         attrs: {
-          transform: `translate(${num(gx * EYE_TRAVEL_X * 0.6 + turn * 0.05)} ${num(0.3 + gy * 0.04)})`,
+          transform: `translate(${num(mouthX + lookX * EYE_TRAVEL_X * 0.6 + swing * 0.05)} ${num(mouthY + lookY * 0.04)}) rotate(${num((lean * 180) / Math.PI)})`,
           d: mouthPath(face),
-          fill: paint.ink,
-          stroke: paint.ink,
+          fill: "#000",
+          stroke: "#000",
           "stroke-width": num(0.05 * weight),
           "stroke-linejoin": "round",
           opacity: num(mouthAlpha),
         },
       });
     }
+    const transform = `translate(${num(x + swing * FACE_TURN + lookX * FACE_TRAVEL_X)} ${num(y + lookY * FACE_TRAVEL_Y + drag)}) scale(${num(size)})`;
     const blush = Math.max(face.blush, this.shown.blush) * (1 - morph);
+    let cheeks: SceneNode | null = null;
     if (blush > 0.01 && detail !== "small") {
-      for (const side of [-1, 1] as const) {
-        children.push({
-          key: side < 0 ? "cheekL" : "cheekR",
+      cheeks = {
+        key: "cheeks",
+        tag: "g",
+        attrs: { transform, opacity: num(blush * 0.5) },
+        children: seat.eyes.map((eye, index) => ({
+          key: index === 0 ? "cheekL" : "cheekR",
           tag: "ellipse",
           attrs: {
-            cx: num(side * (gap / 2 + 0.12)),
-            cy: 0.2,
-            rx: 0.1,
+            cx: num(eye.x * spread + (index === 0 ? -0.12 : 0.12) * eye.width),
+            cy: num(eye.y + seat.eyeLength * 0.6),
+            rx: num(0.1 * eye.width),
             ry: 0.055,
             fill: paint.blush,
-            opacity: num(blush * 0.5),
           },
-        });
-      }
+        })),
+      };
     }
     return {
-      key: "face",
-      tag: "g",
-      attrs: {
-        transform: `translate(${num(x + turn * 0.22 + gx * FACE_TRAVEL_X)} ${num(y + gy * FACE_TRAVEL_Y + drag)}) scale(${num(size)})`,
-        opacity: num(alpha),
-      },
-      children,
+      holes: { key: "face", tag: "g", attrs: { transform, opacity: num(alpha) }, children: holes },
+      cheeks,
     };
   }
 }

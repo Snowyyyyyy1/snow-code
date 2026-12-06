@@ -5,7 +5,8 @@ import type { SceneNode } from "./scene.ts";
 import type { Point } from "./types.ts";
 
 // The ten work glyphs. Each is drawn to read at 32px: a silhouette that differs from the body,
-// plus at most two or three marks in the paper and ink tones.
+// plus at most two or three marks in the paper and ink tones. Eyes are holes that show the page,
+// so whatever lies under an eye seat is painted in shade, never paper, or the eyes vanish.
 
 const path = (key: string, d: string, attrs: Record<string, string | number>): SceneNode => ({
   key,
@@ -99,7 +100,7 @@ const HANDLE_HALF = 0.17;
     eyes: { x: LENS[0], y: LENS[1] + 0.02, scale: 0.6 },
     eyesFrom: "medium",
     details: (frame) => [
-      circle("glass", LENS[0], LENS[1], LENS_R * 0.7, { fill: frame.paint.paper }),
+      circle("glass", LENS[0], LENS[1], LENS_R * 0.7, { fill: frame.paint.shade }),
       ...(frame.detail === "full"
         ? [path("glint", `M-0.56 -0.3Q-0.5 -0.52 -0.3 -0.58`, stroke(frame.paint.light, 0.06))]
         : []),
@@ -284,7 +285,7 @@ registerGlyph({
     id: "flask",
     label: "Flask",
     outline: roundedPolygon(flask, 0.1),
-    eyes: { x: 0, y: 0.52, scale: 0.55 },
+    eyes: { x: 0, y: 0.52, scale: 0.7 },
     eyesFrom: "medium",
     details: (frame) => {
       const { paint, t } = frame;
@@ -295,7 +296,7 @@ registerGlyph({
         path(
           "liquid",
           `M${num(left)} ${num(SURFACE - tilt)}Q0 ${num(SURFACE + wave(t, 0.6, 0.05))} ${num(right)} ${num(SURFACE + tilt)}L0.8 0.77L-0.8 0.77Z`,
-          { fill: paint.paper },
+          { fill: paint.shade },
         ),
       ];
       if (frame.detail !== "small") {
@@ -395,12 +396,12 @@ registerGlyph({
     id: "commit",
     label: "Commit",
     outline: pen.points,
-    eyes: { x: 0, y: cy + 0.02, scale: 0.46 },
+    eyes: { x: 0, y: cy + 0.02, scale: 0.6 },
     eyesFrom: "full",
     details: (frame) => {
       const { paint, t } = frame;
       const travel = (t / 1.3) % 1;
-      const nodes: Array<SceneNode> = [circle("hole", 0, cy, 0.3, { fill: paint.paper })];
+      const nodes: Array<SceneNode> = [circle("hole", 0, cy, 0.3, { fill: paint.shade })];
       if (frame.detail !== "small") {
         nodes.push(
           circle("change", -0.92 + travel * 0.5, cy, 0.07, {
@@ -445,14 +446,14 @@ registerGlyph({
           [0.5, 0.72],
           [-0.5, 0.72],
         ]),
-        { fill: paint.paper },
+        { fill: paint.shade },
       ),
       path("bar", "M-0.14 0.86H0.14", stroke(paint.light, weight(frame, 0.05))),
     ];
     if (frame.detail !== "small") {
       nodes.push(
         circle("ripple", 0.16, 0.38, 0.04 + tap * 0.24, {
-          ...stroke(paint.ink, weight(frame, 0.04)),
+          ...stroke(paint.paper, weight(frame, 0.04)),
           opacity: num(Math.max(0, 0.7 * (1 - tap))),
         }),
       );

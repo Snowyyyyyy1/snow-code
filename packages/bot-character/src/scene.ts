@@ -1,7 +1,7 @@
 /** A renderer-neutral SVG tree. Keys stay stable across frames so a DOM host can patch in place. */
 export interface SceneNode {
   readonly key: string;
-  readonly tag: "g" | "path" | "circle" | "ellipse" | "rect" | "defs" | "linearGradient" | "stop";
+  readonly tag: "g" | "path" | "circle" | "ellipse" | "rect" | "defs" | "mask";
   readonly attrs: Readonly<Record<string, string | number>>;
   readonly children?: ReadonlyArray<SceneNode>;
 }

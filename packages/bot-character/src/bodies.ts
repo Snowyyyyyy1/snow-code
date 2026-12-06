@@ -5,13 +5,47 @@ import type { CharacterOption, Point } from "./types.ts";
  * Body space: the body is about two units wide, centred on x = 0, standing on the ground at
  * y = 1 (y points down). Faces, glyphs and every motion channel are measured in these units.
  */
+/** One eye's place relative to the face centre, in face units. */
+export interface EyeSeat {
+  readonly x: number;
+  readonly y: number;
+  /** Degrees the eye leans; negative tops lean left. */
+  readonly angle: number;
+  /** Narrows an eye on the far side of a body seen from three quarters; 1 faces the viewer. */
+  readonly width: number;
+}
+
+/** Where the face sits and how its eyes are laid out. Glyphs move the centre and scale only. */
+export interface FaceSeat {
+  readonly x: number;
+  readonly y: number;
+  readonly scale: number;
+  /** A resting eye: a capsule this wide and long, in face units. */
+  readonly eyeWidth: number;
+  readonly eyeLength: number;
+  /** Left eye, then right. */
+  readonly eyes: readonly [EyeSeat, EyeSeat];
+}
+
 export interface Body {
   readonly id: string;
   readonly label: string;
   readonly outline: ReadonlyArray<Point>;
-  /** Where the eyes sit: their centre height, the distance between them and their scale. */
-  readonly face: { readonly y: number; readonly gap: number; readonly scale: number };
+  readonly face: FaceSeat;
 }
+
+/** A face looking straight out: two upright eyes leaning slightly outward. */
+const facing = (y: number, gap: number, scale: number): FaceSeat => ({
+  x: 0,
+  y,
+  scale,
+  eyeWidth: 0.19,
+  eyeLength: 0.34,
+  eyes: [
+    { x: -gap / 2, y: 0, angle: -7, width: 1 },
+    { x: gap / 2, y: 0, angle: 7, width: 1 },
+  ],
+});
 
 interface BodyRecipe {
   readonly id: string;
@@ -28,18 +62,29 @@ interface BodyRecipe {
   readonly lobes?: number;
   readonly lobeDepth?: number;
   readonly tilt?: number;
-  readonly face: Body["face"];
+  readonly face: FaceSeat;
 }
 
 const RECIPES: ReadonlyArray<BodyRecipe> = [
   {
     id: "blob",
     label: "Blob",
+    // The app's Lumi, measured from its pixels with preview/compare.ts: a round body, and a
+    // three-quarter face looking up and right whose far eye is narrower.
     w: 1,
-    h: 0.93,
-    n: 2.5,
-    settle: 0.07,
-    face: { y: -0.08, gap: 0.5, scale: 1 },
+    h: 1,
+    n: 2,
+    face: {
+      x: 0.338,
+      y: -0.437,
+      scale: 1,
+      eyeWidth: 0.248,
+      eyeLength: 0.548,
+      eyes: [
+        { x: -0.235, y: 0.11, angle: -35.5, width: 1 },
+        { x: 0.235, y: -0.11, angle: -35.5, width: 0.646 },
+      ],
+    },
   },
   {
     id: "bun",
@@ -48,7 +93,7 @@ const RECIPES: ReadonlyArray<BodyRecipe> = [
     h: 0.76,
     n: 2.35,
     settle: 0.12,
-    face: { y: 0.14, gap: 0.54, scale: 0.95 },
+    face: facing(0.14, 0.54, 0.95),
   },
   {
     id: "pillar",
@@ -57,7 +102,7 @@ const RECIPES: ReadonlyArray<BodyRecipe> = [
     h: 1.02,
     n: 3.1,
     settle: 0.03,
-    face: { y: -0.22, gap: 0.44, scale: 0.95 },
+    face: facing(-0.22, 0.44, 0.95),
   },
   {
     id: "pebble",
@@ -67,7 +112,7 @@ const RECIPES: ReadonlyArray<BodyRecipe> = [
     n: 2.05,
     settle: 0.05,
     tilt: -7,
-    face: { y: 0.02, gap: 0.5, scale: 1 },
+    face: facing(0.02, 0.5, 1),
   },
   {
     id: "puff",
@@ -78,7 +123,7 @@ const RECIPES: ReadonlyArray<BodyRecipe> = [
     settle: 0.06,
     lobes: 7,
     lobeDepth: 0.035,
-    face: { y: -0.04, gap: 0.5, scale: 1 },
+    face: facing(-0.04, 0.5, 1),
   },
   {
     id: "gumdrop",
@@ -88,7 +133,7 @@ const RECIPES: ReadonlyArray<BodyRecipe> = [
     n: 2.4,
     settle: 0.16,
     pinch: 0.42,
-    face: { y: 0.1, gap: 0.5, scale: 0.95 },
+    face: facing(0.1, 0.5, 0.95),
   },
 ];
 

@@ -144,52 +144,66 @@ export interface EyeInput {
   readonly gazeY: number;
   /** 0 open, 1 shut: blinks on top of the expression. */
   readonly lids: number;
+  /** The resting capsule's width and length, in face units. */
+  readonly width: number;
+  readonly length: number;
+  /** Narrows an eye on the far side of a three-quarter face; 1 faces the viewer. */
+  readonly narrow: number;
 }
 
-const EYE_W = 0.19;
-const EYE_H = 0.34;
-// The resting slant: the tops of both eyes lean slightly outward.
-const BASE_SLANT = 7;
-const KAPPA = 0.78;
+// Bezier handle length for a quarter circle.
+const KAPPA = 0.5523;
 
-/** One eye as a closed path, centred on (0, 0) in face space; place it with `eyeTransform`. */
-export function eyePath({ face, side, gazeX, lids }: EyeInput): string {
+/**
+ * One eye as a closed path centred on (0, 0): at rest a capsule, with round ends of height
+ * width / 2. Expressions move the lids: the upper lid lowers and flattens, the lower lid pushes up
+ * into a smile, and a blink closes both towards the middle.
+ */
+export function eyePath({ face, side, gazeX, lids, width, length, narrow }: EyeInput): string {
   const sizeScale = face.size * (1 + face.asym * side * 0.12);
   // An eye on the far side of a turned head foreshortens.
-  const turn = 1 - 0.18 * Math.max(0, -gazeX * side);
-  const a = (EYE_W / 2) * sizeScale * (1 + 0.12 * face.smile) * turn;
-  const h = EYE_H * sizeScale;
+  const away = 1 - 0.18 * Math.max(0, -gazeX * side);
+  const cap = (width / 2) * sizeScale;
+  const a = cap * narrow * away * (1 + 0.12 * face.smile);
+  const half = (length / 2) * sizeScale;
   const open = Math.max(0, face.open);
-  const sideY = face.smile * h * 0.18;
-  const top = (-h / 2) * open * (1 - 0.45 * face.squint);
-  // A positive tilt lowers the inner half of the upper lid.
-  const inner = top * (1 - 0.32 * face.tilt);
-  const outer = top * (1 + 0.12 * face.tilt);
-  let topL = side > 0 ? inner : outer;
-  let topR = side > 0 ? outer : inner;
-  let bottom = (h / 2) * open * (1 - 1.5 * face.smile);
-  const minimum = 0.045;
+  const minimum = length * 0.13;
+  let top = -half * open * (1 - 0.45 * face.squint);
+  let bottom = half * open;
+  const topCap = Math.min(cap * (1 - 0.5 * face.squint), (bottom - top) / 2);
+  // A positive tilt lowers the inner end of the upper lid (the end nearer the nose).
+  const innerDrop = face.tilt * cap * 0.8;
+  const outerDrop = -face.tilt * cap * 0.3;
+  let topL = top + topCap + (side > 0 ? innerDrop : outerDrop);
+  let topR = top + topCap + (side > 0 ? outerDrop : innerDrop);
+  const bottomCap = Math.min(cap, (bottom - top) / 2);
+  // A smile shortens the straight sides and bends the lower lid up into the eye.
+  let sides = lerp(bottom - bottomCap, top + topCap + cap * 0.6, clamp(face.smile, 0, 1));
+  let lower = lerp(bottom, sides - cap * 0.9, clamp(face.smile, 0, 1));
   const shut = clamp(lids, 0, 1);
-  const closedY = sideY + h * 0.06;
+  const closedY = (top + bottom) / 2 + half * 0.12;
+  top = lerp(top, closedY, shut);
   topL = lerp(topL, closedY, shut);
   topR = lerp(topR, closedY, shut);
-  bottom = lerp(bottom, closedY + minimum, shut);
-  const topMid = (topL + topR) / 2;
-  bottom = Math.max(bottom, topMid + minimum);
-  const slope = (topR - topL) / (2 * a);
+  sides = lerp(sides, closedY + minimum, shut);
+  lower = lerp(lower, closedY + minimum, shut);
+  bottom = Math.max(lower, top + minimum);
+  sides = Math.max(sides, topL, topR);
   const k = KAPPA;
   const p = (x: number, y: number) => `${num(x)} ${num(y)}`;
   return [
-    `M${p(-a, sideY)}`,
-    `C${p(-a, sideY + k * (topL - sideY))} ${p(-k * a, topMid - slope * k * a)} ${p(0, topMid)}`,
-    `C${p(k * a, topMid + slope * k * a)} ${p(a, sideY + k * (topR - sideY))} ${p(a, sideY)}`,
-    `C${p(a, sideY + k * (bottom - sideY))} ${p(k * a, bottom)} ${p(0, bottom)}`,
-    `C${p(-k * a, bottom)} ${p(-a, sideY + k * (bottom - sideY))} ${p(-a, sideY)}Z`,
+    `M${p(-a, topL)}`,
+    `C${p(-a, topL - k * (topL - top))} ${p(-k * a, top)} ${p(0, top)}`,
+    `C${p(k * a, top)} ${p(a, topR - k * (topR - top))} ${p(a, topR)}`,
+    `L${p(a, sides)}`,
+    `C${p(a, sides + k * (bottom - sides))} ${p(k * a, bottom)} ${p(0, bottom)}`,
+    `C${p(-k * a, bottom)} ${p(-a, sides + k * (bottom - sides))} ${p(-a, sides)}Z`,
   ].join("");
 }
 
-/** Degrees an eye turns: the resting slant, minus the expression's tilt. */
-export const eyeAngle = (face: FaceParams, side: -1 | 1) => side * (BASE_SLANT - face.tilt * 14);
+/** Degrees an eye turns: its seat's lean, minus the expression's tilt mirrored per side. */
+export const eyeAngle = (face: FaceParams, side: -1 | 1, seat: number) =>
+  seat - side * face.tilt * 14;
 
 /** The mouth as a closed path centred on (0, 0): a line when shut, a shape when open. */
 export function mouthPath(face: FaceParams): string {

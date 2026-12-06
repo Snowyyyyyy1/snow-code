@@ -4,7 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { migrateLook } from "./catalog.ts";
 import { Character, CHARACTER_STATES, type CharacterState } from "./character.ts";
 import { glyphFor, registerGlyph } from "./glyphRegistry.ts";
-import { sceneToSvg } from "./scene.ts";
+import { type SceneNode, sceneToSvg } from "./scene.ts";
 
 const WORK_STATES = [
   "browsing",
@@ -91,6 +91,52 @@ describe("Character", () => {
   it("starts at rest without playing anything", () => {
     const character = new Character({ look: LUMI, size: 56 });
     expect(character.animating).toBe(false);
+  });
+
+  it("rests with only its eyes, and shows a mouth and cheeks when it reacts", () => {
+    const parts = (character: Character) => {
+      const keys = new Set<string>();
+      const walk = (nodes: ReadonlyArray<SceneNode>) => {
+        for (const node of nodes) {
+          keys.add(node.key);
+          walk(node.children ?? []);
+        }
+      };
+      walk(character.scene());
+      return keys;
+    };
+    const character = new Character({ look: LUMI, size: 160 });
+    character.setState("finished");
+    run(character, 6);
+    character.setState("idle");
+    run(character, 4);
+    expect(character.animating).toBe(false);
+    expect([...parts(character)].filter((key) => ["mouth", "cheeks"].includes(key))).toEqual([]);
+    character.react("testPassed");
+    run(character, 0.3);
+    expect(parts(character).has("mouth")).toBe(true);
+    expect(parts(character).has("cheeks")).toBe(true);
+  });
+
+  it("keeps its eyes inside the body when it looks towards the edge they sit near", () => {
+    const character = new Character({ look: LUMI, size: 160 });
+    character.setOrigin(100, 100, 160);
+    character.attend({ kind: "notice", point: [900, -700], ttl: 10 });
+    run(character, 0.6);
+    const numbers = (text: string) => (text.match(/-?[\d.]+/g) ?? []).map(Number);
+    const find = (nodes: ReadonlyArray<SceneNode>, key: string): SceneNode | undefined => {
+      for (const node of nodes) {
+        if (node.key === key) return node;
+        const inner = find(node.children ?? [], key);
+        if (inner) return inner;
+      }
+      return undefined;
+    };
+    const scene = character.scene();
+    const [faceX, faceY, faceScale] = numbers(String(find(scene, "face")!.attrs.transform));
+    const [eyeX, eyeY] = numbers(String(find(scene, "eyeR")!.attrs.transform));
+    expect(character.snapshot.gaze[0]).toBeGreaterThan(0.5);
+    expect(Math.hypot(faceX! + faceScale! * eyeX!, faceY! + faceScale! * eyeY!)).toBeLessThan(0.86);
   });
 
   it("replays the same way for the same seed", () => {
