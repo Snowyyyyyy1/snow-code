@@ -1086,8 +1086,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         case "BetterRouteAvailable":
           break;
         case "Wakeup":
-          // An attempt that ran into a long suspension is likely stuck.
-          if (next.reason === "application-active-long") {
+          // An attempt that ran into a long suspension or a network interface switch is likely stuck.
+          if (next.reason === "application-active-long" || next.reason === "network-changed") {
             return true;
           }
           if (next.reason === "credentials-changed" && usesRelay) {

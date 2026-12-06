@@ -8,7 +8,13 @@ private let maxClients = 64
 private let maxIdleUpstreams = 6
 // The host keeps idle sockets for 95 s; a reused one the relay dropped is retried once.
 private let upstreamIdleSeconds: TimeInterval = 60
-private let upstreamConnectTimeoutSeconds = 15
+private let upstreamConnectTimeoutSeconds = 8
+private let upstreamKeepaliveIdleSeconds = 10
+private let upstreamKeepaliveIntervalSeconds = 3
+private let upstreamKeepaliveCount = 3
+private let viabilityGraceSeconds: TimeInterval = 2
+private let recoveryBaseDelaySeconds: TimeInterval = 0.25
+private let recoveryMaxDelaySeconds: TimeInterval = 10
 private let requestHeadTimeoutSeconds: TimeInterval = 10
 private let transferIdleTimeoutSeconds: TimeInterval = 30
 private let crlf: [UInt8] = [13, 10]
@@ -86,6 +92,11 @@ private final class IdleWatchdog {
   }
 }
 
+private struct ActiveUpstream {
+  let wire: Wire
+  var upgraded: Bool
+}
+
 final class T3PinnedForwarder {
   let host: String
   let port: Int
@@ -97,22 +108,35 @@ final class T3PinnedForwarder {
   private var boundPort: UInt16?
   private var clients = 0
   private var idle: [(wire: Wire, since: Date)] = []
+  private var activeUpstreams: [ObjectIdentifier: ActiveUpstream] = [:]
+  private var recoveryTimer: DispatchSourceTimer?
+  private var recoveryAttempt = 0
+  private var hasStarted = false
+  private var stopped = false
+  private var onPortChangedHandler: ((UInt16) -> Void)?
 
   private let requestHeadTimeout: TimeInterval
   private let transferIdleTimeout: TimeInterval
+  private let viabilityGrace: TimeInterval
 
   init(
     host: String,
     port: Int,
     token: String,
     requestHeadTimeout: TimeInterval = requestHeadTimeoutSeconds,
-    transferIdleTimeout: TimeInterval = transferIdleTimeoutSeconds
+    transferIdleTimeout: TimeInterval = transferIdleTimeoutSeconds,
+    viabilityGrace: TimeInterval = viabilityGraceSeconds
   ) {
     self.host = host
     self.port = port
     self.token = token
     self.requestHeadTimeout = requestHeadTimeout
     self.transferIdleTimeout = transferIdleTimeout
+    self.viabilityGrace = viabilityGrace
+  }
+
+  func setPortChangedHandler(_ handler: ((UInt16) -> Void)?) {
+    lock.withLock { onPortChangedHandler = handler }
   }
 
   private var upstreamOrigin: String { "https://\(authority)" }
@@ -122,14 +146,21 @@ final class T3PinnedForwarder {
   }
 
   /// Starts the listener, or restarts it on the same port after iOS tore it down in the
-  /// background: URLs handed out earlier name that port.
+  /// background: URLs handed out earlier name that port. Falls back to an ephemeral port if iOS
+  /// reclaimed the old one, and notifies observers so JS refreshes its cached loopback origin.
   func ensureListening() async throws -> UInt16 {
-    let task: Task<UInt16, Error> = lock.withLock {
-      if let listening { return listening }
+    let (task, timer): (Task<UInt16, Error>, DispatchSourceTimer?) = lock.withLock {
+      stopped = false
+      hasStarted = true
+      let pendingTimer = recoveryTimer
+      recoveryTimer = nil
+      recoveryAttempt = 0
+      if let listening { return (listening, pendingTimer) }
       let task = Task { try await self.listen() }
       listening = task
-      return task
+      return (task, pendingTimer)
     }
+    timer?.cancel()
     do {
       return try await task.value
     } catch {
@@ -140,27 +171,111 @@ final class T3PinnedForwarder {
 
   /// The port of a live listener, or nil when it is down or still starting.
   func listeningPort() -> UInt16? {
-    lock.withLock { listener != nil ? boundPort : nil }
+    lock.withLock {
+      guard let listener, listener.state == .ready else { return nil }
+      return boundPort
+    }
+  }
+
+  /// Closes and removes all pooled idle upstream sockets.
+  @discardableResult
+  func flushIdleUpstreams() -> Int {
+    let drained: [(wire: Wire, since: Date)] = lock.withLock {
+      defer { idle = [] }
+      return idle
+    }
+    for entry in drained { entry.wire.close() }
+    return drained.count
+  }
+
+  /// Flushes stale idle sockets on network changes; when the active interface or gateway changed,
+  /// closes active upstream sockets too so half-open TCP/WebSocket connections fail fast instead of
+  /// stalling until idle timeout, and recovers a dropped listener.
+  func handleNetworkPathChange(interfaceChanged: Bool) {
+    struct PathReset {
+      let drainedIdle: [(wire: Wire, since: Date)]
+      let closeable: [Wire]
+      let taintable: [Wire]
+      let shouldRecover: Bool
+    }
+    let reset = lock.withLock { () -> PathReset in
+      let drained = idle
+      idle = []
+      let upstreams = Array(activeUpstreams.values.map(\.wire))
+      let needsRecovery = hasStarted && !stopped && listener?.state != .ready && listening == nil
+      return PathReset(
+        drainedIdle: drained,
+        closeable: interfaceChanged ? upstreams : [],
+        taintable: interfaceChanged ? [] : upstreams,
+        shouldRecover: needsRecovery
+      )
+    }
+    for entry in reset.drainedIdle { entry.wire.close() }
+    for wire in reset.closeable { wire.close() }
+    for wire in reset.taintable { wire.markShouldNotReuse() }
+    if reset.shouldRecover { scheduleRecovery(immediate: true) }
+  }
+
+  /// Flushes sockets held across iOS background suspension and immediately restarts a listener
+  /// that iOS tore down while suspended.
+  func handleEnterForeground() {
+    let (drainedIdle, shouldRecover) = lock.withLock { () -> ([(wire: Wire, since: Date)], Bool) in
+      let drained = idle
+      idle = []
+      let needsRecovery = hasStarted && !stopped && listener?.state != .ready && listening == nil
+      return (drained, needsRecovery)
+    }
+    for entry in drainedIdle { entry.wire.close() }
+    if shouldRecover { scheduleRecovery(immediate: true) }
   }
 
   func stop() {
-    let (listener, idle) = lock.withLock {
+    let (listener, idle, active, timer) = lock.withLock {
       defer {
+        self.stopped = true
         self.listener = nil
         self.listening = nil
         self.idle = []
+        self.activeUpstreams = [:]
+        self.recoveryTimer = nil
       }
-      return (self.listener, self.idle)
+      return (self.listener, self.idle, Array(self.activeUpstreams.values.map(\.wire)), self.recoveryTimer)
     }
+    timer?.cancel()
     listener?.cancel()
     for entry in idle { entry.wire.close() }
+    for wire in active { wire.close() }
   }
 
   private func listen() async throws -> UInt16 {
+    let previousPort = lock.withLock { boundPort }
+    let port: UInt16
+    if let previousPort {
+      do {
+        port = try await startListener(requestedPort: previousPort)
+      } catch {
+        // iOS may have reclaimed the old port during suspension; fall back to an ephemeral port.
+        port = try await startListener(requestedPort: nil)
+      }
+    } else {
+      port = try await startListener(requestedPort: nil)
+    }
+    let portChangedCallback: ((UInt16) -> Void)? = lock.withLock {
+      boundPort = port
+      recoveryAttempt = 0
+      return previousPort != nil && previousPort != port ? onPortChangedHandler : nil
+    }
+    portChangedCallback?(port)
+    return port
+  }
+
+  private func startListener(requestedPort: UInt16?) async throws -> UInt16 {
     let tcp = NWProtocolTCP.Options()
     tcp.enableKeepalive = true
+    tcp.noDelay = true
     let parameters = NWParameters(tls: nil, tcp: tcp)
-    let requested = lock.withLock { boundPort }.flatMap(NWEndpoint.Port.init(rawValue:)) ?? .any
+    parameters.allowLocalEndpointReuse = true
+    let requested = requestedPort.flatMap(NWEndpoint.Port.init(rawValue:)) ?? .any
     parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: requested)
     let listener = try NWListener(using: parameters)
     lock.withLock { self.listener = listener }
@@ -173,36 +288,94 @@ final class T3PinnedForwarder {
         self.lock.withLock { self.clients -= 1 }
       }
     }
-    let port: UInt16 = try await withCheckedThrowingContinuation { continuation in
-      let started = Once()
-      listener.stateUpdateHandler = { [weak self, weak listener] state in
-        switch state {
-        case .ready:
-          if started.claim() { continuation.resume(returning: listener?.port?.rawValue ?? 0) }
-        case .failed, .cancelled:
-          if started.claim() {
-            continuation.resume(throwing: ForwarderError.connectFailed)
-          } else if let self, let listener {
-            self.dropped(listener)
+    do {
+      return try await withCheckedThrowingContinuation { continuation in
+        let started = Once()
+        listener.stateUpdateHandler = { [weak self, weak listener] state in
+          switch state {
+          case .ready:
+            if started.claim() { continuation.resume(returning: listener?.port?.rawValue ?? 0) }
+          case .failed, .cancelled:
+            if started.claim() {
+              continuation.resume(throwing: ForwarderError.connectFailed)
+            } else if let self, let listener {
+              self.dropped(listener)
+            }
+          default:
+            break
           }
-        default:
-          break
         }
+        listener.start(queue: queue)
       }
-      listener.start(queue: queue)
+    } catch {
+      lock.withLock { if self.listener === listener { self.listener = nil } }
+      listener.cancel()
+      throw error
     }
-    lock.withLock { boundPort = port }
-    return port
   }
 
-  /// The next `ensureListening` binds the same port again.
+  /// Drops a failed/cancelled listener and schedules automatic self-healing unless `stop()` ran.
   private func dropped(_ failed: NWListener) {
-    lock.withLock {
-      guard listener === failed else { return }
+    let shouldRecover = lock.withLock { () -> Bool in
+      guard listener === failed else { return false }
       listener = nil
       listening = nil
+      return hasStarted && !stopped
     }
     failed.cancel()
+    if shouldRecover { scheduleRecovery(immediate: false) }
+  }
+
+  private func scheduleRecovery(immediate: Bool) {
+    let (delay, oldTimer): (TimeInterval?, DispatchSourceTimer?) = lock.withLock {
+      guard hasStarted, !stopped, listener?.state != .ready, listening == nil else {
+        return (nil, nil)
+      }
+      let existing = recoveryTimer
+      recoveryTimer = nil
+      if immediate {
+        recoveryAttempt = 0
+        return (0, existing)
+      }
+      let attempt = recoveryAttempt
+      recoveryAttempt = min(attempt + 1, 6)
+      let base = min(recoveryMaxDelaySeconds, recoveryBaseDelaySeconds * pow(2.0, Double(attempt)))
+      let jitter = Double.random(in: 0.75...1.25)
+      return (base * jitter, existing)
+    }
+    oldTimer?.cancel()
+    guard let delay else { return }
+    let timer = DispatchSource.makeTimerSource(queue: queue)
+    timer.schedule(deadline: .now() + delay)
+    timer.setEventHandler { [weak self] in
+      guard let self else { return }
+      let shouldRun = self.lock.withLock { () -> Bool in
+        self.recoveryTimer = nil
+        return self.hasStarted && !self.stopped && self.listener?.state != .ready && self.listening == nil
+      }
+      guard shouldRun else { return }
+      Task {
+        do {
+          _ = try await self.ensureListening()
+        } catch {
+          self.scheduleRecovery(immediate: false)
+        }
+      }
+    }
+    let replaced: DispatchSourceTimer? = lock.withLock {
+      guard hasStarted, !stopped else { return timer }
+      let previous = recoveryTimer
+      recoveryTimer = timer
+      return previous
+    }
+    replaced?.cancel()
+    if replaced !== timer { timer.resume() }
+  }
+
+  /// Test hook: simulates iOS cancelling/failing the listener in the background.
+  func simulateListenerDropForTesting() {
+    let current = lock.withLock { listener }
+    current?.cancel()
   }
 
   private func admitClient() -> Bool {
@@ -268,18 +441,22 @@ final class T3PinnedForwarder {
     do {
       try await client.write(rewriteResponse(response, target: upstreamHead.requestLine?.1 ?? "/").bytes)
       if response.status == 101 {
+        markActiveUpstreamUpgraded(upstream)
         watchdog.unwatchUpstream(upstream)
         watchdog.stop()
         client.onActivity = nil
         await Self.pipe(client, upstream)
+        unregisterActiveUpstream(upstream)
         return false
       }
       try await Self.copyBody(framing, from: upstream, to: client)
     } catch {
+      unregisterActiveUpstream(upstream)
       upstream.close()
       throw error
     }
     watchdog.unwatchUpstream(upstream)
+    unregisterActiveUpstream(upstream)
     if framing != .untilClose && !response.closesConnection {
       release(upstream)
     } else {
@@ -303,8 +480,19 @@ final class T3PinnedForwarder {
       if let pooled {
         upstream = pooled
       } else {
-        upstream = try await Wire.openTls(host: host, port: port, timeout: upstreamConnectTimeoutSeconds, queue: queue)
+        upstream = try await Wire.openTls(
+          host: host,
+          port: port,
+          timeout: upstreamConnectTimeoutSeconds,
+          viabilityGrace: viabilityGrace,
+          queue: queue
+        )
+        upstream.setBetterPathHandler { [weak self, weak upstream] in
+          guard let self, let upstream else { return }
+          self.handleBetterPath(for: upstream)
+        }
       }
+      registerActiveUpstream(upstream)
       watchdog.watchUpstream(upstream)
       do {
         try await upstream.write(head.bytes)
@@ -312,6 +500,7 @@ final class T3PinnedForwarder {
         return (upstream, try await Self.finalResponseHead(upstream, client))
       } catch {
         watchdog.unwatchUpstream(upstream)
+        unregisterActiveUpstream(upstream)
         upstream.close()
         guard pooled != nil, framing == .none, ["GET", "HEAD"].contains(head.method) else { throw error }
         allowReuse = false
@@ -332,22 +521,65 @@ final class T3PinnedForwarder {
     }
   }
 
+  private func registerActiveUpstream(_ wire: Wire) {
+    lock.withLock { activeUpstreams[ObjectIdentifier(wire)] = ActiveUpstream(wire: wire, upgraded: false) }
+  }
+
+  private func markActiveUpstreamUpgraded(_ wire: Wire) {
+    let shouldClose = lock.withLock { () -> Bool in
+      let key = ObjectIdentifier(wire)
+      guard var entry = activeUpstreams[key] else { return false }
+      entry.upgraded = true
+      activeUpstreams[key] = entry
+      return wire.shouldNotReuse
+    }
+    if shouldClose { wire.close() }
+  }
+
+  private func unregisterActiveUpstream(_ wire: Wire) {
+    lock.withLock { _ = activeUpstreams.removeValue(forKey: ObjectIdentifier(wire)) }
+  }
+
+  /// When iOS surfaces a better path (e.g. cellular replacing weak Wi-Fi), drop idle sockets and
+  /// upgraded 101 pipes immediately so clients migrate, while short HTTP calls finish cleanly and
+  /// close on release.
+  private func handleBetterPath(for wire: Wire) {
+    let shouldClose = lock.withLock { () -> Bool in
+      if let index = idle.firstIndex(where: { $0.wire === wire }) {
+        idle.remove(at: index)
+        return true
+      }
+      if activeUpstreams[ObjectIdentifier(wire)]?.upgraded == true {
+        return true
+      }
+      return false
+    }
+    if shouldClose { wire.close() }
+  }
+
   private func takeIdle() -> Wire? {
-    lock.withLock {
+    var stale: [Wire] = []
+    let candidate: Wire? = lock.withLock {
       let now = Date()
       while let last = idle.last {
         idle.removeLast()
         if now.timeIntervalSince(last.since) < upstreamIdleSeconds,
+           !last.wire.shouldNotReuse,
+           !last.wire.isClosed,
            last.wire.pin == HostKeyPins.shared.pin(host: host, port: port) { return last.wire }
-        last.wire.close()
+        stale.append(last.wire)
       }
       return nil
     }
+    for wire in stale { wire.close() }
+    return candidate
   }
 
   private func release(_ wire: Wire) {
     let kept = lock.withLock {
-      guard idle.count < maxIdleUpstreams else { return false }
+      guard !stopped, !wire.shouldNotReuse, !wire.isClosed, idle.count < maxIdleUpstreams else {
+        return false
+      }
       idle.append((wire, Date()))
       return true
     }
@@ -600,17 +832,82 @@ struct HttpHead {
 final class Wire {
   private let connection: NWConnection
   let pin: String?
-  var onActivity: (() -> Void)?
+  private let lock = NSLock()
+  private var _onActivity: (() -> Void)?
+  private var _shouldNotReuse = false
+  private var _closed = false
+  private var betterPathSeen = false
+  private var onBetterPathHandler: (() -> Void)?
+  private var viabilityTimer: DispatchSourceTimer?
   private var buffer: [UInt8] = []
   private var ended = false
+
+  var onActivity: (() -> Void)? {
+    get { lock.withLock { _onActivity } }
+    set { lock.withLock { _onActivity = newValue } }
+  }
+
+  var shouldNotReuse: Bool { lock.withLock { _shouldNotReuse } }
+  var isClosed: Bool { lock.withLock { _closed } }
 
   init(_ connection: NWConnection, pin: String? = nil) {
     self.connection = connection
     self.pin = pin
   }
 
+  func markShouldNotReuse() {
+    lock.withLock { _shouldNotReuse = true }
+  }
+
+  func setBetterPathHandler(_ handler: (() -> Void)?) {
+    let invokeNow = lock.withLock { () -> Bool in
+      onBetterPathHandler = handler
+      return betterPathSeen && !_closed && handler != nil
+    }
+    if invokeNow { handler?() }
+  }
+
+  private func handleBetterPathAvailable() {
+    let handler = lock.withLock { () -> (() -> Void)? in
+      _shouldNotReuse = true
+      betterPathSeen = true
+      return _closed ? nil : onBetterPathHandler
+    }
+    handler?()
+  }
+
+  private func handleViabilityChange(_ isViable: Bool, grace: TimeInterval, queue: DispatchQueue) {
+    if isViable {
+      let existing = lock.withLock { () -> DispatchSourceTimer? in
+        defer { viabilityTimer = nil }
+        return viabilityTimer
+      }
+      existing?.cancel()
+      return
+    }
+    let timer = DispatchSource.makeTimerSource(queue: queue)
+    timer.schedule(deadline: .now() + grace)
+    timer.setEventHandler { [weak self] in
+      self?.close()
+    }
+    let previous: DispatchSourceTimer? = lock.withLock {
+      guard !_closed else { return timer }
+      let old = viabilityTimer
+      viabilityTimer = timer
+      return old
+    }
+    previous?.cancel()
+    if previous !== timer { timer.resume() }
+  }
+
   /// Opens TLS to a pinned origin. The handshake succeeds only when the leaf's key matches the pin.
-  static func openTls(host: String, port: Int, timeout: Int, queue: DispatchQueue) async throws -> Wire {
+  static func openTls(
+    host: String,
+    port: Int,
+    timeout: Int,
+    viabilityGrace: TimeInterval = viabilityGraceSeconds,
+    queue: DispatchQueue
+  ) async throws -> Wire {
     let tls = NWProtocolTLS.Options()
     let verdicts = VerdictBox()
     sec_protocol_options_set_verify_block(tls.securityProtocolOptions, { _, trust, complete in
@@ -622,7 +919,11 @@ final class Wire {
     }, queue)
     let tcp = NWProtocolTCP.Options()
     tcp.connectionTimeout = timeout
+    tcp.noDelay = true
     tcp.enableKeepalive = true
+    tcp.keepaliveIdle = upstreamKeepaliveIdleSeconds
+    tcp.keepaliveInterval = upstreamKeepaliveIntervalSeconds
+    tcp.keepaliveCount = upstreamKeepaliveCount
     guard let endpointPort = NWEndpoint.Port(rawValue: UInt16(port)) else { throw ForwarderError.connectFailed }
     let connection = NWConnection(
       host: NWEndpoint.Host(host), port: endpointPort, using: NWParameters(tls: tls, tcp: tcp)
@@ -650,11 +951,35 @@ final class Wire {
       connection.cancel()
       throw ForwarderError.hostKeyMismatch
     }
-    return Wire(connection, pin: verdicts.pin)
+    let wire = Wire(connection, pin: verdicts.pin)
+    connection.stateUpdateHandler = { [weak wire] state in
+      switch state {
+      case .failed, .cancelled:
+        wire?.close()
+      default:
+        break
+      }
+    }
+    connection.viabilityUpdateHandler = { [weak wire] isViable in
+      wire?.handleViabilityChange(isViable, grace: viabilityGrace, queue: queue)
+    }
+    connection.betterPathUpdateHandler = { [weak wire] betterPathAvailable in
+      if betterPathAvailable { wire?.handleBetterPathAvailable() }
+    }
+    return wire
   }
 
   func close() {
-    connection.cancel()
+    let (shouldCancel, timer) = lock.withLock { () -> (Bool, DispatchSourceTimer?) in
+      if _closed { return (false, nil) }
+      _closed = true
+      onBetterPathHandler = nil
+      let existing = viabilityTimer
+      viabilityTimer = nil
+      return (true, existing)
+    }
+    timer?.cancel()
+    if shouldCancel { connection.cancel() }
   }
 
   /// Bytes read past the last parsed head, handed over when the connection changes protocol.
@@ -707,10 +1032,11 @@ final class Wire {
   }
 
   func write(_ bytes: [UInt8]) async throws {
+    let activity = onActivity
     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
       connection.send(content: Data(bytes), completion: .contentProcessed { error in
         if let error { continuation.resume(throwing: error) } else {
-          self.onActivity?()
+          activity?()
           continuation.resume()
         }
       })

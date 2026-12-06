@@ -26,9 +26,9 @@ import {
 import { terminateRelayTls } from "./relayTls.ts";
 
 const NO_BYTES = new Uint8Array();
-const KEEPALIVE_MS = 30_000;
-const PING_INTERVAL_MS = 10_000;
-const DEAD_AFTER_MS = 30_000;
+const KEEPALIVE_MS = 10_000;
+const PING_INTERVAL_MS = 5_000;
+const DEAD_AFTER_MS = 15_000;
 
 export interface MuxLinkHandlers {
   /** The relay does not know `snow-relay-mux/1`. Nothing was opened, so the caller may use the legacy pool. */
