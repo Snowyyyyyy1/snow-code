@@ -123,12 +123,16 @@ describe("bot work style", () => {
     for (const style of ["threads", "mixed"] as const) {
       const rules = botWorkStyleRules(style, mainThreadId);
       assert.include(rules, "t3_thread_launch");
+      assert.include(rules, "modelSelection");
+      assert.include(rules, "orchestrator_capabilities");
+      assert.include(rules, "NOT delegate_task");
       assert.include(rules, "report back to this thread (main-thread)");
       assert.include(rules, 't3_thread_send using mode: "queue"');
     }
     assert.include(botWorkStyleRules("threads", mainThreadId), "do not do the work here");
     assert.include(botWorkStyleRules("mixed", mainThreadId), "Do quick work here");
     assert.notInclude(botWorkStyleRules("here", mainThreadId), "t3_thread_launch");
+    assert.notInclude(botWorkStyleRules("here", mainThreadId), "NOT delegate_task");
     assert.notInclude(botWorkStyleRules("here", mainThreadId), 'mode: "queue"');
   });
 

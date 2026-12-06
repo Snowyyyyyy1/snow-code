@@ -14,6 +14,7 @@ export interface T3CodeToolAvailability {
   readonly browser: boolean;
   readonly device: boolean;
   readonly nativeSubagents?: boolean;
+  readonly botMainThreadHandoff?: boolean;
 }
 
 const normalizeAvailability = (
@@ -46,7 +47,10 @@ export function buildCodexAdditionalContext(
   // Split values to fit per-entry caps; number keys because Codex emits them in key order.
   return {
     ...Object.fromEntries(
-      t3CodeOrchestrationSections(availability.nativeSubagents).map((section, index) => [
+      t3CodeOrchestrationSections({
+        nativeSubagents: availability.nativeSubagents,
+        botMainThreadHandoff: availability.botMainThreadHandoff,
+      }).map((section, index) => [
         `t3_code_orchestration_${String(index + 1).padStart(2, "0")}`,
         { kind: "application" as const, value: section },
       ]),

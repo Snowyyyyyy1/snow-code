@@ -128,6 +128,7 @@ import * as PortScanner from "../../preview/PortScanner.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import { isBotMainThreadHandoffIdentity } from "@t3tools/provider-core/server/orchestrationInstructions";
 import {
   buildCodexAdditionalContext,
   buildCodexBotIdentityContext,
@@ -1019,6 +1020,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
               browser: input.browserToolsAvailable ?? true,
               device: input.deviceToolsAvailable ?? false,
               nativeSubagents: input.subscriptionSharing !== true,
+              botMainThreadHandoff: isBotMainThreadHandoffIdentity(input.botIdentity),
             },
           )
         : undefined;

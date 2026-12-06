@@ -1,5 +1,9 @@
 // No T3 imports inside the string; resolve Pi and typebox from the user's Pi install.
-import { T3_CODE_ORCHESTRATION_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
+import {
+  BOT_MAIN_THREAD_HANDOFF_PATTERN,
+  T3_CODE_ORCHESTRATION_INSTRUCTIONS,
+  t3CodeOrchestrationInstructions,
+} from "@t3tools/provider-core/server/orchestrationInstructions";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 
 export const PI_T3_MCP_EXTENSION_FILENAME = "pi-t3-mcp-extension.ts";
@@ -28,6 +32,8 @@ const TOKEN_ENV = ${JSON.stringify(T3_MCP_BEARER_ENV)};
 const RUNTIME_MODE_ENV = ${JSON.stringify(T3_PI_RUNTIME_MODE_ENV)};
 const EXTENSION_PATH_ENV = ${JSON.stringify(T3_PI_MCP_EXTENSION_PATH_ENV)};
 const ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim())};
+const BOT_HANDOFF_ORCHESTRATION_INSTRUCTIONS = ${JSON.stringify(t3CodeOrchestrationInstructions({ botMainThreadHandoff: true }).trim())};
+const BOT_MAIN_THREAD_HANDOFF_PATTERN = ${BOT_MAIN_THREAD_HANDOFF_PATTERN.toString()};
 const PULL_REQUEST_LINKING_INSTRUCTIONS = ${JSON.stringify(PULL_REQUEST_LINKING_INSTRUCTIONS)};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_T3_SERVICE_TIER_COMMAND)};
 const BOT_IDENTITY_COMMAND = ${JSON.stringify(PI_T3_BOT_IDENTITY_COMMAND)};
@@ -499,19 +505,20 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
 
   // Set below only when T3's MCP server is reachable; the bot identity applies either way.
   let orchestration:
-    | { readonly instructions: string; readonly reconcile: (ctx: ExtensionContext) => void }
+    | { readonly instructions: (botIdentity: string | undefined) => string; readonly reconcile: (ctx: ExtensionContext) => void }
     | undefined;
   // Keep guidance in the system prompt so leading slash commands still expand.
   pi.on("before_agent_start", (event, ctx) => {
     orchestration?.reconcile(ctx);
-    const added = [orchestration?.instructions, botIdentity].filter(
+    const orchestrationInstructions = orchestration?.instructions(botIdentity);
+    const added = [orchestrationInstructions, botIdentity].filter(
       (part): part is string => part !== undefined,
     );
     if (added.length === 0) return undefined;
     const sections = event.systemPromptOptions?.sections;
     if (sections && typeof sections === "object" && event.systemPromptOptions?.forceSystemPrompt === undefined) {
       // A full prompt override bypasses Pi's later section rendering.
-      if (orchestration !== undefined) sections.t3_code_orchestration = orchestration.instructions;
+      if (orchestrationInstructions !== undefined) sections.t3_code_orchestration = orchestrationInstructions;
       if (botIdentity !== undefined) sections.t3_bot_identity = botIdentity;
       return undefined;
     }
@@ -691,7 +698,12 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   });
 
   orchestration = {
-    instructions: ORCHESTRATION_INSTRUCTIONS + "\\n\\n" + PULL_REQUEST_LINKING_INSTRUCTIONS,
+    instructions: (currentBotIdentity) =>
+      (currentBotIdentity !== undefined && BOT_MAIN_THREAD_HANDOFF_PATTERN.test(currentBotIdentity)
+        ? BOT_HANDOFF_ORCHESTRATION_INSTRUCTIONS
+        : ORCHESTRATION_INSTRUCTIONS) +
+      "\\n\\n" +
+      PULL_REQUEST_LINKING_INSTRUCTIONS,
     reconcile: reconcileDiscovery,
   };
 }
