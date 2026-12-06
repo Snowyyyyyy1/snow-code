@@ -25,6 +25,7 @@ import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as PeerLinks from "./PeerLinks.ts";
+import * as PeerTransport from "./PeerTransport.ts";
 
 /** Long enough for the client to reach the linked environment and redeem it, and no longer. */
 const CLIENT_PAIRING_TTL = Duration.minutes(3);
@@ -175,7 +176,10 @@ const make = Effect.gen(function* () {
 
   /** Asks the linked environment for a pairing; `payload` says for whom. */
   const ask = Effect.fn("PeerClientPairing.ask")(function* (
-    input: { readonly environmentId: PeerLinkClientPairingInput["environmentId"] },
+    input: {
+      readonly environmentId: PeerLinkClientPairingInput["environmentId"];
+      readonly acceptsHostKeyPin?: boolean;
+    },
     sessionId: AuthSessionId,
     payload: (clientLabel: string) => PeerLinkClientPairingRequest,
   ) {
@@ -217,8 +221,10 @@ const make = Effect.gen(function* () {
       return unsupported("unreachable");
     }
     const peer = resolved.success;
-    // The recipient has not advertised that it can redeem a credential with a pin.
-    if (peer.hostKeyPin !== undefined) return unsupported("version", peer.link.label);
+    // Only a client that explicitly advertises host-key pin support may redeem a pinned peer's credential.
+    if (peer.hostKeyPin !== undefined && input.acceptsHostKeyPin !== true) {
+      return unsupported("version", peer.link.label);
+    }
     const request = payload(yield* clientLabelOf(sessionId));
     if (
       peer.capabilities.linkClientPairing !== true ||
@@ -227,8 +233,9 @@ const make = Effect.gen(function* () {
     ) {
       return unsupported("version", peer.link.label);
     }
+    const client = yield* PeerTransport.httpClientFor(httpClient, peer.url, peer.hostKeyPin);
     const api = yield* HttpApiClient.make(ClientPairingApi, { baseUrl: peer.url }).pipe(
-      Effect.provideService(HttpClient.HttpClient, httpClient),
+      Effect.provideService(HttpClient.HttpClient, client),
     );
     return yield* api.peerLink
       .clientPairing({
@@ -241,16 +248,28 @@ const make = Effect.gen(function* () {
           type: "credential",
           environmentId,
           label: peer.link.label,
-          urls,
+          urls:
+            peer.hostKeyPin === undefined
+              ? urls
+              : [peer.url, ...urls.filter((url) => url !== peer.url)],
+          ...(peer.hostKeyPin === undefined ? {} : { hostKeyPin: peer.hostKeyPin }),
           credential: issued.credential,
           expiresAt: issued.expiresAt,
         })),
         // No cause is logged or returned: a response this version cannot read may hold the credential.
-        Effect.catchTags({
-          HttpClientError: () => Effect.succeed(unsupported("unreachable", peer.link.label)),
-          TimeoutError: () => Effect.succeed(unsupported("unreachable", peer.link.label)),
+        Effect.catch((error) => {
+          if (PeerTransport.isPinMismatch(error)) {
+            return Effect.fail(PeerTransport.pinFailure(peer.url));
+          }
+          return Effect.succeed(
+            unsupported(
+              error._tag === "HttpClientError" || error._tag === "TimeoutError"
+                ? "unreachable"
+                : "refused",
+              peer.link.label,
+            ),
+          );
         }),
-        Effect.orElseSucceed(() => unsupported("refused", peer.link.label)),
       );
   });
 

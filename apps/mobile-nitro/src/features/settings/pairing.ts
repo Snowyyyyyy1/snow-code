@@ -1,4 +1,6 @@
+import { HostKeyPin } from "@t3tools/contracts";
 import { readHostedPairingRequest, readPairingAppLink } from "@t3tools/shared/remote";
+import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
@@ -6,6 +8,7 @@ import { m } from "../../i18n/messages.ts";
 // apps/mobile's features/connection/pairing.ts.
 
 const MOBILE_PAIRING_URL_PARAM = "pairingUrl";
+const isHostKeyPin = Schema.is(HostKeyPin);
 
 function isIpLiteral(host: string): boolean {
   try {
@@ -21,15 +24,14 @@ function isIpLiteral(host: string): boolean {
   }
 }
 
-export function buildPairingUrl(host: string, code: string, hostKey?: string): string {
+export function buildPairingUrl(host: string, code: string, hostKeyPin?: HostKeyPin): string {
   const h = host.trim();
   const c = code.trim();
-  const k = hostKey?.trim() ?? "";
   if (!h) return "";
   if (!c) return h;
-  const hashEntries: Array<[string, string]> = [["token", c]];
-  if (k) hashEntries.push(["hostKey", k]);
-  const hash = new URLSearchParams(hashEntries).toString();
+  const hashParams = new URLSearchParams([["token", c]]);
+  if (hostKeyPin !== undefined) hashParams.set("hostKey", hostKeyPin);
+  const hash = hashParams.toString();
   try {
     const url = new URL(h.includes("://") ? h : `${isIpLiteral(h) ? "http" : "https"}://${h}`);
     // The code goes to the address shown, so a query cannot name another destination.
@@ -41,20 +43,25 @@ export function buildPairingUrl(host: string, code: string, hostKey?: string): s
   }
 }
 
-export function parsePairingUrl(url: string): { host: string; code: string; hostKey?: string } {
+export function parsePairingUrl(url: string): {
+  readonly host: string;
+  readonly code: string;
+  readonly hostKey?: HostKeyPin;
+} {
   const trimmed = url.trim();
   if (!trimmed) return { host: "", code: "" };
   const unwrapped = readPairingAppLink(trimmed) ?? trimmed;
   try {
     const parsed = new URL(unwrapped);
     const hashParams = new URLSearchParams(parsed.hash.slice(1));
-    const hostKey = hashParams.get("hostKey")?.trim() || undefined;
+    const rawHostKey = hashParams.get("hostKey")?.trim();
+    const hostKey = rawHostKey !== undefined && isHostKeyPin(rawHostKey) ? rawHostKey : undefined;
     const hosted = readHostedPairingRequest(parsed);
     if (hosted) {
       return {
         host: hosted.host.replace(/\/$/, ""),
         code: hosted.token,
-        ...(hostKey ? { hostKey } : {}),
+        ...(hostKey === undefined ? {} : { hostKey }),
       };
     }
     const hashToken = hashParams.get("token");
@@ -66,7 +73,7 @@ export function parsePairingUrl(url: string): { host: string; code: string; host
     return {
       host: parsed.toString().replace(/\/$/, ""),
       code,
-      ...(hostKey ? { hostKey } : {}),
+      ...(hostKey === undefined ? {} : { hostKey }),
     };
   } catch {
     return { host: trimmed, code: "" };

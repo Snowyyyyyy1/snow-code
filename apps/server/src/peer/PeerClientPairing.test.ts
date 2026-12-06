@@ -1,5 +1,12 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Local TLS proxy tests pinned peer client pairing.
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeHttp from "node:http";
+import * as NodeHttps from "node:https";
+
 import { NodeHttpServer } from "@effect/platform-node";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeCryptoPlatform from "@effect/platform-node/NodeCrypto";
+import { hostKeyPinFromSpkiDer } from "@t3tools/shared/hostKeyPin";
 import {
   AuthAccessWriteScope,
   type AuthEnvironmentScope,
@@ -57,7 +64,7 @@ const serveBox = (descriptor: ExecutionEnvironmentDescriptor = box) =>
   );
 
 /** The laptop: its links, its own clients, and what answers a client asking to pair with a link. */
-const makeLaptopWithPin = (pin?: HostKeyPin) =>
+const makeLaptopWithPin = (pin?: HostKeyPin, resolvedUrl?: string) =>
   Effect.gen(function* () {
     const linking = yield* Layer.build(layerLinkingEnvironment(laptop));
     const authContext = yield* Layer.build(layerEnvironmentAuth("t3-peer-link-here-auth-"));
@@ -72,7 +79,13 @@ const makeLaptopWithPin = (pin?: HostKeyPin) =>
             : {
                 ...links,
                 resolve: (id) =>
-                  links.resolve(id).pipe(Effect.map((peer) => ({ ...peer, hostKeyPin: pin }))),
+                  links.resolve(id).pipe(
+                    Effect.map((peer) => ({
+                      ...peer,
+                      ...(resolvedUrl === undefined ? {} : { url: resolvedUrl }),
+                      hostKeyPin: pin,
+                    })),
+                  ),
               },
         ),
       ),
@@ -201,6 +214,68 @@ it.effect("does not mint a credential for a pinned peer without recipient pin su
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("mints a credential with hostKeyPin when the client accepts host-key pinning", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveBox();
+      const key = NodeFS.readFileSync(new URL("./fixtures/pinned-host-key.pem", import.meta.url));
+      const cert = NodeFS.readFileSync(new URL("./fixtures/pinned-host-cert.pem", import.meta.url));
+      const pin = hostKeyPinFromSpkiDer(
+        new NodeCrypto.X509Certificate(cert).publicKey.export({ type: "spki", format: "der" }),
+      );
+      const upstream = new URL(b.url);
+      const proxy = yield* Effect.acquireDisposable(
+        Effect.promise(async () => {
+          const server = NodeHttps.createServer({ key, cert }, (req, res) => {
+            const forwarded = NodeHttp.request(
+              {
+                hostname: upstream.hostname,
+                port: upstream.port,
+                path: req.url,
+                method: req.method,
+                headers: req.headers,
+              },
+              (upstreamRes) => {
+                res.writeHead(upstreamRes.statusCode ?? 502, upstreamRes.headers);
+                upstreamRes.pipe(res);
+              },
+            );
+            req.pipe(forwarded);
+          });
+          await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+          const address = server.address();
+          if (address === null || typeof address === "string") {
+            throw new Error("Expected TCP address");
+          }
+          return {
+            origin: `https://127.0.0.1:${address.port}`,
+            [Symbol.asyncDispose]: () =>
+              new Promise<void>((resolve) => server.close(() => resolve())),
+          };
+        }),
+      );
+
+      const a = yield* makeLaptopWithPin(pin, proxy.origin);
+      yield* linkTo(a.links, b, "full-access");
+      const phone = yield* a.client(AuthStandardClientScopes);
+
+      const result = yield* a.pairing.request(
+        { environmentId: box.environmentId, acceptsHostKeyPin: true },
+        phone,
+      );
+      if (result.type !== "credential") return yield* Effect.die(result);
+      expect(result).toMatchObject({
+        type: "credential",
+        environmentId: box.environmentId,
+        label: "Box",
+        hostKeyPin: pin,
+      });
+      expect(result.urls[0]).toBe(proxy.origin);
+      expect(yield* b.auth.listPairingLinks()).toMatchObject([{ label: "Phone · via Laptop" }]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect.each(["auto"] as const)(
   "a %s link cannot pair a client, even when the linking environment is bypassed",
   (access: AuthMcpClientAccess) =>
@@ -251,7 +326,7 @@ it.effect("only a full-access link's own session reaches the box's pairing route
             getDescriptor: Effect.succeed(box),
           }),
         ),
-        Layer.provide(NodeCrypto.layer),
+        Layer.provide(NodeCryptoPlatform.layer),
         Layer.build,
       );
       const thread = yield* Context.get(registry, McpSessionRegistry.McpSessionRegistry).issue({

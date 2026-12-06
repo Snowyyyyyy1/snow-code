@@ -5,7 +5,7 @@ import {
   createEnvironmentShellAtoms,
   createEnvironmentSnapshotAtom,
 } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, HostKeyPin } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
@@ -63,7 +63,11 @@ export const connectExpectedPairingUrl = createRuntimeCommand(connectionAtomRunt
 
 export const reachesEnvironment = createRuntimeCommand(connectionAtomRuntime, {
   label: "nitro:connection:reaches-environment",
-  execute: (input: { readonly host: string; readonly environmentId: EnvironmentId }) =>
+  execute: (input: {
+    readonly host: string;
+    readonly environmentId: EnvironmentId;
+    readonly hostKeyPin?: HostKeyPin;
+  }) =>
     ConnectionOnboarding.ConnectionOnboarding.pipe(
       Effect.flatMap((onboarding) => onboarding.reaches(input)),
     ),

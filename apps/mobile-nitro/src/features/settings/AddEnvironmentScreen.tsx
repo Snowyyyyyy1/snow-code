@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { hasRelayRoute } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type { HostKeyPin } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
@@ -54,7 +55,7 @@ export function AddEnvironmentScreen() {
   const [prefilledFrom, setPrefilledFrom] = useState(linkedPairingUrl);
   const [host, setHost] = useState(() => parsePairingUrl(linkedPairingUrl).host);
   const [code, setCode] = useState(() => parsePairingUrl(linkedPairingUrl).code);
-  const [hostKey, setHostKey] = useState<string | undefined>(
+  const [hostKey, setHostKey] = useState<HostKeyPin | undefined>(
     () => parsePairingUrl(linkedPairingUrl).hostKey,
   );
   // Remounts the uncontrolled fields when a scan or a pasted link fills them.
@@ -69,7 +70,7 @@ export function AddEnvironmentScreen() {
   const fill = (next: {
     readonly host: string;
     readonly code: string;
-    readonly hostKey?: string;
+    readonly hostKey?: HostKeyPin;
   }) => {
     setHost(next.host);
     setCode(next.code);

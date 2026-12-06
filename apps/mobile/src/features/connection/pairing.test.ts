@@ -1,9 +1,10 @@
+import { HostKeyPin } from "@t3tools/contracts";
 import { resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import { describe, expect, it } from "vite-plus/test";
 
 import { buildPairingUrl, extractPairingUrlFromQrPayload, parsePairingUrl } from "./pairing";
 
-const SAMPLE_HOST_KEY = `sha256/${"a".repeat(43)}`;
+const SAMPLE_HOST_KEY = HostKeyPin.make(`sha256/${"a".repeat(43)}`);
 
 describe("buildPairingUrl", () => {
   it("uses HTTP for a schemeless IP address", () => {
