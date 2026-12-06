@@ -2,7 +2,7 @@
 // listens on loopback and carries each connection to the host over QUIC. A sidecar starts only
 // when the renderer asks for a route the host advertised, and stops by itself once unused.
 import type { IrohDirectEndpoint } from "@t3tools/contracts";
-import { IrohRelay } from "@t3tools/contracts";
+import { irohEndpointKey, IrohRelay } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -24,7 +24,7 @@ const SidecarEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("listening"), port: Schema.Int }),
   Schema.Struct({ type: Schema.Literal("path"), direct: Schema.Boolean, rttMs: Schema.Number }),
   Schema.Struct({ type: Schema.Literal("disconnected"), reason: Schema.String }),
-  Schema.Struct({ type: Schema.Literal("idle") }),
+  Schema.Struct({ type: Schema.Literal("stopped"), reason: Schema.String }),
   Schema.Struct({ type: Schema.Literal("error"), message: Schema.String }),
 ]);
 const decodeSidecarEvent = Schema.decodeUnknownOption(SidecarEvent);
@@ -50,11 +50,6 @@ interface Forwarder {
   readonly state: SubscriptionRef.SubscriptionRef<ForwarderState>;
   readonly warm: Effect.Effect<void>;
 }
-
-const endpointKey = (endpoint: IrohDirectEndpoint) =>
-  [endpoint.nodeId, ...endpoint.relays.map((relay) => `${relay.url} ${relay.token ?? ""}`)].join(
-    "\n",
-  );
 
 export class DesktopIroh extends Context.Service<
   DesktopIroh,
@@ -141,8 +136,14 @@ const make = Effect.gen(function* () {
                 SubscriptionRef.update(state, (current) => ({ ...current, connected: false })),
               ),
             );
-          case "idle":
-            return Effect.void;
+          case "stopped":
+            // The sidecar exits next, which drops this forwarder so the next open starts another.
+            return event.reason === "idle"
+              ? Effect.void
+              : Effect.logWarning("Direct route forwarder stopped", {
+                  nodeId: endpoint.nodeId,
+                  reason: event.reason,
+                });
           case "error":
             return Effect.logWarning("t3-iroh failed to start", { message: event.message });
         }
@@ -157,7 +158,7 @@ const make = Effect.gen(function* () {
     path: string,
     endpoint: IrohDirectEndpoint,
   ) {
-    const key = endpointKey(endpoint);
+    const key = irohEndpointKey(endpoint);
     const state = yield* SubscriptionRef.make<ForwarderState>({
       port: undefined,
       connected: false,
@@ -185,7 +186,7 @@ const make = Effect.gen(function* () {
   const forwarderFor = (endpoint: IrohDirectEndpoint) =>
     spawnLock.withPermit(
       Effect.suspend(() => {
-        const existing = forwarders.get(endpointKey(endpoint));
+        const existing = forwarders.get(irohEndpointKey(endpoint));
         if (existing !== undefined) return Effect.succeedSome(existing);
         return Option.match(binary, {
           onNone: () => Effect.succeed(Option.none<Forwarder>()),

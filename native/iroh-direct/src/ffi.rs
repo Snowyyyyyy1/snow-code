@@ -90,7 +90,7 @@ fn start(config: &str) -> Result<serde_json::Value> {
                         state.rtt_ms = rtt_ms;
                     }
                     Event::Disconnected { .. } => state.connected = false,
-                    Event::Idle => state.stopped = true,
+                    Event::Stopped { .. } => state.stopped = true,
                     _ => {}
                 }
             }

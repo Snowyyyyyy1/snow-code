@@ -1,6 +1,6 @@
 //! `t3-iroh`: the desktop and server sidecar. Reads one JSON config line on stdin, writes JSON
 //! event lines on stdout, and exits when stdin closes so it never outlives its parent. A client
-//! dials its host again on each later `warm` line and exits after reporting `idle`.
+//! dials its host again on each later `warm` line and exits after reporting `stopped`.
 
 use std::{net::SocketAddr, path::PathBuf, time::Duration};
 
@@ -55,7 +55,7 @@ async fn main() {
             if stdout.write_all(&line).await.is_err() || stdout.flush().await.is_err() {
                 return;
             }
-            if event == Event::Idle {
+            if matches!(event, Event::Stopped { .. }) {
                 std::process::exit(0);
             }
         }

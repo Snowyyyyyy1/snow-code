@@ -8,6 +8,7 @@
 //! from the caller, and peers are dialed by the node id and relay that pairing pinned.
 
 use std::{
+    collections::HashMap,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     path::PathBuf,
     sync::{
@@ -20,15 +21,13 @@ use std::{
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayConfig, RelayMap, RelayMode, RelayUrl, SecretKey,
     TransportAddr, Watcher,
-    dns::{
-        BoxIter, DnsError, DnsResolver, FallbackMode, NameserverConfig, Resolver, TxtRecordData,
-    },
+    dns::{BoxIter, DnsError, DnsResolver, Resolver, TxtRecordData},
     endpoint::{Connection, QuicTransportConfig, RecvStream, SendStream, presets},
 };
 use serde::{Deserialize, Serialize};
 use tokio::{
-    io::{AsyncRead, AsyncWrite, AsyncWriteExt},
-    net::TcpListener,
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
     sync::{Mutex, Notify, mpsc},
 };
 
@@ -54,6 +53,9 @@ pub struct RelaySpec {
     /// The relay's `access.shared_token`, sent as `Authorization: Bearer`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<String>,
+    /// The relay's real addresses, which answer every lookup of its name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub addresses: Vec<IpAddr>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -80,8 +82,9 @@ pub enum Event {
     Path { direct: bool, rtt_ms: u64 },
     /// A client's QUIC connection closed; the next loopback connection or warm dials again.
     Disconnected { reason: String },
-    /// A client stopped because no loopback connection was open for its idle period.
-    Idle,
+    /// A client's forwarder stopped and accepts no more loopback connections: after its idle
+    /// period without one, after `stop`, or after its listener kept failing.
+    Stopped { reason: String },
 }
 
 pub type EventSink = mpsc::UnboundedSender<Event>;
@@ -130,7 +133,7 @@ async fn bind_with(
         .alpns(alpns)
         .relay_mode(RelayMode::Custom(parse_relays(&network.relays)?))
         .transport_config(transport)
-        .dns_resolver(DnsResolver::custom(FakeIpAwareResolver::new()));
+        .dns_resolver(DnsResolver::custom(RelayResolver::new(&network.relays)?));
     let builder = match &network.proxy_url {
         Some(url) if !url.is_empty() => builder.proxy_url(url.parse()?),
         _ => builder.proxy_from_env(),
@@ -422,6 +425,7 @@ async fn start_client_with(
     client.warm();
     tokio::spawn(forward(
         listener,
+        port,
         link,
         client.touched.clone(),
         client.stop.clone(),
@@ -430,8 +434,28 @@ async fn start_client_with(
     Ok(client)
 }
 
+/// Where a forwarder takes its loopback connections from; tests swap in failing listeners.
+trait Acceptor: Send + 'static {
+    fn accept(&mut self) -> impl Future<Output = std::io::Result<TcpStream>> + Send;
+}
+
+impl Acceptor for TcpListener {
+    async fn accept(&mut self) -> std::io::Result<TcpStream> {
+        TcpListener::accept(self).await.map(|(socket, _)| socket)
+    }
+}
+
+/// How long the forwarder backs off after an accept error, by consecutive failures. EMFILE and
+/// ECONNABORTED pass, so it keeps serving; a listener that fails this many times in a row
+/// (under a minute) is broken, and the forwarder stops and says so.
+fn accept_backoff(failures: u32) -> Option<Duration> {
+    const MAX_FAILURES: u32 = 40;
+    (failures < MAX_FAILURES).then(|| Duration::from_millis(10 << failures.min(7)))
+}
+
 async fn forward(
-    listener: TcpListener,
+    mut listener: impl Acceptor,
+    port: u16,
     link: Arc<Link>,
     touched: Arc<std::sync::Mutex<Instant>>,
     stop: Arc<Notify>,
@@ -442,11 +466,24 @@ async fn forward(
         let touched = touched.clone();
         move || *touched.lock().expect("touched lock") = Instant::now()
     };
-    loop {
+    let mut failures = 0;
+    let reason = loop {
         let idle_at = idle_stop.map(|idle| *touched.lock().expect("touched lock") + idle);
         tokio::select! {
             accepted = listener.accept() => {
-                let Ok((socket, _)) = accepted else { break };
+                let socket = match accepted {
+                    Ok(socket) => socket,
+                    Err(error) => {
+                        eprintln!("t3-iroh: accepting a loopback connection failed: {error}");
+                        let Some(backoff) = accept_backoff(failures) else {
+                            break format!("the loopback listener failed: {error}");
+                        };
+                        failures += 1;
+                        tokio::time::sleep(backoff).await;
+                        continue;
+                    }
+                };
+                failures = 0;
                 touch();
                 let _ = socket.set_nodelay(true);
                 let link = link.clone();
@@ -454,29 +491,82 @@ async fn forward(
                 let touch = touch.clone();
                 open.fetch_add(1, Ordering::SeqCst);
                 tokio::spawn(async move {
-                    match link.connection().await {
-                        Ok(connection) => match connection.open_bi().await {
-                            Ok((send, recv)) => splice(socket, send, recv).await,
-                            Err(error) => link.disconnected(error),
-                        },
-                        Err(error) => link.disconnected(error),
-                    }
+                    bridge(socket, port, &link).await;
                     open.fetch_sub(1, Ordering::SeqCst);
                     touch();
                 });
             }
-            () = stop.notified() => break,
+            () = stop.notified() => break "stopped".to_owned(),
             () = sleep_until(idle_at) => {
                 if open.load(Ordering::SeqCst) == 0 {
-                    let _ = link.events.send(Event::Idle);
-                    break;
+                    break "idle".to_owned();
                 }
                 touch();
             }
         }
-    }
+    };
     drop(listener);
+    let _ = link.events.send(Event::Stopped { reason });
     link.endpoint.close().await;
+}
+
+/// The longest first request head a loopback client may send before its bytes go to the host.
+const MAX_HEAD_BYTES: usize = 16 * 1024;
+const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Sends one loopback connection to the host on its own stream once its first request names
+/// this forwarder as its host. A web page that rebinds its own name to 127.0.0.1 can open the
+/// port, but its browser sends that name in `Host`, so it never reaches the host.
+async fn bridge(mut socket: TcpStream, port: u16, link: &Arc<Link>) {
+    let head = match tokio::time::timeout(HEAD_TIMEOUT, read_head(&mut socket)).await {
+        Ok(Ok(head)) if head_names_host(&head, port) => head,
+        Ok(Ok(_)) => {
+            let _ = socket
+                .write_all(b"HTTP/1.1 421 Misdirected Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+                .await;
+            return;
+        }
+        _ => return,
+    };
+    match link.connection().await {
+        Ok(connection) => match connection.open_bi().await {
+            Ok((mut send, recv)) => {
+                if send.write_all(&head).await.is_ok() {
+                    splice(socket, send, recv).await;
+                }
+            }
+            Err(error) => link.disconnected(error),
+        },
+        Err(error) => link.disconnected(error),
+    }
+}
+
+/// Reads until the end of the first request head, and returns it with whatever followed it.
+async fn read_head(socket: &mut TcpStream) -> std::io::Result<Vec<u8>> {
+    let mut head = Vec::with_capacity(1024);
+    loop {
+        if head.windows(4).any(|window| window == b"\r\n\r\n") {
+            return Ok(head);
+        }
+        if head.len() >= MAX_HEAD_BYTES || socket.read_buf(&mut head).await? == 0 {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+    }
+}
+
+fn head_names_host(head: &[u8], port: u16) -> bool {
+    let Ok(text) = std::str::from_utf8(head) else {
+        return false;
+    };
+    let Some((head, _)) = text.split_once("\r\n\r\n") else {
+        return false;
+    };
+    let expected = format!("127.0.0.1:{port}");
+    let mut hosts = head.split("\r\n").skip(1).filter_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.trim().eq_ignore_ascii_case("host").then(|| value.trim())
+    });
+    hosts.next() == Some(expected.as_str()) && hosts.next().is_none()
 }
 
 async fn sleep_until(deadline: Option<Instant>) {
@@ -486,77 +576,93 @@ async fn sleep_until(deadline: Option<Instant>) {
     }
 }
 
-/// Clash and Surge answer every name from 198.18.0.0/15 in Fake-IP mode and proxy the TCP
-/// connection behind it. UDP to such an address never reaches the relay, so QUIC address
-/// discovery and hole punching fail. When the system resolver answers only from that range,
-/// this resolver asks DNS-over-HTTPS resolvers by IP for the real addresses instead.
+/// Answers lookups of a relay's name with the addresses its settings pin, and every other name
+/// from the system resolver alone: iroh's default falls back to public DNS services when the
+/// system resolver fails, which would send the relay's name to a third party.
+///
+/// Clash and Surge in Fake-IP mode answer every name from 198.18.0.0/15 and proxy only TCP behind
+/// it, so QUIC address discovery to such an address never reaches the relay. Pinning the relay's
+/// real address in its settings avoids that without asking anyone else.
 #[derive(Debug, Clone)]
-struct FakeIpAwareResolver {
+struct RelayResolver {
     system: DnsResolver,
-    direct: DnsResolver,
+    pinned: Arc<HashMap<String, Vec<IpAddr>>>,
 }
-
-/// Public DNS-over-HTTPS resolvers, dialed by IP so no Fake-IP answer can redirect them.
-const DIRECT_DOH_RESOLVERS: [IpAddr; 2] = [
-    IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)),
-    IpAddr::V4(Ipv4Addr::new(223, 5, 5, 5)),
-];
 
 pub fn is_fake_ip(address: Ipv4Addr) -> bool {
     let [a, b, ..] = address.octets();
     a == 198 && (b == 18 || b == 19)
 }
 
-impl FakeIpAwareResolver {
-    fn new() -> Self {
+fn only_v4(addresses: impl IntoIterator<Item = IpAddr>) -> Vec<Ipv4Addr> {
+    addresses
+        .into_iter()
+        .filter_map(|address| match address {
+            IpAddr::V4(address) => Some(address),
+            IpAddr::V6(_) => None,
+        })
+        .collect()
+}
+
+fn only_v6(addresses: impl IntoIterator<Item = IpAddr>) -> Vec<Ipv6Addr> {
+    addresses
+        .into_iter()
+        .filter_map(|address| match address {
+            IpAddr::V6(address) => Some(address),
+            IpAddr::V4(_) => None,
+        })
+        .collect()
+}
+
+fn host_key(host: &str) -> String {
+    host.trim_end_matches('.').to_ascii_lowercase()
+}
+
+impl RelayResolver {
+    fn new(relays: &[RelaySpec]) -> Result<Self> {
+        let mut pinned = HashMap::new();
+        for relay in relays.iter().filter(|relay| !relay.addresses.is_empty()) {
+            let url: RelayUrl = relay.url.parse()?;
+            let host = url.host_str().ok_or("a relay URL needs a host")?;
+            pinned.insert(host_key(host), relay.addresses.clone());
+        }
+        Ok(Self::with_pinned(Arc::new(pinned)))
+    }
+
+    fn with_pinned(pinned: Arc<HashMap<String, Vec<IpAddr>>>) -> Self {
         Self {
-            system: DnsResolver::builder().with_system_defaults().build(),
-            direct: DIRECT_DOH_RESOLVERS
-                .into_iter()
-                .fold(DnsResolver::builder(), |builder, address| {
-                    builder.add_nameserver_config(NameserverConfig::https(address))
-                })
-                .with_fallback_mode(FallbackMode::Never)
+            system: DnsResolver::builder()
+                .with_system_defaults()
+                .disable_fallback()
                 .build(),
+            pinned,
         }
     }
 
-    async fn system_answers_fake_ip(&self, host: &str) -> Option<Vec<Ipv4Addr>> {
-        let answers: Vec<Ipv4Addr> = self
-            .system
-            .lookup_ipv4(host, DNS_TIMEOUT)
-            .await
-            .ok()?
-            .filter_map(|address| match address {
-                IpAddr::V4(address) => Some(address),
-                IpAddr::V6(_) => None,
-            })
-            .collect();
-        (!answers.is_empty() && answers.iter().all(|address| is_fake_ip(*address)))
-            .then_some(answers)
+    fn pinned(&self, host: &str) -> Option<&Vec<IpAddr>> {
+        self.pinned.get(&host_key(host))
     }
 }
 
-impl Resolver for FakeIpAwareResolver {
+impl Resolver for RelayResolver {
     fn lookup_ipv4(
         &self,
         host: String,
     ) -> n0_future::boxed::BoxFuture<std::result::Result<BoxIter<Ipv4Addr>, DnsError>> {
         let this = self.clone();
         Box::pin(async move {
-            let resolver = if this.system_answers_fake_ip(&host).await.is_some() {
-                &this.direct
-            } else {
-                &this.system
+            let answers = match this.pinned(&host) {
+                Some(addresses) => only_v4(addresses.iter().copied()),
+                None => {
+                    let answers = only_v4(this.system.lookup_ipv4(host.clone(), DNS_TIMEOUT).await?);
+                    if !answers.is_empty() && answers.iter().all(|address| is_fake_ip(*address)) {
+                        eprintln!(
+                            "t3-iroh: {host} resolves to a Fake-IP address; set the relay's IP address in its settings"
+                        );
+                    }
+                    answers
+                }
             };
-            let answers: Vec<Ipv4Addr> = resolver
-                .lookup_ipv4(host, DNS_TIMEOUT)
-                .await?
-                .filter_map(|address| match address {
-                    IpAddr::V4(address) => Some(address),
-                    IpAddr::V6(_) => None,
-                })
-                .collect();
             Ok(Box::new(answers.into_iter()) as BoxIter<Ipv4Addr>)
         })
     }
@@ -567,19 +673,10 @@ impl Resolver for FakeIpAwareResolver {
     ) -> n0_future::boxed::BoxFuture<std::result::Result<BoxIter<Ipv6Addr>, DnsError>> {
         let this = self.clone();
         Box::pin(async move {
-            let resolver = if this.system_answers_fake_ip(&host).await.is_some() {
-                &this.direct
-            } else {
-                &this.system
+            let answers = match this.pinned(&host) {
+                Some(addresses) => only_v6(addresses.iter().copied()),
+                None => only_v6(this.system.lookup_ipv6(host, DNS_TIMEOUT).await?),
             };
-            let answers: Vec<Ipv6Addr> = resolver
-                .lookup_ipv6(host, DNS_TIMEOUT)
-                .await?
-                .filter_map(|address| match address {
-                    IpAddr::V6(address) => Some(address),
-                    IpAddr::V4(_) => None,
-                })
-                .collect();
             Ok(Box::new(answers.into_iter()) as BoxIter<Ipv6Addr>)
         })
     }
@@ -597,11 +694,10 @@ impl Resolver for FakeIpAwareResolver {
 
     fn clear_cache(&self) {
         self.system.clear_cache();
-        self.direct.clear_cache();
     }
 
     fn reset(&self) -> Box<dyn Resolver> {
-        Box::new(Self::new())
+        Box::new(Self::with_pinned(self.pinned.clone()))
     }
 }
 
@@ -616,6 +712,7 @@ mod tests {
             RelaySpec {
                 url: url.to_string(),
                 token: None,
+                addresses: Vec::new(),
             },
             server,
         )
@@ -680,6 +777,11 @@ mod tests {
         (client, received)
     }
 
+    /// A request head naming the forwarder as its host, then `body`.
+    fn request(port: u16, body: &[u8]) -> Vec<u8> {
+        [format!("POST / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").as_bytes(), body].concat()
+    }
+
     async fn round_trip(port: u16, message: &[u8]) -> Vec<u8> {
         let mut socket = tokio::net::TcpStream::connect(("127.0.0.1", port))
             .await
@@ -699,12 +801,10 @@ mod tests {
         let (client, _events) = start_forwarder(&relay, node_id, None).await;
         let port = client.port;
 
-        let large = vec![7u8; 1 << 20];
-        let (first, second) = tokio::join!(
-            round_trip(port, b"GET /a HTTP/1.1\r\n\r\n"),
-            round_trip(port, &large),
-        );
-        assert_eq!(first, b"GET /a HTTP/1.1\r\n\r\n");
+        let small = request(port, b"");
+        let large = request(port, &vec![7u8; 1 << 20]);
+        let (first, second) = tokio::join!(round_trip(port, &small), round_trip(port, &large));
+        assert_eq!(first, small);
         assert_eq!(second, large);
     }
 
@@ -730,7 +830,7 @@ mod tests {
         tokio::spawn(serve_host(host.clone(), upstream.clone(), events));
         let (client, mut client_events) = start_forwarder(&relay, secret_key.public(), None).await;
         let port = client.port;
-        assert_eq!(round_trip(port, b"one").await, b"one");
+        assert_eq!(round_trip(port, &request(port, b"one")).await, request(port, b"one"));
 
         host.close().await;
         loop {
@@ -748,7 +848,7 @@ mod tests {
         .unwrap();
         let (events, _received) = mpsc::unbounded_channel();
         tokio::spawn(serve_host(restarted, upstream, events));
-        assert_eq!(round_trip(port, b"two").await, b"two");
+        assert_eq!(round_trip(port, &request(port, b"two")).await, request(port, b"two"));
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -762,20 +862,21 @@ mod tests {
         let mut held = tokio::net::TcpStream::connect(("127.0.0.1", client.port))
             .await
             .unwrap();
-        held.write_all(b"held").await.unwrap();
-        let mut echoed = [0u8; 4];
+        let held_request = request(client.port, b"held");
+        held.write_all(&held_request).await.unwrap();
+        let mut echoed = vec![0u8; held_request.len()];
         held.read_exact(&mut echoed).await.unwrap();
         tokio::time::sleep(idle * 3).await;
         assert!(
-            std::iter::from_fn(|| events.try_recv().ok()).all(|event| event != Event::Idle),
+            std::iter::from_fn(|| events.try_recv().ok()).all(|event| !matches!(event, Event::Stopped { .. })),
             "stopped while a loopback connection was open"
         );
 
         drop(held);
         let stopped = tokio::time::timeout(idle * 4, async {
             while let Some(event) = events.recv().await {
-                if event == Event::Idle {
-                    return true;
+                if let Event::Stopped { reason } = event {
+                    return reason == "idle";
                 }
             }
             false
@@ -787,6 +888,75 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    /// A listener whose first accepts fail, as they do once the process runs out of descriptors.
+    struct FailingFirst {
+        listener: TcpListener,
+        failures: usize,
+    }
+
+    impl Acceptor for FailingFirst {
+        async fn accept(&mut self) -> std::io::Result<TcpStream> {
+            if self.failures > 0 {
+                self.failures -= 1;
+                return Err(std::io::Error::from_raw_os_error(24)); // EMFILE
+            }
+            Acceptor::accept(&mut self.listener).await
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_forwarder_keeps_serving_after_accept_errors_and_reports_every_stop() {
+        let dir = tempdir();
+        let (relay, _server) = relay().await;
+        let (_host, node_id) = start_host(&relay, echo_upstream(dir.path())).await;
+        let (client, mut events) = start_forwarder(&relay, node_id, None).await;
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let stop = Arc::new(Notify::new());
+        tokio::spawn(forward(
+            FailingFirst {
+                listener,
+                failures: 3,
+            },
+            port,
+            client.link.clone(),
+            Arc::new(std::sync::Mutex::new(Instant::now())),
+            stop.clone(),
+            None,
+        ));
+
+        assert_eq!(round_trip(port, &request(port, b"after")).await, request(port, b"after"));
+        stop.notify_one();
+        let stopped = tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some(event) = events.recv().await {
+                if let Event::Stopped { reason } = event {
+                    return reason;
+                }
+            }
+            String::new()
+        })
+        .await;
+        assert_eq!(stopped.as_deref(), Ok("stopped"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_forwarder_only_bridges_requests_that_name_it_as_their_host() {
+        let dir = tempdir();
+        let (relay, _server) = relay().await;
+        let (_host, node_id) = start_host(&relay, echo_upstream(dir.path())).await;
+        let (client, _events) = start_forwarder(&relay, node_id, None).await;
+        let port = client.port;
+
+        let rebound = format!("GET / HTTP/1.1\r\nHost: attacker.example:{port}\r\n\r\n");
+        let answer = round_trip(port, rebound.as_bytes()).await;
+        assert!(answer.starts_with(b"HTTP/1.1 421"), "{}", String::from_utf8_lossy(&answer));
+        let doubled = format!(
+            "GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nhost: attacker.example\r\n\r\n"
+        );
+        assert!(round_trip(port, doubled.as_bytes()).await.starts_with(b"HTTP/1.1 421"));
+        assert_eq!(round_trip(port, &request(port, b"ok")).await, request(port, b"ok"));
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -809,6 +979,31 @@ mod tests {
         let target =
             EndpointAddr::from_parts(node_id, [TransportAddr::Relay(relay.url.parse().unwrap())]);
         assert!(client.connect(target, b"other/1").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_relay_name_resolves_to_its_pinned_address_and_nothing_falls_back_to_public_dns() {
+        let resolver = RelayResolver::new(&[RelaySpec {
+            url: "https://Relay.Example.invalid".into(),
+            token: None,
+            addresses: vec!["203.0.113.7".parse().unwrap(), "2001:db8::7".parse().unwrap()],
+        }])
+        .unwrap();
+
+        let v4: Vec<Ipv4Addr> = resolver
+            .lookup_ipv4("relay.example.invalid.".into())
+            .await
+            .unwrap()
+            .collect();
+        let v6: Vec<Ipv6Addr> = resolver
+            .lookup_ipv6("relay.example.invalid".into())
+            .await
+            .unwrap()
+            .collect();
+        assert_eq!(v4, [Ipv4Addr::new(203, 0, 113, 7)]);
+        assert_eq!(v6, ["2001:db8::7".parse::<Ipv6Addr>().unwrap()]);
+        // iroh's default fallback tier lists Cloudflare, Google and Quad9.
+        assert!(format!("{:?}", resolver.system).contains("fallback_nameservers: []"));
     }
 
     #[test]

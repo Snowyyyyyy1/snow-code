@@ -1,4 +1,4 @@
-import type { IrohDirectEndpoint, IrohDirectStatus } from "@t3tools/contracts";
+import { irohEndpointKey, type IrohDirectStatus } from "@t3tools/contracts";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -19,14 +19,9 @@ import {
  */
 const IROH_WARM_TIMEOUT_MS = 800;
 
-const endpointKey = (endpoint: IrohDirectEndpoint) =>
-  [endpoint.nodeId, ...endpoint.relays.map((relay) => `${relay.url} ${relay.token ?? ""}`)].join(
-    "\n",
-  );
-
 /** What a learner compares to tell whether the host's report changed. */
 export const irohStatusKey = (status: IrohDirectStatus | undefined) =>
-  status?.state === "online" ? endpointKey(status.endpoint) : (status?.state ?? "off");
+  status?.state === "online" ? irohEndpointKey(status.endpoint) : (status?.state ?? "off");
 
 /**
  * The credential an iroh route can borrow from the route it was learned over, if any. The route's
@@ -83,7 +78,7 @@ export function mergeIrohRoute(input: {
   if (
     existing.length === 1 &&
     currentProfile?._tag === "IrohConnectionProfile" &&
-    endpointKey(currentProfile.endpoint) === endpointKey(status.endpoint)
+    irohEndpointKey(currentProfile.endpoint) === irohEndpointKey(status.endpoint)
   ) {
     return null;
   }

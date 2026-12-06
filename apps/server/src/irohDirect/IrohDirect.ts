@@ -67,12 +67,14 @@ const MAX_SOCKET_PATH_BYTES = 100;
 const sameSettings = (left: IrohDirectSettings, right: IrohDirectSettings) =>
   left.enabled === right.enabled &&
   left.relayUrl === right.relayUrl &&
-  left.relayToken === right.relayToken;
+  left.relayToken === right.relayToken &&
+  left.relayAddress === right.relayAddress;
 
 const irohRelays = (settings: IrohDirectSettings): ReadonlyArray<IrohRelay> => [
   {
     url: settings.relayUrl,
     ...(settings.relayToken === "" ? {} : { token: settings.relayToken }),
+    ...(settings.relayAddress === "" ? {} : { addresses: [settings.relayAddress] }),
   },
 ];
 

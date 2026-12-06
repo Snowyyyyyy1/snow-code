@@ -24,7 +24,11 @@ import {
   TrimmedString,
 } from "./baseSchemas.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
-import { IROH_RELAY_TOKEN_PATTERN, IROH_RELAY_URL_PATTERN } from "./irohDirect.ts";
+import {
+  IROH_RELAY_ADDRESS_PATTERN,
+  IROH_RELAY_TOKEN_PATTERN,
+  IROH_RELAY_URL_PATTERN,
+} from "./irohDirect.ts";
 import { UsageModelFilter } from "./usage.ts";
 import { SecretProviderId, SecretProviderSlug } from "./secretReference.ts";
 import { containsSecretReference, SettingsSecretValue } from "./settingsSecretValue.ts";
@@ -1117,6 +1121,12 @@ export const VpsRelaySettings = Schema.Struct({
 );
 export type VpsRelaySettings = typeof VpsRelaySettings.Type;
 
+const IrohRelayAddress = TrimmedString.check(
+  Schema.makeFilter((value) => value === "" || IROH_RELAY_ADDRESS_PATTERN.test(value), {
+    expected: "an IPv4 or IPv6 address",
+  }),
+);
+
 const IrohRelayToken = TrimmedString.check(
   Schema.makeFilter(
     (value) => value === "" || value === SECRET_REDACTED || IROH_RELAY_TOKEN_PATTERN.test(value),
@@ -1134,6 +1144,11 @@ export const IrohDirectSettings = Schema.Struct({
   relayUrl: IrohRelayOrigin.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** The relay's `access.shared_token`. Kept in the secret store. */
   relayToken: IrohRelayToken.pipe(secretSetting, Schema.withDecodingDefault(Effect.succeed(""))),
+  /**
+   * The relay's real IP address, used instead of looking its name up. Empty asks the system
+   * resolver, and nothing ever falls back to a public DNS service.
+   */
+  relayAddress: IrohRelayAddress.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
 }).check(
   Schema.makeFilter((iroh) => !iroh.enabled || iroh.relayUrl !== "", {
     expected: "a relay URL while direct connections are on",
@@ -2206,6 +2221,7 @@ export const ServerSettingsPatch = Schema.Struct({
       enabled: Schema.optionalKey(Schema.Boolean),
       relayUrl: Schema.optionalKey(IrohRelayOrigin),
       relayToken: Schema.optionalKey(IrohRelayToken),
+      relayAddress: Schema.optionalKey(IrohRelayAddress),
     }),
   ),
 

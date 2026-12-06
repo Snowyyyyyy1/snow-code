@@ -54,6 +54,7 @@ export function IrohDirectSettingsSection({
   const enabled = draft.enabled ?? saved.enabled;
   const relayUrl = draft.relayUrl ?? saved.relayUrl;
   const relayToken = draft.relayToken ?? "";
+  const relayAddress = draft.relayAddress ?? saved.relayAddress;
   const canSubmit = canEdit && !saving && Object.keys(draft).length > 0;
   const statusLabel = status
     ? messages(STATUS[status.state])
@@ -83,6 +84,7 @@ export function IrohDirectSettingsSection({
           const patch = {
             enabled,
             relayUrl: relayUrl.trim(),
+            relayAddress: relayAddress.trim(),
             ...(draft.relayToken === undefined ? {} : { relayToken: relayToken.trim() }),
           };
           if (!isValidIrohDirect({ ...saved, ...patch })) {
@@ -132,10 +134,24 @@ export function IrohDirectSettingsSection({
               onChange={(event) => setDraft({ ...draft, relayToken: event.target.value })}
             />
           </div>
+          <div className="grid gap-1.5 sm:col-span-2">
+            <Label htmlFor={`${id}-address`}>{gt`Relay IP address`}</Label>
+            <Input
+              id={`${id}-address`}
+              value={relayAddress}
+              placeholder={gt`Optional, such as 203.0.113.7`}
+              spellCheck={false}
+              disabled={!canEdit || saving}
+              onChange={(event) => setDraft({ ...draft, relayAddress: event.target.value })}
+            />
+            <p className="text-xs text-muted-foreground">
+              {gt`Apps use this address instead of looking up the relay's name. Set it when a proxy such as Clash or Surge answers DNS with fake IPs.`}
+            </p>
+          </div>
         </div>
         {invalid ? (
           <p role="alert" className="text-sm text-destructive">
-            {gt`Enter the relay's HTTPS origin and a token without spaces.`}
+            {gt`Enter the relay's HTTPS origin, a token without spaces, and an IP address if you set one.`}
           </p>
         ) : null}
         <div className="flex flex-wrap items-center justify-between gap-2">

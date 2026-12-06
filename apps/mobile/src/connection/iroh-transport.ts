@@ -1,5 +1,5 @@
 import type { IrohDirectEndpoint } from "@t3tools/contracts";
-import { IrohRelay } from "@t3tools/contracts";
+import { irohEndpointKey, IrohRelay } from "@t3tools/contracts";
 import { ClientCapabilities } from "@t3tools/client-runtime/platform";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -38,11 +38,6 @@ interface Forwarder {
   readonly port: number;
 }
 
-const endpointKey = (endpoint: IrohDirectEndpoint) =>
-  [endpoint.nodeId, ...endpoint.relays.map((relay) => `${relay.url} ${relay.token ?? ""}`)].join(
-    "\n",
-  );
-
 // The native forwarder exits by itself after IDLE_STOP_SECONDS unused, and reports it as stopped.
 export const makeIrohTransport = Effect.fn("MobileIroh.make")(function* (native: IrohModule) {
   const forwarders = new Map<string, Forwarder>();
@@ -77,7 +72,7 @@ export const makeIrohTransport = Effect.fn("MobileIroh.make")(function* (native:
   const forwarderFor = (endpoint: IrohDirectEndpoint) =>
     startLock.withPermit(
       Effect.gen(function* () {
-        const key = endpointKey(endpoint);
+        const key = irohEndpointKey(endpoint);
         const existing = forwarders.get(key);
         if (existing !== undefined && !readState(existing).stopped) return Option.some(existing);
         forwarders.delete(key);
