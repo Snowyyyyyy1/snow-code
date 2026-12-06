@@ -33,6 +33,7 @@ import {
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as RpcSession from "../rpc/session.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
+import { isFakeIpHost } from "@t3tools/shared/hostClassification";
 
 export type ConnectionDriverProgress =
   | {
@@ -85,6 +86,14 @@ export class ConnectionDriver extends Context.Service<
       entry: ConnectionCatalogEntry,
       reportProgress: (progress: ConnectionDriverProgress) => Effect.Effect<void>,
     ) => Effect.Effect<EnvironmentConnectionLease, ConnectionAttemptError, Scope.Scope>;
+    /**
+     * Connects over `route` alone, never another route, as a switch to that route needs: when it
+     * fails, the session it would replace stays.
+     */
+    readonly connectRoute: (
+      entry: ConnectionCatalogEntry,
+      route: ConnectionRoute,
+    ) => Effect.Effect<RouteConnection, ConnectionAttemptError, Scope.Scope>;
     readonly preflight: (
       entry: ConnectionCatalogEntry,
       route: ConnectionRoute,
@@ -220,6 +229,33 @@ export const preflightRoute = (
     ),
   );
 
+/**
+ * A route saved at a fake-IP address (198.18.0.0/15) reaches a proxy on this device, not the
+ * host, so its network failure is named for the proxy rather than for T3 Code on the host.
+ */
+const namingFakeIpRoute =
+  (route: ConnectionRoute) =>
+  (error: ConnectionAttemptError): ConnectionAttemptError => {
+    const httpBaseUrl = routeHttpBaseUrl(route);
+    if (
+      httpBaseUrl === null ||
+      !isFakeIpHost(new URL(httpBaseUrl).hostname) ||
+      error._tag !== "ConnectionTransientError" ||
+      !(error.reason === "network" || error.reason === "timeout" || error.reason === "transport")
+    ) {
+      return error;
+    }
+    return new ConnectionTransientError({
+      reason: error.reason,
+      detail: error.detail,
+      ...(error.i18nMessage === undefined ? {} : { i18nMessage: error.i18nMessage }),
+      ...(error.traceId === undefined ? {} : { traceId: error.traceId }),
+      hop: "device",
+      via: "direct",
+      failureCause: "fake_ip",
+    });
+  };
+
 /** @public */
 export const make = Effect.gen(function* () {
   const resolver = yield* ConnectionResolver.ConnectionResolver;
@@ -278,6 +314,40 @@ export const make = Effect.gen(function* () {
       }),
     );
 
+  const openRoute = Effect.fnUntraced(
+    function* (
+      entry: ConnectionCatalogEntry,
+      route: ConnectionRoute,
+      reportProgress: (progress: ConnectionDriverProgress) => Effect.Effect<void>,
+    ) {
+      yield* reportProgress({ stage: "preparing" });
+      const prepared = yield* resolver.prepare(routeEntry(entry, route));
+      yield* reportProgress({ stage: "opening", prepared });
+      const session = yield* sessions.connect(prepared);
+      yield* reportProgress({ stage: "synchronizing", prepared, session });
+      yield* session.ready;
+      // The server closes a socket when its session expires, unless the same key renewed it.
+      if (prepared.httpAuthorization?._tag === "Dpop") {
+        yield* remote
+          .renewDpopBeforeExpiry({
+            expectedEnvironmentId: prepared.environmentId,
+            expiresAtEpochMs: prepared.httpAuthorization.expiresAtEpochMs,
+            ...(prepared.httpAuthorization.directConnection
+              ? { directConnection: prepared.httpAuthorization.directConnection }
+              : {}),
+          })
+          .pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("Could not renew the connection's credential.", { error }),
+            ),
+            Effect.forkScoped,
+          );
+      }
+      return { prepared, session } satisfies RouteConnection;
+    },
+    (effect, _entry, route) => Effect.mapError(effect, namingFakeIpRoute(route)),
+  );
+
   const connect = Effect.fn("ConnectionDriver.connect")(function* (
     entry: ConnectionCatalogEntry,
     reportProgress: (progress: ConnectionDriverProgress) => Effect.Effect<void>,
@@ -292,34 +362,28 @@ export const make = Effect.gen(function* () {
     return yield* connectOverRoutes(
       entry,
       (route) => checkRoute(entry, route),
-      Effect.fnUntraced(function* (route) {
-        yield* reportProgress({ stage: "preparing" });
-        const prepared = yield* resolver.prepare(routeEntry(entry, route));
-        yield* reportProgress({ stage: "opening", prepared });
-        const session = yield* sessions.connect(prepared);
-        yield* reportProgress({ stage: "synchronizing", prepared, session });
-        yield* session.ready;
-        // The server closes a socket when its session expires, unless the same key renewed it.
-        if (prepared.httpAuthorization?._tag === "Dpop") {
-          yield* remote
-            .renewDpopBeforeExpiry({
-              expectedEnvironmentId: prepared.environmentId,
-              expiresAtEpochMs: prepared.httpAuthorization.expiresAtEpochMs,
-              ...(prepared.httpAuthorization.directConnection
-                ? { directConnection: prepared.httpAuthorization.directConnection }
-                : {}),
-            })
-            .pipe(
-              Effect.catch((error) =>
-                Effect.logWarning("Could not renew the connection's credential.", { error }),
-              ),
-              Effect.forkScoped,
-            );
-        }
-        return { prepared, session } satisfies RouteConnection;
-      }),
+      (route) => openRoute(entry, route, reportProgress),
       routeOrder,
     );
+  });
+
+  const connectRoute = Effect.fn("ConnectionDriver.connectRoute")(function* (
+    entry: ConnectionCatalogEntry,
+    route: ConnectionRoute,
+  ) {
+    yield* Effect.annotateCurrentSpan({
+      "connection.environment.id": entry.target.environmentId,
+      "connection.target.kind": route.target._tag,
+    });
+    if (sendsTokenInClear(connectionRoutes(entry), route)) {
+      return yield* new ConnectionTransientError({
+        reason: "endpoint-unavailable",
+        ...translatableDetail(
+          msg`${{ host: entry.target.label }} did not answer on any saved route.`,
+        ),
+      });
+    }
+    return yield* openRoute(entry, route, () => Effect.void);
   });
 
   const preflight = (entry: ConnectionCatalogEntry, route: ConnectionRoute) =>
@@ -330,7 +394,7 @@ export const make = Effect.gen(function* () {
       resolver.prepare(routeEntry(entry, route)),
     ).pipe(Effect.withSpan("ConnectionDriver.preflight"));
 
-  return ConnectionDriver.of({ connect, preflight, checkHost });
+  return ConnectionDriver.of({ connect, connectRoute, preflight, checkHost });
 });
 
 export const layer = Layer.effect(ConnectionDriver, make);

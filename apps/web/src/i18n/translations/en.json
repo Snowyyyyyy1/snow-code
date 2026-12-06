@@ -2614,6 +2614,7 @@
   "1264a8595d7f54c0": "This device's clock is off",
   "1ebddb1155fe81a8": [["host"], " presented a different host key"],
   "a06d26b8d8d90039": ["Restart this app before pairing ", ["host"], " again"],
+  "028a47a705b0920f": ["A proxy on this device holds ", ["host"], "'s saved address"],
   "7f1fbbeca06af652": [["host"], " is not linked to your T3 Connect account"],
   "a74cb03733de05dd": "T3 Connect returned an error",
   "9cb566bb725d2984": [["host"], "'s tunnel is still being set up"],
@@ -2632,6 +2633,7 @@
   "5ec39810fe974f5c": ["T3 Connect could not reach ", ["host"], "'s tunnel"],
   "51ae508ed80acee6": ["T3 Code on ", ["host"], " did not accept this device"],
   "0bdc021cb93821d7": ["T3 Code on ", ["host"], " did not answer"],
+  "25097d352c02cd85": "If this device runs Clash or Surge in fake-IP mode, add the host's name to fake-ip-filter and send private networks DIRECT.",
   "510be81a5c460e8e": [
     "On ",
     ["host"],
@@ -2675,6 +2677,11 @@
     "Quit and reopen this app, then pair ",
     ["host"],
     " again with a new pairing link."
+  ],
+  "a7fff3d1f7d3fc7b": [
+    "The address is in 198.18.0.0/15, where Clash and Surge give out fake IPs. Pair ",
+    ["host"],
+    " again with a link that uses its LAN or Tailscale address."
   ],
   "959db46811a67482": "Check that this device is signed in to the same T3 Connect account as the host.",
   "08623649139481e8": [
@@ -20747,6 +20754,8 @@
   "762d8d6a1b3d7701": "This server only accepts private-network connections.",
   "96040448edba9ce6": "Your organization has disabled remote access.",
   "eb5a9199e8c11a02": "Enable VPS relay",
+  "f6d005b627602930": "Allow LAN direct (pinned HTTPS)",
+  "5064133739af418a": "Opens a port on your local network that presents this host key, so paired apps on the same network skip the relay. Works while the relay is on. Browsers keep using the relay.",
   "e9ba43b1eaa7a2aa": "Relay endpoint URL",
   "4c3d70c9a9a0c896": "Relay host name (SNI)",
   "a2e74d42ddd81638": "Relay secret",
@@ -21097,7 +21106,7 @@
   "58a065da212cdd50": "Network access",
   "9664d6196205ab00": "expose backend remote pairing local machine interfaces host restart",
   "8fed3a29be8eae5b": "VPS relay",
-  "381c41c48f72ad26": "self-hosted remote access host name endpoint secret pin",
+  "037ce7cf9d3262cd": "self-hosted remote access host name endpoint secret pin lan direct",
   "e40a92cba662a890": "serve magicdns endpoint remote secure network",
   "da569a02e37e8e7a": "windows subsystem linux distro second server projects stop windows backend restart wsl only",
   "8e35418e7d8df684": "managed tunnel cloud other devices remote tunnels limit t3 chat",

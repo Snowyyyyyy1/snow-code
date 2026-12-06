@@ -11,6 +11,7 @@ import * as Stream from "effect/Stream";
 
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as DirectEndpoints from "../environment/DirectEndpoints.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as WebhookDelivery from "../scheduledTasks/webhookDelivery.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -23,7 +24,7 @@ const layerConfig = Layer.effect(
   Effect.map(ServerConfig.ServerConfig, (config) => ({ ...config, privateNetworkOnly: true })),
 ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-vps-relay-test-" })));
 
-it.live("reports why a private-network-only server cannot run the relay", () =>
+it.live("runs the relay on a private-network-only server, as T3 Connect runs beside --lan", () =>
   Effect.gen(function* () {
     const relay = yield* VpsRelay.VpsRelay;
     const status = yield* relay.statusChanges.pipe(
@@ -31,10 +32,7 @@ it.live("reports why a private-network-only server cannot run the relay", () =>
       Stream.runHead,
       Effect.timeout("2 seconds"),
     );
-    expect(Option.getOrUndefined(status)).toEqual({
-      state: "blocked",
-      blockedBy: "private-network-only",
-    });
+    expect(Option.getOrUndefined(status)).toEqual({ state: "failed", problem: "missing-secret" });
   }).pipe(
     Effect.provide(
       VpsRelay.layer.pipe(
@@ -46,7 +44,6 @@ it.live("reports why a private-network-only server cannot run the relay", () =>
                 enabled: true,
                 endpoint: "https://relay.example.com/",
                 hostName: "mini.example.com",
-                secret: "relay-test-secret",
               },
             }),
             ManagedPolicy.layerTest(),
@@ -62,6 +59,8 @@ it.live("reports why a private-network-only server cannot run the relay", () =>
               listActive: () => Effect.succeed([]),
             }),
             Layer.succeed(VpsRelay.VpsRelayConnectionSink, { accept: () => {} }),
+            Layer.mock(DirectEndpoints.DirectEndpoints)({ setPinnedLan: () => Effect.void }),
+            Layer.mock(DirectEndpoints.DirectEndpoints)({ setPinnedLan: () => Effect.void }),
           ).pipe(Layer.provideMerge(NodeServices.layer)),
         ),
       ),
@@ -75,6 +74,7 @@ it("advertises the relay listener port on the host pairing URL", () => {
     endpoint: "https://relay.example.com:28443/",
     hostName: "mini.example.com",
     secret: "relay-test-secret",
+    lanDirect: false,
   };
   expect(advertisedHttpBaseUrl(relay)).toBe("https://mini.example.com:28443/");
   expect(advertisedHttpBaseUrl({ ...relay, endpoint: "https://relay.example.com/" })).toBe(
@@ -125,6 +125,7 @@ it.live("turning the relay off revokes only the sessions paired through it", () 
               Ref.update(revoked, (ids) => [...ids, sessionId]).pipe(Effect.as(true)),
           }),
           Layer.succeed(VpsRelay.VpsRelayConnectionSink, { accept: () => {} }),
+          Layer.mock(DirectEndpoints.DirectEndpoints)({ setPinnedLan: () => Effect.void }),
         ).pipe(Layer.provideMerge(NodeServices.layer)),
       ),
     );

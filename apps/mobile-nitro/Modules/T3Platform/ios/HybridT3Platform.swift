@@ -478,7 +478,7 @@ private final class DeviceSignals: @unchecked Sendable {
   private var state = "active"
   private var backgroundedAtMs: Double?
   private var completedBackgroundDurationMs: Double?
-  private var path = NetworkPath(status: "unknown", kind: "none")
+  private var path = NetworkPath(status: "unknown", kind: "none", network: "")
   private var onAppState: (any Callback<(String), Void>)?
   private var onNetworkPath: (any Callback<(NetworkPath), Void>)?
   private let monitor = NWPathMonitor()
@@ -554,7 +554,8 @@ private final class DeviceSignals: @unchecked Sendable {
 
   private func update(path next: NetworkPath) {
     let listener: (any Callback<(NetworkPath), Void>)? = lock.withLock {
-      guard path.status != next.status || path.kind != next.kind else { return nil }
+      guard path.status != next.status || path.kind != next.kind || path.network != next.network
+      else { return nil }
       path = next
       return onNetworkPath
     }
@@ -570,13 +571,17 @@ private final class DeviceSignals: @unchecked Sendable {
   }
 
   private static func describe(_ path: NWPath) -> NetworkPath {
-    guard path.status == .satisfied else { return NetworkPath(status: "offline", kind: "none") }
+    guard path.status == .satisfied else {
+      return NetworkPath(status: "offline", kind: "none", network: "")
+    }
     let kind =
       path.usesInterfaceType(.wifi)
       ? "wifi"
       : path.usesInterfaceType(.cellular)
         ? "cellular" : path.usesInterfaceType(.wiredEthernet) ? "wired" : "other"
-    return NetworkPath(status: "online", kind: kind)
+    // Another Wi-Fi keeps the interface type; its gateway tells the networks apart.
+    let network = path.gateways.map { "\($0)" }.sorted().joined(separator: ",")
+    return NetworkPath(status: "online", kind: kind, network: network)
   }
 }
 

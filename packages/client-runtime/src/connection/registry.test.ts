@@ -453,6 +453,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
           ),
         ),
       ),
+    connectRoute,
     preflight: (_entry, route) =>
       checkRoute(route).pipe(
         Effect.map((check): ConnectionDriver.RoutePreflight =>

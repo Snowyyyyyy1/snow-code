@@ -56,6 +56,7 @@ export function VpsRelaySettingsSection({
   const [saving, setSaving] = useState(false);
   const [invalid, setInvalid] = useState(false);
   const enabled = draft.enabled ?? saved.enabled;
+  const lanDirect = draft.lanDirect ?? saved.lanDirect;
   const endpoint = draft.endpoint ?? saved.endpoint;
   const hostName = draft.hostName ?? saved.hostName;
   const secret = draft.secret ?? "";
@@ -88,6 +89,7 @@ export function VpsRelaySettingsSection({
             endpoint: endpoint.trim(),
             hostName: hostName.trim().toLowerCase(),
             ...(draft.secret === undefined ? {} : { secret: secret.trim() }),
+            ...(draft.lanDirect === undefined ? {} : { lanDirect }),
           };
           if (!isValidRelay({ ...saved, ...patch })) {
             setInvalid(true);
@@ -107,6 +109,20 @@ export function VpsRelaySettingsSection({
             checked={enabled}
             disabled={!canEdit || saving}
             onCheckedChange={(checked) => setDraft({ ...draft, enabled: checked })}
+          />
+        </div>
+        <div className="flex items-start justify-between gap-2">
+          <div className="grid gap-0.5">
+            <Label htmlFor={`${id}-lan-direct`}>{gt`Allow LAN direct (pinned HTTPS)`}</Label>
+            <p className="text-xs text-muted-foreground">
+              {gt`Opens a port on your local network that presents this host key, so paired apps on the same network skip the relay. Works while the relay is on. Browsers keep using the relay.`}
+            </p>
+          </div>
+          <Switch
+            id={`${id}-lan-direct`}
+            checked={lanDirect}
+            disabled={!canEdit || saving}
+            onCheckedChange={(checked) => setDraft({ ...draft, lanDirect: checked })}
           />
         </div>
         <div className="grid gap-3 sm:grid-cols-2">

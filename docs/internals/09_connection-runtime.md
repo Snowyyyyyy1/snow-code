@@ -8,8 +8,9 @@ consume the runtime. Keeping retry and session ownership here prevents competing
 
 - The [supervisor](../../packages/client-runtime/src/connection/supervisor.ts) is the sole owner of
   transport retries. Endpoint resolution and opening an RPC session are single attempts. Transient
-  failures use jittered, capped exponential backoff that resets only after a connection stays up;
-  offline and auth failures wait for an explicit wakeup.
+  failures use jittered, capped exponential backoff that resets after a connection stays up, or
+  when the network path changes (a network-change wakeup, or coming back online): failures on the
+  old path say nothing about the new one. Offline and auth failures wait for an explicit wakeup.
 - Foregrounding, network changes, explicit retries, offline reports, and a request the socket
   leaves unanswered probe the established session rather than blindly reconnecting (OS offline
   reports are often wrong, especially for loopback). Only a failed probe replaces the socket, with
@@ -18,6 +19,12 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   wins. On mobile, a passed probe also keeps
   shell and thread subscriptions as they are: a socket that answers it has delivered every earlier
   update.
+- Moving a live session to another route never drops it first. The new route connects beside the
+  live session (a better-ranked route that answers, or the next route while the live one stays
+  slower than 800 ms for two samples in a row), and the next attempt adopts it once it is ready.
+  The old session drains for a few seconds so requests in flight finish, and durable
+  subscriptions follow the new session. A failed move leaves the live session alone and cools
+  that route down; a network change re-checks every route at once.
 - Android stops JS timers while the app is in the background (iOS runs them only during its short
   background grace). Pings, debounces, and periodic checks go quiet there, so anything that must
   reach a host as the app backgrounds is sent from the AppState event, not behind a timer.

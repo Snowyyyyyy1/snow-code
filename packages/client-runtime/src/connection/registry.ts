@@ -975,6 +975,9 @@ export const make = Effect.gen(function* () {
           activeRoute: input.activeRoute,
           reported: input.reported,
           allowInsecure: allowInsecureRoutes,
+          canPinHostKeys: Option.isSome(
+            yield* Effect.serviceOption(ClientCapabilities.HostKeyPinTrust),
+          ),
         });
         if (routes === null) return Option.none<ConnectionCatalogEntry>();
         const next = entryWithRoutes(entry, routes);

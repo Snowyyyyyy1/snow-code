@@ -2644,6 +2644,7 @@
   "1264a8595d7f54c0": "O relógio deste dispositivo está errado",
   "1ebddb1155fe81a8": [["host"], " apresentou uma chave de host diferente"],
   "a06d26b8d8d90039": ["Reinicie este app antes de parear ", ["host"], " novamente"],
+  "028a47a705b0920f": ["Um proxy neste dispositivo ocupa o endereço salvo de ", ["host"]],
   "7f1fbbeca06af652": [["host"], " não está vinculado à sua conta do T3 Connect"],
   "a74cb03733de05dd": "O T3 Connect retornou um erro",
   "9cb566bb725d2984": ["O túnel de ", ["host"], " ainda está sendo configurado"],
@@ -2662,6 +2663,7 @@
   "5ec39810fe974f5c": ["O T3 Connect não conseguiu acessar o túnel de ", ["host"]],
   "51ae508ed80acee6": ["O T3 Code em ", ["host"], " não aceitou este dispositivo"],
   "0bdc021cb93821d7": ["O T3 Code em ", ["host"], " não respondeu"],
+  "25097d352c02cd85": "Se este dispositivo usa Clash ou Surge no modo fake-IP, adicione o nome do host ao fake-ip-filter e envie as redes privadas por DIRECT.",
   "510be81a5c460e8e": [
     "On ",
     ["host"],
@@ -2709,6 +2711,11 @@
     "Feche e reabra este app, depois pareie ",
     ["host"],
     " novamente com um novo link de pareamento."
+  ],
+  "a7fff3d1f7d3fc7b": [
+    "O endereço está em 198.18.0.0/15, onde Clash e Surge distribuem IPs falsos. Pareie ",
+    ["host"],
+    " novamente com um link que use o endereço de LAN ou do Tailscale."
   ],
   "959db46811a67482": "Verifique se este dispositivo está conectado à mesma conta do T3 Connect que o host.",
   "08623649139481e8": [
@@ -21029,6 +21036,8 @@
   "762d8d6a1b3d7701": "Este servidor só aceita conexões de redes privadas.",
   "96040448edba9ce6": "Sua organização desativou o acesso remoto.",
   "eb5a9199e8c11a02": "Ativar relay VPS",
+  "f6d005b627602930": "Permitir conexão direta na LAN (HTTPS fixado)",
+  "5064133739af418a": "Abre uma porta na sua rede local que apresenta esta chave do host, para que apps pareados na mesma rede não passem pelo relay. Funciona enquanto o relay está ativo. Navegadores continuam usando o relay.",
   "e9ba43b1eaa7a2aa": "URL do endpoint do relay",
   "4c3d70c9a9a0c896": "Nome do host no relay (SNI)",
   "a2e74d42ddd81638": "Segredo do relay",
@@ -21391,7 +21400,7 @@
   "58a065da212cdd50": "Acesso à rede",
   "9664d6196205ab00": "expor backend remoto pareamento máquina local interfaces host reiniciar",
   "8fed3a29be8eae5b": "Relay VPS",
-  "381c41c48f72ad26": "auto-hospedado acesso remoto nome do host endpoint segredo impressão digital",
+  "037ce7cf9d3262cd": "auto-hospedado acesso remoto nome do host endpoint segredo impressão digital LAN direto",
   "e40a92cba662a890": "serve magicdns endpoint remoto seguro rede",
   "da569a02e37e8e7a": "windows subsystem linux distro segundo servidor projetos parar backend do windows reiniciar só wsl",
   "8e35418e7d8df684": "túnel gerenciado nuvem outros dispositivos remoto túneis limite t3 chat",

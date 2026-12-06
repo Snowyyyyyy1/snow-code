@@ -860,6 +860,8 @@ export type ServerDirectEndpointKind = typeof ServerDirectEndpointKind.Type;
 export const ServerDirectEndpoint = Schema.Struct({
   kind: ServerDirectEndpointKind,
   httpBaseUrl: TrimmedNonEmptyString,
+  /** Set on an https endpoint that presents the VPS relay's host key; clients connect only after pinning it. */
+  hostKeyPin: Schema.optionalKey(HostKeyPin),
 });
 export type ServerDirectEndpoint = typeof ServerDirectEndpoint.Type;
 

@@ -3290,6 +3290,7 @@
   "1264a8595d7f54c0": "Zegar tego urządzenia jest źle ustawiony",
   "1ebddb1155fe81a8": [["host"], " przedstawił inny klucz hosta"],
   "a06d26b8d8d90039": ["Uruchom ponownie tę aplikację przed ponownym sparowaniem ", ["host"]],
+  "028a47a705b0920f": ["Proxy na tym urządzeniu zajmuje zapisany adres ", ["host"]],
   "7f1fbbeca06af652": [["host"], " nie jest powiązany z Twoim kontem T3 Connect"],
   "a74cb03733de05dd": "T3 Connect zwróciło błąd",
   "9cb566bb725d2984": ["Tunel hosta ", ["host"], " jest jeszcze konfigurowany"],
@@ -3308,6 +3309,7 @@
   "5ec39810fe974f5c": ["T3 Connect nie mogło połączyć się z tunelem hosta ", ["host"]],
   "51ae508ed80acee6": ["T3 Code na ", ["host"], " nie zaakceptował tego urządzenia"],
   "0bdc021cb93821d7": ["T3 Code na ", ["host"], " nie odpowiedział"],
+  "25097d352c02cd85": "Jeśli na tym urządzeniu działa Clash lub Surge w trybie fake-IP, dodaj nazwę hosta do fake-ip-filter i kieruj sieci prywatne przez DIRECT.",
   "510be81a5c460e8e": [
     "On ",
     ["host"],
@@ -3355,6 +3357,11 @@
     "Zamknij i otwórz ponownie tę aplikację, a następnie sparuj ",
     ["host"],
     " ponownie za pomocą nowego linku parowania."
+  ],
+  "a7fff3d1f7d3fc7b": [
+    "Adres leży w 198.18.0.0/15, gdzie Clash i Surge przydzielają fałszywe IP. Sparuj ",
+    ["host"],
+    " ponownie za pomocą linku z jego adresem LAN lub Tailscale."
   ],
   "959db46811a67482": "Sprawdź, czy to urządzenie jest zalogowane na to samo konto T3 Connect co host.",
   "08623649139481e8": [
@@ -22487,6 +22494,8 @@
   "762d8d6a1b3d7701": "Ten serwer przyjmuje tylko połączenia z sieci prywatnych.",
   "96040448edba9ce6": "Twoja organizacja wyłączyła dostęp zdalny.",
   "eb5a9199e8c11a02": "Włącz przekaźnik VPS",
+  "f6d005b627602930": "Zezwól na bezpośrednie połączenie w LAN (przypięte HTTPS)",
+  "5064133739af418a": "Otwiera w sieci lokalnej port, który przedstawia ten klucz hosta, aby sparowane aplikacje w tej samej sieci omijały przekaźnik. Działa, gdy przekaźnik jest włączony. Przeglądarki nadal używają przekaźnika.",
   "e9ba43b1eaa7a2aa": "Adres URL przekaźnika",
   "4c3d70c9a9a0c896": "Nazwa hosta w przekaźniku (SNI)",
   "a2e74d42ddd81638": "Sekret przekaźnika",
@@ -22853,7 +22862,7 @@
   "58a065da212cdd50": "Dostęp sieciowy",
   "9664d6196205ab00": "eksponuj backend zdalne parowanie lokalna maszyna interfejsy host restart",
   "8fed3a29be8eae5b": "Przekaźnik VPS",
-  "381c41c48f72ad26": "samodzielny hosting dostęp zdalny nazwa hosta adres sekret odcisk klucza",
+  "037ce7cf9d3262cd": "samodzielny hosting dostęp zdalny nazwa hosta adres sekret odcisk klucza LAN bezpośrednio",
   "e40a92cba662a890": "serve magicdns punkt końcowy zdalny bezpieczna sieć",
   "da569a02e37e8e7a": "windows subsystem linux dystrybucja drugi serwer projekty stop windows backend restart tylko wsl",
   "8e35418e7d8df684": "zarządzany tunel chmura inne urządzenia zdalne tunele limit t3 chat",

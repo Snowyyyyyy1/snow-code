@@ -118,6 +118,8 @@ function headline(
       return resolve(msg`${{ host }} presented a different host key`);
     case "host_key_restart_required":
       return resolve(msg`Restart this app before pairing ${{ host }} again`);
+    case "fake_ip":
+      return resolve(msg`A proxy on this device holds ${{ host }}'s saved address`);
     case "not_linked":
       return resolve(msg`${{ host }} is not linked to your T3 Connect account`);
     case "relay_error":
@@ -165,6 +167,15 @@ function headline(
         : resolve(msg`T3 Code on ${{ host }} did not answer`);
   }
 }
+
+// Clash, Mihomo and Surge in fake-IP mode answer a host name with a 198.18.0.0/15 address and send
+// the connection through their outbound rules, which can never reach a LAN.
+const PROXY_DIRECT_STEP = msg(
+  "If this device runs Clash or Surge in fake-IP mode, add the host's name to fake-ip-filter and send private networks DIRECT.",
+);
+
+const unreachable = (failure: ConnectionAttemptError) =>
+  failure.reason === "network" || failure.reason === "transport" || failure.reason === "timeout";
 
 function steps(
   host: string,
@@ -219,6 +230,13 @@ function steps(
         resolve(
           msg`Quit and reopen this app, then pair ${{ host }} again with a new pairing link.`,
         ),
+      ];
+    case "fake_ip":
+      return [
+        resolve(
+          msg`The address is in 198.18.0.0/15, where Clash and Surge give out fake IPs. Pair ${{ host }} again with a link that uses its LAN or Tailscale address.`,
+        ),
+        resolve(PROXY_DIRECT_STEP),
       ];
     case "not_linked":
       return [
@@ -291,6 +309,9 @@ function steps(
           ]
         : [
             resolve(msg`Make sure T3 Code is running on ${{ host }}.`),
+            ...(failure?.via === "direct" && unreachable(failure)
+              ? [resolve(PROXY_DIRECT_STEP)]
+              : []),
             resolve(msg("Retry. If it keeps failing, copy the diagnostics.")),
           ];
   }

@@ -20,13 +20,16 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as DirectEndpoints from "../environment/DirectEndpoints.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as WebhookDelivery from "../scheduledTasks/webhookDelivery.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import { drainHeldHooksOnce, makeHeldHooksClient } from "./heldHooks.ts";
 import { loadHostIdentity } from "./hostIdentity.ts";
+import { listenPinnedLan } from "./pinnedLan.ts";
 import { connectRelayLink, reconnectDelay } from "./relayLink.ts";
+import { isLoopbackHost } from "../startupAccess.ts";
 
 /** Held hooks poll on this cadence; a hooks-pending control message wakes the drain sooner. */
 const HELD_HOOKS_DELAY = Duration.seconds(30);
@@ -50,7 +53,8 @@ const sameRelay = (left: VpsRelaySettings, right: VpsRelaySettings) =>
   left.enabled === right.enabled &&
   left.endpoint === right.endpoint &&
   left.hostName === right.hostName &&
-  left.secret === right.secret;
+  left.secret === right.secret &&
+  left.lanDirect === right.lanDirect;
 
 /** Hosts share the relay listener's port: the relay splices their TLS bytes before termination. */
 export const advertisedHttpBaseUrl = (relay: VpsRelaySettings): string => {
@@ -65,17 +69,18 @@ const make = Effect.gen(function* () {
   const webhookDelivery = yield* WebhookDelivery.WebhookDelivery;
   const sink = yield* VpsRelayConnectionSink;
   const sessions = yield* SessionStore.SessionStore;
+  const directEndpoints = yield* DirectEndpoints.DirectEndpoints;
   const path = yield* Path.Path;
   const statusRef = yield* SubscriptionRef.make<VpsRelayStatus | undefined>(undefined);
   const setStatus = (status: VpsRelayStatus | undefined) => SubscriptionRef.set(statusRef, status);
   const runSync = Effect.runSyncWith(yield* Effect.context<never>());
   const identityDirectory = path.join(config.stateDir, "vps-relay");
-  // A relay connection is remote, so whatever keeps remote clients out keeps the relay off.
-  const blockedBy = config.privateNetworkOnly
-    ? ("private-network-only" as const)
-    : ManagedLimits.allowsRemoteClients(policy)
-      ? undefined
-      : ("managed-policy" as const);
+  // A relay connection is remote, so a policy that keeps remote clients out keeps the relay off.
+  // A private-network-only listener does not: it limits who reaches the port, and the relay is
+  // a separate entry the user turned on, as T3 Connect is beside `--lan`.
+  const blockedBy = ManagedLimits.allowsRemoteClients(policy)
+    ? undefined
+    : ("managed-policy" as const);
 
   const revokeRelaySessions = sessions.listActive().pipe(
     Effect.flatMap((active) =>
@@ -126,6 +131,26 @@ const make = Effect.gen(function* () {
       socket.once("close", () => clients.delete(socket));
       sink.accept(socket);
     };
+    if (relay.lanDirect) {
+      // A loopback-only server still serves the LAN here, but only over this pinned TLS.
+      const lan = yield* listenPinnedLan({
+        host: isLoopbackHost(config.host) ? "0.0.0.0" : (config.host ?? "0.0.0.0"),
+        preferredPort: config.port === 0 ? 0 : config.port + 1,
+        secureContext,
+        onClient,
+      }).pipe(
+        Effect.tapError((error) =>
+          Effect.logWarning("Could not open the pinned LAN listener", { error }),
+        ),
+        Effect.option,
+      );
+      if (Option.isSome(lan)) {
+        yield* Effect.acquireRelease(
+          directEndpoints.setPinnedLan({ ...lan.value, hostKeyPin: endpoint.hostKeyPin }),
+          () => directEndpoints.setPinnedLan(undefined),
+        );
+      }
+    }
 
     // Held webhooks drain in delivery order: each is acked only after a definitive local
     // outcome, so a restart or a lost ack redelivers and the dedupe keys absorb it. The fiber

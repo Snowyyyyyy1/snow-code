@@ -1088,14 +1088,21 @@ export const VpsRelaySettings = Schema.Struct({
   hostName: VpsRelayHostName.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** Sent as `Authorization: SnowRelay <secret>`. Kept in the secret store. */
   secret: VpsRelaySecret.pipe(secretSetting, Schema.withDecodingDefault(Effect.succeed(""))),
+  /**
+   * Also serve the relay's TLS identity on this machine's private network, so paired apps on the
+   * same network connect directly while checking the same host key. Off unless the user opts in:
+   * it opens a port on the LAN.
+   */
+  lanDirect: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
 }).check(
   Schema.makeFilter((relay) => !relay.enabled || (relay.endpoint !== "" && relay.hostName !== ""), {
     expected: "an endpoint and a host name while the relay is enabled",
   }),
   // Cookies ignore ports, so the relay's own name must not be one a host serves under.
+  // Sparse settings.json encoding strips a default (empty) endpoint, so it can be absent here.
   Schema.makeFilter(
     (relay) =>
-      relay.endpoint === "" ||
+      !relay.endpoint ||
       relayEndpointUrl(relay.endpoint)?.hostname.replace(/\.$/, "") !== relay.hostName,
     { expected: "a host name other than the relay endpoint's" },
   ),
@@ -2155,6 +2162,7 @@ export const ServerSettingsPatch = Schema.Struct({
       endpoint: Schema.optionalKey(VpsRelayOrigin),
       hostName: Schema.optionalKey(VpsRelayHostName),
       secret: Schema.optionalKey(VpsRelaySecret),
+      lanDirect: Schema.optionalKey(Schema.Boolean),
     }),
   ),
 
