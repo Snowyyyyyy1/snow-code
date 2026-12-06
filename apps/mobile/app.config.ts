@@ -112,6 +112,26 @@ const easOwner = optionalEnv("T3CODE_EAS_OWNER");
 const clerkRelyingParty = optionalEnv("T3CODE_MOBILE_CLERK_RELYING_PARTY");
 // Copied thread links on this host open the app; its /.well-known must list the app's identifiers.
 const appLinkHost = optionalEnv("T3CODE_MOBILE_APP_LINK_HOST");
+const otaUrl = optionalEnv("T3CODE_MOBILE_OTA_URL");
+const otaChannel =
+  optionalEnv("T3CODE_MOBILE_OTA_CHANNEL") ?? (APP_VARIANT === "production" ? "prod" : APP_VARIANT);
+const otaCodeSigningCertificate = optionalEnv("T3CODE_MOBILE_OTA_CODE_SIGNING_CERTIFICATE");
+const otaCodeSigningKeyId = optionalEnv("T3CODE_MOBILE_OTA_CODE_SIGNING_KEY_ID") ?? "main";
+
+if (otaUrl) {
+  let parsedOtaUrl: URL;
+  try {
+    parsedOtaUrl = new URL(otaUrl);
+  } catch {
+    throw new Error("T3CODE_MOBILE_OTA_URL must be a valid http(s) URL.");
+  }
+  if (parsedOtaUrl.protocol !== "https:" && parsedOtaUrl.protocol !== "http:") {
+    throw new Error("T3CODE_MOBILE_OTA_URL must use http or https.");
+  }
+}
+
+const resolvedUpdatesUrl =
+  otaUrl ?? (easProjectId ? `https://u.expo.dev/${easProjectId}` : undefined);
 const iosBundleIdentifier = isIosPersonalTeamBuild
   ? personalTeamBundleIdentifier!
   : variant.iosBundleIdentifier;
@@ -245,8 +265,18 @@ const config: ExpoConfig = {
   icon: variant.assets.appIcon,
   userInterfaceStyle: "automatic",
   updates: {
-    enabled: easProjectId !== undefined && repoEnv.T3CODE_MOBILE_UPDATES_ENABLED !== "0",
-    ...(easProjectId ? { url: `https://u.expo.dev/${easProjectId}` } : {}),
+    enabled: resolvedUpdatesUrl !== undefined && repoEnv.T3CODE_MOBILE_UPDATES_ENABLED !== "0",
+    ...(resolvedUpdatesUrl ? { url: resolvedUpdatesUrl } : {}),
+    ...(otaUrl ? { requestHeaders: { "expo-channel-name": otaChannel } } : {}),
+    ...(otaCodeSigningCertificate
+      ? {
+          codeSigningCertificate: otaCodeSigningCertificate,
+          codeSigningMetadata: {
+            keyid: otaCodeSigningKeyId,
+            alg: "rsa-v1_5-sha256",
+          },
+        }
+      : {}),
     checkAutomatically: "ON_LOAD",
     fallbackToCacheTimeout: 0,
   },

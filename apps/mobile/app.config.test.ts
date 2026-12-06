@@ -6,6 +6,11 @@ const ACCOUNT_ENV = [
   "T3CODE_EAS_OWNER",
   "T3CODE_MOBILE_CLERK_RELYING_PARTY",
   "T3CODE_MOBILE_APP_LINK_HOST",
+  "T3CODE_MOBILE_OTA_URL",
+  "T3CODE_MOBILE_OTA_CHANNEL",
+  "T3CODE_MOBILE_OTA_CODE_SIGNING_CERTIFICATE",
+  "T3CODE_MOBILE_OTA_CODE_SIGNING_KEY_ID",
+  "T3CODE_MOBILE_UPDATES_ENABLED",
 ] as const;
 
 // Keep config parsing independent of local env files and build credentials.
@@ -71,4 +76,41 @@ it("uses the Apple team, EAS project, Clerk and app link host it is given", asyn
   expect(config.updates).toMatchObject({ enabled: true, url: "https://u.expo.dev/project-id" });
   expect(config.extra?.eas).toEqual({ projectId: "project-id" });
   expect(config.owner).toBe("owner");
+});
+
+it("enables self-hosted OTA updates without EAS and applies code signing config", async () => {
+  const config = await loadConfig("production", {
+    T3CODE_MOBILE_OTA_URL: "https://ota.snw.moe/prod/manifest",
+    T3CODE_MOBILE_OTA_CODE_SIGNING_CERTIFICATE: "./certs/ota-public.pem",
+    T3CODE_MOBILE_OTA_CODE_SIGNING_KEY_ID: "snow-2026",
+  });
+  expect(config.updates).toMatchObject({
+    enabled: true,
+    url: "https://ota.snw.moe/prod/manifest",
+    requestHeaders: { "expo-channel-name": "prod" },
+    codeSigningCertificate: "./certs/ota-public.pem",
+    codeSigningMetadata: {
+      keyid: "snow-2026",
+      alg: "rsa-v1_5-sha256",
+    },
+  });
+  expect(config.extra?.eas).toBeUndefined();
+});
+
+it("disables self-hosted OTA when T3CODE_MOBILE_UPDATES_ENABLED=0 and rejects invalid URLs", async () => {
+  const disabled = await loadConfig("preview", {
+    T3CODE_MOBILE_OTA_URL: "https://ota.snw.moe/preview/manifest",
+    T3CODE_MOBILE_UPDATES_ENABLED: "0",
+  });
+  expect(disabled.updates).toMatchObject({
+    enabled: false,
+    url: "https://ota.snw.moe/preview/manifest",
+    requestHeaders: { "expo-channel-name": "preview" },
+  });
+
+  await expect(
+    loadConfig("production", {
+      T3CODE_MOBILE_OTA_URL: "ftp://ota.snw.moe/prod/manifest",
+    }),
+  ).rejects.toThrow("T3CODE_MOBILE_OTA_URL must use http or https.");
 });

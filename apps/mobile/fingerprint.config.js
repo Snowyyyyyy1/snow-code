@@ -22,5 +22,21 @@ module.exports = {
       filePath: "../../native/apple-speech/AppleSpeechEngine.swift",
       reasons: ["appleSpeech"],
     },
+    // iroh-direct compiles out-of-tree into gitignored native libraries; hash its crate so FFI changes bump runtimeVersion.
+    {
+      type: "file",
+      filePath: "../../native/iroh-direct/Cargo.toml",
+      reasons: ["irohDirect"],
+    },
+    {
+      type: "file",
+      filePath: "../../native/iroh-direct/Cargo.lock",
+      reasons: ["irohDirect"],
+    },
+    {
+      type: "dir",
+      filePath: "../../native/iroh-direct/src",
+      reasons: ["irohDirect"],
+    },
   ],
 };
