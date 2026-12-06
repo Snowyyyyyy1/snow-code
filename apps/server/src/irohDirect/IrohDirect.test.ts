@@ -28,7 +28,7 @@ const ON = {
 };
 
 /** Stands in for t3-iroh: records its config line and pid, reports ready, and runs until stdin closes. */
-const makeSidecarDir = () => {
+const makeSidecarDir = (behavior: "stay" | "crash-once" | "error" = "stay") => {
   const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-iroh-test-"));
   NodeFS.writeFileSync(
     NodePath.join(dir, "t3-iroh"),
@@ -37,7 +37,14 @@ const makeSidecarDir = () => {
       "read -r line",
       `printf '%s' "$line" > "${dir}/config.json"`,
       `printf '%s' "$$" > "${dir}/pid"`,
+      ...(behavior === "error"
+        ? [`printf '{"type":"error","message":"no relay"}\\n'`, "exit 1"]
+        : []),
       `printf '{"type":"ready","nodeId":"${NODE_ID}"}\\n'`,
+      // The first run reports ready and then dies, as a crashed sidecar does.
+      ...(behavior === "crash-once"
+        ? [`if [ ! -e "${dir}/crashed" ]; then : > "${dir}/crashed"; sleep 0.6; exit 1; fi`]
+        : []),
       "cat >/dev/null",
       "",
     ].join("\n"),
@@ -248,4 +255,59 @@ it("hands the relay token only to sessions that may operate the host", () => {
   expect(JSON.stringify(IrohDirect.irohStatusForSession(status, false))).not.toContain(
     "relay-token",
   );
+});
+
+it.live("starts the sidecar again after it crashes and reports the failure meanwhile", () => {
+  const dir = makeSidecarDir("crash-once");
+  return Effect.gen(function* () {
+    yield* nextStatus((value) => value?.state === "online");
+    expect(yield* nextStatus((value) => value?.state === "failed")).toEqual({
+      state: "failed",
+      problem: "start-failed",
+    });
+    expect(yield* nextStatus((value) => value?.state === "online")).toMatchObject({
+      state: "online",
+    });
+    const pid = Number(NodeFS.readFileSync(NodePath.join(dir, "pid"), "utf8"));
+    expect(processAlive(pid)).toBe(true);
+  }).pipe(Effect.provide(layerFor({ dir, settings: ON })));
+});
+
+it.live("reports a sidecar that fails to start, without ever claiming to be online", () => {
+  const dir = makeSidecarDir("error");
+  return Effect.gen(function* () {
+    expect(yield* nextStatus((value) => value?.state === "failed")).toEqual({
+      state: "failed",
+      problem: "start-failed",
+    });
+    expect((yield* (yield* IrohDirect.IrohDirect).status)?.state).not.toBe("online");
+  }).pipe(Effect.provide(layerFor({ dir, settings: ON })));
+});
+
+it.live("settings changes in quick succession leave exactly the latest sidecar running", () => {
+  const dir = makeSidecarDir();
+  return Effect.gen(function* () {
+    yield* nextStatus((value) => value?.state === "online");
+    const firstPid = Number(NodeFS.readFileSync(NodePath.join(dir, "pid"), "utf8"));
+    const settings = yield* ServerSettings.ServerSettingsService;
+    yield* settings.updateSettings({ irohDirect: { enabled: false } });
+    yield* settings.updateSettings({
+      irohDirect: { enabled: true, relayUrl: "https://second.example.com" },
+    });
+    yield* settings.updateSettings({
+      irohDirect: { relayUrl: "https://third.example.com" },
+    });
+
+    const status = yield* nextStatus(
+      (value) =>
+        value?.state === "online" && value.endpoint.relays[0]?.url === "https://third.example.com",
+    );
+    expect(status).toBeDefined();
+    const { socketPath, relays } = sidecarConfig(dir);
+    expect(relays[0]?.url).toBe("https://third.example.com");
+    expect(NodeFS.existsSync(socketPath)).toBe(true);
+    expect(processAlive(firstPid)).toBe(false);
+    const latestPid = Number(NodeFS.readFileSync(NodePath.join(dir, "pid"), "utf8"));
+    expect(processAlive(latestPid)).toBe(true);
+  }).pipe(Effect.provide(layerFor({ dir, settings: ON })));
 });
