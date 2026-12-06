@@ -171,7 +171,9 @@ export function VpsRelaySettingsSection({
             <div>
               {statusLabel}
               {status?.state === "connected"
-                ? gt` · Idle streams: ${{ count: status.poolSize }}`
+                ? status.transport === "mux"
+                  ? gt` · Relay links: ${{ count: status.poolSize }}`
+                  : gt` · Idle streams: ${{ count: status.poolSize }}`
                 : null}
             </div>
             {statusProblem ? <div>{statusProblem}</div> : null}

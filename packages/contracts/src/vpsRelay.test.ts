@@ -7,10 +7,21 @@ import {
   VPS_RELAY_AUTH_SCHEME,
   VPS_RELAY_CONTROL_PATH,
   VPS_RELAY_HOOK_PATH_PREFIX,
+  VPS_RELAY_MUX_HEADER_BYTES,
+  VPS_RELAY_MUX_INITIAL_WINDOW_BYTES,
+  VPS_RELAY_MUX_MAX_ASSIGNMENT_BYTES,
+  VPS_RELAY_MUX_MAX_CREDIT_BYTES,
+  VPS_RELAY_MUX_MAX_DATA_BYTES,
+  VPS_RELAY_MUX_MAX_LINKS,
+  VPS_RELAY_MUX_MAX_STREAMS,
+  VPS_RELAY_MUX_PING_BYTES,
+  VPS_RELAY_MUX_PROTOCOL,
   VPS_RELAY_STREAM_PATH,
   VPS_RELAY_STREAM_PROTOCOL,
   VpsRelayControlMessage,
   VpsRelayHeldHooksPage,
+  VpsRelayMuxFrame,
+  VpsRelayMuxReset,
   VpsRelayStreamAssignment,
 } from "./vpsRelay.ts";
 
@@ -81,5 +92,42 @@ describe("vps relay wire contract", () => {
     expect(isHostKeyPin(`sha256/${"A".repeat(43)}`)).toBe(true);
     expect(isHostKeyPin(`sha256/${"A".repeat(42)}`)).toBe(false);
     expect(isHostKeyPin(`sha1/${"A".repeat(43)}`)).toBe(false);
+  });
+
+  it("pins the mux numbers both ends must agree on", () => {
+    expect(VPS_RELAY_MUX_PROTOCOL).toBe("snow-relay-mux/1");
+    expect(VPS_RELAY_MUX_HEADER_BYTES).toBe(9);
+    expect(VPS_RELAY_MUX_HEADER_BYTES + VPS_RELAY_MUX_MAX_DATA_BYTES).toBe(16_384);
+    expect(VPS_RELAY_MUX_INITIAL_WINDOW_BYTES).toBe(256 * 1024);
+    expect(VPS_RELAY_MUX_MAX_CREDIT_BYTES).toBe(2 ** 31 - 1);
+    expect([VPS_RELAY_MUX_MAX_STREAMS, VPS_RELAY_MUX_MAX_LINKS]).toEqual([256, 2]);
+    expect([VPS_RELAY_MUX_MAX_ASSIGNMENT_BYTES, VPS_RELAY_MUX_PING_BYTES]).toEqual([4096, 8]);
+  });
+
+  it("gives every mux frame type and reset code its own number", () => {
+    expect(VpsRelayMuxFrame).toEqual({
+      Syn: 1,
+      Data: 2,
+      Fin: 3,
+      Rst: 4,
+      WindowUpdate: 5,
+      Ping: 6,
+      Pong: 7,
+      Drain: 8,
+      HooksPending: 9,
+    });
+    expect(VpsRelayMuxReset).toEqual({
+      Cancelled: 1,
+      Refused: 2,
+      Protocol: 3,
+      FlowControl: 4,
+      IdleTimeout: 5,
+    });
+  });
+
+  it("still decodes the assignment when a later relay adds a field", () => {
+    const line =
+      '{"streamId":"s1","serverName":"mini.relay.example.com","clientAddress":null,"x":1}';
+    expect(decodeAssignmentLine(line).serverName).toBe("mini.relay.example.com");
   });
 });

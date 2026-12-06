@@ -29,7 +29,8 @@ import * as ServerSettingsService from "../serverSettings.ts";
 import { drainHeldHooksOnce, makeHeldHooksClient } from "./heldHooks.ts";
 import { loadHostIdentity } from "./hostIdentity.ts";
 import { listenPinnedLan } from "./pinnedLan.ts";
-import { connectRelayLink, reconnectDelay } from "./relayLink.ts";
+import { connectRelayLink } from "./relayLink.ts";
+import { reconnectDelay } from "./relayLinkSupport.ts";
 import { isLoopbackHost } from "../startupAccess.ts";
 
 /** Held hooks poll on this cadence; a hooks-pending control message wakes the drain sooner. */
@@ -190,13 +191,14 @@ const make = Effect.gen(function* () {
           secureContext,
           onClient,
           onHooksPending: () => Queue.offerUnsafe(hookWakes, undefined),
-          onPoolChange: (poolSize, problem) =>
+          onPoolChange: (poolSize, problem, transport) =>
             runSync(
               setStatus({
                 state: "connected",
                 endpoint,
                 poolSize,
                 ...lanStatus,
+                transport,
                 ...(problem === undefined ? {} : { problem }),
               }),
             ),
