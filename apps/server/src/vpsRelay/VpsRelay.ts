@@ -200,6 +200,7 @@ const make = Effect.gen(function* () {
             publishConnected();
           },
           log: (message, fields) => runSync(Effect.logDebug(message, fields)),
+          warn: (message, fields) => runSync(Effect.logWarning(message, fields)),
         }).pipe(Effect.forkScoped);
       }
     }

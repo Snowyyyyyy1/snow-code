@@ -1,7 +1,7 @@
 {
   "customNotices": [
     {
-      "bundles": ["desktop"],
+      "bundles": ["desktop", "web"],
       "license": "MIT AND ISC AND Apache-2.0 AND BSD-3-Clause",
       "name": "snw-relay-quic Rust dependencies (quinn, rustls, tokio, ring, subtle)",
       "sourceUrl": "https://github.com/quinn-rs/quinn",
@@ -31,6 +31,13 @@
           ]
         }
       ]
+    },
+    {
+      "bundles": ["desktop", "web"],
+      "license": "CDLA-Permissive-2.0",
+      "name": "webpki-roots (Mozilla CA certificate data)",
+      "sourceUrl": "https://github.com/rustls/webpki-roots",
+      "noticeFile": "native/relay-quic/LICENSE.webpki-roots"
     },
     {
       "bundles": ["desktop", "mobile"],

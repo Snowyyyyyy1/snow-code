@@ -26,7 +26,7 @@ The relay is a byte forwarder with a narrow view:
 - A small VPS (1 vCPU / 512 MB is plenty) running a current Linux, with a public IPv4 address.
 - A domain you control and access to its DNS.
 - One public TCP port for the relay — **443** is strongly recommended because it needs no port in URLs. Port **80** must stay reachable if you use Let's Encrypt's HTTP-01 challenge (the relay itself never uses port 80, so certbot can share the machine).
-- Optional: the same port number open for UDP, if you turn on QUIC (see below).
+- Optional: the same port number open for UDP, and 2 GB of memory for the one-time build, if you turn on QUIC (see below).
 
 ## DNS records
 
@@ -232,11 +232,11 @@ Nothing else is installed system-wide; the checkout can go too. Hosts keep their
 
 By default a host holds TCP connections to the relay. In our lab tests with simulated packet loss (1% to 5%), a QUIC connection kept a host's throughput up where TCP stalled, and a lost packet delayed one client instead of all of them. With no loss it is no faster than TCP. QUIC is off until you turn it on at both ends, and a host falls back to TCP on its own whenever UDP does not get through. Clients are not affected: they connect to the relay over TCP as before.
 
-1. **Open the UDP port.** Allow UDP on the same port number as the relay's TCP port (normally 443) in the VPS firewall and in your provider's network rules. The compose file the installer writes already publishes it (`"443:443/udp"`); a compose file from an older install needs that line added. With `--behind-nginx` the installer publishes no UDP port unless you pass `--publish-udp`, which maps public UDP 443 to the relay's port. That needs UDP 443 free, so it does not work next to an nginx HTTP/3 (`listen 443 quic`) listener; in that case leave QUIC off.
-2. **Turn it on at the relay.** Add `"quic": { "enabled": true }` to `/etc/vps-relay/config.json`, then `docker compose restart`. The log shows `quic-listening` when the relay accepts QUIC. Use `"port"` inside `quic` to move the UDP port.
+1. **Install with QUIC.** Add `--quic` to the install command. It builds the image with the QUIC sidecar (a Rust build that needs about 2 GB of memory; without the flag the image is smaller and builds on small VPSs), publishes the UDP port (`"443:443/udp"`), and enables QUIC in a new `config.json`. The installer stops before building if the UDP port is already taken. Rerunning the installer without the flag keeps QUIC when the config enables it. A relay installed without QUIC keeps its config on a rerun with `--quic`: add `"quic": { "enabled": true }` to `/etc/vps-relay/config.json` yourself and restart.
+2. **Open the UDP port.** Allow UDP on the same port number as the relay's TCP port (normally 443) in the VPS firewall and in your provider's network rules. With `--behind-nginx`, `--quic` maps public UDP 443 to the relay's loopback port. That needs UDP 443 free, so it does not work next to an nginx HTTP/3 (`listen 443 quic`) listener; in that case leave QUIC off. Use `"port"` inside `quic` in the config to move the UDP port. The log shows `quic-listening` when the relay accepts QUIC.
 3. **Turn it on at each host.** Set the `relay_quic` feature flag (`T3CODE_FEATURE_FLAGS=relay_quic`) and restart that host. The relay settings then add `Using QUIC` to the status line once the connection is up, and omit it while the host is on TCP.
 
-If UDP is blocked, the host keeps retrying quietly (up to every 5 minutes) and stays on TCP. A host that loses QUIC mid-session is served over TCP again within a few seconds; connections already open over QUIC reconnect.
+If UDP is blocked, the host keeps retrying (up to every 5 minutes), logs each failed dial as a warning, and stays on TCP. A host that loses QUIC mid-session is served over TCP again within a few seconds; connections already open over QUIC reconnect.
 
 ## Webhooks
 

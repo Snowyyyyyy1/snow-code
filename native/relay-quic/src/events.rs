@@ -25,6 +25,10 @@ pub enum Event {
         from: String,
         reason: String,
     },
+    /// Relay role: rejections beyond the logged burst in the last window, so a flood stays visible.
+    AuthRejectsSuppressed {
+        count: u64,
+    },
     /// Relay role: a client stream ended.
     Stream {
         host: String,

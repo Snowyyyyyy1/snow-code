@@ -27,6 +27,23 @@ const MINI = TEST_IDENTITIES.mini;
 const MINI_PIN = pinOfCertificate(MINI.cert);
 const ignore = () => {};
 
+/** Takes over uncaught exceptions for one test, so a crash the relay would suffer is an assertion. */
+const catchUncaught = () => {
+  const previous = process.rawListeners("uncaughtException");
+  const errors: Array<Error> = [];
+  process.removeAllListeners("uncaughtException");
+  process.on("uncaughtException", (error) => errors.push(error));
+  return {
+    errors,
+    [Symbol.dispose]: () => {
+      process.removeAllListeners("uncaughtException");
+      for (const listener of previous) {
+        process.on("uncaughtException", listener as NodeJS.UncaughtExceptionListener);
+      }
+    },
+  };
+};
+
 /** A connected pair of loopback sockets: what the relay holds, and what stands behind the sidecar. */
 const socketPair = () =>
   new Promise<[NodeNet.Socket, NodeNet.Socket]>((resolve) => {
@@ -36,8 +53,8 @@ const socketPair = () =>
       resolve([outgoing, accepted]);
     });
     server.listen(0, "127.0.0.1", () => {
+      // No error listener here: the relay must attach its own, as it does for a real sidecar socket.
       outgoing = NodeNet.connect((server.address() as NodeNet.AddressInfo).port, "127.0.0.1");
-      outgoing.on("error", ignore);
     });
   });
 
@@ -132,6 +149,26 @@ describe("relay routing over a QUIC transport", () => {
     ws.terminate();
   });
 
+  it("survives a tunnel that fails while a client is spliced to it", async () => {
+    using uncaught = catchUncaught();
+    const quic = localTransport(() => mini, { up: true, refuse: false });
+    await using relay = await startTestRelay({}, { quicTransport: quic.transport });
+    using mini = new FakeHost(MINI, relay.port, SECRETS.mini, { refill: false });
+
+    const first = await openEcho(await connectPinned(relay.port, MINI.name, MINI_PIN), MINI.name);
+    expect(await echo(first, "before")).toBe(`${MINI.name}:before`);
+    const tunnel = quic.opened[0]!;
+    // An EPIPE on the unix socket to the sidecar arrives as an 'error' event on the tunnel.
+    const closed = NodeEvents.EventEmitter.once(first, "close");
+    tunnel.destroy(Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+    await closed;
+    expect(uncaught.errors).toEqual([]);
+
+    const second = await openEcho(await connectPinned(relay.port, MINI.name, MINI_PIN), MINI.name);
+    expect(await echo(second, "after")).toBe(`${MINI.name}:after`);
+    second.terminate();
+  });
+
   it("closes the stream it was given when the client left before the transport answered", async () => {
     let answer!: (socket: NodeNet.Socket) => void;
     const transport: QuicTransport = {
@@ -161,12 +198,21 @@ describe("relay routing over a QUIC transport", () => {
 });
 
 /** A client that says hello for the mini host, then waits for the relay to log what it did. */
-const helloAndWait = async (relay: Awaited<ReturnType<typeof startTestRelay>>, result: string) => {
+const helloAndWait = async (
+  relay: Awaited<ReturnType<typeof startTestRelay>>,
+  outcome: { readonly result: string } | { readonly ev: string },
+) => {
   const client = NodeNet.connect(relay.port, "127.0.0.1");
   client.on("error", ignore);
   await NodeEvents.EventEmitter.once(client, "connect");
   client.write(await captureClientHello(MINI.name));
-  await expect.poll(() => relay.log.events.some((event) => event.result === result)).toBe(true);
+  await expect
+    .poll(() =>
+      relay.log.events.some((event) =>
+        "result" in outcome ? event.result === outcome.result : event.ev === outcome.ev,
+      ),
+    )
+    .toBe(true);
   client.destroy();
 };
 
@@ -209,16 +255,56 @@ describe("when the relay counts a host as offline", () => {
     const quic = localTransport(() => host, { up: false, refuse: false });
     await using relay = await startTestRelay({}, { quicTransport: quic.transport });
     using host = new FakeHost(MINI, relay.port, SECRETS.mini);
-    await helloAndWait(relay, "host-offline");
+    await helloAndWait(relay, { result: "host-offline" });
     expect(quic.opened).toHaveLength(0);
   });
 
-  it("does so when QUIC is up but refuses and no TCP link exists", async () => {
+  it("does not while QUIC is up, even when it refuses this stream and no TCP link exists", async () => {
     const quic = localTransport(() => host, { up: true, refuse: true });
     await using relay = await startTestRelay({}, { quicTransport: quic.transport });
     using host = new FakeHost(MINI, relay.port, SECRETS.mini);
-    await helloAndWait(relay, "host-offline");
+    await helloAndWait(relay, { ev: "client-queued" });
     expect(relay.log.events.some((event) => event.ev === "quic-fallback")).toBe(true);
+    expect(relay.log.events.some((event) => event.result === "host-offline")).toBe(false);
+  });
+
+  it("keeps clients waiting when the control socket closes while QUIC is up", async () => {
+    const quic = localTransport(() => host, { up: true, refuse: true });
+    await using relay = await startTestRelay({}, { quicTransport: quic.transport });
+    using host = new FakeHost(MINI, relay.port, SECRETS.mini, { answerDemand: false });
+    await host.connect();
+    const client = NodeNet.connect(relay.port, "127.0.0.1");
+    client.on("error", ignore);
+    await NodeEvents.EventEmitter.once(client, "connect");
+    client.write(await captureClientHello(MINI.name));
+    await expect
+      .poll(() => relay.log.events.some((event) => event.ev === "client-queued"))
+      .toBe(true);
+
+    host.control!.terminate();
+    await expect.poll(() => relay.log.events.some((event) => event.ev === "host-down")).toBe(true);
+    expect(relay.log.events.some((event) => event.result === "host-offline")).toBe(false);
+    client.destroy();
+  });
+
+  it("drops waiting clients when the control socket closes and QUIC is down", async () => {
+    const quic = localTransport(() => host, { up: false, refuse: true });
+    await using relay = await startTestRelay({}, { quicTransport: quic.transport });
+    using host = new FakeHost(MINI, relay.port, SECRETS.mini, { answerDemand: false });
+    await host.connect();
+    const client = NodeNet.connect(relay.port, "127.0.0.1");
+    client.on("error", ignore);
+    await NodeEvents.EventEmitter.once(client, "connect");
+    client.write(await captureClientHello(MINI.name));
+    await expect
+      .poll(() => relay.log.events.some((event) => event.ev === "client-queued"))
+      .toBe(true);
+
+    host.control!.terminate();
+    await expect
+      .poll(() => relay.log.events.some((event) => event.result === "host-offline"))
+      .toBe(true);
+    client.destroy();
   });
 
   it("does not while QUIC alone is up", async () => {
@@ -229,6 +315,45 @@ describe("when the relay counts a host as offline", () => {
     expect(await echo(ws, "only quic")).toBe(`${MINI.name}:only quic`);
     expect(relay.log.events.some((event) => event.result === "host-offline")).toBe(false);
     ws.terminate();
+  });
+});
+
+describe("draining a relay that carries QUIC streams", () => {
+  it("lets a spliced QUIC stream finish, then closes", async () => {
+    const quic = localTransport(() => mini, { up: true, refuse: false });
+    const relay = await startTestRelay({}, { quicTransport: quic.transport });
+    using mini = new FakeHost(MINI, relay.port, SECRETS.mini, { refill: false });
+    const ws = await openEcho(await connectPinned(relay.port, MINI.name, MINI_PIN), MINI.name);
+    expect(await echo(ws, "one")).toBe(`${MINI.name}:one`);
+
+    const drained = relay.relay.drain();
+    expect(await echo(ws, "two")).toBe(`${MINI.name}:two`);
+    ws.terminate();
+    await drained;
+  });
+
+  it("drops a client whose stream opens after the drain began", async () => {
+    let answer!: (socket: NodeNet.Socket | undefined) => void;
+    const transport: QuicTransport = {
+      isUp: () => true,
+      open: () => new Promise((resolve) => (answer = resolve)),
+      close: async () => {},
+    };
+    const relay = await startTestRelay({}, { quicTransport: transport });
+    const client = NodeNet.connect(relay.port, "127.0.0.1");
+    client.on("error", ignore);
+    await NodeEvents.EventEmitter.once(client, "connect");
+    client.write(await captureClientHello(MINI.name));
+    await expect.poll(() => answer !== undefined).toBe(true);
+
+    const drained = relay.relay.drain();
+    const [relayEnd, hostEnd] = await socketPair();
+    const tunnelClosed = NodeEvents.EventEmitter.once(hostEnd, "close");
+    answer(relayEnd);
+    await tunnelClosed;
+    await drained;
+    expect(relay.log.events.some((event) => event.result === "relay-draining")).toBe(true);
+    expect(relay.log.events.some((event) => event.result === "spliced")).toBe(false);
   });
 });
 

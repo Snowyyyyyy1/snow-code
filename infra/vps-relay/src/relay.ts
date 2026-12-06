@@ -142,7 +142,17 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
   const useProxyProtocol = options.listen.proxyProtocol === true;
   let linkSequence = 0;
   let closing = false;
-  let onLinksGone: (() => void) | undefined;
+  /** QUIC clients that asked for a stream or hold one: a drain waits for them like for mux links. */
+  let quicBusy = 0;
+  let onDrained: (() => void) | undefined;
+  const settleDrain = () => {
+    if (quicBusy === 0 && [...hosts.values()].every((entry) => entry.links.size === 0)) {
+      onDrained?.();
+    }
+  };
+  /** A host is reachable over its control socket, a mux link or a QUIC connection. */
+  const isOnline = (host: HostState) =>
+    host.control !== null || host.links.size > 0 || quic?.isUp(host.name) === true;
 
   const authenticate = (header: string | undefined): Authentication => {
     if (!header) return { _tag: "Rejected", reason: "missing" };
@@ -204,7 +214,7 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
       stream.detach();
       stream.socket.destroy();
     }
-    if (host.links.size === 0) {
+    if (!isOnline(host)) {
       for (const client of host.waiting.splice(0)) client.drop("host-offline");
     }
     host.demanded = 0;
@@ -233,8 +243,7 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
           host.links.delete(link);
           log({ ev: "link-down", host: host.name, link: link.id, reason, links: host.links.size });
           if (host.links.size === 0 && !host.control) takeOffline(host, reason);
-          if (onLinksGone && [...hosts.values()].every((entry) => entry.links.size === 0))
-            onLinksGone();
+          settleDrain();
         },
       }),
     };
@@ -387,11 +396,18 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
       log({ ev: "client", result, sni: serverName, from, helloBytes, ms: elapsedMs(startedAt) });
     };
 
-    const assign = (stream: IdleStream, transport: "pool" | "quic" = "pool") => {
+    const assign = (
+      stream: IdleStream,
+      transport: "pool" | "quic" = "pool",
+      onEnd: () => void = ignore,
+    ) => {
       if (serverName === null) return;
       detach();
       stream.detach();
       const tunnel = stream.socket;
+      // A write on a tunnel whose far end is gone raises EPIPE. Nothing else listens once piping starts.
+      tunnel.on("error", ignore);
+      if (transport === "quic") socket.setKeepAlive(true, limits.keepaliveIntervalMs);
       const streamId = NodeCrypto.randomUUID();
       tunnel.write(`${encodeAssignment({ streamId, serverName, clientAddress: from })}\n`);
       tunnel.write(hello.received);
@@ -421,6 +437,7 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
           down: socket.bytesWritten,
           ms: elapsedMs(startedAt),
         });
+        onEnd();
       };
       socket.once("close", finish);
       tunnel.once("close", finish);
@@ -479,14 +496,27 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
     const routeViaQuic = (host: HostState, transport: QuicTransport) => {
       phase = "waiting";
       timer = setTimeout(() => drop("wait-timeout"), limits.waitTimeoutMs);
+      quicBusy++;
+      let released = false;
+      const release = () => {
+        if (released) return;
+        released = true;
+        quicBusy--;
+        settleDrain();
+      };
       void transport.open(host.name).then((tunnel) => {
-        if (phase === "done") return tunnel?.destroy();
+        if (phase === "done" || closing) {
+          tunnel?.destroy();
+          if (phase !== "done") drop("relay-draining");
+          return release();
+        }
         if (!tunnel) {
           clearTimeout(timer);
           log({ ev: "quic-fallback", host: host.name });
+          release();
           return routeViaTcp(host);
         }
-        assign({ socket: tunnel, detach: ignore }, "quic");
+        assign({ socket: tunnel, detach: ignore }, "quic", release);
       });
     };
 
@@ -518,7 +548,7 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
       if (closing) return drop("relay-draining");
       const link = pickLink(host);
       if (link) return assignMux(link);
-      if (!host.control && host.links.size === 0) return drop("host-offline");
+      if (!isOnline(host)) return drop("host-offline");
       const stream = host.links.size === 0 ? host.idle.pop() : undefined;
       if (stream) return assign(stream);
       if (host.waiting.length >= limits.maxWaitingClients) return drop("queue-full");
@@ -647,9 +677,9 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
       if (closing) return;
       closing = true;
       publicServer.close();
-      if ([...hosts.values()].some((host) => host.links.size > 0)) {
+      if (quicBusy > 0 || [...hosts.values()].some((host) => host.links.size > 0)) {
         const gone = new Promise<void>((resolve) => {
-          onLinksGone = resolve;
+          onDrained = resolve;
         });
         for (const host of hosts.values()) {
           for (const link of host.links) link.session.drain();

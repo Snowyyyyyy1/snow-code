@@ -645,6 +645,11 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
       "Build the relay QUIC sidecar or drop --relay-quic-dir.",
     );
     yield* fs.copy(input.relayQuicDir.value, path.join(contentDir, "relay-quic"));
+    // The sidecar statically links Rust crates whose licenses require their notices to travel with it.
+    yield* fs.copyFile(
+      path.join(repoRoot, "native/relay-quic/THIRD-PARTY-NOTICES.txt"),
+      path.join(contentDir, "relay-quic/THIRD-PARTY-NOTICES.txt"),
+    );
   }
   yield* stageRuntimeExternals({
     repoRoot,

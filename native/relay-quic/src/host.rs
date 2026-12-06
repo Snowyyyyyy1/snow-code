@@ -40,7 +40,7 @@ pub fn backoff(base: Duration, attempt: u32) -> Duration {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum DialError {
+pub enum DialError {
     Resolve,
     Timeout,
     Unreachable(String),
@@ -80,15 +80,64 @@ fn classify(error: &ConnectionError) -> DialError {
     }
 }
 
+/// More than this many addresses for one name is unusual; the rest are never dialed.
+const MAX_ADDRESSES: usize = 4;
+
+/// A local address of the same family as `remote`: quinn refuses to reach an IPv6 address from an
+/// IPv4 socket, and the reverse.
+fn bind_address(remote: &SocketAddr) -> SocketAddr {
+    match remote {
+        SocketAddr::V4(_) => SocketAddr::from(([0, 0, 0, 0], 0)),
+        SocketAddr::V6(_) => SocketAddr::from(([0u16; 8], 0)),
+    }
+}
+
+async fn resolve(relay: &str) -> Result<Vec<SocketAddr>, DialError> {
+    let addresses: Vec<SocketAddr> = lookup_host(relay)
+        .await
+        .map_err(|_| DialError::Resolve)?
+        .take(MAX_ADDRESSES)
+        .collect();
+    if addresses.is_empty() {
+        return Err(DialError::Resolve);
+    }
+    Ok(addresses)
+}
+
+/// Dials each address in turn, from a socket of its own family, until one authenticates. A name
+/// can resolve to IPv6 before IPv4 while only one of them reaches the relay. A refused secret or
+/// certificate ends the search, because every address of the name would say the same.
+pub async fn connect_any(
+    config: &HostConfig,
+    client: &quinn::ClientConfig,
+    addresses: &[SocketAddr],
+    endpoint_slot: &Mutex<Option<Endpoint>>,
+) -> Result<(Endpoint, quinn::Connection), DialError> {
+    let mut last = DialError::Resolve;
+    for address in addresses {
+        let mut endpoint = match Endpoint::client(bind_address(address)) {
+            Ok(endpoint) => endpoint,
+            Err(error) => {
+                last = DialError::Unreachable(error.to_string());
+                continue;
+            }
+        };
+        endpoint.set_default_client_config(client.clone());
+        *endpoint_slot.lock().unwrap() = Some(endpoint.clone());
+        match connect_and_authenticate(config, &endpoint, *address).await {
+            Ok(connection) => return Ok((endpoint, connection)),
+            Err(error @ (DialError::Unauthorized | DialError::Certificate)) => return Err(error),
+            Err(error) => last = error,
+        }
+    }
+    Err(last)
+}
+
 async fn connect_and_authenticate(
     config: &HostConfig,
     endpoint: &Endpoint,
+    address: SocketAddr,
 ) -> Result<quinn::Connection, DialError> {
-    let address: SocketAddr = lookup_host(&config.relay)
-        .await
-        .ok()
-        .and_then(|mut addresses| addresses.next())
-        .ok_or(DialError::Resolve)?;
     let connecting = endpoint
         .connect(address, &config.server_name)
         .map_err(|error| DialError::Protocol(error.to_string()))?;
@@ -141,7 +190,24 @@ pub struct HostHandle {
 impl HostHandle {
     /// Moves the connection to a new local UDP port, as a NAT rebinding or a network change would.
     pub fn rebind(&self) -> std::io::Result<()> {
-        let socket = std::net::UdpSocket::bind("0.0.0.0:0")?;
+        let family = self
+            .endpoint
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(Endpoint::local_addr)
+            .transpose()?
+            .map_or_else(
+                || bind_address(&SocketAddr::from(([0, 0, 0, 0], 0))),
+                |local| bind_address(&local),
+            );
+        self.rebind_to(family)
+    }
+
+    /// Like `rebind`, from a chosen local address. A host that changes network also changes its
+    /// source IP, which is the harder case for the relay to accept.
+    pub fn rebind_to(&self, local: SocketAddr) -> std::io::Result<()> {
+        let socket = std::net::UdpSocket::bind(local)?;
         match self.endpoint.lock().unwrap().as_ref() {
             Some(endpoint) => endpoint.rebind(socket),
             None => Ok(()),
@@ -240,23 +306,21 @@ async fn dial_session(
     endpoint_slot: &Arc<Mutex<Option<Endpoint>>>,
     stop: &Arc<Notify>,
 ) -> Option<Ended> {
-    let bind: SocketAddr = "0.0.0.0:0".parse().expect("static address");
-    let mut endpoint = match Endpoint::client(bind) {
-        Ok(endpoint) => endpoint,
-        Err(error) => return Some(Ended::Dial(DialError::Unreachable(error.to_string()))),
+    let addresses = match resolve(&config.relay).await {
+        Ok(addresses) => addresses,
+        Err(error) => return Some(Ended::Dial(error)),
     };
-    endpoint.set_default_client_config(client.clone());
-    *endpoint_slot.lock().unwrap() = Some(endpoint.clone());
-
     let dialed = tokio::select! {
-        result = connect_and_authenticate(config, &endpoint) => result,
+        result = connect_any(config, client, &addresses, endpoint_slot) => result,
         () = stop.notified() => {
-            endpoint.close(VarInt::from_u32(close::SHUTDOWN), b"shutdown");
+            if let Some(endpoint) = endpoint_slot.lock().unwrap().take() {
+                endpoint.close(VarInt::from_u32(close::SHUTDOWN), b"shutdown");
+            }
             return None;
         }
     };
-    let connection = match dialed {
-        Ok(connection) => connection,
+    let (endpoint, connection) = match dialed {
+        Ok(pair) => pair,
         Err(error) => return Some(Ended::Dial(error)),
     };
     events(Event::Connected {

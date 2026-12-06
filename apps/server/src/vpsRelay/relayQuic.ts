@@ -25,18 +25,37 @@ export interface RelayQuicInput {
   readonly binary: string;
   readonly relay: VpsRelaySettings;
   readonly secureContext: NodeTls.SecureContext;
-  /** Trust anchor for the relay's certificate, as PEM. Unset, the sidecar uses the system store. */
+  /** Trust anchor for the relay's certificate, as PEM. Unset, the sidecar trusts the roots Node bundles. */
   readonly ca?: string;
   /** A client's connection, before its TLS handshake, exactly as a pooled TCP stream delivers it. */
   readonly onClient: (socket: NodeTls.TLSSocket) => void;
   /** True while the relay holds this host's QUIC connection. */
   readonly onActiveChange: (active: boolean) => void;
   readonly log: (message: string, fields?: Readonly<Record<string, unknown>>) => void;
+  /** For what an operator must see: a dial that fails stays silent on the TCP link. */
+  readonly warn: (message: string, fields?: Readonly<Record<string, unknown>>) => void;
 }
 
 const relayAddress = (endpoint: string) => {
   const url = new URL(endpoint);
   return { address: `${url.hostname}:${url.port === "" ? "443" : url.port}`, name: url.hostname };
+};
+
+/** The one line of JSON the sidecar reads on stdin. `native/relay-quic/tests/fixtures` pins its shape. */
+export const hostStdinConfig = (
+  input: Pick<RelayQuicInput, "relay">,
+  socketPath: string,
+  caFile: string | undefined,
+) => {
+  const relay = relayAddress(input.relay.endpoint);
+  return {
+    role: "host",
+    relay: relay.address,
+    serverName: relay.name,
+    secret: input.relay.secret,
+    socket: socketPath,
+    ...(caFile === undefined ? {} : { caFiles: [caFile] }),
+  };
 };
 
 /**
@@ -50,7 +69,6 @@ const openRelayQuic = (input: RelayQuicInput): (() => void) => {
   const socketPath = NodePath.join(directory, "host.sock");
   const caFile = input.ca === undefined ? undefined : NodePath.join(directory, "relay-ca.pem");
   if (caFile !== undefined && input.ca !== undefined) NodeFS.writeFileSync(caFile, input.ca);
-  const relay = relayAddress(input.relay.endpoint);
   let child: NodeChildProcess.ChildProcess | undefined;
   let restart: ReturnType<typeof setTimeout> | undefined;
   let failures = 0;
@@ -85,6 +103,11 @@ const openRelayQuic = (input: RelayQuicInput): (() => void) => {
     });
   });
 
+  // Without a listener a failed listen is an uncaught exception that takes the whole server down.
+  server.on("error", (error) =>
+    input.warn("The QUIC bridge could not listen on its socket", { error: String(error) }),
+  );
+
   const scheduleRestart = (lasted: number) => {
     if (closed) return;
     failures = lasted >= HEALTHY_MS ? 0 : failures + 1;
@@ -100,16 +123,7 @@ const openRelayQuic = (input: RelayQuicInput): (() => void) => {
     });
     child = sidecar;
     sidecar.stdin.on("error", () => {});
-    sidecar.stdin.write(
-      `${JSON.stringify({
-        role: "host",
-        relay: relay.address,
-        serverName: relay.name,
-        secret: input.relay.secret,
-        socket: socketPath,
-        ...(caFile === undefined ? {} : { caFiles: [caFile] }),
-      })}\n`,
-    );
+    sidecar.stdin.write(`${JSON.stringify(hostStdinConfig(input, socketPath, caFile))}\n`);
     NodeReadline.createInterface({ input: sidecar.stdout }).on("line", (line) => {
       let event: { ev?: string; reason?: string; retryInMs?: number; rttMs?: number };
       try {
@@ -122,7 +136,7 @@ const openRelayQuic = (input: RelayQuicInput): (() => void) => {
         input.log("The VPS relay QUIC connection is up", { rttMs: event.rttMs });
       } else if (event.ev === "disconnected" || event.ev === "dial-failed") {
         setActive(false);
-        input.log("The VPS relay QUIC connection is down", {
+        input.warn("The VPS relay QUIC connection is down", {
           event: event.ev,
           reason: event.reason,
           retryInMs: event.retryInMs,
@@ -130,14 +144,14 @@ const openRelayQuic = (input: RelayQuicInput): (() => void) => {
       }
     });
     sidecar.stderr.on("data", (chunk: Buffer) =>
-      input.log("The QUIC sidecar reported an error", { text: chunk.toString("utf8").trim() }),
+      input.warn("The QUIC sidecar reported an error", { text: chunk.toString("utf8").trim() }),
     );
     let ended = false;
     const onEnd = (detail: string) => {
       if (ended) return;
       ended = true;
       setActive(false);
-      if (!closed) input.log("The QUIC sidecar stopped", { detail });
+      if (!closed) input.warn("The QUIC sidecar stopped", { detail });
       scheduleRestart(Date.now() - startedAt);
     };
     sidecar.once("error", (error) => onEnd(String(error)));

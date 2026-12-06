@@ -396,3 +396,129 @@ async fn a_slow_reader_holds_the_sender_back_instead_of_buffering_without_bound(
         received.load(Ordering::Relaxed)
     );
 }
+
+#[tokio::test]
+async fn a_name_whose_first_address_cannot_reach_the_relay_falls_through_to_the_next() {
+    use snw_relay_quic::{config::HOST_MAX_STREAMS, host::connect_any, tls};
+    use std::{net::SocketAddr, sync::Mutex};
+
+    let dir = tempfile::tempdir().unwrap();
+    let relay = start_relay(dir.path(), fast_tuning()).await;
+    let reachable = relay.handle.udp_addr;
+    // IPv6 first, as a resolver may answer, while the relay listens on IPv4 only.
+    let unreachable: SocketAddr = format!("[::1]:{}", reachable.port()).parse().unwrap();
+    let config = host_config(
+        reachable,
+        &relay.cert.cert_file,
+        &dir.path().join("unused.sock"),
+        SECRET,
+        fast_tuning(),
+    );
+    let client = tls::client_config(&config.ca_files, &config.tuning, HOST_MAX_STREAMS).unwrap();
+    let slot = Mutex::new(None);
+
+    let (_endpoint, connection) = connect_any(&config, &client, &[unreachable, reachable], &slot)
+        .await
+        .expect("no address connected");
+    assert_eq!(connection.remote_address(), reachable);
+}
+
+#[tokio::test]
+async fn a_wrong_secret_ends_the_search_without_trying_other_addresses() {
+    use snw_relay_quic::{
+        config::HOST_MAX_STREAMS,
+        host::{DialError, connect_any},
+        tls,
+    };
+    use std::sync::Mutex;
+
+    let dir = tempfile::tempdir().unwrap();
+    let relay = start_relay(dir.path(), fast_tuning()).await;
+    let addr = relay.handle.udp_addr;
+    let config = host_config(
+        addr,
+        &relay.cert.cert_file,
+        &dir.path().join("unused.sock"),
+        "not-the-secret",
+        fast_tuning(),
+    );
+    let client = tls::client_config(&config.ca_files, &config.tuning, HOST_MAX_STREAMS).unwrap();
+    let slot = Mutex::new(None);
+
+    let error = connect_any(&config, &client, &[addr, addr], &slot)
+        .await
+        .expect_err("the secret is wrong");
+    assert_eq!(error, DialError::Unauthorized);
+}
+
+#[tokio::test]
+async fn a_host_proves_its_address_with_a_retry_before_the_relay_keeps_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let (relay, _host, _echo) = rig(dir.path()).await;
+    assert!(
+        relay.handle.retries() >= 1,
+        "the relay accepted an unvalidated address without a Retry"
+    );
+}
+
+#[tokio::test]
+async fn a_host_at_its_stream_limit_is_refused_at_once() {
+    use snw_relay_quic::config::HOST_MAX_STREAMS;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (relay, _host, _echo) = rig(dir.path()).await;
+    let mut held = Vec::new();
+    for _ in 0..HOST_MAX_STREAMS {
+        held.push(
+            open_stream(&relay.socket, HOST_NAME)
+                .await
+                .expect("a stream within the limit was refused"),
+        );
+    }
+    let started = std::time::Instant::now();
+    assert!(open_stream(&relay.socket, HOST_NAME).await.is_none());
+    // Waiting for stream credit would take the relay's full two second open timeout.
+    assert!(
+        started.elapsed() < Duration::from_millis(1_000),
+        "the refusal took {:?}",
+        started.elapsed()
+    );
+}
+
+#[tokio::test]
+async fn the_stream_survives_a_change_of_source_address() {
+    let dir = tempfile::tempdir().unwrap();
+    let (relay, mut host, _echo) = rig(dir.path()).await;
+    let mut stream = open_stream(&relay.socket, HOST_NAME)
+        .await
+        .expect("stream refused");
+    stream.write_all(b"before").await.unwrap();
+    assert_eq!(read_exact_within(&mut stream, 6, WITHIN).await, b"before");
+
+    // Another loopback address stands for a host that moved to a different network. macOS has
+    // only 127.0.0.1 until an alias is added, and then there is nothing to test.
+    if host
+        .handle
+        .rebind_to("127.0.0.2:0".parse().unwrap())
+        .is_err()
+    {
+        eprintln!("127.0.0.2 is not available on this machine; skipping");
+        return;
+    }
+    stream.write_all(b"after").await.unwrap();
+    assert_eq!(read_exact_within(&mut stream, 5, WITHIN).await, b"after");
+    let mut second = open_stream(&relay.socket, HOST_NAME)
+        .await
+        .expect("stream refused");
+    second.write_all(b"new").await.unwrap();
+    assert_eq!(read_exact_within(&mut second, 3, WITHIN).await, b"new");
+    while let Ok(event) = host.events.0.try_recv() {
+        assert!(
+            !matches!(
+                event,
+                Event::Disconnected { .. } | Event::Dialing { attempt: 2.. }
+            ),
+            "{event:?}"
+        );
+    }
+}

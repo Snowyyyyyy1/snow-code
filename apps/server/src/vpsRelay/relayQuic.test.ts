@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off - runs the sidecar bridge against a stand-in executable on real sockets.
 import * as NodeFS from "node:fs";
+import type * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeTls from "node:tls";
@@ -9,10 +10,27 @@ import type { VpsRelaySettings } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import { expect } from "vite-plus/test";
+import { expect, vi } from "vite-plus/test";
 
-import { connectRelayQuic } from "./relayQuic.ts";
+import { connectRelayQuic, hostStdinConfig } from "./relayQuic.ts";
 import { relayRouteOf } from "./relayRoute.ts";
+
+const listen = vi.hoisted(() => ({ fails: false }));
+// A listen that fails (a full disk, a removed temp directory) arrives as an 'error' event.
+vi.mock(import("node:net"), async (original) => {
+  const actual = await original();
+  const createServer = (...args: Array<never>) => {
+    const server = (actual.createServer as (...rest: Array<never>) => NodeNet.Server)(...args);
+    if (listen.fails) {
+      server.listen = (() => {
+        queueMicrotask(() => server.emit("error", new Error("listen EACCES")));
+        return server;
+      }) as typeof server.listen;
+    }
+    return server;
+  };
+  return { ...actual, createServer } as typeof actual;
+});
 
 const relay: VpsRelaySettings = {
   enabled: true,
@@ -44,6 +62,7 @@ lines.on("line", (line) => {
   started = true;
   const config = JSON.parse(line);
   fs.writeFileSync(path.join(here, "config.json"), line);
+  console.log(JSON.stringify({ ev: "dial-failed", reason: "unreachable: first try", retryInMs: 5 }));
   console.log(JSON.stringify({ ev: "connected", rttMs: 7, congestion: "cubic" }));
   // One stream at a time, so a stream the host refuses is settled before the next arrives.
   const queue = [];
@@ -87,6 +106,7 @@ it.live("runs the sidecar with the relay's address and secret, and tracks its co
     const active = yield* Deferred.make<void>();
     const clients: Array<NodeTls.TLSSocket> = [];
     const arrivals = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+    const warnings: Array<string> = [];
 
     const fiber = yield* connectRelayQuic({
       binary: writeFakeSidecar(directory),
@@ -104,6 +124,7 @@ it.live("runs the sidecar with the relay's address and secret, and tracks its co
         if (next) Deferred.doneUnsafe(active, Effect.void);
       },
       log: () => {},
+      warn: (message, fields) => warnings.push(`${message} ${JSON.stringify(fields)}`),
     }).pipe(Effect.forkChild);
 
     yield* Deferred.await(active).pipe(Effect.timeout("10 seconds"));
@@ -144,6 +165,10 @@ it.live("runs the sidecar with the relay's address and secret, and tracks its co
     expect(clients).toHaveLength(2);
     expect(relayRouteOf(clients[1])).toMatchObject({ clientAddress: "9.9.9.9" });
 
+    // A dial that fails is invisible to users, so it must reach the operator's log at warn level.
+    expect(warnings.join("\n")).toContain("The VPS relay QUIC connection is down");
+    expect(warnings.join("\n")).toContain("unreachable: first try");
+
     yield* Fiber.interrupt(fiber);
     // Closing is silent: a stale report must not overwrite the next settings generation.
     expect(changes).toEqual([true]);
@@ -165,7 +190,8 @@ it.live("keeps the bridge quiet when the binary cannot start", () =>
       secureContext,
       onClient: (socket) => socket.destroy(),
       onActiveChange: (next) => changes.push(next),
-      log: (message) => {
+      log: () => {},
+      warn: (message) => {
         if (message === "The QUIC sidecar stopped") Deferred.doneUnsafe(stopped, Effect.void);
       },
     }).pipe(Effect.forkChild);
@@ -174,3 +200,51 @@ it.live("keeps the bridge quiet when the binary cannot start", () =>
     expect(changes).toEqual([]);
   }),
 );
+
+it.live("logs a socket it cannot listen on instead of crashing the server", () =>
+  Effect.gen(function* () {
+    listen.fails = true;
+    const failed = yield* Deferred.make<void>();
+    const fiber = yield* connectRelayQuic({
+      binary: "/nonexistent/snw-relay-quic",
+      relay,
+      secureContext,
+      onClient: (socket) => socket.destroy(),
+      onActiveChange: () => {},
+      log: () => {},
+      warn: (message) => {
+        if (message.startsWith("The QUIC bridge could not listen")) {
+          Deferred.doneUnsafe(failed, Effect.void);
+        }
+      },
+    }).pipe(Effect.forkChild);
+    yield* Deferred.await(failed).pipe(Effect.timeout("10 seconds"));
+    yield* Fiber.interrupt(fiber);
+    yield* Effect.sync(() => {
+      listen.fails = false;
+    });
+  }),
+);
+
+it("sends the configuration shape the Rust side reads", () => {
+  const fixture: unknown = JSON.parse(
+    NodeFS.readFileSync(
+      new URL("../../../../native/relay-quic/tests/fixtures/host-config.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  expect(
+    hostStdinConfig(
+      {
+        relay: {
+          enabled: true,
+          endpoint: "https://relay.example.com/",
+          hostName: "mini.example.com",
+          secret: "s3cret",
+        },
+      },
+      "/run/host.sock",
+      "/run/relay-ca.pem",
+    ),
+  ).toEqual(fixture);
+});

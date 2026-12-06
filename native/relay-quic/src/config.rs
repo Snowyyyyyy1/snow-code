@@ -55,9 +55,11 @@ const STREAM_WINDOW: u32 = 4 * 1024 * 1024;
 const CONNECTION_WINDOW: u32 = 16 * 1024 * 1024;
 
 impl Tuning {
-    /// How long a connection may stay silent before the relay stops opening streams on it.
+    /// How long a connection may stay silent before the relay stops opening streams on it. A
+    /// keep-alive every `keep_alive_ms` is sampled every 100 ms, and a loaded host or one packet
+    /// lost in a row must not read as dead, so the threshold is 2.5 intervals.
     pub fn stale_after(&self) -> Duration {
-        Duration::from_millis(self.keep_alive_ms * 7 / 4)
+        Duration::from_millis(self.keep_alive_ms * 5 / 2)
     }
 
     /// `max_streams` bounds the streams the *peer* may open toward this side.
@@ -180,28 +182,42 @@ mod tests {
 
     #[test]
     fn relay_config_reads_what_the_node_relay_sends() {
-        let config: Config = serde_json::from_str(
-            r#"{"role":"relay","listen":"0.0.0.0:443","certPem":"a","keyPem":"b","hosts":[{"name":"mini.example.com","secretSha256":"00ff"}],"socket":"/tmp/r.sock","tuning":{}}"#,
-        )
-        .unwrap();
+        // Shared with infra/vps-relay/src/quicSidecar.test.ts, which builds the same JSON in Node.
+        let config: Config =
+            serde_json::from_str(include_str!("../tests/fixtures/relay-config.json")).unwrap();
         let Config::Relay(relay) = config else {
             panic!("expected a relay config")
         };
+        assert_eq!(relay.listen, "0.0.0.0:443".parse().unwrap());
         assert_eq!(relay.hosts.len(), 1);
         assert_eq!(relay.hosts[0].name, "mini.example.com");
+        assert_eq!(relay.hosts[0].secret_sha256.len(), 64);
+        assert_eq!(relay.socket, PathBuf::from("/run/relay.sock"));
         assert_eq!(relay.tuning.congestion, Congestion::Bbr);
     }
 
     #[test]
     fn host_config_reads_what_the_node_host_sends() {
-        let config: Config = serde_json::from_str(
-            r#"{"role":"host","relay":"relay.example.com:28443","serverName":"relay.example.com","secret":"s","socket":"/tmp/h.sock","caFiles":["/tmp/ca.pem"]}"#,
-        )
-        .unwrap();
+        // Shared with apps/server/src/vpsRelay/relayQuic.test.ts.
+        let config: Config =
+            serde_json::from_str(include_str!("../tests/fixtures/host-config.json")).unwrap();
         let Config::Host(host) = config else {
             panic!("expected a host config")
         };
-        assert_eq!(host.ca_files, vec![std::path::PathBuf::from("/tmp/ca.pem")]);
+        assert_eq!(host.relay, "relay.example.com:443");
+        assert_eq!(host.server_name, "relay.example.com");
+        assert_eq!(host.secret, "s3cret");
+        assert_eq!(host.socket, PathBuf::from("/run/host.sock"));
+        assert_eq!(host.ca_files, vec![PathBuf::from("/run/relay-ca.pem")]);
         assert_eq!(host.retry_base_ms, 5_000);
+    }
+
+    #[test]
+    fn a_silent_connection_is_stale_after_two_and_a_half_keep_alives() {
+        let tuning = Tuning::default();
+        assert_eq!(tuning.stale_after(), Duration::from_millis(5_000));
+        assert!(tuning.stale_after().as_millis() * 2 >= u128::from(tuning.keep_alive_ms) * 5);
+        // The idle timeout must outlast the stale threshold, or the connection closes first.
+        assert!(tuning.stale_after() < Duration::from_millis(tuning.idle_timeout_ms));
     }
 }
