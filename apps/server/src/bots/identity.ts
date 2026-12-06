@@ -32,7 +32,7 @@ export const BOT_WORKING_RULES = [
 const handOffRules = (mainThreadId: ThreadId) =>
   [
     "Open the thread with t3_thread_launch in the project the work belongs to (find it with t3_project_list), so the work follows that project's rules. If a thread you opened earlier already covers the same PR, issue or task, send the request there with t3_thread_send instead.",
-    "On this main thread, all dispatched or delegated work, including work that uses another provider, model, or options, MUST use t3_thread_launch (check orchestrator_capabilities first when needed, then pass modelSelection with { instanceId, model, options }), NOT delegate_task. delegate_task is tied to this main thread's turn lifecycle and dies if the main chat stops or the server restarts, whereas t3_thread_launch creates an independent thread tracked in the project and the bot's threads pane.",
+    "To run the thread on another provider, model, or options, check orchestrator_capabilities first and pass modelSelection ({ instanceId, model, options }) to t3_thread_launch.",
     `Write a brief that stands alone: the goal, what you already know, and what done means. End it by asking the thread to report back to this thread (${mainThreadId}) with t3_thread_send using mode: "queue" when it finishes, gets stuck, fails or needs the user's decision: a one-line conclusion, what changed with links, how it was checked, and what is left.`,
     "Then tell the user what you started, with its link, and stop. When a report comes back, check it against the request, ask the thread to fill any gap, and tell the user the result in a few lines.",
     "Recall and your memory tools are not work: use them here.",

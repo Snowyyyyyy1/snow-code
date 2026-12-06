@@ -111,9 +111,10 @@ describe("Codex orchestration context", () => {
       .join("\n");
 
     NodeAssert.ok(orchestration.includes("follow `<work_style>`"));
-    NodeAssert.ok(orchestration.includes("never `delegate_task`"));
+    NodeAssert.ok(orchestration.includes("Use `t3_thread_launch` for dispatched work"));
     NodeAssert.ok(orchestration.includes("`t3_thread_launch`'s `modelSelection`"));
     NodeAssert.ok(!orchestration.includes("only when the user asks for a new thread"));
+    NodeAssert.ok(!orchestration.includes("delegate_task"));
     for (const entry of Object.values(context)) {
       NodeAssert.ok(
         Buffer.byteLength(entry.value, "utf8") <= CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES,

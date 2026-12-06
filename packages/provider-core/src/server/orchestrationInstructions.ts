@@ -23,7 +23,7 @@ export const t3CodeOrchestrationSections = (
   const botMainThreadHandoff =
     typeof options === "boolean" ? false : (options.botMainThreadHandoff ?? false);
   const dispatchSection = botMainThreadHandoff
-    ? `- Dispatching work: follow \`<work_style>\`. Send all dispatched or delegated work, including work using another provider, model, or options, to an independent thread with \`t3_thread_launch\` (never \`delegate_task\`, which dies if this main thread stops or restarts). Workflow only when asked.
+    ? `- Dispatching work: follow \`<work_style>\`. Use \`t3_thread_launch\` for dispatched work, including work on another provider, model, or options. Workflow only when asked.
 - Call \`orchestrator_capabilities\` once per thread before picking another provider or model, and pass the result in \`t3_thread_launch\`'s \`modelSelection\` (\`{ instanceId, model, options }\`). Again only after an error or a user-named provider change. Provider or model unavailable: say so. Never switch unasked or fall back to native tools, Workflow or CLIs.`
     : `- ${
         nativeSubagents

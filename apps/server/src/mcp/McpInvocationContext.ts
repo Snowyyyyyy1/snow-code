@@ -169,9 +169,18 @@ export interface McpInvocationScope {
   readonly forge?: boolean;
   /** The calling thread's bot, from its `bot:` tag; `/mcp` reads it per request. Listing only. */
   readonly botId?: BotId | undefined;
+  /** True when the calling thread is a bot main thread that hands work off (`threads`/`mixed`). Listing only. */
+  readonly botMainThreadHandoff?: boolean;
   /** Set from `t3-tool-exposure` when an ACP client defers optional T3 MCP tools. */
   readonly toolExposure?: McpToolExposureMode | undefined;
 }
+
+/** Delegation tools omitted from a bot main thread's tool list (`threads`/`mixed`). */
+export const BOT_MAIN_THREAD_HIDDEN_TOOLS: ReadonlySet<string> = new Set([
+  "delegate_task",
+  "task_status",
+  "task_cancel",
+]);
 
 /**
  * T3 Code renders `t3-thread://` links as thread chips. Other MCP clients cannot open them, so

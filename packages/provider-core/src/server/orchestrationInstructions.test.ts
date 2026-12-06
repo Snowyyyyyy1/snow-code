@@ -128,7 +128,7 @@ describe("Bot main thread dispatch instructions", () => {
 
     for (const rendered of [acpPrompt, cursorPrompt, opencodePrompt]) {
       assert.include(rendered, "follow `<work_style>`");
-      assert.include(rendered, "never `delegate_task`");
+      assert.include(rendered, "Use `t3_thread_launch` for dispatched work");
       assert.include(rendered, "`t3_thread_launch`'s `modelSelection`");
       assert.notInclude(rendered, "only when the user asks for a new thread");
       assert.notInclude(rendered, "Use `delegate_task` for another provider's model");
