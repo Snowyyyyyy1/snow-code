@@ -29,6 +29,7 @@ import * as Stream from "effect/Stream";
 
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as DirectEndpoints from "../environment/DirectEndpoints.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as WebhookDelivery from "../scheduledTasks/webhookDelivery.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -213,6 +214,7 @@ const settingsFor = (relay: FakeRelay, secret = SECRET): VpsRelaySettings => ({
   endpoint: relay.endpoint,
   hostName: HOST_NAME,
   secret,
+  lanDirect: false,
 });
 
 /** A client that reaches the host by SNI through the relay and reads the host's key pin. */
@@ -445,6 +447,7 @@ describe("VpsRelay", () => {
             listActive: () => Effect.succeed([]),
           }),
           Layer.succeed(VpsRelay.VpsRelayConnectionSink, { accept: (socket) => socket.destroy() }),
+          Layer.mock(DirectEndpoints.DirectEndpoints)({ setPinnedLan: () => Effect.void }),
         ).pipe(Layer.provideMerge(NodeServices.layer)),
       ),
     );

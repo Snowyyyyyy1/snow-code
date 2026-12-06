@@ -879,14 +879,14 @@
   "c64ab020a8d1c210": "Modelo",
   "aaefb2f83f151149": "Predeterminado",
   "0487e070e5500e83": "Antiguo",
+  "7c8d8879807f87f4": "Mostrar menos",
+  "31339673e5f0d894": "Mostrar más",
   "9102cb0042528fe0": "Modo de ejecución",
   "7ea4418c69b344ce": "Opciones",
   "3affeaee1763fbcb": "Favoritos",
   "64f1aeaf473ec492": "No hay modelos coincidentes",
   "7aad45683a1c4096": "No hay modelos favoritos",
   "d6fc8b1c41dc890e": "No hay modelos disponibles",
-  "056a7d2d40da10d3": "Solo favoritos",
-  "3810eda57e4cf9bb": "Mostrar modelos antiguos",
   "c5d0d5f1f2266b17": "Buscar un modelo",
   "8c56b3d0091c0616": "actual",
   "7b40332712128cb9": "worktree",
@@ -1471,8 +1471,6 @@
   "aab252b6f21fd9e3": "Editar",
   "a23adc330fb9a3a3": "Mostrar menos",
   "c269e209043238c5": "Mostrar más",
-  "7c8d8879807f87f4": "Mostrar menos",
-  "31339673e5f0d894": "Mostrar más",
   "9ff8fea51677383d": "Comprobaciones completadas",
   "157fff4c984665e4": "Comprobaciones con fallos",
   "e4069c27c3532b77": "Comprobaciones en curso",
@@ -2593,6 +2591,8 @@
   "a401b88ac0ef40f3": "Filtro no válido",
   "29b296900c01419b": "Ajustes de webhook no válidos",
   "01df4954e6f6ed98": "Cada clave de deduplicación debe contener un marcador de solicitud válido. La ventana de agrupación debe ser de segundos enteros entre 10 y 3600, o quedar en blanco.",
+  "d5b8847e6eb4b9c0": "Programación cron no válida",
+  "a6339c4838bf59cb": "Introduce cinco campos, como 0 9 * * 1-5, y una zona horaria IANA, como Europe/Berlin.",
   "cc96c451cbd93a5f": "Tarea incompleta",
   "6b02d0bb48326582": "Añade un nombre, un prompt, un proyecto, un modelo, una programación válida y la ruta del checkout si hace falta.",
   "8291edd601f8134e": "Proyecto no disponible",
@@ -2601,6 +2601,7 @@
   "39ca41c35271387c": "A una hora",
   "c762ca23f1fbabe1": "Una vez",
   "6fc1033f8bf7f4ed": "Intervalo",
+  "5495dd749e45034a": "Cron",
   "34eb59d0956c8bd9": "Al recibir un webhook",
   "2103f4975328c00d": "Cada ejecución inicia un hilo nuevo.",
   "afe23b12c7029da3": "Las ejecuciones continúan una misma conversación. La primera ejecución inicia el hilo. Al eliminarlo también se elimina esta tarea.",
@@ -2647,6 +2648,9 @@
   "c1f15438a2629bc7": "Activada",
   "732147fca729ea83": "Crear tarea",
   "bfea440b9c1f4c9d": "Guardar cambios",
+  "d85b28653586bf15": "Expresión (minuto hora día mes día de la semana)",
+  "b51fc9b2f76e84b9": "Zona horaria (opcional)",
+  "99b4cbbd3d78e9c1": ["Próximas ejecuciones: ", ["runs"]],
   "9356ebdd147d1485": "¿Rotar la URL?",
   "5711fad64864f5bd": "La URL actual deja de funcionar de inmediato.",
   "0e518931a3263996": "Rotar",
@@ -6976,6 +6980,9 @@
   "bc1e9f13486ec3a5": [["host"], " está esperando a que alguien apruebe este dispositivo"],
   "48914c27b7c236c1": [["host"], " ejecuta una versión antigua de T3 Code"],
   "1264a8595d7f54c0": "El reloj de este dispositivo no está en hora",
+  "1ebddb1155fe81a8": [["host"], " presentó una clave de host distinta"],
+  "a06d26b8d8d90039": ["Reinicia esta app antes de vincular ", ["host"], " de nuevo"],
+  "028a47a705b0920f": ["Un proxy en este dispositivo ocupa la dirección guardada de ", ["host"]],
   "7f1fbbeca06af652": [["host"], " no está vinculado a tu cuenta de T3 Connect"],
   "a74cb03733de05dd": "T3 Connect devolvió un error",
   "9cb566bb725d2984": ["El túnel de ", ["host"], " aún se está configurando"],
@@ -6994,6 +7001,7 @@
   "5ec39810fe974f5c": ["T3 Connect no pudo acceder al túnel de ", ["host"]],
   "51ae508ed80acee6": ["T3 Code en ", ["host"], " no aceptó este dispositivo"],
   "0bdc021cb93821d7": ["T3 Code en ", ["host"], " no respondió"],
+  "25097d352c02cd85": "Si este dispositivo usa Clash o Surge en modo fake-IP, añade el nombre del host a fake-ip-filter y envía las redes privadas por DIRECT.",
   "510be81a5c460e8e": [
     "On ",
     ["host"],
@@ -7026,6 +7034,26 @@
     "Activa la fecha y hora automáticas en este dispositivo y en ",
     ["host"],
     ", y vuelve a intentarlo."
+  ],
+  "065eab8e3f770ff9": [
+    "No uses la conexión guardada. Alguien podría estar interceptándola, o ",
+    ["host"],
+    " se reinstaló."
+  ],
+  "fb592a27e4917348": [
+    "Vincula este entorno de nuevo con un nuevo enlace de vinculación de ",
+    ["host"],
+    "."
+  ],
+  "c5870ba3065a2fb0": [
+    "Cierra y vuelve a abrir esta app, luego vincula ",
+    ["host"],
+    " de nuevo con un nuevo enlace de vinculación."
+  ],
+  "a7fff3d1f7d3fc7b": [
+    "La dirección está en 198.18.0.0/15, donde Clash y Surge reparten IP falsas. Vincula ",
+    ["host"],
+    " de nuevo con un enlace que use su dirección LAN o de Tailscale."
   ],
   "959db46811a67482": "Comprueba que este dispositivo ha iniciado sesión en la misma cuenta de T3 Connect que el host.",
   "08623649139481e8": ["En ", ["host"], ", abre Ajustes > Compartir y acceso y activa T3 Connect."],
@@ -7108,6 +7136,7 @@
     ")."
   ],
   "c8b5aa11f271a13f": ["T3 Code en ", ["host"], " estaba demasiado ocupado para responder."],
+  "fe99db12ad41d031": "Este entorno solo acepta dispositivos que verifican su clave de host. Ábrelo en la app.",
   "8abbb805af80b2a5": "Los datos de emparejamiento no son válidos.",
   "f0d1a3ad1f6a872f": [
     "Esa dirección lleva a ",
@@ -7118,6 +7147,7 @@
   "78b74c9039fcde9a": "Solo se pueden editar los entornos bearer guardados.",
   "3aebd53b885b54da": "La credencial bearer guardada no está disponible.",
   "91944040850cf263": "La etiqueta del entorno no puede estar vacía.",
+  "8a277a94e08176d9": "Este entorno verifica su clave de host, así que su dirección debe empezar por https://.",
   "b621c5f18bf15dbe": [
     "Actualiza T3 Code en ",
     ["host"],
@@ -10299,6 +10329,8 @@
   "7cbaaa60f257a398": "Inténtalo de nuevo. Si sigue pasando, copia los detalles para un informe de error.",
   "aa068f21963581f9": ["No se pudo eliminar el catálogo de conexiones local: ", ["cause"]],
   "8bac05ba4a2e72e0": ["No se pudo migrar el catálogo de conexiones local: ", ["cause"]],
+  "a1511217e06dbbc8": "La clave de host cambió. Vuelve a emparejar este entorno con un enlace nuevo.",
+  "6d02323181b62c96": "Esta app no pudo iniciar la verificación de la clave de host.",
   "fae7a198c6fa085d": ["No se pudo cargar la identidad del dispositivo móvil: ", ["cause"]],
   "4a7775ae5fe46d1b": [
     "Los entornos de ",
@@ -11146,6 +11178,7 @@
   "1ab7e046a358fe79": "Entorno",
   "8ee720af9d54a762": "Vista previa no disponible",
   "39b2599ab56ad7c3": "Puede que este archivo falte, no sea compatible o no esté disponible en este entorno.",
+  "b62571dc6bebe7d0": "La conexión fijada con este entorno aún no está lista. Vuelve a abrir el entorno para intentarlo de nuevo.",
   "0db4c2630cd8e7d9": "Preparando la vista previa...",
   "4999654db9f660b2": "Volver al documento",
   "5957c075ecbc3906": "Falló la vista previa",
@@ -11789,6 +11822,7 @@
   "25f9f18dceae075d": [["scope"], ": no concedido"],
   "b7839c9072cf0aa7": "Añadir ruta",
   "9baafd679777cbfd": "El host rechazó el inicio de sesión de este dispositivo. Vuelve a emparejar esta dirección con Añadir ruta.",
+  "8b87b5f36edc013c": "Intercambio de claves clásico, no poscuántico",
   "7b7075fbefa09a51": ["Quitar la ruta ", ["route"]],
   "8b2c656056276495": "Encontrada automáticamente",
   "3d4be11b053efa4a": ["Ruta ", ["position"], " de ", ["count"]],
@@ -12102,9 +12136,6 @@
   "6736b8861264ef69": "Ningún entorno coincide con los filtros actuales. Cambia los filtros para crear una tarea.",
   "5c92598d982d33a4": "Se necesita el token secreto",
   "08151dcfc94cf7a2": "Introduce el token que el remitente incluye en sus solicitudes.",
-  "d5b8847e6eb4b9c0": "Programación cron no válida",
-  "a6339c4838bf59cb": "Introduce cinco campos, como 0 9 * * 1-5, y una zona horaria IANA, como Europe/Berlin.",
-  "5495dd749e45034a": "Cron",
   "88371b74f569f3ce": ["Hora, ", ["time"], " ", ["zone"]],
   "a274f39c481a4760": ["Hora, ", ["time"]],
   "350a8c37a8518226": "Repetición",
@@ -12112,9 +12143,6 @@
   "6fd2a4b4beb6fdc4": "Tarea activada",
   "78da83a29696629a": "Bot eliminado",
   "f60b3ccfb68bb815": "Sin bot",
-  "d85b28653586bf15": "Expresión (minuto hora día mes día de la semana)",
-  "b51fc9b2f76e84b9": "Zona horaria (opcional)",
-  "99b4cbbd3d78e9c1": ["Próximas ejecuciones: ", ["runs"]],
   "b5cbd63437263d8f": "Comprobación de firma",
   "24939a166d8dc08d": "Desactivada. Cualquier solicitud a la URL ejecuta la tarea.",
   "b52b7dd97f07387f": "Token de GitLab: las solicitudes deben enviar el token secreto en la cabecera X-Gitlab-Token.",
@@ -12877,7 +12905,9 @@
   "fd0e3dabf28f6c06": "Ajustes del hilo",
   "92482884b20a2264": "Cancelar ajustes del hilo",
   "686ff5c5493e3e5b": "Filtros de modelos",
+  "056a7d2d40da10d3": "Solo favoritos",
   "c1899370994a56c8": "Proveedor",
+  "3810eda57e4cf9bb": "Mostrar modelos antiguos",
   "6981a79a41fb2188": "Guardar",
   "58ca2fa0558f5710": "Hecho",
   "44e006e05711cd76": "Opción",
@@ -13168,6 +13198,7 @@
   "a6ee14c9d945ae9a": "Ir al día",
   "d0a18106d71255ef": "Aumentar sangría",
   "9608d99256215d54": "Reducir sangría",
+  "640ef61ba6165793": ["Reordenar ", ["item"]],
   "997d5cb207ae779f": "Convertir en tarea, marcarla o convertir en nota",
   "beb5e887d05e6b3a": "Rehacer",
   "f24ab4eb68d8124a": "Type a thread name",
@@ -13568,7 +13599,6 @@
   "4bc26e3e2f357d11": [["size"], " GiB"],
   "288deff2475e5b17": ["Gestores de issues · ", ["environment"]],
   "3c6e7b02cb4c62de": "Prompt",
-  "640ef61ba6165793": ["Reordenar ", ["item"]],
   "cad1b4daa85f3b10": "Filtrar los entornos y proyectos de los ajustes",
   "2cc08647bf57a097": [
     [
@@ -13681,28 +13711,5 @@
   "1ab119761e56e578": "Define las apariencias clara y oscura",
   "24acaf6376f08666": ["Tema ", ["theme"]],
   "fc81bc22e1922b68": ["Apariencia ", ["mode"]],
-  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran.",
-  "1ebddb1155fe81a8": [["host"], " presentó una clave de host distinta"],
-  "a06d26b8d8d90039": ["Reinicia esta app antes de vincular ", ["host"], " de nuevo"],
-  "065eab8e3f770ff9": [
-    "No uses la conexión guardada. Alguien podría estar interceptándola, o ",
-    ["host"],
-    " se reinstaló."
-  ],
-  "fb592a27e4917348": [
-    "Vincula este entorno de nuevo con un nuevo enlace de vinculación de ",
-    ["host"],
-    "."
-  ],
-  "c5870ba3065a2fb0": [
-    "Cierra y vuelve a abrir esta app, luego vincula ",
-    ["host"],
-    " de nuevo con un nuevo enlace de vinculación."
-  ],
-  "fe99db12ad41d031": "Este entorno solo acepta dispositivos que verifican su clave de host. Ábrelo en la app.",
-  "8a277a94e08176d9": "Este entorno verifica su clave de host, así que su dirección debe empezar por https://.",
-  "a1511217e06dbbc8": "La clave de host cambió. Vuelve a emparejar este entorno con un enlace nuevo.",
-  "6d02323181b62c96": "Esta app no pudo iniciar la verificación de la clave de host.",
-  "b62571dc6bebe7d0": "La conexión fijada con este entorno aún no está lista. Vuelve a abrir el entorno para intentarlo de nuevo.",
-  "8b87b5f36edc013c": "Intercambio de claves clásico, no poscuántico"
+  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran."
 }

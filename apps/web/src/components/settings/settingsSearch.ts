@@ -1493,7 +1493,7 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "vps-relay",
     title: msg("VPS relay"),
     to: "/settings/access",
-    searchTerms: [msg("self-hosted remote access host name endpoint secret pin")],
+    searchTerms: [msg("self-hosted remote access host name endpoint secret pin lan direct")],
   },
   {
     id: "iroh-direct",

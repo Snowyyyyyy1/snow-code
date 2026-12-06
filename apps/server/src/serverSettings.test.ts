@@ -1583,6 +1583,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
+  it.effect("saves LAN direct before any relay is configured", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const saved = yield* service.updateSettings({ vpsRelay: { lanDirect: true } });
+      assert.equal(saved.vpsRelay.lanDirect, true);
+      const off = yield* service.updateSettings({ vpsRelay: { lanDirect: false } });
+      assert.equal(off.vpsRelay.lanDirect, false);
+    }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+  );
+
   it.effect("removing a secret provider unsets every field that read from it", () =>
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;

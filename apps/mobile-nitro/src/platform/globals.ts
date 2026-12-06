@@ -1,6 +1,7 @@
 // Must load before any module that touches these globals. Nitro UI's runtime has no `crypto`.
 // Installs fetch and the other runtime globals; release builds do it only on this import.
 import "nitro-ui-runtime";
+import { pinnedHostFetch } from "./hostKeyTransport.ts";
 import { randomUUID, t3Platform } from "./native.ts";
 import { markStartupPhase, setStartupTraceSink } from "./startupTrace.ts";
 
@@ -10,8 +11,10 @@ markStartupPhase("JavaScript globals installing");
 /**
  * Nitro UI's fetch, captured before anything else loads. The dev bundle is one unwrapped
  * script, so effect/http's top-level `fetch` export becomes `globalThis.fetch` when it loads.
+ * A pinned host's requests go through its loopback forwarder, never the system's CA trust.
  */
-export const platformFetch: typeof globalThis.fetch = globalThis.fetch;
+export const platformFetch: typeof globalThis.fetch = pinnedHostFetch(globalThis.fetch);
+globalThis.fetch = platformFetch;
 
 function getRandomValues<T extends ArrayBufferView | null>(array: T): T {
   if (array === null) return array;

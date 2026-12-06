@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
@@ -26,6 +27,7 @@ import {
   onAppStateChange,
   onNetworkPathChange,
 } from "../platform/deviceSignals.ts";
+import { HostKeyMismatchError, trustPinnedHost } from "../platform/hostKeyTransport.ts";
 import { appAtomRegistry } from "../state/registry.ts";
 import { resolveNitroApplicationActiveWakeup } from "./appStateWakeups.ts";
 import * as EnvironmentCache from "./cache.ts";
@@ -37,6 +39,7 @@ const unsupported = (feature: string) =>
   });
 
 const CLERK_TOKEN_TIMEOUT = "15 seconds";
+const isHostKeyMismatch = Schema.is(HostKeyMismatchError);
 
 const networkStatus = (path: NetworkPath) =>
   path.status === "online" || path.status === "offline" ? path.status : "unknown";
@@ -61,7 +64,7 @@ const layerConnectivity = Connectivity.layer({
   ),
 });
 
-/** Wake on interface moves too; online/offline alone misses Wi-Fi to cellular. */
+/** Wake on interface and network moves too; online/offline alone misses Wi-Fi to cellular or to another Wi-Fi. */
 const networkPathChanges = Stream.callback<"network-changed">((queue) =>
   Effect.acquireRelease(
     Effect.sync(() => {
@@ -70,7 +73,7 @@ const networkPathChanges = Stream.callback<"network-changed">((queue) =>
         if (
           path.status === "online" &&
           previous.status === "online" &&
-          path.kind !== previous.kind
+          (path.kind !== previous.kind || path.network !== previous.network)
         ) {
           Queue.offerUnsafe(queue, "network-changed");
         }
@@ -164,6 +167,32 @@ const layerCapabilities = Layer.succeedContext(
     Context.add(
       ClientCapabilities.PrimaryEnvironmentAuth,
       ClientCapabilities.PrimaryEnvironmentAuth.of({ bearerToken: Effect.succeedNone }),
+    ),
+    Context.add(
+      ClientCapabilities.HostKeyPinTrust,
+      ClientCapabilities.HostKeyPinTrust.of({
+        // A changed key blocks the connection with a re-pair prompt; the supervisor does not retry it.
+        trust: Effect.fn("ClientCapabilities.HostKeyPinTrust.trust")(({ origin, hostKeyPin }) =>
+          Effect.tryPromise({
+            try: () => trustPinnedHost(origin, hostKeyPin),
+            catch: (error) =>
+              isHostKeyMismatch(error)
+                ? new ConnectionBlockedError({
+                    reason: "configuration",
+                    hop: "device",
+                    failureCause: "host_key_mismatch",
+                    detail: mNow(
+                      msg("The host key changed. Pair this environment again with a new link."),
+                    ),
+                  })
+                : new ConnectionBlockedError({
+                    reason: "unsupported",
+                    hop: "device",
+                    detail: mNow(msg("This app could not start host key verification.")),
+                  }),
+          }),
+        ),
+      }),
     ),
     Context.add(
       ClientCapabilities.RelayDeviceIdentity,

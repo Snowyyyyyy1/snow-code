@@ -369,7 +369,7 @@ const withLateConfigDiscovery = <E, R>(
   liveUpdates: Stream.Stream<ServerConfigStreamEvent, E, R>,
   launcher: EditorDiscovery,
   remoteOpenTargets: Pick<RemoteOpenTargets.RemoteOpenTargets["Service"], "resolveTargets">,
-  directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
+  directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve" | "resolveAvailable">,
   vpsRelayStatus: Stream.Stream<VpsRelayStatus | undefined> = Stream.empty,
   irohDirectStatus: Stream.Stream<IrohDirectStatus | undefined> = Stream.empty,
 ) => {
@@ -401,6 +401,8 @@ const withLateConfigDiscovery = <E, R>(
 
   const lateDirectEndpoints = Stream.fromEffect(directEndpoints.resolve()).pipe(
     Stream.catchCause(() => Stream.empty),
+    // The relay's pinned LAN listener opens and closes with the relay's settings.
+    Stream.concat(vpsRelayStatus.pipe(Stream.mapEffect(() => directEndpoints.resolveAvailable()))),
     Stream.map((endpoints) => ({ type: "directEndpointsResolved" as const, endpoints })),
   );
 
@@ -3925,7 +3927,10 @@ export const layerWsRpc = (
                     externalLauncher.resolveSettledFileManagerRevealKind(),
                 },
                 { resolveTargets: () => remoteOpenTargets.resolveSettledTargets() },
-                { resolve: () => Fiber.join(directResult) },
+                {
+                  resolve: () => Fiber.join(directResult),
+                  resolveAvailable: () => directEndpoints.resolveAvailable(),
+                },
                 vpsRelay.statusChanges,
                 irohDirect.statusChanges,
               );

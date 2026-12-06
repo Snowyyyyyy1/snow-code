@@ -17,6 +17,7 @@ const saved = {
   endpoint: "https://relay.example.com",
   hostName: "mini.example.com",
   secret: SECRET_REDACTED,
+  lanDirect: false,
 };
 
 it("shows the live pool and key pin and keeps the stored secret on save", async () => {
@@ -69,5 +70,37 @@ it("shows the reason a private-network server blocks the relay", async () => {
   await expect
     .element(screen.getByText("This server only accepts private-network connections."))
     .toBeVisible();
-  await expect.element(screen.getByRole("switch")).toBeDisabled();
+  await expect.element(screen.getByRole("switch", { name: "Enable VPS relay" })).toBeDisabled();
+});
+
+it("turns LAN direct off again once it was allowed", async () => {
+  update.mockReset();
+  update.mockResolvedValue({ _tag: "Success", value: undefined });
+  await using screen = await render(
+    <VpsRelaySettingsSection
+      environmentId={environmentId}
+      saved={{ ...saved, lanDirect: true }}
+      status={undefined}
+      canEdit
+    />,
+  );
+  const lanDirect = screen.getByRole("switch", { name: "Allow LAN direct (pinned HTTPS)" });
+  await expect.element(lanDirect).toBeChecked();
+  await lanDirect.click();
+  await screen.getByRole("button", { name: "Save" }).click();
+  await vi.waitFor(() =>
+    expect(update).toHaveBeenCalledExactlyOnceWith({
+      environmentId,
+      input: {
+        patch: {
+          vpsRelay: {
+            enabled: true,
+            endpoint: "https://relay.example.com",
+            hostName: "mini.example.com",
+            lanDirect: false,
+          },
+        },
+      },
+    }),
+  );
 });

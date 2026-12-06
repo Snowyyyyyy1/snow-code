@@ -984,6 +984,9 @@ export const make = Effect.gen(function* () {
           activeRoute: input.activeRoute,
           reported: input.reported,
           allowInsecure: allowInsecureRoutes,
+          canPinHostKeys: Option.isSome(
+            yield* Effect.serviceOption(ClientCapabilities.HostKeyPinTrust),
+          ),
         });
         // Devices without an iroh transport never keep a route they cannot dial.
         const withIroh = Option.isSome(irohTransport)

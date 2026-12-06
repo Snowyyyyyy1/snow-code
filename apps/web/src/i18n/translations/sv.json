@@ -2651,6 +2651,7 @@
   "1264a8595d7f54c0": "Den här enhetens klocka går fel",
   "1ebddb1155fe81a8": [["host"], " presenterade en annan värdnyckel"],
   "a06d26b8d8d90039": ["Starta om appen innan du parar ", ["host"], " igen"],
+  "028a47a705b0920f": ["En proxy på den här enheten upptar den sparade adressen till ", ["host"]],
   "7f1fbbeca06af652": [["host"], " är inte länkad till ditt T3 Connect-konto"],
   "a74cb03733de05dd": "T3 Connect returnerade ett fel",
   "9cb566bb725d2984": ["Tunneln för ", ["host"], " håller fortfarande på att konfigureras"],
@@ -2669,6 +2670,7 @@
   "5ec39810fe974f5c": ["T3 Connect kunde inte nå tunneln för ", ["host"]],
   "51ae508ed80acee6": ["T3 Code på ", ["host"], " godtog inte den här enheten"],
   "0bdc021cb93821d7": ["T3 Code på ", ["host"], " svarade inte"],
+  "25097d352c02cd85": "Om den här enheten kör Clash eller Surge i fake-IP-läge lägger du till värdens namn i fake-ip-filter och skickar privata nät via DIRECT.",
   "510be81a5c460e8e": [
     "On ",
     ["host"],
@@ -2712,6 +2714,11 @@
     "Avsluta och öppna appen igen och para sedan ",
     ["host"],
     " igen med en ny kopplingslänk."
+  ],
+  "a7fff3d1f7d3fc7b": [
+    "Adressen ligger i 198.18.0.0/15, där Clash och Surge delar ut falska IP-adresser. Para ",
+    ["host"],
+    " igen med en länk som använder dess LAN- eller Tailscale-adress."
   ],
   "959db46811a67482": "Kontrollera att den här enheten är inloggad på samma T3 Connect-konto som värden.",
   "08623649139481e8": [
@@ -20914,6 +20921,8 @@
   "a293cb60afa4aff3": "Läser in relästatus…",
   "74e1e1a8fee8b35c": "Reläet är av",
   "eb5a9199e8c11a02": "Aktivera VPS-relä",
+  "f6d005b627602930": "Tillåt direkt LAN-anslutning (fäst HTTPS)",
+  "5064133739af418a": "Öppnar en port i ditt lokala nätverk som visar den här värdnyckeln, så att kopplade appar i samma nätverk hoppar över reläet. Fungerar medan reläet är på. Webbläsare fortsätter att använda reläet.",
   "e9ba43b1eaa7a2aa": "Reläets URL",
   "4c3d70c9a9a0c896": "Värdnamn för reläet (SNI)",
   "a2e74d42ddd81638": "Relähemlighet",
@@ -21270,7 +21279,7 @@
   "58a065da212cdd50": "Nätverksåtkomst",
   "9664d6196205ab00": "exponera backend fjärr parkoppling lokal dator gränssnitt värd starta om",
   "8fed3a29be8eae5b": "VPS-relä",
-  "381c41c48f72ad26": "egen drift fjärråtkomst värdnamn slutpunkt hemlighet fingeravtryck",
+  "037ce7cf9d3262cd": "egen drift fjärråtkomst värdnamn slutpunkt hemlighet fingeravtryck LAN direkt",
   "c86915c9b9668d86": "Direktanslutningar",
   "f4c21063e475be2f": "p2p peer-to-peer direktanslutning hole punching iroh quic relä nod id",
   "e40a92cba662a890": "serve magicdns slutpunkt fjärr säkert nätverk",

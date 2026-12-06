@@ -6,6 +6,7 @@ import com.margelo.nitro.core.Promise
 import com.margelo.nitro.core.callAndForget
 import java.nio.ByteBuffer
 import java.util.concurrent.TimeUnit
+import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -50,8 +51,12 @@ class HybridT3WebSocket private constructor(
     for ((name, value) in headers) {
       requestBuilder.header(name, value)
     }
-    socket = sharedClient.newWebSocket(
-      requestBuilder.build(),
+    val request = requestBuilder.build()
+    val host = request.url.host
+    val port = request.url.port
+    val pinned = request.url.isHttps && HostKeyPins.pin(host, port) != null
+    socket = (if (pinned) pinnedClient(host, port) else sharedClient).newWebSocket(
+      request,
       object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
           handleOpen()
@@ -75,7 +80,9 @@ class HybridT3WebSocket private constructor(
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-          val message = t.message ?: response?.message ?: t.javaClass.simpleName
+          // A refused pin reads as a mismatch, which the app turns into a re-pair prompt.
+          val message = if (pinned && HostKeyPins.hasMismatch(host, port)) "host key mismatch"
+            else t.message ?: response?.message ?: t.javaClass.simpleName
           finish(message, cancelSocket = false)
         }
       },
@@ -228,6 +235,19 @@ class HybridT3WebSocket private constructor(
       .pingInterval(25, TimeUnit.SECONDS)
       .readTimeout(0, TimeUnit.MILLISECONDS)
       .build()
+
+    /** Trusts only the pinned key of `host:port`: no CA, no redirect, no pooled connection. */
+    private fun pinnedClient(host: String, port: Int): OkHttpClient {
+      val trust = PinnedTrustManager(host, port)
+      return sharedClient.newBuilder()
+        .sslSocketFactory(trust.socketFactory(), trust)
+        .hostnameVerifier { _, session -> trust.accepts(session) }
+        .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .retryOnConnectionFailure(false)
+        .build()
+    }
 
     override fun constructor(url: String, headers: Map<String, String>) =
       HybridT3WebSocket(url, headers)

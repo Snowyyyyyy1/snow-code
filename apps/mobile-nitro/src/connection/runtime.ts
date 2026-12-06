@@ -12,6 +12,7 @@ import { Atom } from "effect/reactivity";
 import { RELAY_URL } from "../cloud/config.ts";
 import * as Crypto from "../platform/crypto.ts";
 import { platformFetch } from "../platform/globals.ts";
+import { isPinnedAddress } from "../platform/hostKeyTransport.ts";
 import { t3Platform } from "../platform/native.ts";
 import { markStartupPhase, startupTraceIsActive } from "../platform/startupTrace.ts";
 import * as NitroWebSocket from "../platform/webSocket.ts";
@@ -94,7 +95,12 @@ const traceStartupFetch: typeof platformFetch = (input, init) => {
   markStartupPhase(`${request} requested #${requestId}`);
   const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
   const pending = (() => {
-    if (request === "Environment descriptor" && method === "GET") {
+    // The native prefetch trusts the system CAs, so a pinned host's answer never comes from it.
+    if (
+      request === "Environment descriptor" &&
+      method === "GET" &&
+      !isPinnedAddress(endpoint.href)
+    ) {
       const ready = t3Platform().takePrefetchedGetSync(endpoint.href);
       if (ready !== undefined) {
         return Promise.resolve(makePrefetchedResponse(endpoint.href, ready));

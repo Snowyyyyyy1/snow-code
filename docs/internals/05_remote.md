@@ -15,7 +15,10 @@ execution model.
 - **Routes are untrusted hints.** Only the connecting client can prove reachability. Never fall back
   to loopback when a shareable endpoint is unavailable (loopback names the client's own machine).
   Verify a direct or learned route answers as the expected environment before sending credentials,
-  and never let a token paired over HTTPS downgrade to plain HTTP.
+  and never let a token paired over HTTPS downgrade to plain HTTP. A learned HTTPS route that the
+  host reports with a host key pin counts only on a device that can check pins, and only when the
+  pin matches the route the device already trusts: the VPS relay's LAN listener is reached this
+  way, so a self-signed LAN address carries the same identity as the relay route.
 - Pull request routing trust covers the saved route set: adding or changing a route revokes trust;
   reordering does not.
 

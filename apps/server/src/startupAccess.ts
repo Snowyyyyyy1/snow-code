@@ -89,6 +89,13 @@ export const acceptsPrivateNetworkConnection = (socket: {
     (address) => address !== undefined && isPrivateNetworkAddress(address),
   );
 
+/**
+ * The private-network limit is on who reaches the port. A connection the VPS relay hands in
+ * never touched the port: the user enabled the relay as its own way in, so it is served.
+ */
+const servesOnPrivateNetworkListener = (socket: NodeNet.Socket): boolean =>
+  relayRouteOf(socket) !== undefined || acceptsPrivateNetworkConnection(socket);
+
 const CLOSED_CONNECTION_LOG_INTERVAL_NANOS = 60_000_000_000n;
 
 /**
@@ -104,7 +111,7 @@ export const closeNonPrivateNetworkConnections = Effect.fnUntraced(function* (
   let nextLogAt: bigint | undefined;
   let closedSinceLastLog = 0;
   server.on("connection", (socket) => {
-    if (acceptsPrivateNetworkConnection(socket)) return;
+    if (servesOnPrivateNetworkListener(socket)) return;
     // Read before destroy: Node forgets localAddress once the handle closes.
     const addresses = { localAddress: socket.localAddress, remoteAddress: socket.remoteAddress };
     socket.destroy();

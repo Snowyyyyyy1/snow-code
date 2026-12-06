@@ -8,6 +8,7 @@ import { presentConnectionDiagnosis } from "./diagnosis.ts";
 import { mapManagedRelayError } from "./errors.ts";
 import {
   AVAILABLE_CONNECTION_STATE,
+  ConnectionTransientError,
   type ConnectionAttemptError,
   type SupervisorConnectionState,
 } from "./model.ts";
@@ -77,6 +78,20 @@ describe("presentConnectionDiagnosis", () => {
       "tunnel:unchecked",
       "server:unchecked",
     ]);
+  });
+
+  it("names a proxy's fake IP instead of the host when a direct route sits in 198.18.0.0/15", () => {
+    const failure = new ConnectionTransientError({
+      reason: "network",
+      detail: "Failed to fetch",
+      hop: "device",
+      via: "direct",
+      failureCause: "fake_ip",
+    });
+    const diagnosis = diagnose(backoff(failure), "direct");
+    expect(diagnosis?.headline).toBe("A proxy on this device holds Mac mini's saved address");
+    expect(results(backoff(failure), "direct")).toEqual(["device:failed", "server:unchecked"]);
+    expect(diagnosis?.steps[1]).toContain("fake-ip-filter");
   });
 
   it("uses the relay health check before any connect attempt fails", () => {

@@ -2659,6 +2659,7 @@
   "1264a8595d7f54c0": "L’horloge de cet appareil est décalée",
   "1ebddb1155fe81a8": [["host"], " a présenté une clé d'hôte différente"],
   "a06d26b8d8d90039": ["Redémarrez cette app avant d'appairer ", ["host"], " à nouveau"],
+  "028a47a705b0920f": ["Un proxy sur cet appareil occupe l’adresse enregistrée de ", ["host"]],
   "7f1fbbeca06af652": [["host"], " n’est pas associé à votre compte T3 Connect"],
   "a74cb03733de05dd": "T3 Connect a renvoyé une erreur",
   "9cb566bb725d2984": ["Le tunnel de ", ["host"], " est encore en cours de configuration"],
@@ -2677,6 +2678,7 @@
   "5ec39810fe974f5c": ["T3 Connect n’a pas pu joindre le tunnel de ", ["host"]],
   "51ae508ed80acee6": ["T3 Code sur ", ["host"], " n’a pas accepté cet appareil"],
   "0bdc021cb93821d7": ["T3 Code sur ", ["host"], " n’a pas répondu"],
+  "25097d352c02cd85": "Si cet appareil exécute Clash ou Surge en mode fake-IP, ajoutez le nom de l’hôte à fake-ip-filter et envoyez les réseaux privés en DIRECT.",
   "510be81a5c460e8e": [
     "On ",
     ["host"],
@@ -2724,6 +2726,11 @@
     "Quittez puis rouvrez cette app, puis appariez ",
     ["host"],
     " à nouveau avec un nouveau lien d'appairage."
+  ],
+  "a7fff3d1f7d3fc7b": [
+    "L’adresse se trouve dans 198.18.0.0/15, où Clash et Surge attribuent de fausses IP. Appairez à nouveau ",
+    ["host"],
+    " avec un lien qui utilise son adresse LAN ou Tailscale."
   ],
   "959db46811a67482": "Vérifiez que cet appareil est connecté au même compte T3 Connect que l’hôte.",
   "08623649139481e8": [
@@ -21145,6 +21152,8 @@
   "a293cb60afa4aff3": "Chargement de l’état du relais…",
   "74e1e1a8fee8b35c": "Relais désactivé",
   "eb5a9199e8c11a02": "Activer le relais VPS",
+  "f6d005b627602930": "Autoriser la connexion directe en LAN (HTTPS épinglé)",
+  "5064133739af418a": "Ouvre sur votre réseau local un port qui présente cette clé d’hôte, pour que les apps appairées sur le même réseau contournent le relais. Fonctionne tant que le relais est activé. Les navigateurs continuent d’utiliser le relais.",
   "e9ba43b1eaa7a2aa": "URL du point d’accès du relais",
   "4c3d70c9a9a0c896": "Nom d’hôte pour le relais (SNI)",
   "a2e74d42ddd81638": "Secret du relais",
@@ -21505,7 +21514,7 @@
   "58a065da212cdd50": "Accès réseau",
   "9664d6196205ab00": "exposer backend distant appairage machine locale interfaces hôte redémarrer",
   "8fed3a29be8eae5b": "Relais VPS",
-  "381c41c48f72ad26": "auto-hébergé accès à distance nom d’hôte point d’accès secret empreinte",
+  "037ce7cf9d3262cd": "auto-hébergé accès à distance nom d’hôte point d’accès secret empreinte LAN direct",
   "c86915c9b9668d86": "Connexions directes",
   "f4c21063e475be2f": "p2p pair-à-pair connexion directe hole punching iroh quic relais nœud id",
   "e40a92cba662a890": "serve magicdns point de terminaison distant sécurisé réseau",
