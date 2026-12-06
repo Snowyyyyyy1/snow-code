@@ -721,6 +721,37 @@ mod tests {
         )
     }
 
+    /// Admits only clients that present the shared token, as `access.shared_token` does.
+    #[derive(Debug)]
+    struct SharedToken(&'static str);
+
+    impl iroh_relay::server::AccessControl for SharedToken {
+        async fn on_connect(
+            &self,
+            request: &iroh_relay::server::ClientRequest,
+        ) -> iroh_relay::server::Access {
+            match request.auth_token() {
+                Some(token) if token == self.0 => iroh_relay::server::Access::Allow,
+                _ => iroh_relay::server::Access::Deny { reason: None },
+            }
+        }
+    }
+
+    async fn guarded_relay(token: &'static str) -> (RelaySpec, iroh_relay::server::Server) {
+        let (_map, url, server) =
+            iroh::test_utils::run_relay_server_with_access(true, Arc::new(SharedToken(token)))
+                .await
+                .unwrap();
+        (
+            RelaySpec {
+                url: url.to_string(),
+                token: Some(token.to_owned()),
+                addresses: Vec::new(),
+            },
+            server,
+        )
+    }
+
     /// A stand-in for the server's private socket: answers each connection with its own bytes.
     fn echo_upstream(dir: &std::path::Path) -> Upstream {
         let path = dir.join("http.sock");
@@ -983,6 +1014,72 @@ mod tests {
         assert_eq!(
             round_trip(port, &request(port, b"ok")).await,
             request(port, b"ok")
+        );
+    }
+
+    /// Waits for the forwarder to report that it could not reach its host.
+    async fn gives_up(events: &mut mpsc::UnboundedReceiver<Event>) -> bool {
+        tokio::time::timeout(DIAL_TIMEOUT + Duration::from_secs(5), async {
+            while let Some(event) = events.recv().await {
+                if matches!(event, Event::Disconnected { .. }) {
+                    return true;
+                }
+                if matches!(event, Event::Path { .. }) {
+                    return false;
+                }
+            }
+            false
+        })
+        .await
+        .unwrap_or(false)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_forwarder_never_reaches_a_host_other_than_the_node_id_it_pins() {
+        let dir = tempdir();
+        let (relay, _server) = relay().await;
+        let (_host, _node_id) = start_host(&relay, echo_upstream(dir.path())).await;
+        let (client, mut events) =
+            start_forwarder(&relay, SecretKey::generate().public(), None).await;
+
+        assert!(gives_up(&mut events).await, "dialed a host it did not pin");
+        let mut socket = TcpStream::connect(("127.0.0.1", client.port))
+            .await
+            .unwrap();
+        socket
+            .write_all(&request(client.port, b"secret"))
+            .await
+            .unwrap();
+        socket.shutdown().await.unwrap();
+        let mut answer = Vec::new();
+        let _ = socket.read_to_end(&mut answer).await;
+        assert!(answer.is_empty(), "the wrong host answered");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_relay_that_wants_its_token_turns_away_a_client_without_it() {
+        let dir = tempdir();
+        let (relay, _server) = guarded_relay("shared-secret").await;
+        let (_host, node_id) = start_host(&relay, echo_upstream(dir.path())).await;
+        let (with_token, _events) = start_forwarder(&relay, node_id, None).await;
+        assert_eq!(
+            round_trip(with_token.port, &request(with_token.port, b"in")).await,
+            request(with_token.port, b"in")
+        );
+
+        let tokenless = RelaySpec {
+            token: None,
+            ..relay.clone()
+        };
+        let (without_token, mut events) = start_forwarder(&tokenless, node_id, None).await;
+        assert!(
+            gives_up(&mut events).await,
+            "a relay with an access token admitted a client without it"
+        );
+        let answer = round_trip(without_token.port, &request(without_token.port, b"out")).await;
+        assert!(
+            answer.is_empty(),
+            "the host answered through a relay that denied the client"
         );
     }
 

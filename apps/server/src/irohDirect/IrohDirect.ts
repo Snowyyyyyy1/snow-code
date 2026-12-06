@@ -7,6 +7,7 @@ import * as NodeOS from "node:os";
 import type { IrohDirectSettings, IrohDirectStatus } from "@t3tools/contracts";
 import { IrohNodeId, IrohRelay } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -79,6 +80,8 @@ export const irohStatusForSession = (
 
 const restartDelay = (attempt: number): Duration.Duration =>
   Duration.millis(Math.min(30_000, 1_000 * 2 ** Math.max(0, attempt - 1)));
+
+const STABLE_RUN_MS = 60_000;
 
 /** macOS caps a Unix socket path at 104 bytes. */
 const MAX_SOCKET_PATH_BYTES = 100;
@@ -266,12 +269,15 @@ const make = Effect.gen(function* () {
     });
     let attempt = 0;
     while (true) {
+      const startedAt = yield* Clock.currentTimeMillis;
       const exitCode = yield* runSidecar(binary, sidecarConfig, relays).pipe(
         Effect.catch((error) =>
           Effect.logWarning("t3-iroh could not run", { error }).pipe(Effect.as(-1)),
         ),
       );
-      attempt += 1;
+      // A sidecar that ran a while before it died is a new failure, not a crash loop.
+      const ranFor = (yield* Clock.currentTimeMillis) - startedAt;
+      attempt = ranFor >= STABLE_RUN_MS ? 1 : attempt + 1;
       yield* setStatus({ state: "failed", problem: "start-failed" });
       yield* Effect.logWarning("t3-iroh exited; starting it again", { exitCode, attempt });
       yield* Effect.sleep(restartDelay(attempt));

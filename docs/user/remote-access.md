@@ -41,7 +41,8 @@ Join both devices to a tailnet with [MagicDNS and HTTPS certificates](https://ta
 The desktop and mobile apps can reach a host over a direct encrypted connection that crosses home routers and NAT without a VPN or an open port. It needs your own [iroh relay](../../infra/iroh-relay/README.md) to introduce the two ends.
 
 - **Host**: In **Settings → Access → Direct connections**, enter the relay URL and access token and turn it on. It is off by default: while on, the host keeps a connection to your relay and opens a UDP port.
-- **Apps**: Nothing to set up. Apps already paired with the host learn the direct route the next time they connect and prefer it over public addresses and relays. The route shows as **P2P** in **Settings → Environments**.
+- **Fake-IP proxies**: If Clash or Surge answers DNS with fake addresses, enter the relay's real IP address in **Relay IP address**. Without it the relay's name is looked up with your system DNS only.
+- **Apps**: Nothing to set up. Apps already paired with the host learn the direct route the next time they connect over a secure route (HTTPS, Tailscale or SSH), and prefer it over public addresses and relays. Over plain HTTP they learn nothing. An app that can only reach the host directly has to be paired again after the host's node ID changes. The route shows as **P2P** in **Settings → Environments**.
 - Browsers keep their current route. When the direct connection is not up within a second, the app connects another way and switches later.
 
 ### Balance new threads across machines

@@ -138,11 +138,36 @@ after LAN, Tailscale and VPN and before public addresses and relays. Web clients
   (`RelayRoute` kind `p2p`) before HTTP sees them. A forwarded request therefore cannot pass
   loopback or `X-Forwarded-For` trust; it authenticates with the client's bearer like any remote
   request.
-- **The node id is the pin.** Apps learn the host's node id and relays from the server config over
-  an authenticated session, never over T3 Connect or the VPS relay, and dial only that node id.
-  QUIC's TLS proves the key, so the relay is untrusted transport. The route borrows the credential
-  of the route it was learned over and goes away with it, or when the host turns direct
-  connections off.
+- **The node id is the pin, learned over an authenticated channel.** Apps take the host's node id
+  and relays from the server config of a route that authenticates the host: https (CA or host key
+  pin, which includes a VPS relay route), Tailscale, SSH, or an iroh route. They never take it over
+  plain http, and a plain http session can neither set nor replace it, because the pin guards every
+  later direct connection. T3 Connect routes hold no credential on the device, so they learn
+  nothing. Apps dial only that node id, and QUIC's TLS proves the key, so the relay is untrusted
+  transport. The route borrows the credential of the route it was learned over and goes away with
+  it, or when the host turns direct connections off. Pairing does not carry the node id.
+- **Rotating the node id.** The key lives in `<stateDir>/iroh/secret.key`. Deleting it while the
+  server is stopped gives the host a new node id. Apps that also have another route learn the new
+  one on their next connection over it; an app whose only route is `p2p` cannot, and must be
+  paired again. The relay token rotates the same way: apps that reach the host another way
+  receive it with the status.
+- **The relay token is not a key to the host.** It admits a client to the relay. Anyone who knows
+  the node id can try to reach the host, and only its bearer auth stops them. The server still
+  sends the token only to sessions that may operate the host, because read-only sessions (guest
+  links) have no use for a direct route. The settings redact it the same way.
+- **The loopback forwarder serves requests that name it.** Its first request on each connection
+  must carry `Host: 127.0.0.1:<port>`, which stops a web page that rebinds its own name to
+  loopback. Any other app on the same device can still connect to the port, as it can to any
+  loopback listener, and then needs the host's bearer to get anywhere. A per-start path token
+  would add little beyond that.
+- **No third-party DNS.** The relay's name is looked up with the system resolver alone. iroh's
+  default falls back to public resolvers, and the sidecar turns that off, so the relay's name
+  never reaches Cloudflare, Google or Quad9. Behind a proxy that answers DNS with fake IPs
+  (Clash or Surge Fake-IP), set the relay's IP address in settings: it answers every lookup of the
+  relay's name.
+- **Panics.** The sidecar aborts on a panic and its parent restarts it. The mobile library builds
+  with the `mobile` profile, which unwinds, and every FFI entry point catches a panic, so a bug
+  ends the direct route and not the app.
 - **Warm in the background, fall back fast.** The desktop and mobile apps run one forwarder per host on loopback.
   A route check gives it 800 ms to have a QUIC connection up; otherwise the route counts as silent
   and the driver moves on after its usual head start. The forwarder keeps dialing, so a later

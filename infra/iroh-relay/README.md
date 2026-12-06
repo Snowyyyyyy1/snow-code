@@ -1,6 +1,6 @@
 # iroh relay
 
-The relay that Snow Code direct (P2P) connections use instead of n0's public relays. A host and its paired apps each keep a connection to it. Through it they exchange addresses and hole punch, and it carries their QUIC packets until a direct path works. It sees only encrypted QUIC: each app checks that the host proves the node id it pinned at pairing, so a relay cannot impersonate a host. The internals page is [05_remote.md](../../docs/internals/05_remote.md#direct-p2p-connections).
+The relay that Snow Code direct (P2P) connections use instead of n0's public relays. A host and its paired apps each keep a connection to it. Through it they exchange addresses and hole punch, and it carries their QUIC packets until a direct path works. It sees only encrypted QUIC: each app checks that the host proves the node id it pinned, which it learned from the host over an authenticated session, so a relay cannot impersonate a host. The internals page is [05_remote.md](../../docs/internals/05_remote.md#direct-p2p-connections).
 
 This is upstream `iroh-relay` 1.6.0, the version `native/iroh-direct` pins. Nothing here is Snow Code code.
 
@@ -27,7 +27,11 @@ Renewed certificates load without a restart (`cert_mode = "Reloading"`). Upgradi
 
 ## Access
 
-`access.shared_token` admits only clients that send the token. Hosts send it from their settings; apps learn it from the host they paired with, over their authenticated session. Anyone with the token can relay traffic through the server, but cannot reach a host: QUIC verifies the host's node id, and the host's own bearer auth applies to every request. Rotate the token by changing it here and on every host; apps pick up the new one on their next connection.
+`access.shared_token` admits only clients that send the token. Hosts send it from their settings; apps learn it from the host they paired with, over their authenticated session. Anyone with the token can relay traffic through the server. The token does not keep anyone from a host: whoever knows a host's node id can try to reach it, QUIC verifies that node id, and the host's own bearer auth applies to every request. The server gives the token to sessions that may operate the host, so treat it as shared with your own devices. Rotate the token by changing it here and on every host; apps that also reach the host another way pick up the new one on their next connection, and an app whose only route is direct has to be paired again.
+
+A host's node id lives in `secret.key` under its `iroh` state directory. Delete the file while the server is stopped to rotate the id. Apps with another route learn the new id there, and direct-only apps are paired again.
+
+If the system DNS answers with fake IPs (Clash or Surge Fake-IP), enter the relay's real IP address in the same settings. Nothing falls back to a public DNS service.
 
 ## Local development
 
