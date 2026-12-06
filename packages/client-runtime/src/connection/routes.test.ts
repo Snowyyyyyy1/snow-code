@@ -147,6 +147,40 @@ describe("learned routes", () => {
     expect(ids(moved)).toEqual([`learned:${ENVIRONMENT_ID}:http://10.0.0.42:3773`, "relay"]);
   });
 
+  it("marks a plain http route as Tailscale only when its host belongs to a tailnet", () => {
+    const networks = (routes: ReadonlyArray<ConnectionRoute> | null, fallback: ConnectionRoute) =>
+      (routes ?? [fallback]).map((route) => {
+        const profile = Option.getOrNull(route.profile);
+        return profile?._tag === "BearerConnectionProfile" ? profile.network : undefined;
+      });
+    const entryFor = (route: ConnectionRoute): ConnectionCatalogEntry => ({
+      target: route.target,
+      profile: route.profile,
+      alternateRoutes: [RELAY],
+      enabled: true,
+    });
+    const reportAs = (route: ConnectionRoute, httpBaseUrl: string) =>
+      mergeLearnedRoutes({
+        entry: entryFor(route),
+        activeRoute: RELAY,
+        reported: [{ kind: "tailnet", httpBaseUrl }],
+        allowInsecure: true,
+        canPinHostKeys: false,
+      });
+
+    // A host that claims `tailnet` for a LAN address does not make that address an authenticated tunnel.
+    expect(networks(reportAs(LAN, "http://192.168.1.10:3773/"), LAN)).not.toContain("tailscale");
+    expect(networks(reportAs(LAN, "http://192.168.1.10:3773/"), LAN)[0]).toBeUndefined();
+    // Nor does it make an address of its own choosing a learned tailnet route.
+    const learned = reportAs(LAN, "http://203.0.113.9:3773/") ?? [];
+    expect(learned.flatMap((route) => networks([route], route))).not.toContain("tailscale");
+
+    const tailnetRoute = direct("tailnet", "http://100.101.102.103:3773/");
+    expect(
+      networks(reportAs(tailnetRoute, "http://100.101.102.103:3773/"), tailnetRoute),
+    ).toContain("tailscale");
+  });
+
   it("leaves user routes alone and does not learn an address already saved", () => {
     const entry: ConnectionCatalogEntry = {
       target: LAN.target,
@@ -444,15 +478,20 @@ describe("pinned LAN routes", () => {
     expect(pinOf(rekeyed(PIN))).toBe(PIN);
   });
 
-  it("learns any reported key when no route of the entry is pinned", () => {
+  it("never trusts a reported key on first sight when no route of the entry is pinned", () => {
     const plainLan = direct("lan", "http://192.168.1.10:3773/");
     const routes = mergeLearnedRoutes({
       entry: { target: plainLan.target, profile: plainLan.profile, enabled: true },
       activeRoute: plainLan,
-      reported: [{ kind: "lan", httpBaseUrl: "https://192.168.1.10:3774/", hostKeyPin: OTHER_PIN }],
+      reported: [
+        { kind: "lan", httpBaseUrl: "https://192.168.1.10:3774/", hostKeyPin: OTHER_PIN },
+        { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" },
+      ],
       allowInsecure: true,
       canPinHostKeys: true,
     });
-    expect(routes?.map((route) => routeHostKeyPin(route))).toContain(OTHER_PIN);
+    const urls = routes?.map((route) => routeHttpBaseUrl(route)) ?? [];
+    expect(urls).toContain("http://100.101.102.103:3773/");
+    expect(urls).not.toContain("https://192.168.1.10:3774/");
   });
 });

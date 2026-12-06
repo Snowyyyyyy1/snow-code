@@ -39,7 +39,7 @@ import * as Connectivity from "./connectivity.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
 import * as ConnectionDriver from "./driver.ts";
 import type { RouteCheck } from "./driver.ts";
-import { connectionRouteId, connectionRouteKind } from "./routes.ts";
+import { connectionRouteId, connectionRouteKind, connectionRoutes } from "./routes.ts";
 import {
   ConnectionTransientError,
   ConnectionBlockedError,
@@ -1849,18 +1849,28 @@ describe("EnvironmentRegistry routes", () => {
     ["pins a whole hostname", false],
   ] as const)("learns a pinned LAN route only on a device that %s", ([, pinsEachPort]) =>
     Effect.gen(function* () {
-      const tailnet = "http://100.101.102.103:3773/";
+      const tailnet = "https://mini.tailnet.ts.net/";
       const pinned = "https://192.168.1.10:3774/";
+      const hostKeyPin = HostKeyPin.make(`sha256/${"a".repeat(43)}`);
+      // The user paired this environment over a pinned address; only that key is learned.
+      const pairedPinned = new BearerConnectionProfile({
+        connectionId: LAN_TARGET.connectionId,
+        environmentId: LAN_TARGET.environmentId,
+        label: LAN_TARGET.label,
+        httpBaseUrl: "https://mini.relay.example.com/",
+        wsBaseUrl: "wss://mini.relay.example.com/",
+        hostKeyPin,
+      });
       const harness = yield* makeHarness(
         [LAN_TARGET],
-        [LAN_PROFILE],
+        [pairedPinned],
         [[LAN_TARGET.connectionId, BEARER_CREDENTIAL]],
         {
           directEndpoints: [
             {
               kind: "lan",
               httpBaseUrl: pinned,
-              hostKeyPin: HostKeyPin.make(`sha256/${"a".repeat(43)}`),
+              hostKeyPin,
             },
             { kind: "tailnet", httpBaseUrl: tailnet },
           ],
@@ -1872,18 +1882,20 @@ describe("EnvironmentRegistry routes", () => {
         // The tailnet address is always learned, so once it is, the pinned one was decided too.
         const entry = yield* SubscriptionRef.changes(registry.entries).pipe(
           Stream.map((entries) => entries.get(LAN_TARGET.environmentId)),
-          Stream.filter((entry) =>
-            (entry?.alternateRoutes ?? []).some(
-              (route) => connectionRouteKind(route) === "tailnet",
-            ),
+          Stream.filter(
+            (entry) =>
+              entry !== undefined &&
+              connectionRoutes(entry).some((route) => connectionRouteKind(route) === "tailnet"),
           ),
           Stream.runHead,
           Effect.map(Option.getOrUndefined),
         );
-        const learnedUrls = (entry?.alternateRoutes ?? []).flatMap((route) => {
-          const profile = Option.getOrNull(route.profile);
-          return profile?._tag === "BearerConnectionProfile" ? [profile.httpBaseUrl] : [];
-        });
+        const learnedUrls = (entry === undefined ? [] : connectionRoutes(entry)).flatMap(
+          (route) => {
+            const profile = Option.getOrNull(route.profile);
+            return profile?._tag === "BearerConnectionProfile" ? [profile.httpBaseUrl] : [];
+          },
+        );
         expect(learnedUrls.includes(pinned)).toBe(pinsEachPort);
       }).pipe(
         Effect.provideService(

@@ -95,7 +95,7 @@ if [ -f "$CONFIG_DIR/config.json" ] && [ "$FORCE_CONFIG" = 0 ]; then
   fi
   # A rerun keeps the sharing mode the first install chose. The flag cannot change it: only the
   # config decides whether the relay expects a PROXY line.
-  if grep -qE '"proxyProtocol": *true' "$CONFIG_DIR/config.json"; then
+  if grep -qE '"proxyProtocol" *: *true' "$CONFIG_DIR/config.json"; then
     BEHIND_NGINX=1
   elif [ "$BEHIND_NGINX" = 1 ]; then
     cat >&2 <<EOF

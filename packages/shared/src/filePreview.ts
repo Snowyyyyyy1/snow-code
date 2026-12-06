@@ -13,22 +13,29 @@ import { GENERIC_MIME_TYPES } from "./image.ts";
 import { parseUrl } from "./url.ts";
 import { videoMimeType } from "./video.ts";
 
-const EPUB_PREVIEW_PATH = "/epub-preview.html";
+const EPUB_PREVIEW_PAGE = "/epub-preview.html";
+const ASSET_PATH = "/api/assets/";
+// A loopback forwarder serves the host under one `/<token>` segment, so the reader page and
+// the file it loads must share that prefix.
+const PATH_PREFIX = /^(?:\/[^/]+)?(?=\/api\/assets\/)/;
 
 export function epubPreviewRequest(url: URL): { src: string; name: string } | null {
+  if (!url.pathname.endsWith(EPUB_PREVIEW_PAGE)) return null;
+  const prefix = url.pathname.slice(0, -EPUB_PREVIEW_PAGE.length);
   const params = new URLSearchParams(url.hash.slice(1));
   const path = params.get("file");
-  if (!path?.startsWith("/api/assets/")) return null;
+  if (!path?.startsWith(prefix + ASSET_PATH)) return null;
   const asset = parseUrl(path, url.origin);
-  if (asset?.origin !== url.origin || !asset.pathname.startsWith("/api/assets/")) return null;
+  if (asset?.origin !== url.origin || !asset.pathname.startsWith(prefix + ASSET_PATH)) return null;
   return { src: asset.href, name: params.get("name")?.slice(0, 300) || "EPUB" };
 }
 
 export function epubPreviewUrl(uri: string, name: string) {
   const asset = parseUrl(uri);
   if (!asset || (asset.protocol !== "https:" && asset.protocol !== "http:")) return null;
-  if (!asset.pathname.startsWith("/api/assets/") || asset.username || asset.password) return null;
-  const viewer = new URL(EPUB_PREVIEW_PATH, asset.origin);
+  const prefix = PATH_PREFIX.exec(asset.pathname)?.[0];
+  if (prefix === undefined || asset.username || asset.password) return null;
+  const viewer = new URL(prefix + EPUB_PREVIEW_PAGE, asset.origin);
   viewer.hash = new URLSearchParams({ file: asset.pathname + asset.search, name }).toString();
   return viewer.href;
 }

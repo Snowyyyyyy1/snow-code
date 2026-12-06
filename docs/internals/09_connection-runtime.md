@@ -24,7 +24,8 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   the live one stays slower than 800 ms for two samples in a row), and the next attempt adopts it once it is ready.
   The old session drains for a few seconds so requests in flight finish, and durable
   subscriptions follow the new session. A failed move leaves the live session alone and cools
-  that route down; a network change re-checks every route at once.
+  that route down until the cooldown ends or the network changes; a network change or wakeup
+  re-checks every route at once and clears every cooldown.
 - Android stops JS timers while the app is in the background (iOS runs them only during its short
   background grace). Pings, debounces, and periodic checks go quiet there, so anything that must
   reach a host as the app backgrounds is sent from the AppState event, not behind a timer.

@@ -1961,6 +1961,10 @@ describe("EnvironmentSupervisor routes", () => {
       // The failed route cools down instead of being tried on every check.
       yield* TestClock.adjust("60 seconds");
       expect(yield* Ref.get(lanConnects)).toBe(1);
+      // A new network is a new chance: the cooldown belongs to the network that failed.
+      yield* harness.wake("network-changed");
+      for (let tick = 0; tick < 5; tick += 1) yield* TestClock.adjust("1 second");
+      expect(yield* Ref.get(lanConnects)).toBe(2);
     }),
   );
 
@@ -2120,6 +2124,73 @@ describe("EnvironmentSupervisor routes", () => {
       // The next better-route check leaves the slow LAN route alone.
       yield* TestClock.adjust("60 seconds");
       expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(2);
+    }),
+  );
+
+  // Routes answer after a delay, as they do on a network: the check and the preflight take time.
+  const slowLanHarness = (input: {
+    readonly roundTrip: `${number} millis` | `${number} seconds`;
+    readonly fallbackAnswersIn: `${number} millis` | `${number} seconds`;
+    readonly relayConnects?: boolean;
+  }) =>
+    makeHarness({
+      checkRoute: (route) =>
+        route.target._tag === "BearerConnectionTarget"
+          ? Effect.sleep("40 millis").pipe(Effect.as("answered" as const))
+          : Effect.succeed("unchecked"),
+      prepare: (_attempt, target) =>
+        target._tag === "RelayConnectionTarget" && input.relayConnects === false
+          ? Effect.never
+          : Effect.succeed(preparedFor(target)),
+      probe: (attempt) => (attempt === 1 ? Effect.sleep(input.roundTrip) : Effect.void),
+      preflight: () => Effect.sleep(input.fallbackAnswersIn).pipe(Effect.as("ready" as const)),
+    });
+
+  it.effect.each([
+    ["799 millis", "100 millis", 1],
+    ["800 millis", "100 millis", 2],
+    ["1500 millis", "2 seconds", 1],
+  ] as const)(
+    "a LAN round trip of %s with a fallback answering in %s leaves generation %s after two samples",
+    ([roundTrip, fallbackAnswersIn, generation]) =>
+      Effect.gen(function* () {
+        const harness = yield* slowLanHarness({ roundTrip, fallbackAnswersIn });
+        const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(harness.dependencies));
+        // The LAN check answers after its delay, so the clock has to reach it.
+        yield* TestClock.adjust("1 second");
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 1,
+        );
+        for (let tick = 0; tick < 80; tick += 1) yield* TestClock.adjust("1 second");
+        expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(generation);
+      }),
+  );
+
+  it.effect("keeps the slow LAN session when the move to the relay never connects", () =>
+    Effect.gen(function* () {
+      const harness = yield* slowLanHarness({
+        roundTrip: "1500 millis",
+        fallbackAnswersIn: "100 millis",
+        relayConnects: false,
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+      yield* TestClock.adjust("1 second");
+      yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "connected" && state.generation === 1,
+      );
+      const lanSession = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
+      // Past the sampling and the whole setup timeout of the relay attempt.
+      for (let tick = 0; tick < 200; tick += 1) yield* TestClock.adjust("1 second");
+
+      expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(1);
+      expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session))).toBe(lanSession);
+      expect(yield* Ref.get(harness.releaseCount)).toBe(0);
     }),
   );
 
