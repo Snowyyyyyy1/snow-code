@@ -345,6 +345,17 @@ mod tests {
     }
 
     #[test]
+    fn a_poisoned_forwarder_table_is_read_through() {
+        let _ = std::thread::spawn(|| {
+            let _table = forwarders();
+            panic!("poison");
+        })
+        .join();
+        assert!(state(u64::MAX).stopped);
+        stop(u64::MAX);
+    }
+
+    #[test]
     fn a_panicking_entry_point_answers_its_fallback() {
         assert_eq!(
             guarded(panicked, || -> String { panic!("bug") }),

@@ -10,7 +10,7 @@
 use std::{
     collections::HashMap,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicU64, AtomicUsize, Ordering},
@@ -22,7 +22,7 @@ use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayConfig, RelayMap, RelayMode, RelayUrl, SecretKey,
     TransportAddr, Watcher,
     dns::{BoxIter, DnsError, DnsResolver, Resolver, TxtRecordData},
-    endpoint::{Connection, QuicTransportConfig, RecvStream, SendStream, presets},
+    endpoint::{Connection, IncomingAddr, QuicTransportConfig, RecvStream, SendStream, presets},
 };
 use serde::{Deserialize, Serialize};
 use tokio::{
@@ -45,6 +45,7 @@ const DIAL_TIMEOUT: Duration = Duration::from_secs(10);
 const KEEP_ALIVE: Duration = Duration::from_secs(5);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const DNS_TIMEOUT: Duration = Duration::from_secs(3);
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -148,7 +149,17 @@ async fn bind_with(
 /// Loads the host's secret key, or creates it with owner-only permissions on first use, so the
 /// node id that pairing pins survives restarts. The key is written whole to a private temporary
 /// file and linked into place, so a reader never sees a partial key and two starters agree on one.
-pub fn load_or_create_secret_key(path: &PathBuf) -> Result<SecretKey> {
+pub fn load_or_create_secret_key(path: &Path) -> Result<SecretKey> {
+    load_or_create_with(path, write_private_file, |from, to| {
+        std::fs::hard_link(from, to)
+    })
+}
+
+fn load_or_create_with(
+    path: &Path,
+    write: impl Fn(&Path, &[u8]) -> Result<()>,
+    link: impl Fn(&Path, &Path) -> std::io::Result<()>,
+) -> Result<SecretKey> {
     loop {
         match std::fs::read(path) {
             Ok(bytes) => {
@@ -163,7 +174,7 @@ pub fn load_or_create_secret_key(path: &PathBuf) -> Result<SecretKey> {
                     std::fs::create_dir_all(parent)?;
                 }
                 let key = SecretKey::generate();
-                let mut temporary = path.clone().into_os_string();
+                let mut temporary = path.as_os_str().to_owned();
                 static COUNTER: AtomicU64 = AtomicU64::new(0);
                 temporary.push(format!(
                     ".{}-{}.tmp",
@@ -171,14 +182,26 @@ pub fn load_or_create_secret_key(path: &PathBuf) -> Result<SecretKey> {
                     COUNTER.fetch_add(1, Ordering::Relaxed)
                 ));
                 let temporary = PathBuf::from(temporary);
-                write_private_file(&temporary, &key.to_bytes())?;
-                let linked = std::fs::hard_link(&temporary, path);
+                if let Err(error) = write(&temporary, &key.to_bytes()) {
+                    let _ = std::fs::remove_file(&temporary);
+                    return Err(error);
+                }
+                let linked = link(&temporary, path);
                 let _ = std::fs::remove_file(&temporary);
                 match linked {
                     Ok(()) => return Ok(key),
                     // Another starter won; read its key.
                     Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-                    Err(error) => return Err(error.into()),
+                    // FAT, exFAT, FUSE and SMB mounts cannot hard-link. There the key file is
+                    // created in place; `create_new` still keeps two starters from both winning.
+                    Err(_) => match write(path, &key.to_bytes()) {
+                        Ok(()) => return Ok(key),
+                        Err(error) if is_already_exists(error.as_ref()) => {}
+                        Err(error) => {
+                            let _ = std::fs::remove_file(path);
+                            return Err(error);
+                        }
+                    },
                 }
             }
             Err(error) => return Err(error.into()),
@@ -186,8 +209,14 @@ pub fn load_or_create_secret_key(path: &PathBuf) -> Result<SecretKey> {
     }
 }
 
+fn is_already_exists(error: &(dyn std::error::Error + Send + Sync + 'static)) -> bool {
+    error
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(|error| error.kind() == std::io::ErrorKind::AlreadyExists)
+}
+
 #[cfg(unix)]
-fn write_private_file(path: &PathBuf, bytes: &[u8]) -> Result<()> {
+fn write_private_file(path: &Path, bytes: &[u8]) -> Result<()> {
     use std::{io::Write, os::unix::fs::OpenOptionsExt};
     let mut file = std::fs::OpenOptions::new()
         .write(true)
@@ -195,17 +224,20 @@ fn write_private_file(path: &PathBuf, bytes: &[u8]) -> Result<()> {
         .mode(0o600)
         .open(path)?;
     file.write_all(bytes)?;
+    // The key must be on disk before it is linked in, or a crash could leave an empty key file.
+    file.sync_all()?;
     Ok(())
 }
 
 #[cfg(not(unix))]
-fn write_private_file(path: &PathBuf, bytes: &[u8]) -> Result<()> {
+fn write_private_file(path: &Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(path)?;
     file.write_all(bytes)?;
+    file.sync_all()?;
     Ok(())
 }
 
@@ -232,6 +264,8 @@ impl Upstream {
 pub struct HostLimits {
     pub connections: usize,
     pub streams_per_connection: usize,
+    /// Ask a direct peer to prove its address before it costs the host anything.
+    pub validate_addresses: bool,
 }
 
 impl Default for HostLimits {
@@ -239,6 +273,7 @@ impl Default for HostLimits {
         Self {
             connections: 32,
             streams_per_connection: 64,
+            validate_addresses: true,
         }
     }
 }
@@ -260,20 +295,31 @@ async fn serve_host_with(
     tokio::spawn(report_home_relay(endpoint.clone(), events));
     let connections = Arc::new(Semaphore::new(limits.connections));
     while let Some(incoming) = endpoint.accept().await {
-        let Ok(connection_permit) = connections.clone().try_acquire_owned() else {
-            incoming.refuse();
+        // A direct peer must show it can read its replies before it costs anything. A relay
+        // peer was already authenticated by the relay.
+        if limits.validate_addresses
+            && matches!(incoming.remote_addr(), IncomingAddr::Ip(_))
+            && !incoming.remote_addr_validated()
+        {
+            let _ = incoming.retry();
             continue;
-        };
+        }
         let upstream = upstream.clone();
+        let connections = connections.clone();
         tokio::spawn(async move {
-            let _connection_permit = connection_permit;
-            let Ok(connection) = incoming.await else {
+            let Ok(Ok(connection)) = tokio::time::timeout(HANDSHAKE_TIMEOUT, incoming).await else {
                 return;
             };
             if connection.alpn() != ALPN {
                 connection.close(1u32.into(), b"unsupported protocol");
                 return;
             }
+            // The slot is taken only now: a handshake that stalls or speaks the wrong protocol
+            // must not be able to fill the limit and lock real peers out.
+            let Ok(_connection_permit) = connections.try_acquire_owned() else {
+                connection.close(2u32.into(), b"too many connections");
+                return;
+            };
             let streams = Arc::new(Semaphore::new(limits.streams_per_connection));
             loop {
                 let Ok(stream_permit) = streams.clone().acquire_owned().await else {
@@ -857,6 +903,14 @@ mod tests {
     }
 
     async fn start_host(relay: &RelaySpec, upstream: Upstream) -> (Endpoint, EndpointId) {
+        start_host_with(relay, upstream, HostLimits::default()).await
+    }
+
+    async fn start_host_with(
+        relay: &RelaySpec,
+        upstream: Upstream,
+        limits: HostLimits,
+    ) -> (Endpoint, EndpointId) {
         let network = NetworkOptions {
             relays: vec![relay.clone()],
             proxy_url: None,
@@ -871,7 +925,7 @@ mod tests {
         .unwrap();
         let id = endpoint.id();
         let (events, _received) = mpsc::unbounded_channel();
-        tokio::spawn(serve_host(endpoint.clone(), upstream, events));
+        tokio::spawn(serve_host_with(endpoint.clone(), upstream, events, limits));
         (endpoint, id)
     }
 
@@ -1311,6 +1365,80 @@ mod tests {
         assert_eq!(leftovers, 1, "a temporary key file was left behind");
     }
 
+    fn partial_write(target: &Path, bytes: &[u8]) -> std::io::Result<std::fs::File> {
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(target)?;
+        file.write_all(&bytes[..16])?;
+        Ok(file)
+    }
+
+    #[test]
+    fn a_reader_never_sees_a_key_that_is_still_being_written() {
+        use std::io::Write;
+        let dir = tempdir();
+        let path = dir.path().join("secret.key");
+        let (midway, at_midway) = std::sync::mpsc::channel();
+        let (resume, resumed) = std::sync::mpsc::channel::<()>();
+        let writer = {
+            let path = path.clone();
+            std::thread::spawn(move || {
+                load_or_create_with(
+                    &path,
+                    |target, bytes| {
+                        let mut file = partial_write(target, bytes)?;
+                        midway.send(()).unwrap();
+                        resumed.recv().unwrap();
+                        file.write_all(&bytes[16..])?;
+                        Ok(())
+                    },
+                    |from, to| std::fs::hard_link(from, to),
+                )
+                .unwrap()
+                .public()
+            })
+        };
+        at_midway.recv().unwrap();
+        let seen = std::fs::read(&path).map(|bytes| bytes.len());
+        resume.send(()).unwrap();
+        let key = writer.join().unwrap();
+        assert_eq!(
+            seen.map_err(|error| error.kind()),
+            Err(std::io::ErrorKind::NotFound),
+            "the key file existed before it was complete"
+        );
+        assert_eq!(load_or_create_secret_key(&path).unwrap().public(), key);
+    }
+
+    #[test]
+    fn a_filesystem_without_hard_links_still_gets_a_key() {
+        let dir = tempdir();
+        let path = dir.path().join("secret.key");
+        let unsupported =
+            |_: &Path, _: &Path| Err(std::io::Error::from(std::io::ErrorKind::Unsupported));
+        let key = load_or_create_with(&path, write_private_file, unsupported)
+            .unwrap()
+            .public();
+        assert_eq!(std::fs::read(&path).unwrap().len(), 32);
+        assert_eq!(load_or_create_secret_key(&path).unwrap().public(), key);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_failed_key_write_leaves_no_key_material_behind() {
+        let dir = tempdir();
+        let path = dir.path().join("secret.key");
+        let failing = |target: &Path, bytes: &[u8]| -> Result<()> {
+            partial_write(target, bytes)?;
+            Err("disk full".into())
+        };
+        let result = load_or_create_with(&path, failing, |from, to| std::fs::hard_link(from, to));
+        assert!(result.is_err());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_host_serves_no_more_streams_at_once_than_its_limit() {
         let dir = tempdir();
@@ -1358,6 +1486,7 @@ mod tests {
             HostLimits {
                 connections: 4,
                 streams_per_connection: 2,
+                ..HostLimits::default()
             },
         ));
         let (client, _events) = start_forwarder(&relay, node_id, None).await;
@@ -1375,6 +1504,121 @@ mod tests {
             attempt.await.unwrap();
         }
         assert_eq!(most.load(Ordering::SeqCst), 2);
+    }
+
+    async fn test_client(relay: &RelaySpec) -> Endpoint {
+        bind_with(
+            SecretKey::generate(),
+            &NetworkOptions {
+                relays: vec![relay.clone()],
+                proxy_url: None,
+            },
+            vec![ALPN.to_vec()],
+            Some(iroh::tls::CaTlsConfig::insecure_skip_verify()),
+        )
+        .await
+        .unwrap()
+    }
+
+    /// A UDP hop that passes what a client sends to `host` and drops every answer, so the
+    /// client's handshake starts at the host and never finishes. Resolves once the first
+    /// datagram is on its way.
+    async fn black_hole(host: SocketAddr) -> (SocketAddr, tokio::sync::oneshot::Receiver<()>) {
+        let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let address = socket.local_addr().unwrap();
+        let (forwarded, first) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let mut forwarded = Some(forwarded);
+            let mut buffer = vec![0u8; 2048];
+            while let Ok((length, from)) = socket.recv_from(&mut buffer).await {
+                if from == host {
+                    continue;
+                }
+                let _ = socket.send_to(&buffer[..length], host).await;
+                if let Some(forwarded) = forwarded.take() {
+                    let _ = forwarded.send(());
+                }
+            }
+        });
+        (address, first)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn handshakes_that_never_finish_take_no_connection_slot() {
+        stalled_handshakes_leave_room_for_a_real_peer(false).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_direct_peer_that_cannot_read_replies_costs_the_host_nothing() {
+        stalled_handshakes_leave_room_for_a_real_peer(true).await;
+    }
+
+    async fn stalled_handshakes_leave_room_for_a_real_peer(validate_addresses: bool) {
+        let dir = tempdir();
+        let (relay, _server) = relay().await;
+        let (host, node_id) = start_host_with(
+            &relay,
+            echo_upstream(dir.path()),
+            HostLimits {
+                connections: 2,
+                streams_per_connection: 4,
+                validate_addresses,
+            },
+        )
+        .await;
+        let host_port = host
+            .bound_sockets()
+            .into_iter()
+            .find(SocketAddr::is_ipv4)
+            .unwrap()
+            .port();
+        let host_address = SocketAddr::from(([127, 0, 0, 1], host_port));
+
+        let mut stalled = Vec::new();
+        for _ in 0..6 {
+            let (hop, forwarded) = black_hole(host_address).await;
+            let client = test_client(&relay).await;
+            let target = EndpointAddr::from_parts(node_id, [TransportAddr::Ip(hop)]);
+            stalled.push(tokio::spawn(async move {
+                let _ = client.connect(target, ALPN).await;
+            }));
+            forwarded.await.unwrap();
+        }
+
+        let (forwarder, _events) = start_forwarder(&relay, node_id, None).await;
+        let sent = request(forwarder.port, b"still served");
+        assert_eq!(round_trip(forwarder.port, &sent).await, sent);
+        for task in stalled {
+            task.abort();
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_host_closes_the_connection_past_its_limit() {
+        assert!(HostLimits::default().connections <= 64);
+        let dir = tempdir();
+        let (relay, _server) = relay().await;
+        let (_host, node_id) = start_host_with(
+            &relay,
+            echo_upstream(dir.path()),
+            HostLimits {
+                connections: 1,
+                streams_per_connection: 4,
+                ..HostLimits::default()
+            },
+        )
+        .await;
+        let target =
+            EndpointAddr::from_parts(node_id, [TransportAddr::Relay(relay.url.parse().unwrap())]);
+        let first = test_client(&relay).await;
+        let _held = first.connect(target.clone(), ALPN).await.unwrap();
+        let second = test_client(&relay).await;
+        // The host turns the peer away, either while it connects or by closing right after.
+        if let Ok(connection) = second.connect(target, ALPN).await {
+            tokio::time::timeout(Duration::from_secs(10), connection.closed())
+                .await
+                .expect("the host kept a connection past its limit");
+        }
     }
 
     struct TempDir(PathBuf);
