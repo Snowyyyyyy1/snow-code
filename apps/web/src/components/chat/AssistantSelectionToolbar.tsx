@@ -57,7 +57,7 @@ export function AssistantSelectionToolbar({
       const nativeSelection = window.getSelection();
       const captured = captureAssistantTextSelection(viewport, nativeSelection);
       const messageId = captured?.source.dataset.assistantCitationSource;
-      if (!captured || !messageId) {
+      if (!captured || !messageId || captured.source.dataset.assistantCitationRole === "user") {
         clear();
         return;
       }

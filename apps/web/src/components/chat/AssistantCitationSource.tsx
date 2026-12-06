@@ -214,7 +214,7 @@ function observeAssistantCitationSource({
       ) {
         root.focus({ preventScroll: true });
       }
-      if (!range) {
+      if (!range && (root.textContent?.trim().length ?? 0) > 0) {
         toastManager.add({
           type: "warning",
           title: m(msg("The quoted text has changed")),
@@ -344,6 +344,7 @@ function observeAssistantCitationSource({
 
 export function AssistantCitationSource({
   messageId,
+  role = "assistant",
   threadRef,
   itemKey,
   request,
@@ -351,6 +352,7 @@ export function AssistantCitationSource({
   children,
 }: {
   messageId: MessageId;
+  role?: "user" | "assistant";
   threadRef?: ScopedThreadRef;
   itemKey: string;
   request: AssistantCitationTarget | null;
@@ -372,6 +374,7 @@ export function AssistantCitationSource({
       tabIndex={-1}
       className="outline-none"
       data-assistant-citation-source={messageId}
+      data-assistant-citation-role={role}
       data-assistant-citation-environment={threadRef?.environmentId}
       data-assistant-citation-thread={threadRef?.threadId}
     >

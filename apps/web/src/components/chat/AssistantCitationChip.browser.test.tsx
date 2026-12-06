@@ -1,4 +1,11 @@
-import { type AssistantCitation, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import {
+  type AssistantCitation,
+  ComposerContextId,
+  EnvironmentId,
+  MessageId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts";
 import { useState, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
@@ -89,7 +96,11 @@ vi.mock(import("@tanstack/react-router"), async (importOriginal) => ({
   Link: (({ children }: { children: ReactNode }) => <a>{children}</a>) as never,
 }));
 
-import { AssistantCitationChip } from "./AssistantCitationChip";
+import {
+  AssistantCitationChip,
+  AssistantReplyTargetQuote,
+  ResponseReplyCard,
+} from "./AssistantCitationChip";
 
 const citation = {
   version: 1 as const,
@@ -179,5 +190,48 @@ describe("citation comment source disappearance", () => {
     await typeComment("if it's a good bug report");
     await clickButton("Save");
     expect(onSave).toHaveBeenCalledExactlyOnceWith("if it's a good bug report");
+  });
+});
+
+describe("quote reply cards", () => {
+  it("renders user and assistant quote cards with sender labels", async () => {
+    await using screen = await render(
+      <div>
+        <ResponseReplyCard
+          record={{
+            version: 1,
+            kind: "response",
+            contextId: ComposerContextId.make("response_u1"),
+            label: "Deploy staging",
+            role: "user",
+            citation: { ...citation, messageId: MessageId.make("u1"), text: "Deploy staging" },
+            itemId: TurnItemId.make("item-u1"),
+          }}
+          copyMarkdown="[Deploy staging](t3-context://v1/response/response_u1)"
+          leading
+          trailing
+        />
+        <AssistantReplyTargetQuote
+          target={{
+            messageId: MessageId.make("u2"),
+            text: "Check the PR status",
+            author: "Snowyy",
+          }}
+          threadRef={{
+            environmentId: EnvironmentId.make("environment"),
+            threadId: ThreadId.make("thread"),
+          }}
+        />
+      </div>,
+    );
+
+    expect(screen.container.textContent).toContain("You");
+    expect(screen.container.textContent).toContain("Deploy staging");
+    expect(
+      screen.container.querySelector('[data-assistant-reply-target="u2"]')?.textContent,
+    ).toContain("Snowyy");
+    expect(
+      screen.container.querySelector('[data-assistant-reply-target="u2"]')?.textContent,
+    ).toContain("Check the PR status");
   });
 });

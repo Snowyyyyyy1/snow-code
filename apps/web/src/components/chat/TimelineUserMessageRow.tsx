@@ -11,6 +11,7 @@ import {
   type ScheduledTaskId,
   type ServerProviderSkill,
   ThreadId,
+  type TurnItemId,
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
@@ -44,6 +45,7 @@ import {
   MessagesSquareIcon,
   MonitorUpIcon,
   Redo2Icon,
+  ReplyIcon,
   PencilIcon,
   LinkIcon,
 } from "lucide-react";
@@ -64,12 +66,15 @@ import {
 } from "./SnapShotAttachmentDetails";
 import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
 import { MessageCopyButton } from "./MessageCopyButton";
+import { AssistantCitationSource } from "./AssistantCitationSource";
+import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { promptLinkFor } from "../promptLinks/copyPromptLink";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { formatBytes } from "../../lib/formatBytes";
 import {
   asKnownContextRecord,
   resolveUserMessageContext,
+  responseContextRecord,
   selectedMessageContextFragment,
 } from "~/lib/composerContextRecords";
 import {
@@ -396,7 +401,16 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
             className={cn("px-3 pb-3", !ctx.findActive && "max-h-96 overflow-auto")}
             data-thread-find-text="true"
           >
-            <UserMessageBody text={text} skills={ctx.skills} markdownCwd={ctx.markdownCwd} />
+            <AssistantCitationSource
+              messageId={row.message.id}
+              role="user"
+              {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
+              itemKey={row.id}
+              request={ctx.citationRequest}
+              listRef={ctx.listRef}
+            >
+              <UserMessageBody text={text} skills={ctx.skills} markdownCwd={ctx.markdownCwd} />
+            </AssistantCitationSource>
           </div>
         ) : null}
       </div>
@@ -422,6 +436,14 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
               {typeof revertTurnCount === "number" && (
                 <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
               )}
+              {row.projectedItem ? (
+                <UserReplyButton
+                  messageId={row.message.id}
+                  itemId={row.projectedItem.sourceItemId}
+                  text={text}
+                  author={gt`Automation`}
+                />
+              ) : null}
               <MessageCopyButton text={text} variant="ghost" />
               {promptLink !== null && (
                 <MessageCopyButton
@@ -658,6 +680,17 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
     resolvedContext.text,
     (reference) => reference.label,
   );
+  const replyQuoteText =
+    composerFileLinksToPlainText(
+      replaceComposerContextReferences(resolvedContext.text, (reference) =>
+        reference.kind === "response" ? "" : reference.label,
+      ),
+    ).trim() ||
+    userImages[0]?.name ||
+    userFiles[0]?.name ||
+    unknownAttachments[0]?.name ||
+    "";
+  const replyAuthor = folded ? senderLabel : userMessage.guestName;
   const promptLink = promptLinkFor(plainText);
   const foldSummary = folded
     ? composerFileLinksToPlainText(
@@ -934,6 +967,14 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         {typeof revertTurnCount === "number" && (
           <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
         )}
+        {row.projectedItem && replyQuoteText ? (
+          <UserReplyButton
+            messageId={row.message.id}
+            itemId={row.projectedItem.sourceItemId}
+            text={replyQuoteText}
+            author={replyAuthor}
+          />
+        ) : null}
         {copyText && (
           <MessageCopyButton
             text={contextClipboardFragment ? copyText : plainText}
@@ -1153,15 +1194,35 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
                 ))}
               </div>
             ) : null}
-            {fileCardsOnly || audioOnly ? null : (
+            {fileCardsOnly || audioOnly ? (
+              <AssistantCitationSource
+                messageId={row.message.id}
+                role="user"
+                {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
+                itemKey={row.id}
+                request={ctx.citationRequest}
+                listRef={ctx.listRef}
+              >
+                <span className="sr-only">{replyQuoteText}</span>
+              </AssistantCitationSource>
+            ) : (
               <div onCopyCapture={onBodyCopyCapture}>
-                <CollapsibleUserMessageBody
-                  text={resolvedContext.text}
-                  renderContextReference={renderContextReference}
-                  skills={ctx.skills}
-                  markdownCwd={ctx.markdownCwd}
-                  collapsible={!folded}
-                />
+                <AssistantCitationSource
+                  messageId={row.message.id}
+                  role="user"
+                  {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
+                  itemKey={row.id}
+                  request={ctx.citationRequest}
+                  listRef={ctx.listRef}
+                >
+                  <CollapsibleUserMessageBody
+                    text={resolvedContext.text}
+                    renderContextReference={renderContextReference}
+                    skills={ctx.skills}
+                    markdownCwd={ctx.markdownCwd}
+                    collapsible={!folded}
+                  />
+                </AssistantCitationSource>
               </div>
             )}
           </div>
@@ -1362,3 +1423,54 @@ const UserMessageBody = memo(function UserMessageBody(props: {
     />
   );
 });
+
+function UserReplyButton({
+  messageId,
+  itemId,
+  text,
+  author,
+}: {
+  readonly messageId: MessageId;
+  readonly itemId: TurnItemId;
+  readonly text: string;
+  readonly author?: string | undefined;
+}) {
+  const ctx = use(TimelineRowCtx);
+  const gt = useGT();
+  const { threadRef, onReplyToResponse } = ctx;
+  if (!threadRef || !onReplyToResponse || !text.trim()) return null;
+
+  const reply = () => {
+    const opening = captureAssistantMessageOpening(null, text);
+    if (!opening) return;
+    onReplyToResponse(
+      responseContextRecord({
+        citation: { version: 1, ...threadRef, messageId, ...opening },
+        itemId,
+        role: "user",
+        author,
+      }),
+    );
+  };
+
+  return (
+    <SharedTooltipTrigger
+      render={
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost-muted"
+          onClick={reply}
+          aria-label={gt`Reply to this message`}
+        />
+      }
+      label={
+        <>
+          <T>Reply to this message</T>
+        </>
+      }
+    >
+      <ReplyIcon className="size-3" />
+    </SharedTooltipTrigger>
+  );
+}

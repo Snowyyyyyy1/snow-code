@@ -9,6 +9,8 @@ import {
   worktreeSetupAgentStarted,
   worktreeSetupSettledTurn,
 } from "@t3tools/client-runtime/worktree-setup";
+import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
   isLiveSubagentTurnItem,
@@ -536,6 +538,12 @@ export type TimelineLatestRun = Pick<
 
 const LIVE_ACTIVITY_ROW_ID = "live-activity-row";
 
+export interface AssistantReplyTarget {
+  readonly messageId: MessageId;
+  readonly text: string;
+  readonly author?: string | undefined;
+}
+
 export type MessagesTimelineRow = MessagesTimelineRowContent & {
   readonly continuesWorkLog?: boolean;
   readonly historyEndOrdinal?: number | undefined;
@@ -681,6 +689,8 @@ type MessagesTimelineRowContent =
       groupedWithPrevious?: boolean;
       /** Set when the message above is a steer too, so the label shows once. */
       continuesSteer?: boolean;
+      /** Set on the first assistant reply of a run separated from its triggering user message. */
+      replyTarget?: AssistantReplyTarget;
     }
   | {
       kind: "assistant-meta";
@@ -2634,8 +2644,10 @@ export function deriveMessagesTimelineRows(
     }
   }
 
-  const result = attachTrailingToolGroupsToAssistant(
-    attachCreatedThreadSummaries(nextRows, timelineEntries, collapsedFoldMemberIds),
+  const result = attachAssistantReplyTargets(
+    attachTrailingToolGroupsToAssistant(
+      attachCreatedThreadSummaries(nextRows, timelineEntries, collapsedFoldMemberIds),
+    ),
   );
   return result.map((row, index) => {
     if (timelineRowIsWorkLog(row) && timelineRowIsWorkLog(result[index + 1])) {
@@ -2660,6 +2672,79 @@ function timelineRowIsOwnUserMessage(
     row.message.role === "user" &&
     resolveUserMessagePresentation(row.message).attribution === null
   );
+}
+
+const REPLY_TARGET_EXCERPT_MAX = 280;
+
+function replyTargetExcerpt(message: ChatMessage, text: string): string {
+  const cleaned = composerFileLinksToPlainText(
+    replaceComposerContextReferences(text, (reference) =>
+      reference.kind === "response" ? "" : reference.label,
+    ),
+  )
+    .replace(/\s+/g, " ")
+    .trim();
+  const raw = cleaned || message.attachments?.[0]?.name?.trim() || "";
+  return raw.length > REPLY_TARGET_EXCERPT_MAX
+    ? `${raw.slice(0, REPLY_TARGET_EXCERPT_MAX - 1)}…`
+    : raw;
+}
+
+/**
+ * Links the first assistant reply of a run back to its triggering user message whenever another
+ * message arrived in between, so async and multi-topic replies stay unambiguous.
+ */
+function attachAssistantReplyTargets(rows: MessagesTimelineRow[]): MessagesTimelineRow[] {
+  const pendingByRunId = new Map<
+    RunId,
+    { seq: number; target: AssistantReplyTarget; answered: boolean }
+  >();
+  let messageSeq = 0;
+  let changed = false;
+  const next = rows.map((row) => {
+    if (row.kind !== "message" && row.kind !== "sent-message") return row;
+    messageSeq += 1;
+    if (row.kind !== "message") return row;
+    const { message } = row;
+    if (message.role === "user") {
+      if (
+        message.runId != null &&
+        !message.scheduledTaskId &&
+        !message.idleCompaction &&
+        !message.senderThreadId &&
+        !message.linkedSender
+      ) {
+        const presentation = resolveUserMessagePresentation(message);
+        if (presentation.attribution === null || presentation.attribution === "guest") {
+          const text = replyTargetExcerpt(message, presentation.text);
+          if (text) {
+            pendingByRunId.set(message.runId, {
+              seq: messageSeq,
+              target: {
+                messageId: message.id,
+                text,
+                ...(presentation.guestName ? { author: presentation.guestName } : {}),
+              },
+              answered: false,
+            });
+          }
+        }
+      }
+      return row;
+    }
+    if (message.role === "assistant" && message.runId != null) {
+      const pending = pendingByRunId.get(message.runId);
+      if (pending && !pending.answered) {
+        pending.answered = true;
+        if (messageSeq - pending.seq > 1) {
+          changed = true;
+          return { ...row, replyTarget: pending.target };
+        }
+      }
+    }
+    return row;
+  });
+  return changed ? next : rows;
 }
 
 function messageIsSteer(message: ChatMessage): boolean {
@@ -3130,7 +3215,10 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.revertTurnCount === bm.revertTurnCount &&
         a.groupedWithNext === bm.groupedWithNext &&
         a.groupedWithPrevious === bm.groupedWithPrevious &&
-        a.continuesSteer === bm.continuesSteer
+        a.continuesSteer === bm.continuesSteer &&
+        a.replyTarget?.messageId === bm.replyTarget?.messageId &&
+        a.replyTarget?.text === bm.replyTarget?.text &&
+        a.replyTarget?.author === bm.replyTarget?.author
       );
     }
   }

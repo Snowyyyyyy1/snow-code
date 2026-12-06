@@ -2982,9 +2982,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           id: "reply-to",
           variant: "default",
           icon: <ReplyIcon />,
-          title: replyTo.subagents
-            ? gt`Replying to ${{ titles: replyTo.subagents.map((subagent) => subagent.title).join(", ") }}`
-            : gt({ context: "banner title; the message being replied to follows" })`Replying to`,
+          title:
+            replyTo.role === "user"
+              ? replyTo.author
+                ? gt`Replying to ${{ name: replyTo.author }}`
+                : gt`Replying to You`
+              : replyTo.subagents
+                ? gt`Replying to ${{ titles: replyTo.subagents.map((subagent) => subagent.title).join(", ") }}`
+                : replyTo.author
+                  ? gt`Replying to ${{ name: replyTo.author }}`
+                  : gt({
+                      context: "banner title; the message being replied to follows",
+                    })`Replying to`,
           description: (
             <button
               type="button"

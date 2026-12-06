@@ -2116,3 +2116,65 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
     .toBeVisible();
   await expect.element(screen.getByText("Open the current tab", { exact: true })).toBeVisible();
 });
+
+it("quotes a user message on Reply and renders reply targets on displaced assistant replies", async () => {
+  const onReplyToResponse = vi.fn(() => true);
+  const run1 = RunId.make("run-quote-1");
+  const run2 = RunId.make("run-quote-2");
+  type MessageEntry = Extract<Entry, { kind: "message" }>;
+  const u1: MessageEntry = {
+    ...(message("Check staging deploy status", { runId: run1 }, "u1") as MessageEntry),
+    projectedItem: v2Item("user_message", { id: "item-u1", runId: run1, messageId: "u1" }) as never,
+  };
+  const u2: MessageEntry = {
+    ...(message("Also check the nightly tests", { runId: run2 }, "u2") as MessageEntry),
+    projectedItem: v2Item("user_message", { id: "item-u2", runId: run2, messageId: "u2" }) as never,
+  };
+  const a1: MessageEntry = {
+    ...(message(
+      "Staging deploy succeeded.",
+      { role: "assistant", runId: run1 },
+      "a1",
+    ) as MessageEntry),
+    projectedItem: v2Item("assistant_message", {
+      id: "item-a1",
+      runId: run1,
+      messageId: "a1",
+    }) as never,
+  };
+
+  await using screen = await render(
+    <div style={{ height: 600 }}>
+      <MessagesTimeline
+        {...baseProps()}
+        timelineEntries={[u1, u2, a1]}
+        onReplyToResponse={onReplyToResponse}
+      />
+    </div>,
+  );
+
+  // Displaced assistant reply renders a clickable quote target back to u1.
+  await vi.waitFor(() => {
+    const target = screen.container.querySelector('[data-assistant-reply-target="u1"]');
+    expect(target?.textContent).toContain("Check staging deploy status");
+  });
+
+  // Clicking Reply on user message u1 passes a user-role ResponseContextRecord.
+  const replyButtons = [
+    ...screen.container.querySelectorAll<HTMLButtonElement>(
+      'button[aria-label="Reply to this message"]',
+    ),
+  ];
+  expect(replyButtons.length).toBeGreaterThanOrEqual(2);
+  await click(replyButtons[0]!);
+  expect(onReplyToResponse).toHaveBeenCalledWith(
+    expect.objectContaining({
+      kind: "response",
+      role: "user",
+      citation: expect.objectContaining({
+        messageId: MessageId.make("u1"),
+        text: "Check staging deploy status",
+      }),
+    }),
+  );
+});

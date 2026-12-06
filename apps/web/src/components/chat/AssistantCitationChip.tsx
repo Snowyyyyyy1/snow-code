@@ -1,9 +1,11 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { AssistantCitation, ResponseContextRecord } from "@t3tools/contracts";
+import type { AssistantCitation, ResponseContextRecord, ScopedThreadRef } from "@t3tools/contracts";
 import {
   assistantCitationLabel,
+  createAssistantTextSelector,
   serializeAssistantCitation,
 } from "@t3tools/shared/assistantCitations";
+import type { AssistantReplyTarget } from "./MessagesTimeline.logic";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import { PencilIcon, QuoteIcon } from "lucide-react";
@@ -96,15 +98,21 @@ function ResponseCard({
         data-thread-find-ignore
         aria-label={label}
         // The message's markdown styles colour and underline links; a card is neither.
-        className="block min-w-0 rounded-lg bg-black/10 px-2.5 py-1.5 text-start text-sm text-muted-foreground! no-underline! wrap-break-word hover:bg-black/14 focus-visible:outline-2 focus-visible:outline-ring dark:bg-black/35 dark:hover:bg-black/50"
+        className="flex min-w-0 gap-2 rounded-lg bg-black/10 px-2.5 py-1.5 text-start text-sm text-muted-foreground! no-underline! wrap-break-word hover:bg-black/14 focus-visible:outline-2 focus-visible:outline-ring dark:bg-black/35 dark:hover:bg-black/50"
       >
-        {title ? (
-          <span className="block truncate text-xs font-medium text-foreground/80" dir="auto">
-            {title}
+        <span
+          aria-hidden="true"
+          className="w-0.5 shrink-0 self-stretch rounded-full bg-foreground/25"
+        />
+        <span className="min-w-0 flex-1">
+          {title ? (
+            <span className="block truncate text-xs font-medium text-foreground/80" dir="auto">
+              {title}
+            </span>
+          ) : null}
+          <span className="line-clamp-2" dir={textDirection(citation.text)}>
+            {preview}
           </span>
-        ) : null}
-        <span className="line-clamp-2" dir={textDirection(citation.text)}>
-          {preview}
         </span>
       </Link>
       {comment ? (
@@ -155,7 +163,7 @@ export function AssistantCitationEmbed({
   );
 }
 
-/** The response a message replies to: its subagents, when it had any, and how it starts. */
+/** The message a reply quotes: its sender/subagents and how it starts. */
 export function ResponseReplyCard({
   record,
   copyMarkdown,
@@ -168,16 +176,81 @@ export function ResponseReplyCard({
   trailing: boolean;
 }) {
   const gt = useGT();
+  const title =
+    record.role === "user"
+      ? (record.author ?? gt({ context: "author of the user's own message" })`You`)
+      : (record.subagents?.map((subagent) => subagent.title).join(", ") ??
+        record.author ??
+        gt`T3 Code`);
   return (
     <ResponseCard
       citation={record.citation}
       copyMarkdown={copyMarkdown}
-      label={gt`Go to the response this replies to: ${{ label: record.label }}`}
-      title={record.subagents?.map((subagent) => subagent.title).join(", ")}
+      label={
+        record.role === "user"
+          ? gt`Go to the message this replies to: ${{ label: record.label }}`
+          : gt`Go to the response this replies to: ${{ label: record.label }}`
+      }
+      title={title}
       preview={flat(record.citation.text)}
       leading={leading}
       trailing={trailing}
     />
+  );
+}
+
+/** Shown above a displaced assistant reply so the reader sees which user message it answers. */
+export function AssistantReplyTargetQuote({
+  target,
+  threadRef,
+}: {
+  readonly target: AssistantReplyTarget;
+  readonly threadRef: ScopedThreadRef;
+}) {
+  const selector = createAssistantTextSelector(target.text, 0, target.text.length);
+  if (!selector) return null;
+  const citation: AssistantCitation = {
+    version: 1,
+    ...threadRef,
+    messageId: target.messageId,
+    ...selector,
+  };
+  return <AssistantReplyTargetQuoteLink citation={citation} author={target.author} />;
+}
+
+function AssistantReplyTargetQuoteLink({
+  citation,
+  author,
+}: {
+  readonly citation: AssistantCitation;
+  readonly author: string | undefined;
+}) {
+  const gt = useGT();
+  const linkProps = useCitationSourceLinkProps(citation);
+  const authorLabel = author ?? gt({ context: "author of the user's own message" })`You`;
+  const excerpt = flat(citation.text);
+  return (
+    <div
+      data-assistant-reply-target={citation.messageId}
+      className="mb-1.5 flex min-w-0 max-w-full"
+    >
+      <Link
+        {...linkProps}
+        data-thread-find-ignore
+        aria-label={gt`Go to the message this replies to: ${{ label: excerpt }}`}
+        className="flex min-w-0 max-w-full items-stretch gap-2 rounded-md py-0.5 pe-2 text-start text-xs text-muted-foreground no-underline transition-opacity hover:opacity-80 focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        <span aria-hidden="true" className="w-0.5 shrink-0 self-stretch rounded-full bg-border" />
+        <span className="flex min-w-0 flex-col">
+          <span className="truncate font-medium text-foreground/75" dir="auto">
+            {authorLabel}
+          </span>
+          <span className="truncate text-muted-foreground" dir={textDirection(excerpt)}>
+            {excerpt}
+          </span>
+        </span>
+      </Link>
+    </div>
   );
 }
 

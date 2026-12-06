@@ -142,6 +142,34 @@ const knownRecords: Record<(typeof COMPOSER_CONTEXT_KINDS)[number], Record<strin
 };
 
 describe("ComposerContextRecord", () => {
+  it("decodes a quoted user message response record with role and author", () => {
+    const decoded = decodeRecord({
+      ...base,
+      kind: "response",
+      label: "Check the deploy logs",
+      role: "user",
+      author: "Alice",
+      citation: {
+        version: 1,
+        environmentId: "environment-1",
+        threadId: "thread-1",
+        messageId: "message-2",
+        text: "Check the deploy logs",
+        start: 0,
+        end: 21,
+        prefix: "",
+        suffix: "",
+      },
+      itemId: "turn-item-2",
+    });
+    expect(Option.getOrThrow(decoded)).toMatchObject({
+      kind: "response",
+      role: "user",
+      author: "Alice",
+      itemId: "turn-item-2",
+    });
+  });
+
   it("keeps unknown kinds with their payload", () => {
     const decoded = decodeRecord({
       ...base,

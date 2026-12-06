@@ -114,6 +114,12 @@ describe("loadCitedHistory", () => {
       title: "The cited response is unavailable",
     });
   });
+
+  it("resolves a quoted user message as found", async () => {
+    const history = scriptedHistory([notLoaded, { ...notLoaded, message: "user" }]);
+    await expect(history.run()).resolves.toEqual({ _tag: "found" });
+    expect(history.loads).toBe(1);
+  });
 });
 
 describe("citedThreadSnapshot", () => {
@@ -218,6 +224,32 @@ describe("resolveCitationPhase", () => {
     expect(phase({ entries: [entry], rows: [row] })).toEqual({
       _tag: "ready",
       rowId: "cited-row",
+    });
+  });
+
+  it("is ready when a cited user message has a row", () => {
+    const userEntry: TimelineEntry = {
+      kind: "message",
+      id: "cited-user-entry",
+      createdAt: at,
+      message: {
+        id: messageId,
+        role: "user",
+        text: "Earlier question",
+        runId,
+        streaming: false,
+        createdAt: at,
+        updatedAt: at,
+      },
+    };
+    const userRow = {
+      kind: "message",
+      id: "cited-user-row",
+      message: userEntry.message,
+    } as MessagesTimelineRow;
+    expect(phase({ entries: [userEntry], rows: [userRow] })).toEqual({
+      _tag: "ready",
+      rowId: "cited-user-row",
     });
   });
 });

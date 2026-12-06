@@ -374,16 +374,21 @@ function responseContextLabel(text: string): string {
   return sanitizeComposerContextLabel(text.slice(0, end), "response");
 }
 
-/** One record per response, so replying to it again reuses the same reference. */
+/** One record per message, so replying to it again reuses the same reference. */
 export function responseContextRecord(
-  input: Pick<ResponseContextRecord, "citation" | "itemId"> & {
-    readonly subagents: ReadonlyArray<{
+  input: Pick<ResponseContextRecord, "citation" | "itemId" | "role"> & {
+    readonly author?: string | undefined;
+    readonly subagents?: ReadonlyArray<{
       readonly threadId: ThreadId;
       readonly title: string;
       readonly environmentId?: EnvironmentId;
     }>;
   },
 ): ResponseContextRecord {
+  const author = input.author?.trim()
+    ? sanitizeComposerContextLabel(input.author, "response")
+    : undefined;
+  const subagents = input.subagents ?? [];
   return {
     version: 1,
     kind: "response",
@@ -391,9 +396,11 @@ export function responseContextRecord(
     label: responseContextLabel(input.citation.text),
     citation: input.citation,
     itemId: input.itemId,
-    ...(input.subagents.length > 0
+    ...(input.role !== undefined ? { role: input.role } : {}),
+    ...(author !== undefined ? { author } : {}),
+    ...(subagents.length > 0
       ? {
-          subagents: input.subagents.slice(0, 20).map(({ title, ...subagent }) => ({
+          subagents: subagents.slice(0, 20).map(({ title, ...subagent }) => ({
             ...subagent,
             title: sanitizeComposerContextLabel(title, "response"),
           })),

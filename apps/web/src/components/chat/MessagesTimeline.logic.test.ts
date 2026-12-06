@@ -3510,4 +3510,83 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
       expect(legacyCollapsed.some((row) => row.kind === "turn-fold")).toBe(false);
     },
   );
+
+  it("attaches replyTarget only to the first displaced assistant reply of a run", () => {
+    const run1 = RunId.make("run-1");
+    const run2 = RunId.make("run-2");
+    const makeMessage = (
+      id: string,
+      role: "user" | "assistant",
+      text: string,
+      runId: RunId,
+      createdAt: string,
+    ): TimelineEntry => ({
+      kind: "message",
+      id,
+      createdAt,
+      message: {
+        id: MessageId.make(id),
+        role,
+        text,
+        runId,
+        streaming: false,
+        createdAt,
+        updatedAt: createdAt,
+      },
+    });
+
+    // Adjacent turn: no replyTarget clutter.
+    const adjacentRows = deriveMessagesTimelineRows({
+      timelineEntries: [
+        makeMessage("u1", "user", "Check build status", run1, "2026-03-17T10:00:00.000Z"),
+        makeMessage("a1", "assistant", "Build is green.", run1, "2026-03-17T10:00:02.000Z"),
+      ],
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    const adjacentAssistant = adjacentRows.find(
+      (row) => row.kind === "message" && row.message.id === MessageId.make("a1"),
+    );
+    expect(
+      adjacentAssistant?.kind === "message" ? adjacentAssistant.replyTarget : undefined,
+    ).toBeUndefined();
+
+    // Displaced async turn: u2 arrives before run1 answers.
+    const displacedEntries: TimelineEntry[] = [
+      makeMessage("u1", "user", "Check build status", run1, "2026-03-17T10:00:00.000Z"),
+      makeMessage("u2", "user", "Also check lint", run2, "2026-03-17T10:00:01.000Z"),
+      makeMessage("a1a", "assistant", "Build is green.", run1, "2026-03-17T10:00:02.000Z"),
+      makeMessage("a1b", "assistant", "All 12 jobs passed.", run1, "2026-03-17T10:00:03.000Z"),
+      makeMessage("a2", "assistant", "Lint is clean.", run2, "2026-03-17T10:00:04.000Z"),
+    ];
+    const expandedRows = deriveMessagesTimelineRows({
+      timelineEntries: displacedEntries,
+      expandedRunIds: new Set([run1]),
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    const rowById = (rows: ReadonlyArray<MessagesTimelineRow>, id: string) =>
+      rows.find((row) => row.kind === "message" && row.message.id === MessageId.make(id));
+    expect(rowById(expandedRows, "a1a")).toMatchObject({
+      replyTarget: { messageId: MessageId.make("u1"), text: "Check build status" },
+    });
+    const a1bExpanded = rowById(expandedRows, "a1b");
+    expect(a1bExpanded?.kind === "message" ? a1bExpanded.replyTarget : undefined).toBeUndefined();
+    expect(rowById(expandedRows, "a2")).toMatchObject({
+      replyTarget: { messageId: MessageId.make("u2"), text: "Also check lint" },
+    });
+
+    // When a1a is folded into the turn fold, the visible final answer a1b carries the replyTarget.
+    const collapsedRows = deriveMessagesTimelineRows({
+      timelineEntries: displacedEntries,
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    expect(rowById(collapsedRows, "a1b")).toMatchObject({
+      replyTarget: { messageId: MessageId.make("u1"), text: "Check build status" },
+    });
+  });
 });
