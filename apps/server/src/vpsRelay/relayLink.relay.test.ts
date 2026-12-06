@@ -20,6 +20,7 @@ import {
 import type { QuicTransport } from "../../../../infra/vps-relay/src/quicSidecar.ts";
 import { Watch } from "../../../../infra/vps-relay/test/harness.ts";
 import { connectRelayLink } from "./relayLink.ts";
+import { NETWORK_PROBE_MS } from "./relayLinkSupport.ts";
 import { issueSelfSignedCertificate } from "./selfSignedCertificate.ts";
 
 const SECRET = "relay-e2e-secret-0123456789abcdefghijklmnop";
@@ -74,6 +75,7 @@ const cuttableProxy = (targetPort: number) =>
   Effect.acquireRelease(
     Effect.promise(async () => {
       const connections = new Set<NodeNet.Socket>();
+      let frozen = false;
       const server = NodeNet.createServer((client) => {
         const upstream = NodeNet.connect(targetPort, "127.0.0.1");
         for (const socket of [client, upstream]) {
@@ -83,9 +85,11 @@ const cuttableProxy = (targetPort: number) =>
             connections.delete(socket);
             (socket === client ? upstream : client).destroy();
           });
+          const peer = socket === client ? upstream : client;
+          socket.on("data", (chunk: Buffer) => {
+            if (!frozen) peer.write(chunk);
+          });
         }
-        client.pipe(upstream);
-        upstream.pipe(client);
       });
       server.listen(0, "127.0.0.1");
       await NodeEvents.EventEmitter.once(server, "listening");
@@ -99,6 +103,10 @@ const cuttableProxy = (targetPort: number) =>
         },
         cutAll: () => {
           for (const socket of connections) socket.destroy();
+        },
+        /** Drops every byte from now on and keeps the sockets open, like a path that died silently. */
+        freeze: () => {
+          frozen = true;
         },
       };
     }),
@@ -394,6 +402,36 @@ describe("the host link against the real relay", () => {
         _tag: "VpsRelayDisconnectedError",
         connected: true,
       });
+    }),
+  );
+
+  it.live("after a network change, drops silent links within the probe, not the dead timer", () =>
+    Effect.gen(function* () {
+      const { relay } = yield* startTestRelay();
+      const proxy = yield* cuttableProxy(relay.port);
+      const server = yield* hostServer;
+      const observed = makeObserved();
+      const listeners = new Set<() => void>();
+      const networkChanged = () => {
+        for (const listener of listeners) listener();
+      };
+      const failure = yield* Effect.flip(
+        connectRelayLink({
+          ...linkInput(proxy.port, observed, server),
+          networkChanges: (listener) => {
+            listeners.add(listener);
+            return () => listeners.delete(listener);
+          },
+        }),
+      ).pipe(Effect.forkScoped);
+      yield* twoLinksUp(observed);
+
+      // Silent links would otherwise wait out the mux's 15 s dead timer.
+      proxy.freeze();
+      networkChanged();
+      const error = yield* Fiber.join(failure).pipe(Effect.timeout(NETWORK_PROBE_MS + 3_000));
+      expect(error).toMatchObject({ _tag: "VpsRelayDisconnectedError", connected: true });
+      expect(listeners.size).toBe(0);
     }),
   );
 

@@ -668,3 +668,39 @@ describe("link life", () => {
     expect(() => link.host.openStream(Buffer.from("{}"))).toThrow();
   });
 });
+
+describe("probe", () => {
+  const probe = (session: MuxSession, timeoutMs: number) =>
+    new Promise<boolean>((resolve) => session.probe(timeoutMs, resolve));
+
+  /** A host session whose peer reads everything and answers only what the test writes. */
+  const silentPeer = () => {
+    const [hostSocket, peer] = NodeStream.duplexPair();
+    peer.on("data", ignore);
+    const host = new MuxSession({ socket: hostSocket, role: "host", onClose: ignore });
+    return { host, peer };
+  };
+
+  it("reports an answered PING", async () => {
+    const link = makeLink();
+    expect(await probe(link.host, 1_000)).toBe(true);
+    link.host.close();
+  });
+
+  it("reports silence once the timeout passes", async () => {
+    const { host } = silentPeer();
+    expect(await probe(host, 30)).toBe(false);
+    host.close();
+  });
+
+  it("does not count the PONG of an earlier PING", async () => {
+    const { host, peer } = silentPeer();
+    const answered = probe(host, 50);
+    // The session sent PING 1 when it started; its PONG was still in flight.
+    const earlier = Buffer.alloc(8);
+    earlier.writeUInt32BE(1, 4);
+    peer.write(encodeFrame(VpsRelayMuxFrame.Pong, 0, earlier));
+    expect(await answered).toBe(false);
+    host.close();
+  });
+});

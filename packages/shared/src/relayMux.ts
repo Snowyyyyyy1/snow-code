@@ -298,6 +298,8 @@ export class MuxSession implements StreamHost {
   readonly #control: Array<Buffer> = [];
   readonly #ready: Array<MuxStream> = [];
   readonly #pings = new Map<number, number>();
+  /** PING sequences a {@link probe} waits on, with what runs when the PONG arrives. */
+  readonly #probes = new Map<number, () => void>();
   readonly #timer: ReturnType<typeof setInterval>;
   #nextStreamId = 1;
   #highestPeerStreamId = 0;
@@ -395,6 +397,23 @@ export class MuxSession implements StreamHost {
     this.#draining = true;
     this.sendControl(encodeFrame(VpsRelayMuxFrame.Drain, 0));
     this.#finishIfDrained();
+  }
+
+  /**
+   * Sends a PING now and reports whether its own PONG returned within `timeoutMs`. Bytes that
+   * were in flight before the PING prove nothing about the path, so they do not count.
+   */
+  probe(timeoutMs: number, onResult: (answered: boolean) => void): void {
+    if (this.#closed) return onResult(false);
+    const sequence = this.#ping();
+    const timer = setTimeout(() => {
+      if (this.#probes.delete(sequence)) onResult(false);
+    }, timeoutMs);
+    timer.unref();
+    this.#probes.set(sequence, () => {
+      clearTimeout(timer);
+      onResult(true);
+    });
   }
 
   /** Drops the connection now. Every open stream fails with {@link MuxLinkClosedError}. */
@@ -565,16 +584,22 @@ export class MuxSession implements StreamHost {
     }
   }
 
-  #ping(): void {
+  #ping(): number {
     const sequence = ++this.#pingSequence;
     const payload = Buffer.alloc(VPS_RELAY_MUX_PING_BYTES);
     payload.writeUInt32BE(sequence, 4);
     this.#pings.set(sequence, performance.now());
     if (this.#pings.size > 8) this.#pings.delete(this.#pings.keys().next().value!);
     this.sendControl(encodeFrame(VpsRelayMuxFrame.Ping, 0, payload));
+    return sequence;
   }
 
   #pong(payload: Buffer): void {
+    const probe = this.#probes.get(payload.readUInt32BE(4));
+    if (probe !== undefined) {
+      this.#probes.delete(payload.readUInt32BE(4));
+      probe();
+    }
     const sentAt = this.#pings.get(payload.readUInt32BE(4));
     if (sentAt === undefined) return;
     this.#pings.delete(payload.readUInt32BE(4));

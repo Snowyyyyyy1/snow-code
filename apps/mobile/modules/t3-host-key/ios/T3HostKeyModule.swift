@@ -192,22 +192,21 @@ final class T3PinnedForwarders {
     #endif
   }
 
+  /// Each forwarder decides per socket what a change means; see `handleNetworkPathChange`.
   private func handlePathUpdate(_ path: NWPath) {
     let signature = NetworkPathSignature(path)
-    let (all, interfaceChanged): ([T3PinnedForwarder], Bool) = lock.withLock {
+    let snapshot = NetworkPathSnapshot(interfaces: path.availableInterfaces.map(\.name))
+    let all: [T3PinnedForwarder] = lock.withLock {
       guard let previous = lastPathSignature else {
         lastPathSignature = signature
-        return ([], false)
+        return []
       }
-      guard previous != signature else { return ([], false) }
+      guard previous != signature else { return [] }
       lastPathSignature = signature
-      let switched = signature.interfaces != previous.interfaces
-        || signature.gateways != previous.gateways
-        || (previous.status != .satisfied && signature.status == .satisfied)
-      return (Array(forwarders.values), switched)
+      return Array(forwarders.values)
     }
     for forwarder in all {
-      forwarder.handleNetworkPathChange(interfaceChanged: interfaceChanged)
+      forwarder.handleNetworkPathChange(snapshot)
     }
   }
 

@@ -16,6 +16,7 @@ import * as Option from "effect/Option";
 
 import {
   DIAL_TIMEOUT_MS,
+  NETWORK_PROBE_MS,
   decodeAssignment,
   problemOf,
   problemOfStatus,
@@ -40,21 +41,45 @@ export interface MuxLinkHandlers {
 /**
  * Keeps up to two mux links to the relay. The first decides whether the relay speaks mux; the
  * second is a standby that redials on its own, so one lost link never takes the host offline.
- * Returns its close.
+ * After a network switch or a wake, it pings each live link and closes one that stays silent for
+ * `NETWORK_PROBE_MS`, drops dials begun on the old network, and dials at once. Returns its close.
  */
 export const openMuxLink = (input: RelayLinkInput, handlers: MuxLinkHandlers): (() => void) => {
   const { relay } = input;
   const headers = { authorization: `${VPS_RELAY_AUTH_SCHEME} ${relay.secret}` };
   const sessions = new Set<MuxSession>();
   const pending = new Set<ReturnType<typeof NodeHttps.request>>();
+  /** Dials dropped after a network change; their errors are expected and change nothing. */
+  const abandoned = new WeakSet<ReturnType<typeof NodeHttps.request>>();
   let standbyTimer: ReturnType<typeof setTimeout> | undefined;
   let standbyAttempts = 0;
   let connected = false;
   let closed = false;
 
+  const onNetworkChange = () => {
+    if (closed) return;
+    standbyAttempts = 0;
+    clearTimeout(standbyTimer);
+    standbyTimer = undefined;
+    const stale = [...pending];
+    pending.clear();
+    for (const session of sessions) {
+      session.probe(NETWORK_PROBE_MS, (answered) => {
+        if (!answered) session.close();
+      });
+    }
+    for (const request of stale) {
+      abandoned.add(request);
+      request.destroy();
+    }
+    if (sessions.size < VPS_RELAY_MUX_MAX_LINKS) dial();
+  };
+  const unsubscribe = input.networkChanges?.(onNetworkChange);
+
   const close = () => {
     if (closed) return;
     closed = true;
+    unsubscribe?.();
     clearTimeout(standbyTimer);
     for (const request of pending) request.destroy();
     for (const session of sessions) session.close();
@@ -164,7 +189,7 @@ export const openMuxLink = (input: RelayLinkInput, handlers: MuxLinkHandlers): (
     });
     request.once("error", (error) => {
       settle();
-      lost(problemOf(error));
+      if (!abandoned.has(request)) lost(problemOf(error));
     });
     request.once("close", settle);
     request.end();

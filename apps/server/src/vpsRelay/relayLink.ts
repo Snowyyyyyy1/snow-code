@@ -20,6 +20,7 @@ import { openMuxLink } from "./muxRelayLink.ts";
 import {
   ASSIGNMENT_LINE_LIMIT,
   DIAL_TIMEOUT_MS,
+  NETWORK_PROBE_MS,
   decodeAssignment,
   problemOf,
   problemOfStatus,
@@ -77,14 +78,29 @@ const openPoolLink = (
   const pending = new Set<ReturnType<typeof NodeHttps.request>>();
   let retry: ReturnType<typeof setTimeout> | undefined;
   let heartbeat: ReturnType<typeof setInterval> | undefined;
+  let probe: ReturnType<typeof setTimeout> | undefined;
   let connected = false;
   let closed = false;
+
+  // After a network switch or a wake, the control socket gets one ping instead of the heartbeat's
+  // 15 s; silence closes the link, and the caller redials.
+  const unsubscribe = input.networkChanges?.(() => {
+    if (closed || !connected || probe !== undefined) return;
+    alive = false;
+    control.ping();
+    probe = setTimeout(() => {
+      probe = undefined;
+      if (!alive) control.terminate();
+    }, NETWORK_PROBE_MS);
+  });
 
   const close = () => {
     if (closed) return;
     closed = true;
+    unsubscribe?.();
     clearTimeout(retry);
     clearInterval(heartbeat);
+    clearTimeout(probe);
     for (const request of pending) request.destroy();
     for (const socket of idle) socket.destroy();
     control.terminate();

@@ -29,6 +29,7 @@ import * as WebhookDelivery from "../scheduledTasks/webhookDelivery.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import { drainHeldHooksOnce, makeHeldHooksClient } from "./heldHooks.ts";
 import { loadHostIdentity } from "./hostIdentity.ts";
+import { watchNetwork } from "./networkWatch.ts";
 import { listenPinnedLan } from "./pinnedLan.ts";
 import { connectRelayLink } from "./relayLink.ts";
 import { reconnectDelay } from "./relayLinkSupport.ts";
@@ -184,6 +185,20 @@ const make = Effect.gen(function* () {
       }
     }).pipe(Effect.forkScoped);
 
+    // Node reports neither a network switch nor a wake, so a poll does. Both links act on it at
+    // once instead of waiting for their keepalives and backoff.
+    const network = yield* Effect.acquireRelease(
+      Effect.sync(() => watchNetwork()),
+      (watch) => Effect.sync(watch.stop),
+    );
+    network.subscribe((change) =>
+      runSync(Effect.logInfo("The network changed; checking the VPS relay links", change)),
+    );
+    const nextNetworkChange = Effect.callback<void>((resume) => {
+      const unsubscribe = network.subscribe(() => resume(Effect.void));
+      return Effect.sync(unsubscribe);
+    });
+
     // QUIC runs beside the TCP link and never replaces it: the relay routes a client over QUIC only
     // while this host holds a live QUIC connection, and every other client takes the TCP link.
     let quicActive = false;
@@ -231,6 +246,7 @@ const make = Effect.gen(function* () {
           },
           log: (message, fields) => runSync(Effect.logDebug(message, fields)),
           warn: (message, fields) => runSync(Effect.logWarning(message, fields)),
+          networkChanges: network.subscribe,
         }),
     });
     yield* Effect.addFinalizer(() => Effect.sync(() => quic?.close()));
@@ -239,10 +255,12 @@ const make = Effect.gen(function* () {
     let attempt = 0;
     while (true) {
       const startedAt = yield* Clock.monotonicTimeNanos;
+      const generationAtDial = network.generation();
       const disconnected = yield* Effect.flip(
         connectRelayLink({
           relay,
           secureContext,
+          networkChanges: network.subscribe,
           onClient,
           onHooksPending: () => Queue.offerUnsafe(hookWakes, undefined),
           onQuicOffer: (offered) => quic?.offer(offered),
@@ -254,14 +272,26 @@ const make = Effect.gen(function* () {
       );
       pool = undefined;
       const elapsed = (yield* Clock.monotonicTimeNanos) - startedAt;
-      attempt = disconnected.connected && elapsed >= 30_000_000_000n ? 1 : attempt + 1;
+      // Failures before a network change say nothing about the new network: start over at once.
+      const networkChanged = network.generation() !== generationAtDial;
+      attempt = networkChanged
+        ? 0
+        : disconnected.connected && elapsed >= 30_000_000_000n
+          ? 1
+          : attempt + 1;
       const { problem } = disconnected;
       yield* setStatus({ state: "connecting", endpoint, problem, ...lanStatus });
       yield* Effect.logWarning("The VPS relay connection closed; dialing again", {
         problem,
         attempt,
+        networkChanged,
       });
-      yield* Effect.sleep(reconnectDelay(attempt));
+      if (networkChanged) continue;
+      const woken = yield* Effect.race(
+        Effect.as(Effect.sleep(reconnectDelay(attempt)), false),
+        Effect.as(nextNetworkChange, true),
+      );
+      if (woken) attempt = 0;
     }
   }, Effect.scoped);
 

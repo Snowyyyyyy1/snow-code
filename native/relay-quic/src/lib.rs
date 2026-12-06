@@ -7,6 +7,7 @@
 #![cfg(unix)]
 
 pub mod config;
+pub mod control;
 pub mod events;
 pub mod host;
 pub mod pipe;
