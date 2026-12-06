@@ -18,7 +18,10 @@ object HostKeyPins {
   private val pins = HashMap<String, String>()
   private val mismatched = HashSet<String>()
 
-  /** Replaces the pin for an origin and returns whether it changed. A new pin clears the mismatch seen under the old one. */
+  /**
+   * Replaces the pin for an origin and returns whether it changed. A new pin clears the mismatch
+   * seen under the old one.
+   */
   @Synchronized
   fun trust(host: String, port: Int, pin: String): Boolean {
     val key = key(host, port)
@@ -39,16 +42,22 @@ object HostKeyPins {
   @Synchronized
   fun verdict(host: String, port: Int, leaf: X509Certificate?): Verdict {
     val key = key(host, port)
-    val expected = pins[key] ?: return Verdict.UNPINNED
-    if (key in mismatched) return Verdict.REFUSED
-    if (leaf != null && pinOf(leaf) == expected) return Verdict.ACCEPTED
-    mismatched.add(key)
-    return Verdict.REFUSED
+    val expected = pins[key]
+    return when {
+      expected == null -> Verdict.UNPINNED
+      key in mismatched -> Verdict.REFUSED
+      leaf != null && pinOf(leaf) == expected -> Verdict.ACCEPTED
+      else -> {
+        mismatched.add(key)
+        Verdict.REFUSED
+      }
+    }
   }
 
   /** `sha256/` plus unpadded base64url of SHA-256 over the certificate's DER SubjectPublicKeyInfo. */
   fun pinOf(certificate: X509Certificate): String =
-    "sha256/" + base64Url(MessageDigest.getInstance("SHA-256").digest(certificate.publicKey.encoded))
+    "sha256/" +
+      base64Url(MessageDigest.getInstance("SHA-256").digest(certificate.publicKey.encoded))
 
   private fun key(host: String, port: Int) = "${host.lowercase()}:$port"
 
@@ -73,7 +82,9 @@ object HostKeyPins {
 class HostKeyMismatchException(host: String, port: Int) :
   CertificateException("The host key of $host:$port does not match its pin")
 
-private class PostQuantumSocketFactory(private val delegate: SSLSocketFactory) : SSLSocketFactory() {
+private class PostQuantumSocketFactory(
+  private val delegate: SSLSocketFactory
+) : SSLSocketFactory() {
   override fun getDefaultCipherSuites(): Array<String> = delegate.defaultCipherSuites
 
   override fun getSupportedCipherSuites(): Array<String> = delegate.supportedCipherSuites
@@ -86,7 +97,12 @@ private class PostQuantumSocketFactory(private val delegate: SSLSocketFactory) :
   override fun createSocket(host: String, port: Int): Socket =
     delegate.createSocket(host, port).withNamedGroups()
 
-  override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket =
+  override fun createSocket(
+    host: String,
+    port: Int,
+    localHost: InetAddress,
+    localPort: Int
+  ): Socket =
     delegate.createSocket(host, port, localHost, localPort).withNamedGroups()
 
   override fun createSocket(address: InetAddress, port: Int): Socket =
@@ -96,7 +112,7 @@ private class PostQuantumSocketFactory(private val delegate: SSLSocketFactory) :
     address: InetAddress,
     port: Int,
     localAddress: InetAddress,
-    localPort: Int,
+    localPort: Int
   ): Socket = delegate.createSocket(address, port, localAddress, localPort).withNamedGroups()
 
   private fun Socket.withNamedGroups(): Socket {
@@ -121,14 +137,16 @@ private class PostQuantumSocketFactory(private val delegate: SSLSocketFactory) :
 }
 
 /** This TLS context can only authenticate the origin it was built for. */
-internal class PinnedTrustManager(private val host: String, private val port: Int) : X509TrustManager {
+internal class PinnedTrustManager(
+  private val host: String,
+  private val port: Int
+) : X509TrustManager {
   override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
     requireKey(chain.firstOrNull())
   }
 
-  override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {
+  override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String): Unit =
     throw CertificateException("Client certificates are not accepted")
-  }
 
   override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
 
