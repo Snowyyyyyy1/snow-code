@@ -1,6 +1,7 @@
 package expo.modules.t3hostkey
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -25,7 +26,8 @@ class PinnedForwarderTest {
   fun rewritesRequestsToThePinnedOrigin() {
     val rewritten = forwarder.rewriteRequest(
       head(
-        "GET /tok/a?b HTTP/1.1\r\nHost: 127.0.0.1:0\r\nOrigin: $local\r\nReferer: $local/tok/page\r\nExpect: 100-continue\r\n\r\n"
+        "GET /tok/a?b HTTP/1.1\r\nHost: 127.0.0.1:0\r\nOrigin: $local\r\n" +
+          "Referer: $local/tok/page\r\nExpect: 100-continue\r\n\r\n"
       ),
     )!!
     assertEquals("GET /a?b HTTP/1.1", rewritten.startLine)
@@ -71,7 +73,8 @@ class PinnedForwarderTest {
     assertNull(location("http://[bad"))
     val cors = forwarder.rewriteResponse(
       head(
-        "HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: https://mini.example:8443\r\nReferrer-Policy: unsafe-url\r\n\r\n"
+        "HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: https://mini.example:8443\r\n" +
+          "Referrer-Policy: unsafe-url\r\n\r\n"
       ),
       "/",
     )
@@ -111,6 +114,110 @@ class PinnedForwarderTest {
     assertNull(PinnedForwarder.chunkSize("-1\r\n".toByteArray()))
     assertNull(PinnedForwarder.chunkSize("\r\n".toByteArray()))
     assertNull(PinnedForwarder.chunkSize("1000000000000000\r\n".toByteArray()))
+  }
+
+  @Test
+  fun framesARequestOnlyWhenItsLengthIsUnambiguous() {
+    fun framing(fields: String) = head("POST /tok/ HTTP/1.1\r\n$fields\r\n").requestFraming()
+    assertEquals(Framing.Length(12), framing("content-length: 12\r\n"))
+    assertEquals(Framing.Chunked, framing("transfer-encoding: Chunked\r\n"))
+    assertNull(framing("Content-Length: \r\n"))
+    assertNull(framing("Content-Length: 99999999999999999999\r\n"))
+    assertNull(framing("Content-Length: 1 2\r\n"))
+    assertNull(framing("Transfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n"))
+    assertNull(framing("Transfer-Encoding: identity\r\n"))
+  }
+
+  @Test
+  fun framesAResponseByItsStatusAndHeaders() {
+    fun framing(startLine: String, fields: String = "", method: String = "GET") =
+      head("$startLine\r\n$fields\r\n").responseFraming(method)
+    val ok = "HTTP/1.1 200 OK"
+    assertEquals(Framing.None, framing("HTTP/1.1 100 Continue"))
+    assertEquals(Framing.None, framing("HTTP/1.1 304 Not Modified", "Content-Length: 9\r\n"))
+    assertEquals(Framing.None, framing(ok, "Transfer-Encoding: chunked\r\n", "HEAD"))
+    assertEquals(Framing.Chunked, framing(ok, "Transfer-Encoding: gzip, chunked\r\n"))
+    assertEquals(
+      Framing.Chunked,
+      framing(ok, "Transfer-Encoding: chunked\r\nContent-Length: 5\r\n")
+    )
+    assertEquals(Framing.UntilClose, framing(ok, "Transfer-Encoding: chunked, gzip\r\n"))
+    assertEquals(Framing.UntilClose, framing(ok, "Transfer-Encoding: gzip\r\n"))
+    assertEquals(Framing.Length(7), framing(ok, "Content-Length: 7\r\n"))
+    assertEquals(Framing.None, framing(ok, "Content-Length: 0\r\n"))
+    assertEquals(Framing.UntilClose, framing(ok, "Content-Length: -1\r\n"))
+    assertEquals(Framing.UntilClose, framing(ok, "Content-Length: many\r\n"))
+    assertEquals(Framing.UntilClose, framing(ok))
+    assertEquals(Framing.UntilClose, framing("garbage"))
+    assertEquals(Framing.UntilClose, framing("HTTP/1.1 abc"))
+  }
+
+  @Test
+  fun readsAHeadOnlyWhenEveryByteIsLegal() {
+    fun parse(text: String) = HttpHead.parse(text.toByteArray(Charsets.ISO_8859_1))
+    assertNull(parse("\r\n\r\n"))
+    assertNull(parse("GET / HTTP/1.1\r\n: no-name\r\n\r\n"))
+    assertNull(parse("GET / HTTP/1.1\r\nName: a\u007fb\r\n\r\n"))
+    assertNull(parse("GET / HTTP/1.1\r\nNé: x\r\n\r\n"))
+    assertNull(parse("GET / HTTP/1.1\r\nName: ok\r\nno-colon\r\n\r\n"))
+    val legal = parse("GET / HTTP/1.1\r\nName: é\ta \t\r\nOther:x\r\n\r\n")!!
+    assertEquals("é\ta", legal.value("name"))
+    assertEquals("x", legal.value("OTHER"))
+    assertEquals("GET / HTTP/1.1", legal.startLine)
+  }
+
+  @Test
+  fun closesAfterTheMessageWhenAskedToOrWhenHttp10() {
+    assertFalse(head("GET /a HTTP/1.1\r\n\r\n").closesConnection)
+    assertFalse(head("GET /a HTTP/1.1\r\nConnection: keep-alive\r\n\r\n").closesConnection)
+    assertTrue(head("GET /a HTTP/1.1\r\nConnection: keep-alive, Close\r\n\r\n").closesConnection)
+    assertTrue(head("GET /a HTTP/1.0\r\n\r\n").closesConnection)
+    assertTrue(head("HTTP/1.0 200 OK\r\n\r\n").closesConnection)
+  }
+
+  @Test
+  fun readsAChunkSizeOnlyFromHexDigits() {
+    fun size(line: String) = PinnedForwarder.chunkSize(line.toByteArray())
+    assertEquals(0L, size("0\r\n"))
+    assertEquals(1152921504606846975L, size("fffffffffffffff\r\n"))
+    assertEquals(26L, size("  1a \r\n"))
+    assertNull(size(";ext\r\n"))
+    assertNull(size("1g\r\n"))
+    assertNull(size("1 a\r\n"))
+    assertNull(size("+1\r\n"))
+  }
+
+  @Test
+  fun leavesForeignRefererAndOriginAlone() {
+    val foreign = forwarder.rewriteRequest(
+      head("GET /tok/ HTTP/1.0\r\nReferer: https://evil.example/a\r\n\r\n")
+    )!!
+    assertEquals("GET / HTTP/1.0", foreign.startLine)
+    assertEquals("https://evil.example/a", foreign.value("Referer"))
+    assertEquals("mini.example:8443", foreign.value("Host"))
+    val outsideToken = forwarder.rewriteRequest(
+      head("GET /tok/ HTTP/1.1\r\nReferer: $local/other/page\r\n\r\n")
+    )!!
+    assertEquals("https://mini.example:8443/other/page", outsideToken.value("Referer"))
+  }
+
+  @Test
+  fun refusesRedirectsWithCredentialsOrAnotherPort() {
+    fun location(value: String) =
+      forwarder.rewriteResponse(head("HTTP/1.1 302 Found\r\nLocation: $value\r\n\r\n"), "/").value(
+        "Location"
+      )
+    assertEquals("$local/tok/x", location("//mini.example:8443/x"))
+    assertNull(location("https://:secret@mini.example:8443/x"))
+    assertNull(location("https://mini.example:9443/x"))
+    assertEquals(
+      "*",
+      forwarder.rewriteResponse(
+        head("HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\n\r\n"),
+        "/"
+      )
+        .value("Access-Control-Allow-Origin")
+    )
   }
 
   @Test
@@ -158,6 +265,7 @@ class PinnedForwarderTest {
         assertTrue(HostKeyPins.hasMismatch("127.0.0.1", impostor.port))
         LocalClient(port).use { client -> assertEquals(502, client.request("/tok/hello").first) }
         assertEquals(0, impostor.requests)
+        assertEquals("a refused origin is not dialed again", 1, impostor.connections)
       } finally {
         live.stop()
       }
