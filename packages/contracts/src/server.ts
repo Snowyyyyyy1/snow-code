@@ -909,8 +909,10 @@ export const VpsRelayStatus = Schema.Union([
   Schema.Struct({
     state: Schema.Literal("connected"),
     endpoint: VpsRelayEndpoint,
-    /** Idle streams this host keeps open so clients connect without waiting for a dial. */
+    /** Idle pooled streams, or open mux links when `transport` is `mux`. */
     poolSize: NonNegativeInt,
+    /** Absent from servers that predate mux, where it means `pool`. */
+    transport: Schema.optionalKey(Schema.Literals(["mux", "pool"])),
     problem: Schema.optionalKey(VpsRelayProblem),
     lan: Schema.optionalKey(VpsRelayLan),
   }),

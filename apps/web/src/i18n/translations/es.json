@@ -21029,6 +21029,7 @@
   "a2e74d42ddd81638": "Secreto del relé",
   "c6da3dcd04d34bb9": "Secreto guardado",
   "ef81e9de944ddf54": "Introduce un origen HTTPS, un nombre DNS distinto y un secreto de relé válido.",
+  "c48aed6f279d4a73": [" · Conexiones del relay: ", ["count"]],
   "314b2c60002df738": [" · Conexiones disponibles: ", ["count"]],
   "7731951457190b13": ["LAN direct listening on port ", ["port"]],
   "e54f89a6e1f0c63b": "LAN direct could not open a port. Check the server log.",

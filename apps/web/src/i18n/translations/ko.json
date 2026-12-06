@@ -20008,6 +20008,7 @@
   "a2e74d42ddd81638": "릴레이 비밀 키",
   "c6da3dcd04d34bb9": "비밀 키가 저장됨",
   "ef81e9de944ddf54": "HTTPS 출처, 서로 다른 DNS 호스트 이름, 유효한 릴레이 비밀 키를 입력하세요.",
+  "c48aed6f279d4a73": [" · 릴레이 연결: ", ["count"]],
   "314b2c60002df738": [" · 대기 연결: ", ["count"]],
   "7731951457190b13": ["LAN direct listening on port ", ["port"]],
   "e54f89a6e1f0c63b": "LAN direct could not open a port. Check the server log.",

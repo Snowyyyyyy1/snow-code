@@ -11,14 +11,19 @@ import {
   VPS_RELAY_STREAM_PROTOCOL,
   VpsRelayControlMessage,
   VpsRelayProblem,
-  type VpsRelaySettings,
   VpsRelayStreamAssignment,
 } from "@t3tools/contracts";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { openMuxLink } from "./muxRelayLink.ts";
+import {
+  DIAL_TIMEOUT_MS,
+  problemOf,
+  problemOfStatus,
+  type RelayLinkInput,
+} from "./relayLinkSupport.ts";
 import { terminateRelayTls } from "./relayTls.ts";
 
 export class VpsRelayDisconnectedError extends Schema.TaggedError<VpsRelayDisconnectedError>()(
@@ -35,34 +40,8 @@ const POOL_SIZE = 6;
 /** Total idle and dialing streams; matches the relay's own per-host idle ceiling. */
 const MAX_STREAMS = 32;
 const STREAM_RETRY_MS = 2_000;
-const DIAL_TIMEOUT_MS = 10_000;
 const HEARTBEAT_MS = 30_000;
 const ASSIGNMENT_LINE_LIMIT = 4_096;
-
-/** Waits before the next dial: doubling from one second to a 30 second cap. */
-export const reconnectDelay = (attempt: number): Duration.Duration =>
-  Duration.millis(Math.min(30_000, 1_000 * 2 ** Math.max(0, attempt - 1)));
-
-const UNREACHABLE_CODES = new Set([
-  "ECONNREFUSED",
-  "ECONNRESET",
-  "ENOTFOUND",
-  "EAI_AGAIN",
-  "ETIMEDOUT",
-  "EHOSTUNREACH",
-  "ENETUNREACH",
-  "EPIPE",
-]);
-
-const problemOf = (error: unknown): VpsRelayProblem => {
-  const code = error instanceof Error && "code" in error ? error.code : undefined;
-  if (typeof code !== "string") return "unreachable";
-  if (UNREACHABLE_CODES.has(code)) return "unreachable";
-  return /CERT|SELF_SIGNED|UNABLE_TO|ALTNAME|SIGNATURE/.test(code) ? "certificate" : "protocol";
-};
-
-const problemOfStatus = (statusCode: number | undefined): VpsRelayProblem =>
-  statusCode === 401 || statusCode === 403 ? "unauthorized" : "protocol";
 
 const decodeControlMessage = Schema.decodeUnknownOption(
   Schema.fromJsonString(VpsRelayControlMessage),
@@ -88,20 +67,8 @@ const controlMessageAction = (
   actions.openStreams(message.value.count);
 };
 
-interface RelayLinkInput {
-  readonly relay: VpsRelaySettings;
-  readonly secureContext: NodeTls.SecureContext;
-  /** Trust anchor for the relay's own certificate. Unset, the system store decides; tests pass a private one. */
-  readonly ca?: string;
-  readonly onPoolChange: (idleStreams: number, problem?: VpsRelayProblem) => void;
-  readonly onStreamOpen?: () => void;
-  readonly onClient: (socket: NodeTls.TLSSocket) => void;
-  /** Runs when the relay says webhooks are held; it never opens streams. */
-  readonly onHooksPending: (count: number) => void;
-}
-
-/** Opens the link and returns its close; `onDisconnect` runs once unless close runs first. */
-const openRelayLink = (
+/** The legacy transport: a control WebSocket and a pool of idle streams. */
+const openPoolLink = (
   input: RelayLinkInput,
   onDisconnect: (error: VpsRelayDisconnectedError) => void,
 ): (() => void) => {
@@ -130,7 +97,7 @@ const openRelayLink = (
   };
 
   let streamProblem: VpsRelayProblem | undefined;
-  const reportPool = () => input.onPoolChange(idle.size, streamProblem);
+  const reportPool = () => input.onPoolChange(idle.size, streamProblem, "pool");
   const retryPool = (problem: VpsRelayProblem) => {
     if (closed) return;
     streamProblem = problem;
@@ -288,8 +255,32 @@ const openRelayLink = (
 };
 
 /**
- * One control connection and its pool, until either fails. Each idle pooled stream waits for one
- * assignment line, then becomes a client's TLS session on this host. The relay sees ciphertext.
+ * Tries the mux transport first. A relay that answers 400 to it predates mux, and the link falls
+ * back to the control WebSocket and stream pool. Runs until the link fails for good.
+ */
+const openRelayLink = (
+  input: RelayLinkInput,
+  onDisconnect: (error: VpsRelayDisconnectedError) => void,
+): (() => void) => {
+  let closed = false;
+  let closeActive = () => {};
+  closeActive = openMuxLink(input, {
+    fallback: () => {
+      if (!closed) closeActive = openPoolLink(input, onDisconnect);
+    },
+    fail: (problem, connected) => {
+      if (!closed) onDisconnect(new VpsRelayDisconnectedError({ problem, connected }));
+    },
+  });
+  return () => {
+    closed = true;
+    closeActive();
+  };
+};
+
+/**
+ * One relay link until it fails. A client's TLS session on this host rides on a stream the relay
+ * opens, or on an idle pooled stream with a relay that predates mux. The relay sees ciphertext.
  */
 export const connectRelayLink = (input: RelayLinkInput) =>
   Effect.callback<never, VpsRelayDisconnectedError>((resume) => {

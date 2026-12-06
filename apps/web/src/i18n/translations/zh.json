@@ -19672,6 +19672,7 @@
   "a2e74d42ddd81638": "中转凭证",
   "c6da3dcd04d34bb9": "凭证已保存",
   "ef81e9de944ddf54": "请输入 HTTPS 源地址、与端点不同的 DNS 主机名和有效的中转凭证。",
+  "c48aed6f279d4a73": [" · 中继连接：", ["count"]],
   "314b2c60002df738": [" · 空闲连接数：", ["count"]],
   "7731951457190b13": ["LAN direct listening on port ", ["port"]],
   "e54f89a6e1f0c63b": "LAN direct could not open a port. Check the server log.",

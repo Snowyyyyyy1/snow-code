@@ -1,16 +1,54 @@
 # VPS relay
 
-A self-hosted relay that lets clients reach Snow Code hosts with no open port at home. Each host dials out and keeps a pool of streams open to the relay. The relay reads only the SNI of each client's ClientHello, then splices the client's raw bytes onto a stream of that host. The host terminates TLS with its own key, so the relay carries only ciphertext and holds no host key. Apps check the host key against the pin they learned at pairing. The wire contract is `packages/contracts/src/vpsRelay.ts`.
+A self-hosted relay that lets clients reach Snow Code hosts with no open port at home. Each host dials out and keeps one or two multiplexed TLS connections open to the relay. The relay reads only the SNI of each client's ClientHello, then opens a stream to that host on one of those connections and splices the client's raw bytes onto it. The host terminates TLS with its own key, so the relay carries only ciphertext and holds no host key. Apps check the host key against the pin they learned at pairing. The wire contract is `packages/contracts/src/vpsRelay.ts`.
 
 One TCP port serves everything:
 
-- SNI equal to `relayName`: the relay terminates TLS 1.3 with its own certificate and serves the agent endpoints (control WebSocket and pooled streams). Hosts authenticate with `Authorization: SnowRelay <secret>`.
-- SNI of a registered, online host: the client is spliced to an idle stream. With none idle, the relay asks the host for more on its control socket and queues the client for a bounded time.
+- SNI equal to `relayName`: the relay terminates TLS 1.3 with its own certificate and serves the agent endpoints (the mux upgrade, plus the legacy control WebSocket and pooled streams). Hosts authenticate with `Authorization: SnowRelay <secret>`.
+- SNI of a registered, online host: the relay opens a stream on one of that host's links and splices the client onto it. A mux host needs no round trip for that. A legacy host takes an idle pooled stream, or the relay asks it for more on its control socket and queues the client for a bounded time.
 - Anything else (unknown name, offline host, no SNI, not TLS): the connection is closed before any byte is sent back.
 
 Webhooks reach the relay name over its own HTTPS endpoint, because the relay cannot read a host's TLS traffic. The relay holds each accepted webhook in a SQLite file until the host acks it, so a webhook survives an offline host and a relay restart.
 
 Routing looks at the SNI only, so a host's own `acme-tls/1` handshakes pass through untouched.
+
+## Multiplexed transport (`snow-relay-mux/1`)
+
+**Negotiation.** The host sends `GET /v1/agent/stream` over TLS 1.3 with `Connection: Upgrade`, `Upgrade: snow-relay-mux/1` and `Authorization: SnowRelay <secret>`. The relay answers `101` and echoes the token; both sides then exchange the binary frames below until the connection closes. A relay that does not know the token answers `400`, and only then does the host fall back to the legacy control WebSocket and `snow-relay-stream/1` pool. `401` (bad secret) and `503` (relay shutting down) never trigger the fallback. A new relay still serves legacy hosts; its config key `"mux": false` makes it answer `400`, which forces every host onto the legacy pool. Any pairing of old and new host with old and new relay works.
+
+**Links.** A host keeps one link, and may keep a second so that losing one link never takes it offline. The relay serves at most two links per host and closes the oldest when a third arrives. It opens each new stream on the link with fewer open streams. Authentication is the same header as before; the relay stores only the SHA-256.
+
+**Frames.** Every frame is a nine-byte header followed by the payload, all integers big-endian:
+
+```
+type u8 | stream ID u32 | payload length u32 | payload
+```
+
+| Type | Name          | Sender | Stream ID | Payload                                       |
+| ---: | ------------- | ------ | --------- | --------------------------------------------- |
+|    1 | SYN           | relay  | nonzero   | assignment JSON, UTF-8, at most 4096 bytes    |
+|    2 | DATA          | both   | nonzero   | 1 to 16,375 bytes of the client's TLS session |
+|    3 | FIN           | both   | nonzero   | empty                                         |
+|    4 | RST           | both   | nonzero   | u32 code                                      |
+|    5 | WINDOW_UPDATE | both   | nonzero   | u32 credit increment, at least 1              |
+|    6 | PING          | both   | 0         | eight opaque bytes                            |
+|    7 | PONG          | both   | 0         | the PING payload                              |
+|    8 | DRAIN         | both   | 0         | empty                                         |
+|    9 | HOOKS_PENDING | relay  | 0         | u32 count of held webhooks, at least 1        |
+
+The relay opens every stream: it sends SYN with the next ID (1, 2, 3, ... on that connection, never reused) and then the client's raw bytes, starting with the ClientHello, as DATA. It does not wait for an answer. The host terminates TLS on the stream. A host never sends SYN or HOOKS_PENDING.
+
+**Assignment.** The SYN payload is the JSON that the pooled protocol writes as its first line, `{"streamId","serverName","clientAddress"}`. `streamId` is an opaque relay-made string for correlation in logs and is not the header's numeric ID. `serverName` is the SNI the client sent and must equal the authenticated host's name; a host resets any stream where it does not. `clientAddress` is the peer address the relay saw, or `null`. It is for display only. Receivers ignore unknown fields. Any later transport, such as QUIC, carries the same JSON as the first message of a stream, followed by the same client bytes.
+
+**Closing.** FIN ends one direction after the DATA before it. RST ends both directions at once and drops buffered bytes. A stream is closed when both sides have sent FIN, or after any RST. DATA after the peer's FIN, or beyond the credit, resets the stream. RST codes: 1 cancelled, 2 refused (stream limit, draining, or wrong `serverName`), 3 protocol error, 4 flow control, 5 idle timeout. Unknown codes still reset. When the connection closes, every stream on it is reset locally on both ends, so clients see their connection drop and retry. The host dials the relay again on its own.
+
+**Flow control.** Each direction of each stream has its own credit, starting at 262,144 bytes. DATA spends one credit per byte. A sender without credit pauses that stream only. The receiver restores credit with WINDOW_UPDATE after it has passed the bytes on, and may grant more than it received to widen the window on a path with a long round trip; credit never exceeds 2^31−1. Only DATA is flow controlled, so a stalled stream cannot hold back control frames, and no stream can block another. Senders put control frames ahead of DATA and serve ready streams round robin, one frame at a time. A link also stops writing while its socket is full, so a slow peer cannot make the other end buffer without bound. Control frames queued behind a full socket are capped at 2 MiB; a peer that exceeds it, which only a PING flood without reading the PONGs can, loses its link.
+
+**Limits and liveness.** At most 256 streams are open on a link; a host answers a SYN beyond that with RST `refused`, and the relay never exceeds it. Each end sends a PING on a fixed interval (the relay every 20 seconds, a host every 10), answers PING at once with PONG, and closes the link after a longer silence (60 and 30 seconds). The PING/PONG pair also gives the round-trip time the relay logs. The relay resets a stream with RST `idle timeout` after a long silence in both directions. DRAIN means "open no more streams here": the sender finishes the streams already open, and the relay sends it to every host before it exits. A header the receiver cannot parse closes the connection.
+
+**Webhooks.** HOOKS_PENDING replaces the control socket's `hooks-pending` message. Held webhooks are still pulled and acked over the authenticated HTTPS endpoints below.
+
+**Inner TLS.** The session between client and host stays TLS 1.3 with ALPN `http/1.1`. The relay never offers `h2`: iOS `URLSessionWebSocketTask` and Android OkHttp do not speak WebSocket over HTTP/2 (RFC 8441), so negotiating it would break those clients.
 
 ## Build and run
 
@@ -30,8 +68,26 @@ The bundle carries every dependency in one file, so the runtime image is Node pl
 
 - `Dockerfile` builds from the repository root (`docker build -f infra/vps-relay/Dockerfile -t t3-vps-relay:local .`) and needs BuildKit, the default in every current Docker. `Dockerfile.dockerignore` narrows the context to the relay's dependency closure.
 - `docker-compose.yml` is an example layout: config and TLS read-only beside it, `hooks.sqlite` on a named volume. Keep `init: true` — as PID 1 Node never receives SIGTERM, so every stop would wait out the kill timeout.
-- `install.sh` is the one-command path for a Linux VPS: Docker when missing, certificate copy, image build, config with minted host secrets, compose startup.
+- `install.sh` is the one-command path for a Linux VPS: Docker when missing, certificate copy, image build, config with minted host secrets, compose startup. `--behind-nginx` is the variant for a VPS whose nginx already owns port 443 (see below).
 - [docs/user/self-hosted-relay.md](../../docs/user/self-hosted-relay.md) is the operator guide: DNS, certificates, secrets, upgrades, backup, webhooks, troubleshooting.
+
+## Sharing port 443 with nginx
+
+A VPS that already serves websites through nginx on 443 can share the port without giving up either side. `nginx/snow-relay-stream.conf` is an nginx `stream` block that reads each connection's SNI with `ssl_preread` and hands the relay's names to the relay on a loopback port. Every other name goes to the sites nginx already serves. nginx never decrypts anything. It sends one PROXY protocol v1 line to either backend first, so the relay's logs and the sites' access logs keep the real client address.
+
+```sh
+sudo infra/vps-relay/install.sh --behind-nginx --relay-name relay.example.com --host mini.example.com
+```
+
+The flag makes the relay listen on `127.0.0.1:28443` with `"proxyProtocol": true`, publishes that port on loopback only, and writes `/etc/vps-relay/nginx-stream.conf` with one `map` line per name. It never edits nginx. Against an existing config without `proxyProtocol`, or a config on port 443, it stops with the migration steps instead of half applying the flag (the same steps are in `docs/user/self-hosted-relay.md`). The sample's header lists the changes nginx needs: include the file at the top level, move each `listen 443 ssl` to `listen 127.0.0.1:8443 ssl proxy_protocol` with `real_ip_header proxy_protocol`, then reload. `listen.proxyProtocol` is trusted blindly, so the relay port must stay unreachable from outside: anyone who can reach it can forge a client address.
+
+**Why nginx in front, not the relay.** The alternative is a relay on 443 that forwards every name it does not own to nginx, with a PROXY line of its own so the sites keep client addresses. That puts every website connection through this Node program: an upgrade, a crash or a memory spike of the relay takes the sites down, and its bugs become the machine's front door. With nginx in front, the relay can stop or restart and the sites do not notice; only the relay's names fail fast. nginx's stream proxy is also the better-tested L4 path. The cost is one edit to the existing `server` blocks: their `listen` line moves to loopback with `proxy_protocol`. Only the nginx variant is built and tested.
+
+**Idle timeout.** `proxy_timeout` is the time a connection may be silent in both directions. nginx's default of 10 minutes also cuts long idle WebSockets of the existing sites, so the sample raises it to one hour. A mux link never goes silent for long: the host pings every 10 seconds and the relay every 20.
+
+**HTTP-01 and port 80.** nginx keeps port 80 too, so certbot must answer through nginx's web root (`certbot certonly --webroot -w <web root> -d relay.example.com`) instead of `--standalone`.
+
+`vp run verify:nginx` checks all of this against a real nginx in Docker: the sample parses; an existing site answers its own name, an unknown name and a client without SNI; the site sees the real client address and the relay logs the same one; two mux links and 50 concurrent clients work through nginx; an idle connection is cut at `proxy_timeout` while the mux links survive it; the site keeps answering while the relay is down; and the legacy pool transport works through nginx. It needs Docker and pulls the pinned `nginx:1.29-alpine` image, touches no other machine, and is not part of CI. IPv6 (`listen [::]:443`) is not exercised: the test container has none.
 
 ## Config
 
@@ -46,6 +102,10 @@ The bundle carries every dependency in one file, so the runtime image is Node pl
 ```
 
 Certificate and database paths are relative to the config file. `hooks` may be omitted; the database then defaults to `hooks.sqlite` beside the config.
+
+Two optional keys: `"mux": false` makes the relay answer the mux upgrade with `400`, so every host uses the legacy pool; `"listen": { "proxyProtocol": true }` makes every connection start with a PROXY protocol v1 line, as nginx `stream` sends it. With it set, a connection without that line is closed.
+
+On `SIGTERM` the relay sends DRAIN to every host and waits up to 8 seconds for open streams before it closes the links. Hosts redial on their own. The compose files (`docker-compose.yml` and the one `install.sh` writes) give the container 15 seconds to stop.
 
 ## Webhooks
 
@@ -62,3 +122,5 @@ JSON lines on stdout: SNI, peer address, ClientHello size, byte counts, and dura
 ## Measure
 
 `vp run bench` reports p50 WebSocket echo round trips on loopback, direct to a test host and through the relay. It shows the relay process's own cost, not a network's.
+
+Loopback hides what multiplexing changes, which is round trips. `vp run bench:links` (`scripts/bench-links.ts`) compares the legacy pool with mux for a burst of new connections, one bulk transfer, and idle cost per host; run it where loopback has a delay, for example in a Linux container with `tc qdisc add dev lo root netem delay 75ms` (150 ms round trip on every connection). `vp run bench:window` times one stream over a long path and shows why the receive window grows. Both print their usage in the file header.

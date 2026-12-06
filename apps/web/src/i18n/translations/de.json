@@ -21115,6 +21115,7 @@
   "a2e74d42ddd81638": "Relay-Schlüssel",
   "c6da3dcd04d34bb9": "Schlüssel gespeichert",
   "ef81e9de944ddf54": "Gib eine HTTPS-Origin, einen anderen DNS-Hostnamen und einen gültigen Relay-Schlüssel ein.",
+  "c48aed6f279d4a73": [" · Relay-Verbindungen: ", ["count"]],
   "314b2c60002df738": [" · Freie Verbindungen: ", ["count"]],
   "7731951457190b13": ["LAN direct listening on port ", ["port"]],
   "e54f89a6e1f0c63b": "LAN direct could not open a port. Check the server log.",

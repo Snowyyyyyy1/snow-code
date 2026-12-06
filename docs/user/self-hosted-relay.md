@@ -2,7 +2,7 @@
 
 Reach your Snow Code hosts from anywhere with the Snow Code mobile and desktop apps, without opening ports on your home or office network, using a small VPS you control instead of the hosted [T3 Connect](./remote-access.md#t3-connect-recommended) service.
 
-Each host dials out to the relay and keeps a pool of connections open. When a client connects, the relay reads only the server name (SNI) of the TLS handshake and splices the client's byte stream onto one of the host's open connections. Everything after that is end-to-end TLS between the client and your host.
+Each host dials out to the relay and keeps one or two connections open, each carrying many independent streams. When a client connects, the relay reads only the server name (SNI) of the TLS handshake, opens a stream to that host on one of those connections and splices the client's byte stream onto it. Everything after that is end-to-end TLS between the client and your host. A host or relay from before this design keeps working with a new one: they fall back to the older pool of idle connections on their own.
 
 Choose this over T3 Connect when you want the relay infrastructure under your own control, or when policy forbids third-party relays. T3 Connect is simpler and needs none of this setup.
 
@@ -52,7 +52,7 @@ apt-get install certbot
 certbot certonly --standalone --http-01 -d relay.example.com --agree-tos -m you@example.com
 ```
 
-HTTP-01 needs port 80 reachable from the internet, which stays free because the relay listens only on 443 — issuance and renewal work while the relay runs. If port 80 is taken on your VPS, use DNS-01 instead (certbot DNS plugins or acme.sh), or copy a certificate you already have onto the machine.
+HTTP-01 needs port 80 reachable from the internet, which stays free because the relay listens only on 443 — issuance and renewal work while the relay runs. If a web server such as nginx already answers on port 80, let certbot use its web root instead: `certbot certonly --webroot -w /var/www/html -d relay.example.com` (the directory nginx serves for `/.well-known/acme-challenge/`). DNS-01 (certbot DNS plugins or acme.sh) or a certificate you already have also work.
 
 **CAA records.** If your DNS zone has no CAA records, any public CA may issue for your names — that is the normal baseline and Let's Encrypt will work. If you do use CAA, beware that it inherits down the tree: a CAA record on `example.com` applies to `relay.example.com` unless a closer record overrides it. A CAA record that doesn't name your CA makes issuance fail — the fix is a record like:
 
@@ -95,9 +95,29 @@ Repeat `--host` for every host you want to serve. The script:
 
 It prints each host secret **once**. The relay keeps only the hashes, so there is no way to display them again — paste each one into its host's VPS relay settings right away, together with the endpoint `https://relay.example.com` and the host name you chose.
 
-Pass `--port 8443` (for example) only when port 443 is already occupied. The installer writes the same port into the relay config and compose publish rule, and prints the endpoint with that port. Rerunning the installer reads the port back from an existing config unless `--port` overrides it.
+Pass `--port 8443` (for example) only when port 443 is already occupied and you do not want to share it. The installer writes the same port into the relay config and compose publish rule, and prints the endpoint with that port. Rerunning the installer reads the port back from an existing config unless `--port` overrides it. To keep nginx on 443 instead, see [sharing port 443 with nginx](#share-port-443-with-nginx).
 
 **What no script can do for you:** create the DNS records and satisfy the CA's domain check. Both have to be true before the install can succeed — DNS first, then the certificate, then the script.
+
+## Share port 443 with nginx
+
+If nginx already serves websites on 443, add `--behind-nginx` to the install command. nginx keeps the port and hands only the relay's names to the relay, which then listens on `127.0.0.1:28443` and is not reachable from the internet. Every other name, and clients that send no name, still reach your sites. Your websites keep working while the relay restarts or is upgraded.
+
+```sh
+sudo infra/vps-relay/install.sh --behind-nginx --relay-name relay.example.com --host mini.example.com
+```
+
+The installer never edits nginx. It writes `/etc/vps-relay/nginx-stream.conf` and prints three steps:
+
+1. Include that file at the top level of `nginx.conf`, beside `http {}` and not inside it. nginx needs its stream and `ssl_preread` modules (`nginx -V 2>&1 | grep ssl_preread`).
+2. In each existing server that listens on 443, change `listen 443 ssl` to `listen 127.0.0.1:8443 ssl proxy_protocol`, and add `set_real_ip_from 127.0.0.1; real_ip_header proxy_protocol;`. Without the second part your sites log 127.0.0.1 for every visitor.
+3. Run `nginx -t && nginx -s reload`.
+
+To move a relay that is already installed behind nginx, rerunning with `--behind-nginx` is refused: the installer keeps the existing config, and that config does not expect the PROXY line nginx sends. Edit `listen` in `/etc/vps-relay/config.json` to `{ "host": "0.0.0.0", "port": 28443, "proxyProtocol": true }` first, then rerun with `--behind-nginx`, which republishes the port on loopback only and writes the nginx file. The relay is unreachable from the moment it restarts until nginx forwards its names, so do both in one maintenance window. Reinstalling with `--force-config` avoids the edit but mints new host secrets.
+
+The endpoint stays `https://relay.example.com` with no port, since clients and hosts still connect to 443. Issue the relay's certificate with certbot's web root method (see above), because nginx owns port 80 too.
+
+Do not publish the relay's loopback port to the internet: it trusts the client address that nginx sends in front of each connection. Rerunning the installer keeps this mode.
 
 ## Connect each host
 
@@ -106,7 +126,7 @@ On every host named in the installer:
 1. Open **Settings → Connections → VPS relay** on that host.
 2. Turn on **Enable VPS relay**.
 3. Enter the relay endpoint exactly as the installer printed it (`https://relay.example.com`, including a port when you used one), the host's own DNS name, and that host's secret.
-4. Save and wait for **Relay connected**; six idle streams is the normal steady state.
+4. Save and wait for **Relay connected**; two relay links is the normal steady state (a host talking to an older relay shows six idle streams instead).
 
 No inbound port is needed on the host network; the host only dials out to the relay. The host generates its own TLS key on first use and never sends it anywhere.
 
@@ -146,6 +166,8 @@ Paste the printed JSON entry into the `hosts` array of `/etc/vps-relay/config.js
 }
 ```
 
+Optional: `"mux": false` makes the relay refuse multiplexed links so every host uses the older pool, and `"listen": { "proxyProtocol": true }` (written by `--behind-nginx`) expects a PROXY protocol line from nginx at the start of each connection.
+
 Certificate paths are relative to the config file; the hooks database path is absolute inside the container and lives on the `hooks-data` docker volume. Use port 443 unless another service already occupies it. A custom port works because hosts advertise pairing URLs with that port, but every endpoint and webhook URL must then include it explicitly.
 
 ## Operate
@@ -164,15 +186,18 @@ docker compose stop / start
 
 One JSON object per line. The most useful events:
 
-| event                                                      | meaning                                                            |
-| ---------------------------------------------------------- | ------------------------------------------------------------------ |
-| `listen`                                                   | startup; shows relay name and host count                           |
-| `host-up` / `host-down`                                    | a host's control connection attached or dropped, with peer address |
-| `client` `result:spliced`                                  | a client was spliced onto a host connection                        |
-| `client` `result:unknown-host` / `host-offline` / `no-sni` | a connection was closed before TLS — see troubleshooting           |
-| `hook-held` / `hook-pull` / `hook-ack`                     | webhook stored / read by host / deleted                            |
-| `hook-refused` / `hook-rate-limited`                       | webhook caps or rate limits fired                                  |
-| `agent-reject`                                             | a bad secret was presented — `reason:secret`                       |
+| event                                                      | meaning                                                           |
+| ---------------------------------------------------------- | ----------------------------------------------------------------- |
+| `listen`                                                   | startup; shows relay name and host count                          |
+| `host-up` / `host-down`                                    | a host attached or went offline; `transport` is `mux` or `pool`   |
+| `link-down` / `link-drain`                                 | one mux link closed, with the reason / a host sent DRAIN on it    |
+| `drain`                                                    | the relay is stopping and drained every host's links              |
+| `client` `result:spliced`                                  | a client was spliced onto a host stream                           |
+| `splice-end`                                               | that client finished; carries byte counts and the link's `rtt` ms |
+| `client` `result:unknown-host` / `host-offline` / `no-sni` | a connection was closed before TLS — see troubleshooting          |
+| `hook-held` / `hook-pull` / `hook-ack`                     | webhook stored / read by host / deleted                           |
+| `hook-refused` / `hook-rate-limited`                       | webhook caps or rate limits fired                                 |
+| `agent-reject`                                             | a bad secret was presented — `reason:secret`                      |
 
 Payload bytes, hook tokens, hook ids, and secrets are never logged — only metadata.
 
@@ -183,7 +208,7 @@ cd snow-code && git pull
 sudo infra/vps-relay/install.sh
 ```
 
-The rerun keeps the existing config and secrets, rebuilds the image, and restarts the relay. Downtime is a few seconds; hosts reconnect automatically within seconds and clients may need one retry.
+The rerun keeps the existing config and secrets, rebuilds the image, and restarts the relay. The relay first tells every host to open no new streams and waits up to 8 seconds for the open ones. Downtime after that is a few seconds; hosts reconnect automatically within seconds and clients may need one retry.
 
 ### Backup and restore
 
@@ -236,9 +261,9 @@ with `GET`, `POST`, `PUT`, or `PATCH` and any query string. The host fills in th
 
 ## Troubleshooting
 
-**The container starts unhealthy.** Read `docker compose logs relay`. Common causes: the configured port already bound (nginx or another service — either reassign that service or reinstall with `--port`), certificate or key unreadable by uid 1000, or a config typo (`listen`/`relayName`/`tls`/`hosts` are all required).
+**The container starts unhealthy.** Read `docker compose logs relay`. Common causes: the configured port already bound (nginx or another service — share the port with `--behind-nginx`, reassign that service, or reinstall with `--port`), certificate or key unreadable by uid 1000, or a config typo (`listen`/`relayName`/`tls`/`hosts` are all required).
 
-**Clients are cut off before TLS even starts.** The relay closes connections it can't route and logs the reason: `unknown-host` (the name isn't in the config — check DNS spelling against the `hosts` entries), `host-offline` (the host's control connection is down), `no-sni` or `not-tls-handshake` (the client isn't speaking modern TLS).
+**Clients are cut off before TLS even starts.** The relay closes connections it can't route and logs the reason: `unknown-host` (the name isn't in the config — check DNS spelling against the `hosts` entries), `host-offline` (the host has no open link), `no-sni` or `not-tls-handshake` (the client isn't speaking modern TLS).
 
 **The host reports a certificate problem connecting to the relay.** The relay certificate isn't chaining to a public CA: you used a self-signed cert, or certbot's `cert.pem` instead of `fullchain.pem` — the missing intermediate is the classic symptom. DNS pointing at the wrong machine looks the same from the host's side.
 
@@ -250,4 +275,6 @@ with `GET`, `POST`, `PUT`, or `PATCH` and any query string. The host fills in th
 
 **Renewed certificate not picked up.** The relay reads it once at startup — `docker compose restart` (the deploy hook in the renewal section does this for you).
 
-**High first-connection latency after idle.** When a host's pooled connections are all in use, the relay asks it for more on demand, costing one extra round trip on the first connection of a burst. It's self-correcting and only visible in cold starts of parallel clients.
+**High first-connection latency after idle.** A host on the multiplexed transport never waits for a spare connection, so this should not happen. If the logs show `host-up` with `transport:pool`, the host or the relay is older than the multiplexed transport: the relay then asks the host for more idle connections on demand, which costs one extra round trip on the first connections of a burst. Upgrade the older side.
+
+**A client dropped in the middle of a session.** `link-down` in the logs names the reason. A host that lost one of its two links keeps serving on the other and redials; clients on the lost link see their connection reset and reconnect. If nginx sits in front, a `proxy_timeout` below 20 seconds cuts links the same way.

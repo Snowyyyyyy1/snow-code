@@ -20779,6 +20779,7 @@
   "a2e74d42ddd81638": "Relay secret",
   "c6da3dcd04d34bb9": "Secret saved",
   "ef81e9de944ddf54": "Enter an HTTPS origin, a different DNS host name, and a valid relay secret.",
+  "c48aed6f279d4a73": [" · Relay links: ", ["count"]],
   "314b2c60002df738": [" · Idle streams: ", ["count"]],
   "7731951457190b13": ["LAN direct listening on port ", ["port"]],
   "e54f89a6e1f0c63b": "LAN direct could not open a port. Check the server log.",

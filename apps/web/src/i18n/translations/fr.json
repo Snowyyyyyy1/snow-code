@@ -21159,6 +21159,7 @@
   "a2e74d42ddd81638": "Secret du relais",
   "c6da3dcd04d34bb9": "Secret enregistré",
   "ef81e9de944ddf54": "Saisissez une origine HTTPS, un nom d’hôte DNS distinct et un secret de relais valide.",
+  "c48aed6f279d4a73": [" · Liaisons du relais : ", ["count"]],
   "314b2c60002df738": [" · Connexions disponibles : ", ["count"]],
   "7731951457190b13": ["LAN direct listening on port ", ["port"]],
   "e54f89a6e1f0c63b": "LAN direct could not open a port. Check the server log.",

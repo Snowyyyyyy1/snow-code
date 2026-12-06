@@ -5,16 +5,19 @@
   "scripts": {
     "build": "vp pack",
     "bench": "node scripts/bench.ts",
+    "bench:links": "node scripts/bench-links.ts",
+    "bench:window": "node scripts/bench-window.ts",
+    "verify:nginx": "node scripts/verify-nginx.ts",
     "test": "vp test run --config ../../vite.config.ts --dir .",
     "typecheck": "effect-tsgo tsrs --noEmit"
   },
   "dependencies": {
     "@t3tools/contracts": "workspace:*",
+    "@t3tools/shared": "workspace:*",
     "effect": "catalog:",
     "ws": "catalog:"
   },
   "devDependencies": {
-    "@t3tools/shared": "workspace:*",
     "@types/node": "catalog:",
     "@types/ws": "catalog:",
     "vite-plus": "catalog:"
