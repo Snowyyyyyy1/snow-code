@@ -157,6 +157,10 @@ describe("BotAvatar", () => {
     for (const [activity, label] of [
       ["thinking", "Thinking"],
       ["recalling", "Recalling"],
+      ["browsing", "Browsing"],
+      ["editing", "Editing"],
+      ["testing", "Testing"],
+      ["delegating", "Delegating"],
       ["needsApproval", "Needs approval"],
       ["needsAnswer", "Needs an answer"],
       ["failed", "Failed"],

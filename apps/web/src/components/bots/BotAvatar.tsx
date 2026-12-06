@@ -211,8 +211,26 @@ function busyLabel(gt: ReturnType<typeof useGT>, activity: BotActivity): string 
       return gt({ context: "bot status" })`Thinking`;
     case "working":
       return gt({ context: "bot status" })`Working`;
+    case "browsing":
+      return gt({ context: "bot status: searching or reading the web" })`Browsing`;
     case "searching":
       return gt({ context: "bot status" })`Searching`;
+    case "reading":
+      return gt({ context: "bot status: reading files" })`Reading`;
+    case "viewing":
+      return gt({ context: "bot status: looking at an image or screenshot" })`Looking`;
+    case "editing":
+      return gt({ context: "bot status: changing files" })`Editing`;
+    case "testing":
+      return gt({ context: "bot status: running tests or checks" })`Testing`;
+    case "building":
+      return gt({ context: "bot status: building or installing" })`Building`;
+    case "committing":
+      return gt({ context: "bot status: committing or pushing with git" })`Committing`;
+    case "operating":
+      return gt({ context: "bot status: controlling a device or computer" })`Using a device`;
+    case "delegating":
+      return gt({ context: "bot status: starting threads or subagents" })`Delegating`;
     case "recalling":
       return gt({ context: "bot status: reading its memory" })`Recalling`;
     case "remembering":
