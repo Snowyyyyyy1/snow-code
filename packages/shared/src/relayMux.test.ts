@@ -7,6 +7,7 @@ import { VpsRelayMuxFrame, VpsRelayMuxReset } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  MAX_CONTROL_QUEUE_FRAMES,
   MuxLinkClosedError,
   MuxRefusedError,
   MuxResetError,
@@ -452,16 +453,6 @@ describe("flow control rules", () => {
     ).toBe(VpsRelayMuxReset.FlowControl);
   });
 
-  it("answers a burst of PINGs without closing", async () => {
-    const { relay, closes, frames, hostSocket } = rawHost();
-    const ping = encodeFrame(VpsRelayMuxFrame.Ping, 0, Buffer.alloc(8));
-    hostSocket.write(Buffer.concat(Array.from({ length: 5_000 }, () => ping)));
-    await changes.when(
-      () => frames.filter((frame) => frame.type === VpsRelayMuxFrame.Pong).length === 5_000,
-    );
-    expect([relay.closed, closes]).toEqual([false, []]);
-  });
-
   it("ignores a frame for a stream that already closed", async () => {
     const { relay, closes, frames, hostSocket } = rawHost();
     const stream = relay.openStream(Buffer.from("{}"));
@@ -543,22 +534,48 @@ describe("link life", () => {
     expect(link.relay.measuredRtt!).toBeGreaterThanOrEqual(18);
   });
 
-  it("closes a link whose peer floods PINGs and never reads the answers", async () => {
-    const [relaySocket, floodSocket] = NodeStream.duplexPair();
-    const closes: Array<MuxCloseReason> = [];
-    const relay = new MuxSession({
-      socket: relaySocket,
-      role: "relay",
-      onClose: (reason) => {
-        closes.push(reason);
+  describe("control queue limit", () => {
+    /** A relay session whose peer has taken its first PING, so the control queue starts empty. */
+    const emptyQueue = async () => {
+      const [relaySocket, peerSocket] = NodeStream.duplexPair();
+      const closes: Array<MuxCloseReason> = [];
+      const relay = new MuxSession({
+        socket: relaySocket,
+        role: "relay",
+        onClose: (reason) => {
+          closes.push(reason);
+          changes.notify();
+        },
+      });
+      await NodeEvents.EventEmitter.once(peerSocket, "data");
+      return { relay, closes, peerSocket };
+    };
+    const pings = (count: number) =>
+      Buffer.concat(
+        Array.from({ length: count }, () => encodeFrame(VpsRelayMuxFrame.Ping, 0, Buffer.alloc(8))),
+      );
+
+    it("answers PINGs up to the limit in one read", async () => {
+      const { closes, peerSocket } = await emptyQueue();
+      let pongs = 0;
+      const decoder = new FrameDecoder();
+      peerSocket.on("data", (chunk: Buffer) => {
+        decoder.push(chunk, (frame) => {
+          if (frame.type === VpsRelayMuxFrame.Pong) pongs++;
+        });
         changes.notify();
-      },
+      });
+      peerSocket.write(pings(MAX_CONTROL_QUEUE_FRAMES));
+      await changes.when(() => pongs === MAX_CONTROL_QUEUE_FRAMES);
+      expect(closes).toEqual([]);
     });
-    const ping = encodeFrame(VpsRelayMuxFrame.Ping, 0, Buffer.alloc(8));
-    // The PONGs for this many PINGs outgrow the control queue's bound many times over.
-    floodSocket.write(Buffer.concat(Array.from({ length: 400_000 }, () => ping)));
-    await changes.when(() => closes.length === 1);
-    expect([relay.closed, closes]).toEqual([true, ["protocol-error"]]);
+
+    it("closes the link, as backlog, on one PING past the limit from a peer that reads nothing", async () => {
+      const { relay, closes, peerSocket } = await emptyQueue();
+      peerSocket.write(pings(MAX_CONTROL_QUEUE_FRAMES + 1));
+      await changes.when(() => closes.length === 1);
+      expect([relay.closed, closes]).toEqual([true, ["backlog"]]);
+    });
   });
 
   it("closes a link whose peer goes silent, and fails its streams", async () => {
