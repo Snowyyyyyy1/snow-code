@@ -44,7 +44,7 @@ const endpointKey = (endpoint: IrohDirectEndpoint) =>
   );
 
 // The native forwarder exits by itself after IDLE_STOP_SECONDS unused, and reports it as stopped.
-const make = Effect.fn("MobileIroh.make")(function* (native: IrohModule) {
+export const makeIrohTransport = Effect.fn("MobileIroh.make")(function* (native: IrohModule) {
   const forwarders = new Map<string, Forwarder>();
   const startLock = yield* Semaphore.make(1);
 
@@ -110,4 +110,4 @@ const make = Effect.fn("MobileIroh.make")(function* (native: IrohModule) {
 export const layerIrohTransport =
   irohModule === null || !irohModule.isAvailable()
     ? Layer.empty
-    : Layer.effect(ClientCapabilities.IrohTransport, make(irohModule));
+    : Layer.effect(ClientCapabilities.IrohTransport, makeIrohTransport(irohModule));
