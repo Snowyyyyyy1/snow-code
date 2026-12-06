@@ -20,6 +20,8 @@ export class FakeMuxHost extends FakeHost {
   readonly sessions = new Set<MuxSession>();
   readonly closes: Array<MuxCloseReason> = [];
   drains = 0;
+  /** PINGs the relay has answered, over every link. */
+  pongs = 0;
   readonly #sockets = new Set<NodeStream.Duplex>();
   readonly #port: number;
   readonly #secret: string;
@@ -63,6 +65,10 @@ export class FakeMuxHost extends FakeHost {
         this.assignments.push(decodeAssignment(assignment.toString("utf8")));
         stream.once("close", this.changes.notify);
         this.serve(stream);
+        this.changes.notify();
+      },
+      onRtt: () => {
+        this.pongs += 1;
         this.changes.notify();
       },
       onHooksPending: (count) => this.notices.emit("hooks-pending", count),

@@ -80,15 +80,39 @@ export const encodeUint32Frame = (
 };
 
 /**
+ * A payload a stream keeps must not pin the read chunk it arrived in. Pooled copies would pin the
+ * shared pool slab instead, so a copy gets a backing store of its own.
+ */
+const detach = (payload: Buffer): Buffer => {
+  if (payload.length * 2 >= payload.buffer.byteLength) return payload;
+  const own = Buffer.allocUnsafeSlow(payload.length);
+  payload.copy(own);
+  return own;
+};
+
+/**
  * Splits a byte stream into frames. A header that no frame can have throws, and the caller closes
  * the connection: nothing after it can be framed.
  */
 export class FrameDecoder {
-  #held: Buffer = Buffer.alloc(0);
+  /** The tail of a frame that has not fully arrived, in the chunks it came in. */
+  #held: Array<Buffer> = [];
+  #heldBytes = 0;
+  /** `#held` holds nothing readable until it reaches this size. */
+  #needed = VPS_RELAY_MUX_HEADER_BYTES;
 
   push(chunk: Buffer, onFrame: (frame: MuxFrame) => void): void {
-    const bytes = this.#held.length === 0 ? chunk : Buffer.concat([this.#held, chunk]);
+    let bytes = chunk;
+    if (this.#heldBytes > 0) {
+      this.#held.push(chunk);
+      this.#heldBytes += chunk.length;
+      if (this.#heldBytes < this.#needed) return;
+      bytes = Buffer.concat(this.#held, this.#heldBytes);
+      this.#held = [];
+      this.#heldBytes = 0;
+    }
     let offset = 0;
+    let needed = VPS_RELAY_MUX_HEADER_BYTES;
     while (bytes.length - offset >= VPS_RELAY_MUX_HEADER_BYTES) {
       const type = bytes.readUInt8(offset);
       const streamId = bytes.readUInt32BE(offset + 1);
@@ -104,11 +128,25 @@ export class FrameDecoder {
         });
       }
       const end = offset + VPS_RELAY_MUX_HEADER_BYTES + length;
-      if (bytes.length < end) break;
+      if (bytes.length < end) {
+        needed = end - offset;
+        break;
+      }
       const payload = bytes.subarray(offset + VPS_RELAY_MUX_HEADER_BYTES, end);
       offset = end;
-      onFrame({ type: type as VpsRelayMuxFrameType, streamId, payload });
+      onFrame({
+        type: type as VpsRelayMuxFrameType,
+        streamId,
+        payload:
+          type === VpsRelayMuxFrame.Data || type === VpsRelayMuxFrame.Syn
+            ? detach(payload)
+            : payload,
+      });
     }
-    this.#held = offset === bytes.length ? Buffer.alloc(0) : Buffer.from(bytes.subarray(offset));
+    if (offset < bytes.length) {
+      this.#held = [Buffer.from(bytes.subarray(offset))];
+      this.#heldBytes = bytes.length - offset;
+      this.#needed = needed;
+    }
   }
 }

@@ -96,7 +96,6 @@ const makeLink = (
   const hostDrains: Array<true> = [];
   const hooks: Array<number> = [];
   const rtts: Array<number> = [];
-  hostSocket.on("data", changes.notify);
   const host = new MuxSession({
     socket: hostSocket,
     role: "host",
@@ -123,6 +122,8 @@ const makeLink = (
       changes.notify();
     },
   });
+  // After the session's own listener, so a waiter sees the bytes the session has taken in.
+  hostSocket.on("data", changes.notify);
   const relay = new MuxSession({
     socket: relaySocket,
     role: "relay",
@@ -195,6 +196,11 @@ describe("frame codec", () => {
     for (const split of [1, 2, 7, 9, 10, 64, bytes.length]) {
       expect(decodeAll(bytes, split)).toEqual(expected);
     }
+  });
+
+  it("reads a maximal frame that arrives one byte at a time", () => {
+    const frame = encodeFrame(VpsRelayMuxFrame.Data, 1, Buffer.alloc(16_375, 9));
+    expect(decodeAll(Buffer.concat([frame, frame]), 1)).toEqual([2, 2]);
   });
 
   it("lays out the header as type, stream ID, length in network byte order", () => {
@@ -384,6 +390,30 @@ describe("flow control rules", () => {
     return { relay, closes, frames, hostSocket };
   };
 
+  it("keeps a small payload from pinning the read chunk it arrived in", async () => {
+    const { relay, frames, hostSocket } = rawHost();
+    const kept = relay.openStream(Buffer.from("{}"));
+    kept.on("error", ignore);
+    relay.openStream(Buffer.from("{}")).destroy();
+    const arrivals = 100;
+    for (let index = 0; index < arrivals; index++) {
+      // One chunk: 1 byte for the stream that keeps it, a full DATA frame for the closed one.
+      hostSocket.write(
+        Buffer.concat([
+          encodeFrame(VpsRelayMuxFrame.Data, 1, Buffer.alloc(1, 7)),
+          encodeFrame(VpsRelayMuxFrame.Data, 2, Buffer.alloc(16_375)),
+        ]),
+      );
+    }
+    hostSocket.write(encodeFrame(VpsRelayMuxFrame.Ping, 0, Buffer.alloc(8)));
+    await changes.when(() => frames.some((frame) => frame.type === VpsRelayMuxFrame.Pong));
+    expect(kept.readableLength).toBe(arrivals);
+    const backing = new Set<ArrayBufferLike>();
+    for (let index = 0; index < arrivals; index++) backing.add(kept.read(1).buffer);
+    const pinned = [...backing].reduce((sum, buffer) => sum + buffer.byteLength, 0);
+    expect(pinned).toBeLessThan(arrivals * 1024);
+  });
+
   it("resets a stream that gets DATA beyond its credit and keeps the link", async () => {
     const { relay, closes, frames, hostSocket } = rawHost();
     const stream = relay.openStream(Buffer.from("{}"));
@@ -420,6 +450,16 @@ describe("flow control rules", () => {
     expect(
       frames.find((frame) => frame.type === VpsRelayMuxFrame.Rst)!.payload.readUInt32BE(0),
     ).toBe(VpsRelayMuxReset.FlowControl);
+  });
+
+  it("answers a burst of PINGs without closing", async () => {
+    const { relay, closes, frames, hostSocket } = rawHost();
+    const ping = encodeFrame(VpsRelayMuxFrame.Ping, 0, Buffer.alloc(8));
+    hostSocket.write(Buffer.concat(Array.from({ length: 5_000 }, () => ping)));
+    await changes.when(
+      () => frames.filter((frame) => frame.type === VpsRelayMuxFrame.Pong).length === 5_000,
+    );
+    expect([relay.closed, closes]).toEqual([false, []]);
   });
 
   it("ignores a frame for a stream that already closed", async () => {
@@ -501,6 +541,24 @@ describe("link life", () => {
     const link = makeLink({ oneWayMs: 10 });
     await changes.when(() => link.relay.measuredRtt !== undefined);
     expect(link.relay.measuredRtt!).toBeGreaterThanOrEqual(18);
+  });
+
+  it("closes a link whose peer floods PINGs and never reads the answers", async () => {
+    const [relaySocket, floodSocket] = NodeStream.duplexPair();
+    const closes: Array<MuxCloseReason> = [];
+    const relay = new MuxSession({
+      socket: relaySocket,
+      role: "relay",
+      onClose: (reason) => {
+        closes.push(reason);
+        changes.notify();
+      },
+    });
+    const ping = encodeFrame(VpsRelayMuxFrame.Ping, 0, Buffer.alloc(8));
+    // The PONGs for this many PINGs outgrow the control queue's bound many times over.
+    floodSocket.write(Buffer.concat(Array.from({ length: 400_000 }, () => ping)));
+    await changes.when(() => closes.length === 1);
+    expect([relay.closed, closes]).toEqual([true, ["protocol-error"]]);
   });
 
   it("closes a link whose peer goes silent, and fails its streams", async () => {

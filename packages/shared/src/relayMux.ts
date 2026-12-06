@@ -80,6 +80,8 @@ const isMuxProtocolError = Schema.is(MuxProtocolError);
 const ASSUMED_RTT_MS = 100;
 const STREAM_BUFFER_BYTES = 64 * 1024;
 const PUMP_BYTES = 256 * 1024;
+/** 256 queued SYNs of the largest size fill half of this. More can only come from a PING flood. */
+const MAX_CONTROL_QUEUE_BYTES = 2 * 1024 * 1024;
 const MAX_STREAM_ID = 0x7fff_ffff;
 const CLOSE_GRACE_MS = 2_000;
 
@@ -284,6 +286,7 @@ export class MuxSession implements StreamHost {
   readonly #decoder = new FrameDecoder();
   readonly #streams = new Map<number, MuxStream>();
   readonly #control: Array<Buffer> = [];
+  #controlBytes = 0;
   readonly #ready: Array<MuxStream> = [];
   readonly #pings = new Map<number, number>();
   readonly #timer: ReturnType<typeof setInterval>;
@@ -335,6 +338,11 @@ export class MuxSession implements StreamHost {
 
   get measuredRtt(): number | undefined {
     return this.#rtt;
+  }
+
+  /** `performance.now()` when the peer's last byte arrived. */
+  get lastReceivedAt(): number {
+    return this.#lastReceived;
   }
 
   /** The link will accept another stream. */
@@ -395,6 +403,8 @@ export class MuxSession implements StreamHost {
 
   sendControl(frame: Buffer): void {
     if (this.#closed) return;
+    this.#controlBytes += frame.length;
+    if (this.#controlBytes > MAX_CONTROL_QUEUE_BYTES) return this.#close("protocol-error");
     this.#control.push(frame);
     this.#schedulePump();
   }
@@ -438,7 +448,9 @@ export class MuxSession implements StreamHost {
     try {
       while (written < PUMP_BYTES) {
         let frame = this.#control.shift();
-        if (!frame) {
+        if (frame) {
+          this.#controlBytes -= frame.length;
+        } else {
           const stream = this.#ready.shift();
           if (!stream) break;
           stream.inReadyQueue = false;
@@ -581,6 +593,7 @@ export class MuxSession implements StreamHost {
     if (!this.#draining && !this.#peerDraining) return;
     this.#finishing = true;
     for (const frame of this.#control.splice(0)) this.#socket.write(frame);
+    this.#controlBytes = 0;
     this.#socket.end();
     setTimeout(() => this.#socket.destroy(), CLOSE_GRACE_MS).unref();
   }
@@ -596,6 +609,7 @@ export class MuxSession implements StreamHost {
     this.#closed = true;
     clearInterval(this.#timer);
     this.#control.length = 0;
+    this.#controlBytes = 0;
     this.#ready.length = 0;
     for (const stream of this.#streams.values()) stream.linkClosed();
     this.#streams.clear();

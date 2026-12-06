@@ -21002,7 +21002,7 @@
   "a2e74d42ddd81638": "Secreto del relé",
   "c6da3dcd04d34bb9": "Secreto guardado",
   "ef81e9de944ddf54": "Introduce un origen HTTPS, un nombre DNS distinto y un secreto de relé válido.",
-  "c48aed6f279d4a73": [" · Relay links: ", ["count"]],
+  "c48aed6f279d4a73": [" · Conexiones del relay: ", ["count"]],
   "314b2c60002df738": [" · Conexiones disponibles: ", ["count"]],
   "dbde1ae85ca28171": "Huella de la clave del host",
   "cddc988a3dec56bf": "Usa el último commit de la rama remota a la que sigue la rama base, aunque su nombre sea distinto. Si no, usa la rama con el mismo nombre en origin. Usa tu rama local si falta esa rama remota.",

@@ -5,7 +5,8 @@ import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodeTls from "node:tls";
 
-import type { VpsRelayProblem, VpsRelaySettings } from "@t3tools/contracts";
+import { VpsRelayMuxFrame, type VpsRelayProblem, type VpsRelaySettings } from "@t3tools/contracts";
+import { encodeFrame, FrameDecoder } from "@t3tools/shared/relayMuxFrames";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -97,6 +98,57 @@ const cuttableProxy = (targetPort: number) =>
         proxy.server.close();
       }),
   );
+
+/** A relay that sends its first PING in the same TLS record as the 101, and records what the host sends back. */
+const eagerRelay = Effect.acquireRelease(
+  Effect.promise(async () => {
+    const frameTypes: Array<number> = [];
+    const sockets = new Set<NodeTls.TLSSocket>();
+    const changes = new Watch();
+    const server = NodeTls.createServer(
+      { key: relayIdentity.key, cert: relayIdentity.cert, minVersion: "TLSv1.3" },
+      (socket) => {
+        sockets.add(socket);
+        socket.on("error", () => {});
+        const decoder = new FrameDecoder();
+        let request = "";
+        let upgraded = false;
+        socket.on("data", (chunk: Buffer) => {
+          if (upgraded) {
+            decoder.push(chunk, (frame) => frameTypes.push(frame.type));
+            changes.notify();
+            return;
+          }
+          request += chunk.toString("latin1");
+          if (!request.includes("\r\n\r\n")) return;
+          upgraded = true;
+          socket.write(
+            Buffer.concat([
+              Buffer.from(
+                "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: snow-relay-mux/1\r\n\r\n",
+              ),
+              encodeFrame(VpsRelayMuxFrame.Ping, 0, Buffer.alloc(8)),
+            ]),
+          );
+        });
+      },
+    );
+    server.listen(0, "127.0.0.1");
+    await NodeEvents.EventEmitter.once(server, "listening");
+    return {
+      server,
+      sockets,
+      frameTypes,
+      changes,
+      port: (server.address() as NodeNet.AddressInfo).port,
+    };
+  }),
+  ({ server, sockets }) =>
+    Effect.sync(() => {
+      for (const socket of sockets) socket.destroy();
+      server.close();
+    }),
+);
 
 interface Observed {
   readonly pools: Array<{ open: number; problem: VpsRelayProblem | undefined; transport: string }>;
@@ -252,6 +304,17 @@ describe("the host link against the real relay", () => {
       expect(yield* Effect.promise(() => fetchThrough(proxy.port))).toContain("hello from mini");
       yield* until(observed, () => observed.pools.at(-1)?.open === 2);
       expect(fiber.pollUnsafe()).toBeUndefined();
+    }),
+  );
+
+  it.live("takes the relay's first frame when it arrives with the 101", () =>
+    Effect.gen(function* () {
+      const relay = yield* eagerRelay;
+      const { observed } = yield* startHost(relay.port);
+      yield* Effect.promise(() =>
+        relay.changes.when(() => relay.frameTypes.includes(VpsRelayMuxFrame.Pong)),
+      );
+      yield* until(observed, () => observed.pools.some((pool) => pool.open >= 1));
     }),
   );
 

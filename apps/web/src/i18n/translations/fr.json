@@ -21128,7 +21128,7 @@
   "a2e74d42ddd81638": "Secret du relais",
   "c6da3dcd04d34bb9": "Secret enregistré",
   "ef81e9de944ddf54": "Saisissez une origine HTTPS, un nom d’hôte DNS distinct et un secret de relais valide.",
-  "c48aed6f279d4a73": [" · Relay links: ", ["count"]],
+  "c48aed6f279d4a73": [" · Liaisons du relais : ", ["count"]],
   "314b2c60002df738": [" · Connexions disponibles : ", ["count"]],
   "dbde1ae85ca28171": "Empreinte de la clé de l’hôte",
   "cddc988a3dec56bf": "Utilise le dernier commit de la branche distante suivie par la branche de base, même si son nom diffère. Sinon, utilise la branche du même nom sur origin. Utilise votre branche locale si cette branche distante n’existe pas.",

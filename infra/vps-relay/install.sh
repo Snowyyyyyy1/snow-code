@@ -93,8 +93,25 @@ if [ -f "$CONFIG_DIR/config.json" ] && [ "$FORCE_CONFIG" = 0 ]; then
     PORT=$(grep -o '"port"[^,}]*' "$CONFIG_DIR/config.json" | sed 's/.*: *//; s/[^0-9].*$//' || true)
     grep -qE '^[0-9]+$' <<<"$PORT" || fail "could not read listen.port from $CONFIG_DIR/config.json; pass --port"
   fi
-  # A rerun keeps the sharing mode the first install chose.
-  grep -qE '"proxyProtocol": *true' "$CONFIG_DIR/config.json" && BEHIND_NGINX=1
+  # A rerun keeps the sharing mode the first install chose. The flag cannot change it: only the
+  # config decides whether the relay expects a PROXY line.
+  if grep -qE '"proxyProtocol": *true' "$CONFIG_DIR/config.json"; then
+    BEHIND_NGINX=1
+  elif [ "$BEHIND_NGINX" = 1 ]; then
+    cat >&2 <<EOF
+error: --behind-nginx cannot change an existing relay: $CONFIG_DIR/config.json has no
+"proxyProtocol": true, so the relay would reject the PROXY line nginx sends.
+
+To move this relay behind nginx without new host secrets:
+  1. set "listen" in $CONFIG_DIR/config.json to
+       { "host": "0.0.0.0", "port": 28443, "proxyProtocol": true }
+  2. rerun this script with --behind-nginx (it republishes the port on loopback only)
+  3. include $CONFIG_DIR/nginx-stream.conf in nginx, move its sites to the loopback
+     listener the file's header describes, and reload nginx
+Or reinstall with --force-config, which mints new host secrets.
+EOF
+    exit 1
+  fi
   if [ ${#HOSTS[@]} -gt 0 ]; then
     say "note: $CONFIG_DIR/config.json exists and is kept; --host is ignored."
     say "      add hosts by editing the file or rerun with --force-config (mints new secrets)."
@@ -108,6 +125,7 @@ fi
 if [ -z "$PORT" ]; then
   if [ "$BEHIND_NGINX" = 1 ]; then PORT=28443; else PORT=443; fi
 fi
+[ "$BEHIND_NGINX" = 0 ] || [ "$PORT" != 443 ] || fail "behind nginx the relay needs a port other than 443, which nginx owns (the default is 28443)"
 grep -qE "$HOSTNAME_RE" <<<"$RELAY_NAME" || fail "--relay-name must be a DNS name like relay.example.com"
 grep -qE '^[0-9]+$' <<<"$PORT" && [ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ] || fail "--port must be a TCP port number"
 for name in ${HOSTS[@]+"${HOSTS[@]}"}; do

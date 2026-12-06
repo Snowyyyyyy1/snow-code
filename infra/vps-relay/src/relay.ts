@@ -236,10 +236,13 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
       }),
     };
     host.links.add(link);
-    for (const oldest of host.links) {
-      if (host.links.size <= VPS_RELAY_MUX_MAX_LINKS) break;
-      log({ ev: "link-evicted", host: host.name, link: oldest.id });
-      oldest.session.close();
+    const surplus = Math.max(0, host.links.size - VPS_RELAY_MUX_MAX_LINKS);
+    const silentFirst = [...host.links].toSorted(
+      (a, b) => a.session.lastReceivedAt - b.session.lastReceivedAt,
+    );
+    for (const silent of silentFirst.slice(0, surplus)) {
+      log({ ev: "link-evicted", host: host.name, link: silent.id });
+      silent.session.close();
     }
     log({
       ev: "host-up",
@@ -303,6 +306,12 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
     log({ ev: "stream-idle", host: host.name, idle: host.idle.length });
   };
 
+  /** Behind a front proxy, agent connections come from the proxy. Its PROXY line names the peer. */
+  const proxiedPeers = new Map<string, string>();
+  const peerKey = (socket: NodeNet.Socket) => `${socket.remoteAddress}:${socket.remotePort}`;
+  const peerOf = (socket: NodeNet.Socket) =>
+    proxiedPeers.get(peerKey(socket)) ?? socket.remoteAddress ?? null;
+
   const onAgentUpgrade = (
     request: NodeHttp.IncomingMessage,
     socket: NodeStream.Duplex,
@@ -310,7 +319,7 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
   ) => {
     socket.on("error", ignore);
     const path = (request.url ?? "").split("?")[0];
-    const from = request.socket.remoteAddress ?? null;
+    const from = peerOf(request.socket);
     const auth = authenticate(request.headers.authorization);
     if (auth._tag === "Rejected") {
       log({ ev: "agent-reject", reason: auth.reason, path, from });
@@ -468,6 +477,11 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
         socket.pause();
         socket.setKeepAlive(true, limits.keepaliveIntervalMs);
         socket.unshift(hello.received);
+        if (from !== null && from !== socket.remoteAddress) {
+          const key = peerKey(socket);
+          proxiedPeers.set(key, from);
+          socket.once("close", () => proxiedPeers.delete(key));
+        }
         agentServer.emit("connection", socket);
         return;
       }
@@ -530,7 +544,7 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
         ev: "agent-reject",
         reason: auth.reason,
         path: (request.url ?? "").split("?", 1)[0],
-        from: request.socket.remoteAddress ?? null,
+        from: peerOf(request.socket),
       });
       return null;
     },

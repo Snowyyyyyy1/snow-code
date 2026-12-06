@@ -113,6 +113,8 @@ The installer never edits nginx. It writes `/etc/vps-relay/nginx-stream.conf` an
 2. In each existing server that listens on 443, change `listen 443 ssl` to `listen 127.0.0.1:8443 ssl proxy_protocol`, and add `set_real_ip_from 127.0.0.1; real_ip_header proxy_protocol;`. Without the second part your sites log 127.0.0.1 for every visitor.
 3. Run `nginx -t && nginx -s reload`.
 
+To move a relay that is already installed behind nginx, rerunning with `--behind-nginx` is refused: the installer keeps the existing config, and that config does not expect the PROXY line nginx sends. Edit `listen` in `/etc/vps-relay/config.json` to `{ "host": "0.0.0.0", "port": 28443, "proxyProtocol": true }` first, then rerun with `--behind-nginx`, which republishes the port on loopback only and writes the nginx file. The relay is unreachable from the moment it restarts until nginx forwards its names, so do both in one maintenance window. Reinstalling with `--force-config` avoids the edit but mints new host secrets.
+
 The endpoint stays `https://relay.example.com` with no port, since clients and hosts still connect to 443. Issue the relay's certificate with certbot's web root method (see above), because nginx owns port 80 too.
 
 Do not publish the relay's loopback port to the internet: it trusts the client address that nginx sends in front of each connection. Rerunning the installer keeps this mode.
@@ -180,7 +182,8 @@ One JSON object per line. The most useful events:
 | ---------------------------------------------------------- | ----------------------------------------------------------------- |
 | `listen`                                                   | startup; shows relay name and host count                          |
 | `host-up` / `host-down`                                    | a host attached or went offline; `transport` is `mux` or `pool`   |
-| `link-down` / `link-drain`                                 | one mux link closed, with the reason / a host asked to drain it   |
+| `link-down` / `link-drain`                                 | one mux link closed, with the reason / a host sent DRAIN on it    |
+| `drain`                                                    | the relay is stopping and drained every host's links              |
 | `client` `result:spliced`                                  | a client was spliced onto a host stream                           |
 | `splice-end`                                               | that client finished; carries byte counts and the link's `rtt` ms |
 | `client` `result:unknown-host` / `host-offline` / `no-sni` | a connection was closed before TLS — see troubleshooting          |

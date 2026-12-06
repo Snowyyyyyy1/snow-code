@@ -82,11 +82,14 @@ ends run the one implementation in [`relayMux.ts`](../../packages/shared/src/rel
 - **The receive window must grow.** A fixed 256 KiB window moves 256 KiB per round trip per
   stream: 0.9 MiB/s at 150 ms, against about 10 MiB/s over 16 MiB with doubling up to 4 MiB
   (`scripts/bench-window.ts`). The window grows only
-  when updates arrive faster than the round trip, and a per-link budget bounds the total, so many
-  idle streams cannot pin memory.
+  when updates arrive faster than the round trip, and a per-link budget (32 MiB) stops the growth.
+  It does not cap what a full link can hold: 256 streams start with 256 KiB each, so 64 MiB of
+  received bytes can sit in memory at once. A payload that is a small part of its read chunk is
+  copied out of it, so a buffered byte never pins more than about two bytes of memory.
 - **Control frames skip credit.** PING, PONG, DRAIN and WINDOW_UPDATE never wait for window, and a
   link stops writing while its socket is full. A stalled stream therefore delays neither another
-  stream nor the PING that detects a dead link.
+  stream nor the PING that detects a dead link. Nothing else limits them, so the queue of control
+  frames is bounded in bytes: a peer that floods PINGs and never reads the PONGs loses its link.
 - **The inner session is TLS 1.3 with ALPN `http/1.1`, never `h2`.** iOS `URLSessionWebSocketTask`
   and Android OkHttp cannot open a WebSocket over HTTP/2. Session tickets work because every
   connection shares one `SecureContext`; resumption saves the certificate signature, not a round

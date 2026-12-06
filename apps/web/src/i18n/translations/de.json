@@ -21088,7 +21088,7 @@
   "a2e74d42ddd81638": "Relay-Schlüssel",
   "c6da3dcd04d34bb9": "Schlüssel gespeichert",
   "ef81e9de944ddf54": "Gib eine HTTPS-Origin, einen anderen DNS-Hostnamen und einen gültigen Relay-Schlüssel ein.",
-  "c48aed6f279d4a73": [" · Relay links: ", ["count"]],
+  "c48aed6f279d4a73": [" · Relay-Verbindungen: ", ["count"]],
   "314b2c60002df738": [" · Freie Verbindungen: ", ["count"]],
   "dbde1ae85ca28171": "Hostschlüssel-Fingerabdruck",
   "cddc988a3dec56bf": "Verwendet den neuesten Commit des verfolgten Remote-Branches des Basis-Branches, auch wenn der Name abweicht. Andernfalls den gleichnamigen Branch auf origin. Fehlt dieser Remote-Branch, wird dein lokaler Branch verwendet.",

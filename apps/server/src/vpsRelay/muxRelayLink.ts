@@ -86,7 +86,9 @@ export const openMuxLink = (input: RelayLinkInput, handlers: MuxLinkHandlers): (
   const lost = (problem: VpsRelayProblem) =>
     sessions.size === 0 && pending.size === 0 ? fail(problem) : scheduleStandby(problem);
 
-  const attach = (socket: NodeTls.TLSSocket) => {
+  const attach = (socket: NodeTls.TLSSocket, head: Buffer) => {
+    // The relay's first PING can ride in the same record as the 101.
+    if (head.length > 0) socket.unshift(head);
     socket.setNoDelay(true);
     socket.setKeepAlive(true, KEEPALIVE_MS);
     const session = new MuxSession({
@@ -144,13 +146,12 @@ export const openMuxLink = (input: RelayLinkInput, handlers: MuxLinkHandlers): (
       if (
         !(socket instanceof NodeTls.TLSSocket) ||
         response.statusCode !== 101 ||
-        response.headers.upgrade?.toLowerCase() !== VPS_RELAY_MUX_PROTOCOL ||
-        head.length > 0
+        response.headers.upgrade?.toLowerCase() !== VPS_RELAY_MUX_PROTOCOL
       ) {
         socket.destroy();
         return lost("protocol");
       }
-      attach(socket);
+      attach(socket, head);
     });
     request.once("response", (response) => {
       settle();

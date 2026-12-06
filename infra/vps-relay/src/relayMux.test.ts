@@ -114,15 +114,29 @@ describe("a mux host", () => {
     for (const { ws } of [...clients, survivor]) ws.terminate();
   });
 
-  it("closes the oldest link when a third one arrives", async () => {
+  it("closes the link that has been silent longest when a third one arrives", async () => {
     await using relay = await startTestRelay();
-    using host = new FakeMuxHost(MINI, relay.port, SECRETS.mini, { links: 2 });
-    await host.connect();
-    const [oldest] = host.sessions;
+    using host = new FakeMuxHost(MINI, relay.port, SECRETS.mini, {
+      limits: { pingIntervalMs: 20 },
+    });
+    const active = await host.dial();
+    // A second link that never speaks. It is younger than the first, which keeps pinging.
+    const answer = await agentUpgrade(
+      relay.port,
+      VPS_RELAY_STREAM_PATH,
+      relayAuthorization(SECRETS.mini),
+      VPS_RELAY_MUX_PROTOCOL,
+    );
+    if (answer.status !== 101) throw new Error(`mux refused with ${answer.status}`);
+    answer.socket.resume();
+    const silentGone = NodeEvents.EventEmitter.once(answer.socket, "close");
+    const answered = host.pongs;
+    await host.changes.when(() => host.pongs >= answered + 2);
     const evicted = relay.log.next((event) => event.ev === "link-evicted");
     await host.dial();
-    expect(await evicted).toMatchObject({ link: 1 });
-    await host.changes.when(() => oldest!.closed);
+    expect(await evicted).toMatchObject({ link: 2 });
+    await silentGone;
+    expect(active.closed).toBe(false);
     expect(host.sessions.size).toBe(2);
   });
 
@@ -373,6 +387,32 @@ describe("behind a front proxy", () => {
     expect(
       relay.log.events.filter((event) => event.ev === "client").map((event) => event.result),
     ).toEqual(["proxy-protocol", "proxy-protocol"]);
+  });
+
+  it("refuses a PROXY line from a public client when the relay is not behind a proxy", async () => {
+    await using relay = await startTestRelay();
+    const line = Buffer.from("PROXY TCP4 203.0.113.9 127.0.0.1 40000 443\r\n");
+    const hello = await captureClientHello(MINI.name);
+    expect(await connectRaw(relay.port, Buffer.concat([line, hello]))).toEqual({ received: 0 });
+    expect(relay.log.events.find((event) => event.ev === "client")).toMatchObject({
+      result: "not-tls-handshake",
+      from: "127.0.0.1",
+    });
+  });
+
+  it("logs the address the proxy names for a rejected agent too", async () => {
+    await using relay = await startTestRelay({}, { proxyProtocol: true });
+    const front = await frontProxy(relay.port, "203.0.113.9");
+    try {
+      expect(await agentUpgrade(front.port, VPS_RELAY_STREAM_PATH, undefined)).toEqual({
+        status: 401,
+      });
+      expect(relay.log.events.find((event) => event.ev === "agent-reject")).toMatchObject({
+        from: "203.0.113.9",
+      });
+    } finally {
+      front.close();
+    }
   });
 
   it("reads a PROXY line that arrives in pieces, with the ClientHello right behind it", async () => {
