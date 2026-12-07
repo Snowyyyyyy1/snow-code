@@ -2,6 +2,7 @@ import { vi } from "vite-plus/test";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  MessageId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -165,5 +166,47 @@ it.effect("a command id reused concurrently for two threads succeeds for only on
         winnerExit.value.storedEvents.map((stored) => stored.sequence),
       );
     }
+  }).pipe(Effect.provide(layerTest)),
+);
+
+// A client outbox sends a message again when it lost the reply, under the same command id.
+it.effect("a message dispatched again under its command id lands once", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make("thread:outbox-resend");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make(`create:${threadId}`),
+      threadId,
+      projectId: ProjectId.make("project:receipt-race"),
+      title: threadId,
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const send = orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("command:outbox-message"),
+      threadId,
+      messageId: MessageId.make("message:outbox"),
+      text: "Written offline",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const first = yield* send;
+    const second = yield* send;
+    assert.isUndefined(first.replayed);
+    assert.isTrue(second.replayed);
+    const projection = yield* orchestrator.getThreadProjection(threadId);
+    assert.deepEqual(
+      projection.messages.filter((message) => message.role === "user").map((message) => message.id),
+      [MessageId.make("message:outbox")],
+    );
   }).pipe(Effect.provide(layerTest)),
 );

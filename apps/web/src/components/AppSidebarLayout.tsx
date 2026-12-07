@@ -44,6 +44,7 @@ import {
   usePanelNavigationSuppression,
 } from "../panelAnimations";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
+import { ThreadMessageOutboxSync } from "./chat/ThreadOutboxMessages";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import ThreadSidebar from "./Sidebar";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
@@ -526,6 +527,7 @@ export function AppSidebarLayout({
         {children}
         {showTodayColumn ? <TodayPinnedColumn /> : null}
         <BackgroundThreadAnnouncer />
+        <ThreadMessageOutboxSync />
         <SidebarControl showSidebar={showMainSidebar} />
         {isElectron ? <HistorySwipeNavigation /> : null}
       </SidebarProvider>

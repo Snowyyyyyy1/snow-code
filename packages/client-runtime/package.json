@@ -540,6 +540,10 @@
       "types": "./src/state/threadOutbox.ts",
       "default": "./src/state/threadOutbox.ts"
     },
+    "./state/thread-message-outbox": {
+      "types": "./src/state/threadMessageOutbox.ts",
+      "default": "./src/state/threadMessageOutbox.ts"
+    },
     "./state/home-project-scopes": {
       "types": "./src/state/homeProjectScopes.ts",
       "default": "./src/state/homeProjectScopes.ts"

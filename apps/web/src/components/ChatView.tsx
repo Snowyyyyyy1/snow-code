@@ -386,6 +386,7 @@ import {
   shouldShowThreadErrorBanner,
 } from "./chat/ThreadErrorBanner";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./chat/QueuedRunsControl";
+import { ThreadOutboxMessages } from "./chat/ThreadOutboxMessages";
 import { useThreadLinkedPullRequest } from "./pullRequest/useThreadLinkedPullRequest";
 import { useProactivePanels } from "../hooks/useProactivePanels";
 import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
@@ -3656,6 +3657,12 @@ export default function ChatView(props: ChatViewProps) {
             threadRef={scopeThreadRef(activeThread.environmentId, activeThread.id)}
             onImageExpand={onExpandTimelineImageStable}
             onFileOpen={openFileAttachmentStable}
+          />
+        ) : null}
+        {isServerThread && activeThread ? (
+          <ThreadOutboxMessages
+            environmentId={activeThread.environmentId}
+            threadId={activeThread.id}
           />
         ) : null}
         {hasQueuedTurns ? queuedRunsControl : null}

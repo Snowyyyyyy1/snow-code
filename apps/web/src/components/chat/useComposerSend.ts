@@ -22,6 +22,8 @@ import {
 } from "../ChatView.logic";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
+import type { PendingThreadMessage } from "@t3tools/client-runtime/platform";
+import { shouldRetryThreadOutboxDelivery } from "@t3tools/client-runtime/state/thread-outbox";
 import {
   AuthOrchestrationOperateScope,
   type ComposerContextRecord,
@@ -73,7 +75,7 @@ import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   encodeComposerContextFragment,
 } from "@t3tools/shared/composerContextClipboard";
-import { newMessageId, newThreadId } from "~/lib/utils";
+import { newCommandId, newMessageId, newThreadId } from "~/lib/utils";
 import { planAdvanceToNextThread } from "../../advanceToNextThread";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { readPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
@@ -134,6 +136,8 @@ import {
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { environmentShell } from "../../state/shell";
+import { threadMessageOutbox } from "../../state/threadMessageOutbox";
 import {
   countPreparingComposerImages,
   holdComposerSend,
@@ -414,6 +418,9 @@ export function useComposerSend(input: ComposerSendInput) {
     reportFailure: false,
   });
   const awaitEnvironmentSession = useAtomCommand(environmentCatalog.awaitSession, {
+    reportFailure: false,
+  });
+  const enqueueOutboxMessage = useAtomCommand(threadMessageOutbox.enqueue, {
     reportFailure: false,
   });
   const refreshLocalStatus = useAtomCommand(vcsEnvironment.refreshLocalStatusForPicker, {
@@ -1163,6 +1170,8 @@ export function useComposerSend(input: ComposerSendInput) {
       composerAttachmentsSnapshot.map((attachment) => attachment.id),
     );
     const messageIdForSend = newMessageId();
+    // Kept by the outbox too, so a send it repeats after a lost reply lands once.
+    const commandIdForSend = newCommandId();
     const messageCreatedAt = new Date().toISOString();
     const outgoingMessageText = formatOutgoingPrompt({
       provider: ctxSelectedProvider,
@@ -1546,6 +1555,62 @@ export function useComposerSend(input: ComposerSendInput) {
 
     let failure: AtomCommandResult<unknown, unknown> | null = null;
 
+    const finishSend = (turnStarted: boolean) => {
+      sendInFlightRef.current = false;
+      setSetupQueueSendThreadKey((current) => (current === activeThreadKey ? null : current));
+      if (!turnStarted) {
+        setDockedDraftHeroThreadKey((currentThreadKey) =>
+          currentThreadKey === activeThreadKey ? null : currentThreadKey,
+        );
+        if (!sendQueuesBehindSetup && isCurrentRouteThread()) resetLocalDispatch();
+      }
+    };
+    // A plain message to an existing thread can wait on this device while its environment is
+    // away. Attachments, worktrees, settings changes and compaction still need the server.
+    const outboxEntry: PendingThreadMessage | null =
+      isServerThread &&
+      !isLocalDraftThread &&
+      multipleModelSelections === null &&
+      composerAttachmentsSnapshot.length === 0 &&
+      !compactBeforeSend &&
+      freshArm === undefined &&
+      !baseBranchForWorktree &&
+      !localCheckoutBranchMismatch &&
+      !isSkillReloadCommand(trimmed) &&
+      runtimeMode === activeThread.runtimeMode &&
+      DEFAULT_INTERACTION_MODE === activeThread.interactionMode
+        ? {
+            environmentId,
+            threadId: threadIdForSend,
+            messageId: messageIdForSend,
+            commandId: commandIdForSend,
+            ...withMessageContext({ text: outgoingMessageText, context: outgoingMessageContext }),
+            modelSelection: ctxSelectedModelSelection,
+            runtimeMode,
+            interactionMode: DEFAULT_INTERACTION_MODE,
+            dispatchMode: turnDispatchMode,
+            titleSeed: title,
+            createdAt: messageCreatedAt,
+          }
+        : null;
+    // The outbox shows the message from here on, so the optimistic row leaves.
+    const queueForLater = async (entry: PendingThreadMessage) => {
+      if ((await enqueueOutboxMessage(entry))._tag === "Failure") return false;
+      setOptimisticUserMessages((existing) =>
+        existing.filter((message) => message.id !== messageIdForSend),
+      );
+      optimisticBlobPreviews.release(optimisticMessage);
+      return true;
+    };
+    if (
+      outboxEntry !== null &&
+      appAtomRegistry.get(environmentShell.statusAtom(environmentId)) !== "live" &&
+      (await queueForLater(outboxEntry))
+    ) {
+      finishSend(false);
+      return;
+    }
+
     // A send during a reconnect waits for the session instead of failing at once; a wait that
     // runs out fails like any send, which restores the draft below.
     const sessionResult = await awaitEnvironmentSession({ environmentId, input: undefined });
@@ -1661,6 +1726,7 @@ export function useComposerSend(input: ComposerSendInput) {
       const startPromise = startThreadTurn({
         environmentId,
         input: {
+          commandId: commandIdForSend,
           threadId: threadIdForSend,
           message: {
             messageId: messageIdForSend,
@@ -1765,6 +1831,18 @@ export function useComposerSend(input: ComposerSendInput) {
         }
         void recordPromptSent(environmentId);
       }
+    }
+
+    // The connection failed under the send: the outbox sends it again once the environment is
+    // back, under the same command id, which lands once even if this attempt reached the server.
+    if (
+      failure !== null &&
+      outboxEntry !== null &&
+      !isAtomCommandInterrupted(failure) &&
+      shouldRetryThreadOutboxDelivery(squashAtomCommandFailure(failure)) &&
+      (await queueForLater(outboxEntry))
+    ) {
+      failure = null;
     }
 
     if (failure !== null) {
@@ -1940,14 +2018,7 @@ export function useComposerSend(input: ComposerSendInput) {
         }
       }
     }
-    sendInFlightRef.current = false;
-    setSetupQueueSendThreadKey((current) => (current === activeThreadKey ? null : current));
-    if (!turnStartSucceeded) {
-      setDockedDraftHeroThreadKey((currentThreadKey) =>
-        currentThreadKey === activeThreadKey ? null : currentThreadKey,
-      );
-      if (!sendQueuesBehindSetup && isCurrentRouteThread()) resetLocalDispatch();
-    }
+    finishSend(turnStartSucceeded);
   };
 
   const onSendLatest = useStableCallback(onSend);
