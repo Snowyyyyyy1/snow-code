@@ -440,6 +440,7 @@ export function BotMemorySection(props: {
         <>
           <View className="border-t border-border-subtle">
             <ListToggleRow
+              icon="clock"
               label={gt`Auto-organize memories`}
               description={gt`Reviews new chats hourly and tidies memories weekly.`}
               value={maintenance.enabled}
