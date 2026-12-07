@@ -11,7 +11,6 @@ import {
   botMoveId,
   botRunsHere,
   type EnvironmentId,
-  isBotMemoryMaintenanceTask,
   type OrchestrationV2LinkOrigin,
   type OrchestratorMcpImportedMessage,
   type ProviderInteractionMode,
@@ -151,8 +150,9 @@ export class BotMove extends Context.Service<
   }
 >()("t3/bots/BotMove") {}
 
+// Memory upkeep tasks move too: the bot's folder carries the markers that say they exist.
 const portableTask = (task: ScheduledTask): BotMovedTask | undefined =>
-  isBotMemoryMaintenanceTask(task) || task.schedule.type === "webhook"
+  task.schedule.type === "webhook"
     ? undefined
     : {
         id: task.id,

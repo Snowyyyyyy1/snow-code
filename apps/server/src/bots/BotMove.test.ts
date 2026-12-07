@@ -425,6 +425,7 @@ describe("BotMove", () => {
         assert.deepEqual(
           [...b.host.tasks.values()].map((entry) => [entry.id, entry.enabled]).toSorted(),
           [
+            [botMemoryReviewTaskId(bot.id), true],
             ["scheduled-task:off", false],
             ["scheduled-task:on", true],
           ],
@@ -465,11 +466,10 @@ describe("BotMove", () => {
           Effect.flatMap(BotMemoryStore.BotMemoryStore, (store) => store.list(bot.id)),
         );
         assert.deepEqual(homeMemories.map((entry) => entry.slug).toSorted(), ["likes-tea", "trip"]);
-        assert.isTrue(
-          [...a.host.tasks.values()].some(
-            (entry) => entry.id === "scheduled-task:on" && entry.enabled,
-          ),
-        );
+        // Its tasks run here again, its memory review among them.
+        for (const id of ["scheduled-task:on", botMemoryReviewTaskId(bot.id)]) {
+          assert.isTrue(a.host.tasks.get(id)?.enabled, id);
+        }
         yield* assertRefusesWrites(b, back);
         // The copy the return replaced is kept beside the move, once.
         const aDir = yield* a.run(Effect.map(ServerConfig.ServerConfig, (c) => c.botsDir));
