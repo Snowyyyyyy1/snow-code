@@ -63,3 +63,7 @@ Android artwork is instead rendered from the same Icon Composer SVG sources by
   artwork (blueprint grid and annotations; night sky and clouds). Production uses a solid color.
 
 Rerun the export after changing a layer SVG.
+
+## License
+
+Snow Code brand icons and visual assets in this directory are All Rights Reserved and are excluded from the repository root MIT license. See [`./LICENSE`](./LICENSE) and [`../BRAND_AND_ASSETS_LICENSE.md`](../BRAND_AND_ASSETS_LICENSE.md).

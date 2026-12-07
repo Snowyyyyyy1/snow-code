@@ -24,4 +24,6 @@ Snow Code 在本机运行编码 agent（Claude Code、Codex、ACP 系等），�
 
 ## 许可
 
-源代码使用 [MIT License](./LICENSE)，与上游相同。MIT 许可只覆盖源代码，不授予 T3 Tools, Inc. 商标、名称或图标的任何权利，详见 [TRADEMARK.md](./TRADEMARK.md)。
+- **源代码**：采用 [MIT License](./LICENSE)（与上游一致）。
+- **Snow Code 品牌与原创美术资源**：Snow Code 的品牌名称、雪花图标与原创美术资源保留所有权利（All Rights Reserved），不属于 MIT 许可范围，未经书面许可不得用于第三方发行版、二次打包或商业用途，详见 [BRAND_AND_ASSETS_LICENSE.md](./BRAND_AND_ASSETS_LICENSE.md)。
+- **上游商标与原有素材**：MIT 许可同样不授予 T3 Tools, Inc. 商标、名称或原有素材的任何权利，详见 [TRADEMARK.md](./TRADEMARK.md)。
