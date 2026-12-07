@@ -1,6 +1,5 @@
 import {
   BotError,
-  botDispatchedTag,
   botThreadTag,
   CommandId,
   isRuntimeModeAbove,
@@ -37,15 +36,13 @@ export const layer = Layer.effect(
       Effect.mapError(failed("The bot's project could not be prepared here.")),
     );
 
+    // Threads a bot opened are project threads: they run wherever the bot lives.
     const busyShells = (botId: Parameters<BotMoveHost["Service"]["busyThreads"]>[0]) =>
       projections.getShellSnapshot().pipe(
         Effect.map((snapshot) =>
           snapshot.threads.filter(
             (shell) =>
-              shell.activeRunId !== null &&
-              (shell.tags ?? []).some(
-                (tag) => tag === botThreadTag(botId) || tag === botDispatchedTag(botId),
-              ),
+              shell.activeRunId !== null && (shell.tags ?? []).includes(botThreadTag(botId)),
           ),
         ),
         // Waiting is a courtesy: once moving, the bot's data refuses writes whatever still runs.

@@ -44,6 +44,8 @@ interface FakeHost {
   >;
   readonly tasks: Map<string, ScheduledTask>;
   readonly busy: Set<BotId>;
+  /** Bots whose main thread holds a queued message, which starts once the running turn ends. */
+  readonly queued: Set<BotId>;
   imports: number;
 }
 
@@ -76,11 +78,25 @@ const MAIN_MESSAGES: ReadonlyArray<OrchestratorMcpImportedMessage> = [
 ];
 
 const fakeHost = (): { host: FakeHost; service: BotMove.BotMoveHost["Service"] } => {
-  const host: FakeHost = { threads: new Map(), tasks: new Map(), busy: new Set(), imports: 0 };
+  const host: FakeHost = {
+    threads: new Map(),
+    tasks: new Map(),
+    busy: new Set(),
+    queued: new Set(),
+    imports: 0,
+  };
   const service = BotMove.BotMoveHost.of({
     busyThreads: (botId) =>
       Effect.sync(() => (host.busy.has(botId) ? [ThreadId.make(`thread:busy:${botId}`)] : [])),
-    stopTurns: (botId) => Effect.sync(() => void host.busy.delete(botId)),
+    stopTurns: (botId) =>
+      Effect.sync(() => {
+        const moving = [...host.threads.values()].some(
+          (thread) => thread.handoff?.state === "departing",
+        );
+        // A thread on its way out starts nothing more, as the orchestrator does.
+        if (host.queued.delete(botId) && !moving) return;
+        host.busy.delete(botId);
+      }),
     conversation: (threadId) => Effect.sync(() => host.threads.get(threadId)?.messages ?? []),
     markMainThread: (input) =>
       Effect.sync(() => {
@@ -583,6 +599,20 @@ describe("BotMove", () => {
 
         const moved = yield* move(a, { id: bot.id, environmentId: b.id, whenBusy: "stop" });
         assert.equal(moved.home?.state, "moved");
+      }),
+    ),
+  );
+
+  it.effect("stops a reply with a message queued behind it, and moves the bot", () =>
+    withNetwork(({ a, b }) =>
+      Effect.gen(function* () {
+        const bot = yield* seedBot(a);
+        a.host.busy.add(bot.id);
+        a.host.queued.add(bot.id);
+
+        const moved = yield* move(a, { id: bot.id, environmentId: b.id, whenBusy: "stop" });
+        assert.equal(moved.home?.state, "moved");
+        assert.isFalse(a.host.busy.has(bot.id));
       }),
     ),
   );

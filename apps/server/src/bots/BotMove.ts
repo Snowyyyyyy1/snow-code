@@ -209,20 +209,18 @@ const make = Effect.gen(function* () {
     new BotMoveError({ reason, message, ...(botId === undefined ? {} : { botId }) });
   const fromBotError = (error: BotError) => fail("failed", error.message, error.botId);
 
-  /** The bot is idle, after waiting for or stopping its turns when asked. */
-  const settleBusy = Effect.fn("BotMove.settleBusy")(function* (
+  const idle = (botId: BotId) => Effect.map(host.busyThreads(botId), (busy) => busy.length === 0);
+
+  /** Whether the bot's turns all end within `limit`. */
+  const idleWithin = Effect.fn("BotMove.idleWithin")(function* (
     botId: BotId,
-    whenBusy: BotMoveInput["whenBusy"],
+    limit: Duration.Duration,
   ) {
-    const idle = Effect.map(host.busyThreads(botId), (busy) => busy.length === 0);
-    if (yield* idle) return true;
-    if (whenBusy === undefined) return false;
-    if (whenBusy === "stop") yield* host.stopTurns(botId);
     const untilIdle = Effect.gen(function* () {
-      while (!(yield* idle)) yield* Effect.sleep(BUSY_POLL);
+      while (!(yield* idle(botId))) yield* Effect.sleep(BUSY_POLL);
     });
     return yield* untilIdle.pipe(
-      Effect.timeoutOption(whenBusy === "stop" ? STOP_WAIT : BUSY_WAIT),
+      Effect.timeoutOption(limit),
       Effect.map((done) => done._tag === "Some"),
     );
   });
@@ -344,7 +342,14 @@ const make = Effect.gen(function* () {
         `${bot.displayName} is still replying. Wait for it to finish, or stop it, then move it.`,
         bot.id,
       );
-    if (!(yield* settleBusy(bot.id, input.whenBusy))) return yield* busy();
+    // Stopping waits until the main thread takes no turns: a queued message would start next.
+    const ready =
+      input.whenBusy === "stop"
+        ? true
+        : input.whenBusy === "wait"
+          ? yield* idleWithin(bot.id, BUSY_WAIT)
+          : yield* idle(bot.id);
+    if (!ready) return yield* busy();
     return yield* lock.withPermits(1)(
       Effect.gen(function* () {
         const home: BotHomeElsewhere = {
@@ -356,13 +361,16 @@ const make = Effect.gen(function* () {
         };
         // From here no write to the bot lands: what is packed next is all there is.
         const moving = yield* store.setHome(bot.id, home);
-        if ((yield* host.busyThreads(bot.id)).length > 0) {
-          yield* store.setHome(bot.id, null);
-          return yield* busy();
-        }
         yield* host
           .markMainThread({ threadId: mainThreadId, home, state: "moving" })
           .pipe(Effect.tapError(() => store.setHome(moving.id, null).pipe(Effect.ignore)));
+        if (input.whenBusy === "stop") yield* host.stopTurns(bot.id);
+        const settled =
+          input.whenBusy === "stop" ? yield* idleWithin(bot.id, STOP_WAIT) : yield* idle(bot.id);
+        if (!settled) {
+          yield* clearMove(moving);
+          return yield* busy();
+        }
         return yield* depart(bot.id);
       }),
     );
