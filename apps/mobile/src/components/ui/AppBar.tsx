@@ -168,8 +168,6 @@ export function AppBar(props: AppBarProps) {
           ...(props.guardBack ? { gestureEnabled: false } : undefined),
           title: props.title,
           unstable_headerSubtitle: props.subtitle || undefined,
-          // UIKit draws the custom view in place of both title and subtitle.
-          ...(props.titleContent ? { headerTitle: () => props.titleContent } : undefined),
           ...(props.matchSearchSurface
             ? { contentStyle: { backgroundColor: themeVariables["--color-sheet-solid"] } }
             : undefined),
@@ -227,7 +225,7 @@ export function AppBar(props: AppBarProps) {
             onPress={props.onClose}
           />
         </Toolbar>
-      ) : rootBack || splitBack || sidebarToggle || compose ? (
+      ) : rootBack || splitBack || sidebarToggle || compose || props.backAccessory ? (
         <Toolbar placement="left">
           {rootBack ? (
             <ScreenHeaderButton
@@ -256,6 +254,7 @@ export function AppBar(props: AppBarProps) {
               separateBackground
             />
           ) : null}
+          {props.backAccessory ? <Toolbar.Custom>{props.backAccessory}</Toolbar.Custom> : null}
         </Toolbar>
       ) : null}
       {actions.length ||

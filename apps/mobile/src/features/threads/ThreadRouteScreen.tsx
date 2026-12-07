@@ -30,6 +30,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
+  type Bot,
   type BotId,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
@@ -137,7 +138,7 @@ import {
   type ThreadUnavailableReason,
 } from "./thread-route-hydration";
 import { ThreadHeader } from "./ThreadHeader";
-import { BotThreadHeaderTitle } from "../bots/BotThreadHeaderTitle";
+import { BotThreadHeaderAvatar, BotThreadHeaderTitle } from "../bots/BotThreadHeaderTitle";
 import { openBotSettings } from "../settings/botEditorState";
 import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
 import {
@@ -659,7 +660,10 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
 }
 
 function ThreadRouteHeader(
-  props: Omit<ComponentProps<typeof ThreadHeader>, "subtitle" | "titleContent"> & {
+  props: Omit<
+    ComponentProps<typeof ThreadHeader>,
+    "subtitle" | "titleContent" | "backAccessory"
+  > & {
     readonly project: EnvironmentProject | null;
     readonly statusLabel: string | null;
     readonly environmentLabel: string | null;
@@ -678,19 +682,21 @@ function ThreadRouteHeader(
     : null;
   const subtitle =
     statusLabel ?? [projectTitle, environmentLabel, originLabel].filter(Boolean).join(" · ");
+  const openBot = (bot: Bot) => {
+    if (mainThreadBot) openBotSettings(navigation, mainThreadBot.environmentId, bot);
+  };
+  // iOS shows the avatar beside Back, Android in place of the title; each ignores the other.
   return (
     <ThreadHeader
       {...headerProps}
       subtitle={subtitle}
       titleContent={
         mainThreadBot ? (
-          <BotThreadHeaderTitle
-            environmentId={mainThreadBot.environmentId}
-            botId={mainThreadBot.botId}
-            subtitle={subtitle}
-            onOpen={(bot) => openBotSettings(navigation, mainThreadBot.environmentId, bot)}
-          />
+          <BotThreadHeaderTitle {...mainThreadBot} subtitle={subtitle} onOpen={openBot} />
         ) : undefined
+      }
+      backAccessory={
+        mainThreadBot ? <BotThreadHeaderAvatar {...mainThreadBot} onOpen={openBot} /> : undefined
       }
     />
   );

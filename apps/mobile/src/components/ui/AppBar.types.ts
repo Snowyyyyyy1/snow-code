@@ -1,4 +1,4 @@
-import type { ReactNode, RefObject } from "react";
+import type { ReactElement, ReactNode, RefObject } from "react";
 import type { ColorValue, TextInputInstance } from "react-native";
 import type { AppSymbolName } from "./AppSymbol";
 
@@ -79,10 +79,7 @@ export interface AppBarSearch {
 
 export interface AppBarProps {
   readonly title: string;
-  /**
-   * Replaces the title text, such as the brand title. iOS draws it in place of the subtitle too,
-   * and redraws it only when `optionsVersion` changes, so it should read its own live data.
-   */
+  /** Android: replaces the title text, such as the brand title. iOS ignores it. */
   readonly titleContent?: ReactNode;
   readonly subtitle?: string | null;
   readonly actions?: ReadonlyArray<AppBarAction>;
@@ -132,6 +129,11 @@ export interface AppBarProps {
   };
   readonly hideBottomBorder?: boolean;
   readonly trailing?: ReactNode;
+  /**
+   * iOS: a custom item after Back, such as a bot's avatar, where UIKit never hides or overlaps it
+   * as it does a crowded title. Android ignores it.
+   */
+  readonly backAccessory?: ReactElement;
   readonly matchSearchSurface?: boolean;
   readonly optionsVersion?: unknown;
 }
