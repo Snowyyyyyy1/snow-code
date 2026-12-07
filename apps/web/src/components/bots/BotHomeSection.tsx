@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { isBotMoveBusyRefusal } from "@t3tools/client-runtime/bots";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
@@ -31,12 +32,6 @@ import {
 import { Radio, RadioGroup } from "../ui/radio-group";
 import { Spinner } from "../ui/spinner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-
-const isBusyRefusal = (error: unknown) =>
-  typeof error === "object" &&
-  error !== null &&
-  (error as { readonly _tag?: unknown })._tag === "BotMoveError" &&
-  (error as { readonly reason?: unknown }).reason === "busy";
 
 /**
  * Which computer runs the bot: a way to move it to a linked one, the move while it is under way
@@ -185,7 +180,7 @@ function BotMoveDialog({
     setPending(false);
     if (outcome._tag === "Failure") {
       if (isAtomCommandInterrupted(outcome)) return;
-      if (isBusyRefusal(squashAtomCommandFailure(outcome))) {
+      if (isBotMoveBusyRefusal(squashAtomCommandFailure(outcome))) {
         setBusy(true);
         return;
       }

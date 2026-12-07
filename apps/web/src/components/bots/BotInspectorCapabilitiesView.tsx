@@ -1,4 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  botToolPermissionEntries,
+  formatAllowlistItems,
+  parseAllowlistItems,
+} from "@t3tools/client-runtime/bots";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import type {
   Bot,
@@ -22,11 +27,6 @@ import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Textarea } from "../ui/textarea";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import {
-  botToolPermissionEntries,
-  formatAllowlistItems,
-  parseAllowlistItems,
-} from "./botInspector.logic";
 
 const CAPABILITY_MODE_LABELS: Record<BotCapabilityMode, string> = {
   inherit: msg("Inherit"),

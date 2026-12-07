@@ -9,9 +9,12 @@ import {
   BotMemoryEntry,
   type BotMemoryKey,
   type BotMemoryType,
+  type BotToolPermission,
   type BotUpdateInput,
   type ModelSelection,
+  type ScheduledTask,
   botIdFromThreadTags,
+  botMemoryMaintenanceTaskKind,
   botRunsHere,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -285,4 +288,64 @@ export function botMemoryEntryFromDraft(
       ...(draft.pinned === true ? { pinned: true } : {}),
     }),
   );
+}
+
+/** Names typed as a list, split on commas and new lines, trimmed and without repeats. */
+export function parseAllowlistItems(raw: string): Array<string> {
+  const seen = new Set<string>();
+  const items: Array<string> = [];
+  for (const part of raw.split(/[\n,]+/)) {
+    const trimmed = part.trim();
+    if (trimmed.length === 0 || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    items.push(trimmed);
+  }
+  return items;
+}
+
+export function formatAllowlistItems(items: ReadonlyArray<string>): string {
+  return items.join(", ");
+}
+
+export function botToolPermissionEntries(
+  permissions: Bot["toolPermissions"],
+): ReadonlyArray<readonly [string, BotToolPermission]> {
+  return Object.entries(permissions).sort(([left], [right]) => left.localeCompare(right));
+}
+
+/** The server refused a move because the bot is replying; the client offers to wait or stop. */
+export function isBotMoveBusyRefusal(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { readonly _tag?: unknown })._tag === "BotMoveError" &&
+    (error as { readonly reason?: unknown }).reason === "busy"
+  );
+}
+
+export interface BotMemoryMaintenance {
+  readonly tasks: ReadonlyArray<ScheduledTask>;
+  readonly review: ScheduledTask | null;
+  readonly tidy: ScheduledTask | null;
+  /** On while either task runs on its schedule; one switch turns both on or off. */
+  readonly enabled: boolean;
+  /** Every task is held by a policy, so the switch cannot change them. */
+  readonly blocked: boolean;
+}
+
+/** The two system tasks that review a bot's chats and tidy its memories. */
+export function botMemoryMaintenance(
+  tasks: ReadonlyArray<ScheduledTask>,
+  botId: BotId,
+): BotMemoryMaintenance {
+  const own = tasks.filter(
+    (task) => task.botId === botId && botMemoryMaintenanceTaskKind(task) !== null,
+  );
+  return {
+    tasks: own,
+    review: own.find((task) => botMemoryMaintenanceTaskKind(task) === "review") ?? null,
+    tidy: own.find((task) => botMemoryMaintenanceTaskKind(task) === "tidy") ?? null,
+    enabled: own.some((task) => task.enabled),
+    blocked: own.every((task) => task.blockedByPolicy !== undefined),
+  };
 }

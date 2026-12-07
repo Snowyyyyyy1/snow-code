@@ -8,22 +8,21 @@ import {
   type BotDraft,
   botCreateFromDraft,
   botDraftsEqual,
-  botToDraft,
   botUpdateFromDraft,
-  emptyBotDraft,
   modelChainDraftEntry,
   moveModelChainEntry,
 } from "@t3tools/client-runtime/bots";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   AuthOrchestrationOperateScope,
+  type BotAvatarMaterial,
+  botAvatarMaterial,
   DEFAULT_RUNTIME_MODE,
   isBotMemoryMaintenanceTask,
   type Bot,
   type BotId,
   type EnvironmentId,
 } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
 import { useGT } from "gt-react-native";
 import { useRef, useState, type ReactNode } from "react";
 import { Pressable, TextInput as RNTextInput, View } from "react-native";
@@ -44,7 +43,6 @@ import { m } from "../../i18n/messages";
 import { cn } from "../../lib/cn";
 import { buildModelOptions, groupByProvider, type ModelOption } from "../../lib/modelOptions";
 import { resolveProviderOptionDescriptors } from "../../lib/providerOptions";
-import { appAtomRegistry } from "../../state/atom-registry";
 import { useEnvironmentBots } from "../../state/bots";
 import { useEnvironmentServerConfig } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
@@ -60,16 +58,23 @@ import { SettingsBotSizeSection } from "./SettingsBotSizeSection";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsTextFieldRow } from "./components/SettingsTextFieldRow";
 import {
-  type BotAvatarChoice,
   type BotAvatarKind,
-  botAvatarChoice,
   botAvatarProblem,
   chooseBotAvatarKind,
   chooseBotPicture,
   removeBotPicture,
 } from "./botAvatarChoice";
+import {
+  type BotEditor,
+  botEditorAtom,
+  openBotEditor,
+  updateBotAvatar,
+  updateBotDraft,
+} from "./botEditorState";
 import { failureMessage } from "./botCommandFailure";
 import { useScheduledTaskEditor } from "./scheduled-task-editor";
+import { SettingsBotHomeSection } from "./SettingsBotHomeSection";
+import { BotMemorySection } from "./SettingsBotMemoryRouteScreens";
 import { BotImportSection, EnvironmentBotGroups } from "./SettingsBotGroupsRouteScreens";
 import { editDraft } from "./scheduledTaskDraft";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
@@ -78,55 +83,10 @@ type BotRoutes = {
   SettingsBotEdit: undefined;
   SettingsBotModel: { readonly index: number };
   SettingsBotMemory: { readonly environmentId: EnvironmentId; readonly botId: BotId };
+  SettingsBotCapabilities: { readonly environmentId: EnvironmentId; readonly botId: BotId };
   SettingsScheduledTasks: undefined;
   SettingsScheduledTaskEdit: undefined;
 };
-
-type BotEditor = {
-  readonly environmentId: EnvironmentId;
-  /** The bot as it was opened, or null while creating one. */
-  readonly bot: Bot | null;
-  readonly initial: BotDraft;
-  readonly draft: BotDraft;
-  readonly avatarChoice: BotAvatarChoice;
-};
-
-// The draft lives in an atom so it survives while the model picker route is on top.
-const botEditorAtom = Atom.make<BotEditor | null>(null).pipe(Atom.keepAlive);
-
-function openBotEditor(environmentId: EnvironmentId, bot: Bot | null) {
-  const draft = bot ? botToDraft(bot) : emptyBotDraft();
-  appAtomRegistry.set(botEditorAtom, {
-    environmentId,
-    bot,
-    initial: draft,
-    draft,
-    avatarChoice: botAvatarChoice(draft.avatar),
-  });
-}
-
-function updateBotDraft(update: (draft: BotDraft) => BotDraft) {
-  const editor = appAtomRegistry.get(botEditorAtom);
-  if (editor) appAtomRegistry.set(botEditorAtom, { ...editor, draft: update(editor.draft) });
-}
-
-/** Changes the avatar of the edit that `initial` opened; a later edit is left alone. */
-function updateBotAvatar(
-  initial: BotDraft,
-  update: (
-    choice: BotAvatarChoice,
-    avatar: BotDraft["avatar"],
-  ) => { readonly choice: BotAvatarChoice; readonly avatar: BotDraft["avatar"] },
-) {
-  const editor = appAtomRegistry.get(botEditorAtom);
-  if (editor?.initial !== initial) return;
-  const next = update(editor.avatarChoice, editor.draft.avatar);
-  appAtomRegistry.set(botEditorAtom, {
-    ...editor,
-    avatarChoice: next.choice,
-    draft: { ...editor.draft, avatar: next.avatar },
-  });
-}
 
 export function SettingsBotsRouteScreen() {
   const gt = useGT();
@@ -281,6 +241,9 @@ function BotForm({
   const gt = useGT();
   const navigation = useNavigation<NativeStackNavigationProp<BotRoutes>>();
   const { environmentId, bot, draft } = editor;
+  // The editor keeps the bot as opened; where it runs follows the server.
+  const liveBot =
+    useEnvironmentBots(environmentId)?.find((candidate) => candidate.id === bot?.id) ?? bot;
   const canWrite = useAtomValue(serverEnvironment.updateBot.permissionAtom(environmentId));
   const create = useAtomCommand(serverEnvironment.createBot, { reportFailure: false });
   const update = useAtomCommand(serverEnvironment.updateBot, { reportFailure: false });
@@ -360,6 +323,7 @@ function BotForm({
   return (
     <View className="gap-5">
       <View className="gap-5" pointerEvents={saving ? "none" : "auto"}>
+        {liveBot ? <SettingsBotHomeSection environmentId={environmentId} bot={liveBot} /> : null}
         <SettingsSection
           title={gt({ context: "section heading for a bot's name and avatar" })`Bot`}
           footer={
@@ -430,20 +394,25 @@ function BotForm({
 
         {bot ? (
           <>
-            <BotScheduledTasksSection environmentId={environmentId} botId={bot.id} />
-            <BotImportSection environmentId={environmentId} bot={bot} />
-            <SettingsSection
-              title={gt({ context: "a bot's saved facts, not RAM" })`Memory`}
-              footer={gt`Facts the bot saved, which you can read, change and delete.`}
-            >
+            <BotMemorySection
+              environmentId={environmentId}
+              botId={bot.id}
+              onOpenMemory={() =>
+                navigation.navigate("SettingsBotMemory", { environmentId, botId: bot.id })
+              }
+            />
+            <SettingsSection>
               <ListRow
-                icon="brain"
-                label={gt`Open memory`}
+                icon="wrench.and.screwdriver"
+                label={gt`Skills & Tools`}
+                description={gt`Skills, MCP servers, and tool permissions`}
                 onPress={() =>
-                  navigation.navigate("SettingsBotMemory", { environmentId, botId: bot.id })
+                  navigation.navigate("SettingsBotCapabilities", { environmentId, botId: bot.id })
                 }
               />
             </SettingsSection>
+            <BotScheduledTasksSection environmentId={environmentId} botId={bot.id} />
+            <BotImportSection environmentId={environmentId} bot={bot} />
           </>
         ) : null}
       </View>
@@ -674,8 +643,22 @@ function CharacterAvatarPicker(props: {
   const { renderer } = props;
   const shape = props.avatar?.shape ?? renderer.shapes[0]?.id ?? "";
   const color = props.avatar?.color ?? renderer.colors[0]?.id ?? "";
-  // This app draws every material solid, but an edit here keeps the one picked elsewhere.
+  // This app draws every material solid; the one picked here shows where clients draw it.
   const material = props.avatar?.material === undefined ? {} : { material: props.avatar.material };
+  const materials: Array<{ readonly value: BotAvatarMaterial; readonly label: string }> = [
+    {
+      value: "solid",
+      label: gt({ context: "bot avatar material: the character's own drawing" })`Solid`,
+    },
+    {
+      value: "ascii",
+      label: gt({ context: "bot avatar material: drawn in ASCII characters" })`ASCII`,
+    },
+    {
+      value: "braille",
+      label: gt({ context: "bot avatar material: drawn in braille dots" })`Braille`,
+    },
+  ];
   return (
     <View className="gap-3">
       <View
@@ -707,6 +690,15 @@ function CharacterAvatarPicker(props: {
         selected={color}
         disabled={props.disabled}
         onSelect={(next) => props.onChange({ kind: "character", shape, color: next, ...material })}
+      />
+      <SegmentedControl
+        variant="card"
+        size="compact"
+        options={materials}
+        selected={props.avatar ? botAvatarMaterial(props.avatar) : "solid"}
+        onSelect={(next) => {
+          if (!props.disabled) props.onChange({ kind: "character", shape, color, material: next });
+        }}
       />
     </View>
   );

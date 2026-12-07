@@ -79,7 +79,10 @@ export interface AppBarSearch {
 
 export interface AppBarProps {
   readonly title: string;
-  /** Android: replaces the title text, such as the brand title. iOS ignores it. */
+  /**
+   * Replaces the title text, such as the brand title. iOS draws it in place of the subtitle too,
+   * and redraws it only when `optionsVersion` changes, so it should read its own live data.
+   */
   readonly titleContent?: ReactNode;
   readonly subtitle?: string | null;
   readonly actions?: ReadonlyArray<AppBarAction>;

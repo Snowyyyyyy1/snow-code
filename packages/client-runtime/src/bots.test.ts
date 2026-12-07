@@ -26,6 +26,7 @@ import {
   modelChainDraftEntry,
   moveModelChainEntry,
   newBotMemorySlug,
+  parseAllowlistItems,
   sortBots,
   threadBot,
   toggleBotGroupMember,
@@ -311,5 +312,11 @@ describe("botLabel", () => {
   it("puts an emoji avatar before the name, and shows an image avatar's bot by name", () => {
     expect(botLabel(SCOUT)).toBe("🦉 Scout");
     expect(botLabel({ ...SCOUT, avatar: { kind: "image", assetId: "asset" } })).toBe("Scout");
+  });
+});
+
+describe("parseAllowlistItems", () => {
+  it("parses and deduplicates allowlist entries", () => {
+    expect(parseAllowlistItems("github, linear\ngithub,  ")).toEqual(["github", "linear"]);
   });
 });

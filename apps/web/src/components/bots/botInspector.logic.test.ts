@@ -9,7 +9,6 @@ import {
   filterBotMemories,
   formatByteSize,
   groupBotMemories,
-  parseAllowlistItems,
   renderBotMemoryIndex,
 } from "./botInspector.logic";
 
@@ -43,10 +42,6 @@ describe("botInspector.logic", () => {
     const grouped = groupBotMemories(SAMPLE_MEMORIES);
     expect(grouped.pinned.map((entry) => entry.slug)).toEqual(["name-rule"]);
     expect(grouped.searchable.map((entry) => entry.slug)).toEqual(["t3code-branch"]);
-  });
-
-  it("parses and deduplicates allowlist entries", () => {
-    expect(parseAllowlistItems("github, linear\ngithub,  ")).toEqual(["github", "linear"]);
   });
 
   it("counts custom capability allowlists and tool permission rules", () => {
