@@ -47,7 +47,9 @@ This policy covers the following Snow Code brand elements and original artwork (
 
 ### 3. Original bot character and motion artwork
 
-- All original bot character designs, illustrations, avatar artwork, custom morph glyphs, bodies, facial expressions, and animation or motion assets created by or for Snow Code, including original Snow Code character assets maintained in external or private character packs outside this public repository.
+- Original bot character designs, illustrations, avatar artwork, custom morph glyphs, bodies, facial expressions, and animation or motion assets that Snowyy created for Snow Code.
+
+**Not covered: the default bot character.** The default bot character and its look (its design, art, motion, and the renderer that draws it), kept in `private/character` outside this public repository, come from a third party. This policy does not cover them, and Snow Code claims no rights in them. They remain the property of their rights holders.
 
 ## Permitted Uses
 
@@ -74,7 +76,7 @@ If you publish or distribute a fork, modified build, or derivative project based
 This policy does not claim ownership over upstream or third-party assets present in the repository or ecosystem:
 
 - **Upstream T3 Tools, Inc. assets:** Snow Code is an unofficial fork of T3 Code. T3 Code trademarks, wordmarks, and remaining unmodified upstream artwork (including `TRADEMARK.md`, `apps/desktop/resources/dmg/dmg-background-*.svg`, `apps/docs/public/logo.svg`, `assets/dev/app-icon.icon/Assets/background.svg`, `apps/mobile/assets/widget/T3Mark.svg`, and unmodified T3 assets under `apps/mobile-nitro/`) remain the property of T3 Tools, Inc. See [`TRADEMARK.md`](./TRADEMARK.md).
-- **Third-party marks, icons, fonts, and engines:** Logos and marks of third-party providers, platforms, and tools (such as Claude/Anthropic, OpenAI/ChatGPT/Codex, Google/Gemini/Antigravity, xAI/Grok, Cursor, GitHub, GitLab, Bitbucket, Azure DevOps, Forgejo, Linear, and others), third-party icon packs (such as `apps/mobile/assets/file-icons/` and Tabler icons), bundled fonts (see `apps/mobile/assets/fonts/THIRD_PARTY_NOTICES.md`), and any third-party character rendering engines or third-party animation assets remain the property of their respective rights holders and are subject to their respective licenses and trademark policies.
+- **Third-party marks, icons, fonts, and engines:** Logos and marks of third-party providers, platforms, and tools (such as Claude/Anthropic, OpenAI/ChatGPT/Codex, Google/Gemini/Antigravity, xAI/Grok, Cursor, GitHub, GitLab, Bitbucket, Azure DevOps, Forgejo, Linear, and others), third-party icon packs (such as `apps/mobile/assets/file-icons/` and Tabler icons), bundled fonts (see `apps/mobile/assets/fonts/THIRD_PARTY_NOTICES.md`), and any third-party character rendering engines or third-party animation assets (including the default bot character in `private/character`) remain the property of their respective rights holders and are subject to their respective licenses and trademark policies.
 
 ## Contact and Permissions
 
