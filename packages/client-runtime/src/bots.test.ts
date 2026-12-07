@@ -1,6 +1,8 @@
 import {
   type Bot,
   botDispatchedTag,
+  botGroupThreadTag,
+  BotGroupId,
   BotId,
   botThreadTag,
   type ModelSelection,
@@ -28,6 +30,7 @@ import {
   newBotMemorySlug,
   sortBots,
   threadBot,
+  threadFollowUpBehavior,
   toggleBotGroupMember,
 } from "./bots.ts";
 import type { EnvironmentThreadShell } from "./state/models.ts";
@@ -79,6 +82,28 @@ describe("threadBot", () => {
     expect(threadBot([ALPHA], [botDispatchedTag(ALPHA.id)])).toBeNull();
     expect(threadBot([ALPHA], [botThreadTag(GAMMA.id)])).toBeNull();
     expect(threadBot(null, [botThreadTag(ALPHA.id)])).toBeNull();
+  });
+});
+
+describe("threadFollowUpBehavior", () => {
+  const defaults = { project: "steer", bot: "queue" } as const;
+  const GROUP = BotGroupId.make("00000000-0000-4000-8000-0000000000aa");
+
+  it("queues in a bot's thread and in a group chat by default", () => {
+    expect(threadFollowUpBehavior([botThreadTag(ALPHA.id)], defaults)).toBe("queue");
+    expect(threadFollowUpBehavior([botGroupThreadTag(GROUP)], defaults)).toBe("queue");
+  });
+
+  it("gives project threads, including ones a bot dispatched, the project setting", () => {
+    expect(threadFollowUpBehavior(undefined, defaults)).toBe("steer");
+    expect(threadFollowUpBehavior(["pinned"], defaults)).toBe("steer");
+    expect(threadFollowUpBehavior([botDispatchedTag(ALPHA.id)], defaults)).toBe("steer");
+  });
+
+  it("reads each setting apart from the other", () => {
+    const flipped = { project: "queue", bot: "steer" } as const;
+    expect(threadFollowUpBehavior([botThreadTag(ALPHA.id)], flipped)).toBe("steer");
+    expect(threadFollowUpBehavior(["pinned"], flipped)).toBe("queue");
   });
 });
 

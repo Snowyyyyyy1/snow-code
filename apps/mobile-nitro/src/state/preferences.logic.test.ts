@@ -43,6 +43,16 @@ describe("decodePreferences", () => {
     });
   });
 
+  it("gives bot chats their own follow-up default without reading the project setting", () => {
+    const decoded = decodePreferences(JSON.stringify({ followUpBehavior: "steer" }));
+    expect(decoded.followUpBehavior).toBe("steer");
+    expect(decoded.botFollowUpBehavior).toBe("queue");
+    expect(decodePreferences(JSON.stringify({ botFollowUpBehavior: "steer" }))).toEqual({
+      ...DEFAULT_PREFERENCES,
+      botFollowUpBehavior: "steer",
+    });
+  });
+
   it("round-trips what it writes", () => {
     const preferences = {
       language: "de",
@@ -58,6 +68,7 @@ describe("decodePreferences", () => {
       terminalFontSize: 12.5,
       androidNavigationStyle: "one-ui",
       followUpBehavior: "queue",
+      botFollowUpBehavior: "steer",
       composerEnterBehavior: "newline",
       projectGroupingMode: "repository_path",
       threadListFilters: { environmentId: null, projectKey: "repo:github.com/t3/code" },

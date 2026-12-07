@@ -37,7 +37,7 @@ See [images and videos](#images-and-videos-in-messages) for previewing and savin
 
 ## Send while the agent is working
 
-Choose your default follow-up behavior in **Settings → Chat → Follow-up behavior** (per client):
+Choose your default follow-up behavior in **Settings → Chat → Follow-ups** (per client). Project threads and bot chats (a bot's own thread or a group chat) each have their own setting. Project threads steer by default; bot chats queue, so each message gets its own reply.
 
 - **Queue**: Holds the message on the server for the next turn.
 - **Steer**: Injects the message into the running turn (when supported by the agent).

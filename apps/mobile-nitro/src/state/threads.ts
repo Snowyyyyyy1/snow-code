@@ -2,6 +2,7 @@ import {
   type ActiveTurnComposerAction,
   resolveComposerDispatchMode,
 } from "@t3tools/client-runtime/state/composer-dispatch";
+import { threadFollowUpBehavior } from "@t3tools/client-runtime/bots";
 import { createEnvironmentProjectAtoms } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
@@ -164,6 +165,7 @@ export function sendMessage(
   const modelSelection =
     pick && !modelSelectionsEqual(pick, thread.projection.thread.modelSelection) ? pick : undefined;
   const running = thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status));
+  const preferences = readPreferences();
   // Queued, since steering a running turn with a compaction is rejected.
   const dispatchMode = input.compactFirst
     ? ("queue" as const)
@@ -172,7 +174,10 @@ export function sendMessage(
       : resolveComposerDispatchMode({
           running,
           alternateModifier: false,
-          activeTurnDefault: readPreferences().followUpBehavior,
+          activeTurnDefault: threadFollowUpBehavior(thread.projection.thread.tags, {
+            project: preferences.followUpBehavior,
+            bot: preferences.botFollowUpBehavior,
+          }),
           ...(input.canSteer === undefined ? {} : { canSteer: input.canSteer }),
         });
   const runtimeMode = settings.runtimeMode ?? thread.projection.thread.runtimeMode;

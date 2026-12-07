@@ -202,23 +202,33 @@ const FOLLOW_UP_OPTIONS: ReadonlyArray<{
   },
 ];
 
+const FOLLOW_UP_SETTINGS: ReadonlyArray<{
+  readonly key: "followUpBehavior" | "botFollowUpBehavior";
+  readonly title: string;
+}> = [
+  { key: "followUpBehavior", title: msg("Project threads") },
+  { key: "botFollowUpBehavior", title: msg("Bot chats") },
+];
+
 export function ChatScreen() {
   const m = useMessages();
   const preferences = useAtomValue(preferencesAtom);
   const preferencesLoaded = useAtomValue(preferencesLoadedAtom);
   return (
     <SettingsPage>
-      <GroupedSection title={m(msg("While the agent is running"))}>
-        {FOLLOW_UP_OPTIONS.map((option) => (
-          <ChoiceRow
-            key={option.behavior}
-            title={m(option.title)}
-            description={m(option.description)}
-            selected={preferences.followUpBehavior === option.behavior}
-            onPress={() => void savePreferences({ followUpBehavior: option.behavior })}
-          />
-        ))}
-      </GroupedSection>
+      {FOLLOW_UP_SETTINGS.map((setting) => (
+        <GroupedSection key={setting.key} title={m(setting.title)}>
+          {FOLLOW_UP_OPTIONS.map((option) => (
+            <ChoiceRow
+              key={option.behavior}
+              title={m(option.title)}
+              description={m(option.description)}
+              selected={preferences[setting.key] === option.behavior}
+              onPress={() => void savePreferences({ [setting.key]: option.behavior })}
+            />
+          ))}
+        </GroupedSection>
+      ))}
       <Note>
         {m(msg("Long-press on send, which uses the other option once, is not available yet."))}
       </Note>

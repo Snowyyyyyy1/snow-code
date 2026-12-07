@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { threadFollowUpBehavior } from "@t3tools/client-runtime/bots";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
 import {
   isProviderSkillUserInvocable,
@@ -483,7 +484,14 @@ export function Composer(props: {
   const [usageOpenedAt, setUsageOpenedAt] = useState<number | null>(null);
   const [resuming, setResuming] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const { followUpBehavior, composerEnterBehavior } = useAtomValue(preferencesAtom);
+  const preferences = useAtomValue(preferencesAtom);
+  const { composerEnterBehavior } = preferences;
+  const threadTags = useAtomValue(environmentThreadShells.quietThreadShellAtom(props.threadRef))
+    ?.source.tags;
+  const followUpBehavior = threadFollowUpBehavior(threadTags, {
+    project: preferences.followUpBehavior,
+    bot: preferences.botFollowUpBehavior,
+  });
   // The draft's fitted text height, whether it has its own row above the controls (apps/mobile's
   // expanded editor), and the width it had inline, so a draft that fits there collapses again.
   const [textSize, setTextSize] = useState({
