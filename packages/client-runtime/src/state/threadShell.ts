@@ -9,6 +9,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import {
+  isBotMoveId,
   isListedThreadLineage,
   isProviderNativeSubagentThread,
   type OrchestrationV2ThreadShell,
@@ -76,7 +77,8 @@ export function isShownUnderParent(
 /**
  * Keys of the copies that moved threads left behind, where this client also lists the thread
  * they continue as. The two are one conversation, so lists show only where it continues. A copy
- * whose continuation the client cannot list stays, and opening it follows the move.
+ * whose continuation the client cannot list stays, and opening it follows the move. A bot's
+ * former main thread never stays: the bot's own row stands for its conversation wherever it runs.
  */
 export function movedThreadCopyKeys(
   threads: Iterable<
@@ -86,11 +88,16 @@ export function movedThreadCopyKeys(
   >,
 ): ReadonlySet<string> {
   const departed: Array<{ readonly key: string; readonly continuesAs: string }> = [];
+  const botCopies: Array<string> = [];
   const listed = new Set<string>();
   for (const thread of threads) {
     const key = threadKey({ environmentId: thread.environmentId, threadId: thread.id });
     listed.add(key);
     if (thread.handoff?.state === "departed") {
+      if (isBotMoveId(thread.handoff.handoffId)) {
+        botCopies.push(key);
+        continue;
+      }
       departed.push({
         key,
         continuesAs: threadKey({
@@ -100,7 +107,10 @@ export function movedThreadCopyKeys(
       });
     }
   }
-  return new Set(departed.flatMap((copy) => (listed.has(copy.continuesAs) ? [copy.key] : [])));
+  return new Set([
+    ...botCopies,
+    ...departed.flatMap((copy) => (listed.has(copy.continuesAs) ? [copy.key] : [])),
+  ]);
 }
 
 // Subagents, side chats and tasks delegated from a listed parent have no list row,

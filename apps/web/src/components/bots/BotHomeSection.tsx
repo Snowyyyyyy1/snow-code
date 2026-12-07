@@ -1,21 +1,19 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { Bot, BotMoveInput, EnvironmentId } from "@t3tools/contracts";
-import { Link, useNavigate } from "@tanstack/react-router";
+import type { Bot, BotHomeElsewhere, BotMoveInput, EnvironmentId } from "@t3tools/contracts";
+import { Link } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
-import { ArrowUpRightIcon, MonitorUpIcon } from "lucide-react";
+import { MonitorUpIcon } from "lucide-react";
 import { useState } from "react";
 
 import { requestConfirmDialog } from "~/confirmDialog";
-import { useEnvironmentMachines } from "~/state/environments";
+import { useEnvironmentMachines, useEnvironments } from "~/state/environments";
 import { useLinkedEnvironments } from "~/state/peerLinks";
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { buildThreadRouteParams } from "../../threadRoutes";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { failureMessage } from "../settings/botsSettings.logic";
 import { Button } from "../ui/button";
@@ -39,8 +37,29 @@ const isBusyRefusal = (error: unknown) =>
   (error as { readonly reason?: unknown }).reason === "busy";
 
 /**
+ * What holds a move up, in the user's words. `lastError` is written for agents and can carry
+ * link details, so only its reason shows here.
+ */
+function retryNotice(gt: ReturnType<typeof useGT>, home: BotHomeElsewhere, name: string): string {
+  const machine = home.label;
+  if (home.lastError === undefined) return gt`It takes no changes until the move ends.`;
+  switch (home.lastErrorReason) {
+    case "offline":
+    case "no_link":
+      return gt`Can't reach ${{ machine }}. Trying again shortly.`;
+    case "outdated":
+      return gt`${{ machine }} needs an update first. Trying again shortly.`;
+    case "conflict":
+      return gt`${{ machine }} already has its own ${{ name }}. Trying again shortly.`;
+    default:
+      return gt`${{ machine }} has not taken the bot yet. Trying again shortly.`;
+  }
+}
+
+/**
  * Which computer runs the bot: a way to move it to a linked one, the move while it is under way
- * (with a way to keep it here), or, on the copy it left behind, where it runs now.
+ * (with a way to keep it here), or, on the copy it left behind, where it runs now. The bot's
+ * sidebar row opens it there, so the copy only says so.
  */
 export function BotHomeSection({
   environmentId,
@@ -50,11 +69,13 @@ export function BotHomeSection({
   readonly bot: Bot;
 }) {
   const gt = useGT();
-  const navigate = useNavigate();
   const canWrite = useAtomValue(serverEnvironment.moveBot.permissionAtom(environmentId));
   const keepHere = useAtomCommand(serverEnvironment.keepBotHere, { reportFailure: false });
   const [moving, setMoving] = useState(false);
   const home = bot.home;
+  const machine = useEnvironments().environments.find(
+    (environment) => environment.environmentId === environmentId,
+  )?.label;
 
   if (home?.state === "moved") {
     return (
@@ -68,22 +89,6 @@ export function BotHomeSection({
         <p className="text-muted-foreground">
           <T>This copy is read-only.</T>
         </p>
-        {bot.mainThreadId === null ? null : (
-          <Button
-            size="xs"
-            variant="outline"
-            // Its main thread here moved too, and opens where it continues.
-            onClick={() =>
-              void navigate({
-                to: "/$environmentId/$threadId",
-                params: buildThreadRouteParams(scopeThreadRef(environmentId, bot.mainThreadId!)),
-              })
-            }
-          >
-            {gt`Open the bot on ${{ machine: home.label }}`}
-            <ArrowUpRightIcon />
-          </Button>
-        )}
       </div>
     );
   }
@@ -116,11 +121,7 @@ export function BotHomeSection({
           <Spinner size="sm" />
           {gt`Moving to ${{ machine: home.label }}…`}
         </p>
-        <p className="text-muted-foreground">
-          {home.lastError === undefined
-            ? gt`It takes no changes until the move ends.`
-            : gt`${{ machine: home.label }} has not answered: ${{ reason: home.lastError }}. The move tries again by itself.`}
-        </p>
+        <p className="text-muted-foreground">{retryNotice(gt, home, bot.displayName)}</p>
         <Button size="xs" variant="ghost" disabled={!canWrite} onClick={() => void keep()}>
           <T>Keep it on this computer</T>
         </Button>
@@ -133,7 +134,7 @@ export function BotHomeSection({
       <div className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-card/40 px-3 py-2 text-xs">
         <span className="flex min-w-0 items-center gap-2 text-muted-foreground">
           <MonitorUpIcon className="size-3.5 shrink-0" />
-          <T>Runs on this computer</T>
+          {machine === undefined ? <T>Runs on this computer</T> : gt`Runs on ${{ machine }}`}
         </span>
         <Button
           size="xs"

@@ -807,6 +807,20 @@ describe("filterVisibleThreadListThreads", () => {
     expect(filterVisibleThreadListThreads([left, archived]).map((entry) => entry.id)).toEqual([
       "thread-left",
     ]);
+
+    // A bot's former main thread is not listed even where its continuation is not: the bot's
+    // own row stands for it.
+    const formerBotThread = {
+      ...thread(here, "thread-bot-main-before"),
+      handoff: {
+        state: "departed" as const,
+        environmentId: there,
+        handoffId: "bot-move-1",
+        label: "There",
+        threadId: ThreadId.make("thread-bot-main-there"),
+      },
+    };
+    expect(filterVisibleThreadListThreads([formerBotThread])).toEqual([]);
   });
 });
 

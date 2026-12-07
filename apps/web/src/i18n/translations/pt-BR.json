@@ -9364,7 +9364,6 @@
   "55bb7d8e71c3d10d": "Consultando",
   "66bca6cda01cb81d": "Repassando",
   "ada603a773c08be1": ["Este bot agora roda em ", ["machine"]],
-  "23f2da4b9dd49b07": ["Abrir o bot em ", ["machine"]],
   "0c3f2c86715e8b7c": ["Manter ", ["name"], " neste computador?"],
   "d90790be1ab5da21": ["A mudança para ", ["machine"], " para aqui."],
   "1001485f958a097f": [
@@ -9377,13 +9376,7 @@
   "b212835d8403f220": "Manter aqui mesmo assim?",
   "d9990fd34fe6f7bb": "Não foi possível manter o bot aqui",
   "9fc74d4e879282e0": ["Movendo para ", ["machine"], "…"],
-  "9c4f76293d403645": "Não aceita alterações até a mudança terminar.",
-  "d4f69cda5a421ef9": [
-    ["machine"],
-    " não respondeu: ",
-    ["reason"],
-    ". A mudança tenta de novo automaticamente."
-  ],
+  "9d8661ea115638b2": ["Roda em ", ["machine"]],
   "7ba53cc566eb20e7": ["Não foi possível mover ", ["name"], " para ", ["machine"]],
   "0330a19efe6144d2": ["Mover ", ["name"], " para outro computador"],
   "7c45c2cd37f9f754": [["name"], " ainda está respondendo. Esperar terminar ou parar agora?"],
@@ -9392,6 +9385,19 @@
   "c3e397f926592b33": "Computador para executar o bot",
   "66ff7f3696d053b0": "Mover bot",
   "66e4b3e778f6dc5b": ["Mover para ", ["machine"]],
+  "9c4f76293d403645": "Não aceita alterações até a mudança terminar.",
+  "784581dd2c1a3101": ["Não foi possível acessar ", ["machine"], ". Tentando de novo em breve."],
+  "82be9132111765bb": [
+    ["machine"],
+    " precisa de uma atualização primeiro. Tentando de novo em breve."
+  ],
+  "5e0adef5d78ed976": [
+    ["machine"],
+    " já tem um bot chamado ",
+    ["name"],
+    ". Tentando de novo em breve."
+  ],
+  "9731f3cecf1c234e": [["machine"], " ainda não recebeu o bot. Tentando de novo em breve."],
   "5d1159544b797ec8": "Esta cópia é somente leitura.",
   "bb0edfb857a9e1ed": "Manter neste computador",
   "73feb72195466179": "Roda neste computador",
@@ -11028,6 +11034,7 @@
   "2a61b633ec5035a5": "Nenhum agente ainda",
   "04d6a4d2ca010de1": "Mensagens aguardando envio",
   "ac5d49f80442fba6": ["Não enviada: ", ["reason"]],
+  "d9fb5f81e4193e31": "Não enviada",
   "913a53464de2bdb7": "Cancelar o envio desta mensagem",
   "30219b2ec77ebd34": "Aguardando envio",
   "54eaafb9b0e0a582": "Cancelar envio",
@@ -12972,7 +12979,6 @@
   "d498e8e9a32fe62b": "Não foi possível acessar o servidor.",
   "0f6d03b1323bca27": "Algo deu errado. Tente novamente.",
   "7227c80299491e90": "Enviada",
-  "d9fb5f81e4193e31": "Não enviada",
   "480022a9b9a61408": "Este link expirou ou não é válido",
   "514428a5026a2e75": "Peça um novo link ao proprietário. Cada link funciona em um navegador.",
   "df5572b5037fcc00": "Este link expirou",
@@ -21987,6 +21993,12 @@
   "a294d1740aa48375": "Pressione o atalho…",
   "9648647691fbd9e4": "Alterar atalho",
   "5d79960ab601b701": "Escolher atalho",
+  "076be30f130334ed": [["machine"], " · offline"],
+  "ce4caeaf692cbfb2": [
+    "Roda em ",
+    ["machine"],
+    ", que não está conectada. Este é o histórico até agora."
+  ],
   "2fbd421139ce3c29": "Voltar",
   "c4828c33d09ed09c": "Avançar",
   "18600b36873c0a35": "Início do T3 Code",

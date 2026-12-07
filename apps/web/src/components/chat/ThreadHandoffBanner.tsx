@@ -9,12 +9,14 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { type ScopedThreadRef, isBotMoveId } from "@t3tools/contracts";
 import { Navigate, useNavigate } from "@tanstack/react-router";
 import { msg, useGT } from "gt-react";
 import { ArrowUpRightIcon, MonitorUpIcon, TriangleAlertIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
+import { carryDraftPrompt } from "~/lib/carryDraftPrompt";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useConnectedEnvironmentIds } from "~/state/environments";
 import {
@@ -49,7 +51,8 @@ export function threadHandoffSendBlockReason(
 /**
  * Takes the client to where a moved thread continues, so the conversation reads as one thread:
  * its own connection to that machine when it has one, else a view over the link that pairs
- * with the machine by itself.
+ * with the machine by itself. A bot's former main thread stays put without a connection: the
+ * bot's row opened it on purpose, as the history so far while its computer is out of reach.
  */
 export function ThreadHandoffFollower({
   shell,
@@ -59,10 +62,10 @@ export function ThreadHandoffFollower({
   const connected = useConnectedEnvironmentIds();
   const handoff = shell?.handoff;
   if (shell == null || handoff?.state !== "departed") return null;
+  const here = scopeThreadRef(shell.environmentId, shell.id);
   const there = scopeThreadRef(handoff.environmentId, handoff.threadId);
-  return connected.includes(handoff.environmentId) ? (
-    <Navigate to="/$environmentId/$threadId" params={buildThreadRouteParams(there)} replace />
-  ) : (
+  if (connected.includes(handoff.environmentId)) return <FollowThread from={here} to={there} />;
+  return isBotMoveId(handoff.handoffId) ? null : (
     <Navigate
       to="/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId"
       params={linkedThreadRouteParams({ viaEnvironmentId: shell.environmentId, ...there })}
@@ -70,6 +73,27 @@ export function ThreadHandoffFollower({
       replace
     />
   );
+}
+
+/** Opens the thread a conversation continues as, with the unsent text typed here. */
+function FollowThread({
+  from,
+  to,
+}: {
+  readonly from: ScopedThreadRef;
+  readonly to: ScopedThreadRef;
+}) {
+  const navigate = useNavigate();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- redirects the router to where the thread continues, taking its unsent text along
+  useEffect(() => {
+    carryDraftPrompt(from, to);
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(to),
+      replace: true,
+    });
+  }, [from, to, navigate]);
+  return null;
 }
 
 /**

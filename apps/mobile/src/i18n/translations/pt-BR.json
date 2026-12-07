@@ -11013,6 +11013,8 @@
   "ef5edd2b47698b04": "Aguardando sua resposta",
   "214df8e503d486f4": "Falhou",
   "ed38aa2d849431b3": "Concluído",
+  "076be30f130334ed": [["machine"], " · offline"],
+  "53158875ff4da837": ["Em ", ["machine"]],
   "c88ef34de1b2b679": "Esta imagem é grande demais. Escolha uma menor.",
   "b95d1b796e53bf8f": "Fechar navegador",
   "08155183d8929aa3": "Voltar",

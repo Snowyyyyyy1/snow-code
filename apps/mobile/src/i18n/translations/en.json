@@ -10839,6 +10839,8 @@
   "ef5edd2b47698b04": "Waiting for your answer",
   "214df8e503d486f4": "Failed",
   "ed38aa2d849431b3": "Finished",
+  "076be30f130334ed": [["machine"], " · offline"],
+  "53158875ff4da837": ["On ", ["machine"]],
   "c88ef34de1b2b679": "This picture is too large. Pick a smaller one.",
   "b95d1b796e53bf8f": "Close browser",
   "08155183d8929aa3": "Back",

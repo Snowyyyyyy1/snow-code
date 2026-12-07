@@ -1,12 +1,12 @@
 /**
- * [INPUT]: depends on environment bot state, thread shells, relative-time formatting, and bot avatar state.
+ * [INPUT]: depends on the shared botRows merge (via state/bots), saved environment labels, thread shells, relative-time formatting, and bot avatar state.
  * [OUTPUT]: exports BotsThreadGroup for the mobile thread list and sidebar.
- * [POS]: the mobile bot list entry; it summarizes each bot main thread and opens that thread.
+ * [POS]: the mobile bot list entry; one row per bot, which summarizes its main thread on the computer that runs it, names that computer once the bot has moved, and opens the read-only copy here while that computer is offline.
  * [PROTOCOL]: Update this header on change, then check CLAUDE.md
  */
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
-import type { Bot, EnvironmentId } from "@t3tools/contracts";
+import { type BotRow, botRowMachine } from "@t3tools/client-runtime/bots";
 import * as DateTime from "effect/DateTime";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
@@ -20,9 +20,13 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { relativeTime } from "../../lib/time";
 import { useAllEnvironmentBots, useBotActivity } from "../../state/bots";
 import { useThreadShell } from "../../state/entities";
+import { useSavedEnvironmentLabels } from "../../state/use-remote-environment-registry";
 import { BotAvatar, botAvatarStateLabel } from "./BotAvatar";
 
-/** Each bot opens its main thread. Renders nothing while no connected environment has a bot. */
+/**
+ * Each bot opens its main thread where it runs. Renders nothing while no connected environment
+ * has a bot.
+ */
 export function BotsThreadGroup(props: {
   readonly pane: "screen" | "sidebar";
   readonly selectedThreadKey: string | null;
@@ -31,6 +35,7 @@ export function BotsThreadGroup(props: {
   const gt = useGT();
   const [expanded, setExpanded] = useState(true);
   const rows = useAllEnvironmentBots();
+  const labels = useSavedEnvironmentLabels();
   if (rows.length === 0) return null;
   const sidebar = props.pane === "sidebar";
   const muted = sidebar ? "text-drawer-foreground-muted" : "text-foreground-tertiary";
@@ -56,11 +61,11 @@ export function BotsThreadGroup(props: {
         />
       </Pressable>
       {expanded
-        ? rows.map(({ environmentId, bot }) => (
+        ? rows.map((row) => (
             <BotThreadRow
-              key={`${environmentId}:${bot.id}`}
-              environmentId={environmentId}
-              bot={bot}
+              key={`${row.environmentId}:${row.bot.id}`}
+              row={row}
+              machine={botRowMachine(row, (environmentId) => labels.get(environmentId))}
               sidebar={sidebar}
               selectedThreadKey={props.selectedThreadKey}
               onOpenThread={props.onOpenThread}
@@ -72,14 +77,16 @@ export function BotsThreadGroup(props: {
 }
 
 function BotThreadRow(props: {
-  readonly environmentId: EnvironmentId;
-  readonly bot: Bot;
+  readonly row: BotRow;
+  /** The computer that runs the bot, named once it has moved. */
+  readonly machine: string | null;
   readonly sidebar: boolean;
   readonly selectedThreadKey: string | null;
   readonly onOpenThread: (params: { environmentId: string; threadId: string }) => void;
 }) {
   const gt = useGT();
-  const { environmentId, bot } = props;
+  const { environmentId, bot, offline } = props.row;
+  const { machine } = props;
   const activity = useBotActivity(environmentId, bot.id);
   const status = botAvatarStateLabel(gt, activity) ?? gt({ context: "agent status" })`Idle`;
   const threadId = bot.mainThreadId;
@@ -98,10 +105,16 @@ function BotThreadRow(props: {
         : (activityTimestamp ?? thread.createdAt);
   const timeLabel = timestamp === null ? null : relativeTime(timestamp, nowMs);
   const preview = latestMessage?.text.replace(/\s+/g, " ").trim() || null;
-  const detail =
-    activity === "idle" ? (preview ?? status) : [status, preview].filter(Boolean).join(" · ");
-  const selected =
-    threadId !== null && scopedThreadKey(environmentId, threadId) === props.selectedThreadKey;
+  const where =
+    machine === null ? null : offline ? gt`${{ machine }} · offline` : gt`On ${{ machine }}`;
+  const detail = [where, ...(activity === "idle" ? [preview ?? status] : [status, preview])]
+    .filter(Boolean)
+    .join(" · ");
+  const selected = [props.row, ...props.row.copies].some(
+    (record) =>
+      record.bot.mainThreadId !== null &&
+      scopedThreadKey(record.environmentId, record.bot.mainThreadId) === props.selectedThreadKey,
+  );
   const foreground = selected
     ? "text-thread-selected-foreground"
     : props.sidebar

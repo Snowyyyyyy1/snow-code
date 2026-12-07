@@ -2,6 +2,7 @@ import {
   type Bot,
   botDispatchedTag,
   BotId,
+  EnvironmentId,
   botThreadTag,
   type ModelSelection,
   ProviderInstanceId,
@@ -17,6 +18,8 @@ import {
   botLabel,
   botMemoryEntryFromDraft,
   botMemoryToDraft,
+  botRowMachine,
+  botRows,
   botSwitchBlockedByWork,
   botToDraft,
   botUpdateFromDraft,
@@ -84,6 +87,80 @@ describe("listedBots", () => {
       "Beta",
       "Alpha",
     ]);
+  });
+});
+
+describe("botRows", () => {
+  const macbook = EnvironmentId.make("env-macbook");
+  const mini = EnvironmentId.make("env-mini");
+  const homeOn = (
+    environmentId: EnvironmentId,
+    state: "moving" | "moved",
+    since = "2026-12-07T00:00:00.000Z",
+  ) => ({ state, moveId: "bot-move-1", environmentId, label: String(environmentId), since });
+  const shadow = { ...ALPHA, home: homeOn(mini, "moved") };
+  const arrived = {
+    ...ALPHA,
+    arrivedFrom: {
+      moveId: "bot-move-1",
+      environmentId: macbook,
+      label: "macbook",
+      at: "2026-12-07T00:00:00.000Z",
+    },
+  };
+
+  it("shows a moved bot once, opening the computer that runs it", () => {
+    const rows = botRows([
+      { environmentId: macbook, bot: shadow },
+      { environmentId: mini, bot: arrived },
+      { environmentId: macbook, bot: BETA },
+    ]);
+    expect(
+      rows.map((row) => [row.bot.displayName, row.environmentId, row.offline, row.moved]),
+    ).toEqual([
+      ["Beta", macbook, false, false],
+      ["Alpha", mini, false, true],
+    ]);
+    expect(rows[1]?.copies).toEqual([{ environmentId: macbook, bot: shadow }]);
+    // Only the moved bot names a computer: the one that runs it.
+    expect(rows.map((row) => botRowMachine(row, (id) => `label of ${id}`))).toEqual([
+      null,
+      `label of ${mini}`,
+    ]);
+  });
+
+  it("keeps the row while the computer that runs it is not connected, opening the newest copy", () => {
+    const older = { ...ALPHA, home: homeOn(macbook, "moved", "2026-12-01T00:00:00.000Z") };
+    const rows = botRows([
+      { environmentId: mini, bot: older },
+      { environmentId: macbook, bot: shadow },
+    ]);
+    expect(
+      rows.map((row) => [row.environmentId, row.offline, row.bot.home?.environmentId]),
+    ).toEqual([[macbook, true, mini]]);
+    // Offline, it names the computer its copy points at.
+    expect(botRowMachine(rows[0]!, () => undefined)).toBe(String(mini));
+  });
+
+  it("opens a bot still moving where it was, until the other side runs it", () => {
+    const moving = { ...ALPHA, home: homeOn(mini, "moving") };
+    expect(
+      botRows([{ environmentId: macbook, bot: moving }]).map((row) => row.environmentId),
+    ).toEqual([macbook]);
+    expect(
+      botRows([
+        { environmentId: macbook, bot: moving },
+        { environmentId: mini, bot: arrived },
+      ]).map((row) => row.environmentId),
+    ).toEqual([mini]);
+  });
+
+  it("shows both computers when each says it runs the bot", () => {
+    const rows = botRows([
+      { environmentId: macbook, bot: ALPHA },
+      { environmentId: mini, bot: arrived },
+    ]);
+    expect(rows.map((row) => row.environmentId)).toEqual([macbook, mini]);
   });
 });
 

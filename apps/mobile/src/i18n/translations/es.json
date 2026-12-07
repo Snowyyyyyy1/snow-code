@@ -11029,6 +11029,8 @@
   "ef5edd2b47698b04": "Esperando tu respuesta",
   "214df8e503d486f4": "Falló",
   "ed38aa2d849431b3": "Terminado",
+  "076be30f130334ed": [["machine"], " · sin conexión"],
+  "53158875ff4da837": ["En ", ["machine"]],
   "c88ef34de1b2b679": "Esta imagen es demasiado grande. Elige una más pequeña.",
   "b95d1b796e53bf8f": "Cerrar navegador",
   "08155183d8929aa3": "Atrás",
