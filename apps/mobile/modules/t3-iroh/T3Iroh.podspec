@@ -1,7 +1,7 @@
 Pod::Spec.new do |s|
   s.name = 'T3Iroh'
   s.version = '1.0.0'
-  s.summary = 'Direct (iroh QUIC) routes for T3 Code mobile.'
+  s.summary = 'Direct (iroh QUIC) routes for Snow Code mobile.'
   s.description = 'Runs loopback forwarders that carry connections to a paired host over iroh QUIC, built from native/iroh-direct.'
   s.author = 'T3 Tools'
   s.homepage = 'https://t3tools.com'

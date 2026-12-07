@@ -1957,7 +1957,7 @@ function ThreadAutomationMessageRow(props: {
   );
 }
 
-/** Leads with why T3 Code compacted, when it did so without being asked. */
+/** Leads with why Snow Code compacted, when it did so without being asked. */
 function compactionLabel(
   label: string,
   title: string | undefined,

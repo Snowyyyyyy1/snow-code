@@ -119,7 +119,7 @@ const TodoResult = Schema.Struct({ todo: McpTodo });
 
 const SaveTodoTool = Tool.make("save_todo", {
   description:
-    "Add a to-do to the user's persistent to-do list in T3 Code, or change one. When the user asks you to write down, track, or check off to-dos, you must call this tool for each to-do before doing the work; a checklist in your answer or your own plan tool (`update_plan`, TodoWrite) does not put anything on the user's list. Do not use `schedule_task`, which starts agent runs.",
+    "Add a to-do to the user's persistent to-do list in Snow Code, or change one. When the user asks you to write down, track, or check off to-dos, you must call this tool for each to-do before doing the work; a checklist in your answer or your own plan tool (`update_plan`, TodoWrite) does not put anything on the user's list. Do not use `schedule_task`, which starts agent runs.",
   parameters: SaveTodoInput,
   success: TodoResult,
   failure: OrchestratorMcpFailure,

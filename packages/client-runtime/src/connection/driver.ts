@@ -232,7 +232,7 @@ export const preflightRoute = (
 
 /**
  * A route saved at a fake-IP address (198.18.0.0/15) reaches a proxy on this device, not the
- * host, so its network failure is named for the proxy rather than for T3 Code on the host.
+ * host, so its network failure is named for the proxy rather than for Snow Code on the host.
  */
 const namingFakeIpRoute =
   (route: ConnectionRoute) =>

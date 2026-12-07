@@ -161,7 +161,7 @@ function supportsEnvironmentUpdate(capabilities: {
   );
 }
 
-/** The T3 Code version on the environment, a release check and the update itself. */
+/** The Snow Code version on the environment, a release check and the update itself. */
 export function ServerUpdateSection(props: {
   readonly environmentId: EnvironmentId;
   readonly connected: boolean;

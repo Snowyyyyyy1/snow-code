@@ -8,7 +8,7 @@ export const CLI_RELEASES_PAGE_URL = `https://github.com/${CLI_RELEASE_REPOSITOR
 export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
 export const CLI_RELEASE_BASE_URL_ENV = "T3CODE_RELEASE_BASE_URL";
 
-// Snow Code numbers its releases apart from upstream T3 Code; the prefix keeps the two tag sets
+// Snow Code numbers its releases apart from upstream Snow Code; the prefix keeps the two tag sets
 // from colliding in a fork that also carries upstream's `vX.Y.Z` tags.
 const RELEASE_TAG_PREFIX = "snw-v";
 

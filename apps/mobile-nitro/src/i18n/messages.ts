@@ -1,4 +1,8 @@
 import { resolveLocaleSelection } from "@t3tools/client-runtime/locales";
+import {
+  installProductNameSubstitution,
+  substituteProductCopy,
+} from "@t3tools/shared/productNameSubstitution";
 import { initializeGT, m as gtM, setLocale, type M } from "gt-i18n";
 import { useSyncExternalStore } from "react";
 
@@ -38,10 +42,15 @@ export function ensureGTInitialized(): Promise<void> {
       const load = CATALOGS[locale];
       return load ? (await load()).default : {};
     },
-  }).catch((error) => {
-    gtInitPromise = undefined;
-    throw error;
-  });
+  }).then(
+    () => {
+      installProductNameSubstitution();
+    },
+    (error) => {
+      gtInitPromise = undefined;
+      throw error;
+    },
+  );
   return gtInitPromise;
 }
 
@@ -55,7 +64,8 @@ let requestedGeneration = 0;
 function makeResolver(locale: string): MessageResolver {
   if (locale === DEFAULT_LOCALE) {
     return ((message, values) => {
-      if (message == null || typeof message === "string") return message;
+      if (message == null) return message;
+      if (typeof message === "string") return substituteProductCopy(message);
       void ensureGTInitialized();
       return gtM(message, values);
     }) as MessageResolver;

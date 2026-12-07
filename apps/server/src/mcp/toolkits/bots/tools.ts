@@ -133,7 +133,7 @@ const BotEndQuietlyTool = Tool.make("bot_end_quietly", {
 const BotImportTool = Tool.make("t3_bot_import", {
   ...shared,
   description:
-    "Take a bot moved here from another T3 Code environment: its files, main conversation and scheduled tasks. A retry with the same `moveId` returns the same bot.",
+    "Take a bot moved here from another Snow Code environment: its files, main conversation and scheduled tasks. A retry with the same `moveId` returns the same bot.",
   parameters: BotArrivalInput,
   success: BotArrivalResult,
   dependencies: [...shared.dependencies, BotMove.BotMove, PendingUploadOwners.PendingUploadOwners],
