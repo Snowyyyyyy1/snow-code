@@ -21,6 +21,7 @@ import * as References from "effect/References";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Clock from "effect/Clock";
+import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
@@ -210,6 +211,7 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
   readonly inboundFrames?: Effect.Effect<number>;
   readonly awaitingReply?: (attempt: number) => Effect.Effect<boolean>;
   readonly visible?: Effect.Effect<boolean>;
+  readonly foreground?: Effect.Effect<boolean>;
 }) {
   const networkStatus = yield* SubscriptionRef.make<NetworkStatus>(
     options?.networkStatus ?? "online",
@@ -314,6 +316,7 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
           Stream.map((event) => event.reason),
         ),
         ...(options?.visible === undefined ? {} : { visible: options.visible }),
+        ...(options?.foreground === undefined ? {} : { foreground: options.foreground }),
       }),
     ),
     Layer.succeed(
@@ -2256,35 +2259,169 @@ describe("EnvironmentSupervisor routes", () => {
     }),
   );
 
-  it.effect("leaves a slow tailnet route alone: only a Wi-Fi-bound route is sampled", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness({
-        checkRoute: (route) =>
-          Effect.succeed(route.target._tag === "BearerConnectionTarget" ? "answered" : "unchecked"),
-        prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
-        probe: (attempt) => (attempt === 1 ? Effect.sleep("1500 millis") : Effect.void),
-        preflight: () => Effect.succeed("ready"),
-      });
-      const tailnetProfile = new BearerConnectionProfile({
+  const TAILNET_THEN_RELAY_ENTRY: ConnectionCatalogEntry = {
+    ...LAN_THEN_RELAY_ENTRY,
+    profile: Option.some(
+      new BearerConnectionProfile({
         ...Option.getOrThrow(LAN_ROUTE.profile),
         httpBaseUrl: "http://100.100.1.2:3773/",
         wsBaseUrl: "ws://100.100.1.2:3773/",
         network: "tailscale",
+      }),
+    ),
+  };
+
+  // The first session rides the direct route; each of its probes takes `roundTrip`.
+  const slowFirstRouteHarness = (input: {
+    readonly roundTrip: `${number} millis`;
+    readonly probes: Ref.Ref<number>;
+    readonly foreground?: Effect.Effect<boolean>;
+  }) =>
+    makeHarness({
+      checkRoute: (route) =>
+        Effect.succeed(route.target._tag === "BearerConnectionTarget" ? "answered" : "unchecked"),
+      prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
+      probe: (attempt) =>
+        attempt === 1
+          ? Ref.update(input.probes, (count) => count + 1).pipe(
+              Effect.andThen(Effect.sleep(input.roundTrip)),
+            )
+          : Effect.void,
+      preflight: () => Effect.succeed("ready"),
+      ...(input.foreground === undefined ? {} : { foreground: input.foreground }),
+    });
+
+  const routeDegradedSpans = <A, E, R>(effect: Effect.Effect<A, E, R>) => {
+    const spans: Array<Tracer.NativeSpan> = [];
+    const tracer = Tracer.make({
+      span: (options) => {
+        const span = new Tracer.NativeSpan(options);
+        if (options.name === "EnvironmentSupervisor.routeDegraded") spans.push(span);
+        return span;
+      },
+    });
+    return effect.pipe(
+      Effect.withTracer(tracer),
+      Effect.map(() => spans.map((span) => Object.fromEntries(span.attributes))),
+    );
+  };
+
+  it.effect("moves a slow tailnet session to the relay and records the move", () =>
+    Effect.gen(function* () {
+      const probes = yield* Ref.make(0);
+      const harness = yield* slowFirstRouteHarness({ roundTrip: "1500 millis", probes });
+      const spans = yield* routeDegradedSpans(
+        Effect.gen(function* () {
+          const supervisor = yield* EnvironmentSupervisor.make(TAILNET_THEN_RELAY_ENTRY, {
+            initiallyDesired: true,
+          });
+          yield* awaitState(
+            supervisor.state,
+            (state) => state.phase === "connected" && state.generation === 1,
+          );
+          yield* TestClock.adjust("17 seconds");
+          expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(1);
+          yield* TestClock.adjust("17 seconds");
+          expect(yield* SubscriptionRef.get(supervisor.state)).toMatchObject({
+            phase: "connected",
+            generation: 2,
+          });
+          expect(
+            Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target._tag,
+          ).toBe("RelayConnectionTarget");
+        }).pipe(Effect.provide(harness.dependencies)),
+      );
+
+      expect(spans).toEqual([
+        expect.objectContaining({
+          "connection.route_quality.from": "tailnet",
+          "connection.route_quality.to": "relay",
+          "connection.route_quality.round_trip_ms": 1500,
+          "connection.route_quality.fallback_round_trip_ms": 0,
+        }),
+      ]);
+    }),
+  );
+
+  it.effect("samples a phone's tailnet route every 30 seconds", () =>
+    Effect.gen(function* () {
+      const probes = yield* Ref.make(0);
+      const harness = yield* slowFirstRouteHarness({
+        roundTrip: "1500 millis",
+        probes,
+        foreground: Effect.succeed(true),
       });
-      const supervisor = yield* EnvironmentSupervisor.make(
-        { ...LAN_THEN_RELAY_ENTRY, profile: Option.some(tailnetProfile) },
-        { initiallyDesired: true },
-      ).pipe(Effect.provide(harness.dependencies));
+      const supervisor = yield* EnvironmentSupervisor.make(TAILNET_THEN_RELAY_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
       yield* awaitState(
         supervisor.state,
         (state) => state.phase === "connected" && state.generation === 1,
       );
 
+      // A desktop would have moved by now.
       yield* TestClock.adjust("34 seconds");
+      expect(yield* Ref.get(probes)).toBe(1);
       expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(1);
-      expect(Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target._tag).toBe(
-        "BearerConnectionTarget",
+      yield* TestClock.adjust("30 seconds");
+      expect(yield* Ref.get(probes)).toBe(2);
+      expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(2);
+    }),
+  );
+
+  it.effect.each(["lan", "tailnet"] as const)(
+    "takes no round-trip samples on a %s route while the phone is in the background",
+    (routeKind) =>
+      Effect.gen(function* () {
+        const probes = yield* Ref.make(0);
+        const foreground = yield* Ref.make(false);
+        const harness = yield* slowFirstRouteHarness({
+          roundTrip: "1500 millis",
+          probes,
+          foreground: Ref.get(foreground),
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(
+          routeKind === "lan" ? LAN_THEN_RELAY_ENTRY : TAILNET_THEN_RELAY_ENTRY,
+          { initiallyDesired: true },
+        ).pipe(Effect.provide(harness.dependencies));
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 1,
+        );
+
+        yield* TestClock.adjust("10 minutes");
+        expect(yield* Ref.get(probes)).toBe(0);
+        expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(1);
+
+        // Back in the foreground, sampling resumes and still needs two slow samples in a row.
+        yield* Ref.set(foreground, true);
+        yield* TestClock.adjust("2 minutes");
+        expect(yield* Ref.get(probes)).toBeGreaterThanOrEqual(2);
+        expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(2);
+      }),
+  );
+
+  it.effect("never samples a relay session, which has no route to move to", () =>
+    Effect.gen(function* () {
+      const probes = yield* Ref.make(0);
+      const harness = yield* makeHarness({
+        checkRoute: () => Effect.succeed("unchecked"),
+        prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
+        probe: () =>
+          Ref.update(probes, (count) => count + 1).pipe(
+            Effect.andThen(Effect.sleep("1500 millis")),
+          ),
+        preflight: () => Effect.succeed("unchecked"),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+      yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "connected" && state.generation === 1,
       );
+      yield* TestClock.adjust("5 minutes");
+      expect(yield* Ref.get(probes)).toBe(0);
     }),
   );
 

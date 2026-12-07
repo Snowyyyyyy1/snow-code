@@ -27,8 +27,10 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   shell and thread subscriptions as they are: a socket that answers it has delivered every earlier
   update.
 - Moving a live session to another route never drops it first. The new route connects beside the
-  live session (a better-ranked route that answers, or, from a LAN route only, the next route while
+  live session (a better-ranked route that answers, or, from a LAN or tailnet route, the next route while
   the live one stays slower than 800 ms for two samples in a row), and the next attempt adopts it once it is ready.
+  The samples keep a phone's radio awake, so a phone samples a tailnet route half as often and
+  samples no route while the app is in the background. The relay is last, so it is never sampled.
   The old session drains for a few seconds so requests in flight finish, and durable
   subscriptions follow the new session. A failed move leaves the live session alone and cools
   that route down until the cooldown ends. A network change (other than going offline) or a

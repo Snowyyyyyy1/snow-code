@@ -47,6 +47,12 @@ export class ConnectionWakeups extends Context.Service<
      * in the background (mobile), so a running script is treated as visible.
      */
     readonly visible?: Effect.Effect<boolean>;
+    /**
+     * Whether a mobile app is in the foreground. Its background task still runs scripts, and route
+     * sampling must not keep the radio awake there. Present only on mobile, which also samples a
+     * tailnet route less often; absent on web and desktop.
+     */
+    readonly foreground?: Effect.Effect<boolean>;
   }
 >()("@t3tools/client-runtime/connection/wakeups/ConnectionWakeups") {}
 

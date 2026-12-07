@@ -116,6 +116,9 @@ const SWITCH_DRAIN_GRACE = "5 seconds";
 // While a route that has a fallback is live, its round trip is sampled this often. Two samples in
 // a row at least this slow, and slower than reaching the fallback, move the session there.
 const ROUTE_QUALITY_CHECK_EVERY = "15 seconds";
+// A phone samples a tailnet route half as often: unlike a LAN, it rarely strands the session, and
+// each sample keeps the radio awake.
+const MOBILE_TAILNET_QUALITY_CHECK_EVERY = "30 seconds";
 const DEGRADED_ROUND_TRIP_MS = 800;
 const ROUND_TRIP_SAMPLE_LIMIT = "5 seconds";
 // Server config discovery runs sequential 5s timeouts (editors -> file manager), so wait past both.
@@ -429,6 +432,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const driver = yield* ConnectionDriver.ConnectionDriver;
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
   const visible = wakeups.visible ?? Effect.succeed(true);
+  const foreground = wakeups.foreground ?? Effect.succeed(true);
   const reconnectLog = yield* Effect.serviceOption(ReconnectLog.ReconnectLog);
   // The primary environment served this client or runs beside it on loopback,
   // so the device reporting offline (often wrongly) never parks it. The report
@@ -1349,15 +1353,37 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     return yield* Effect.race(hostAnswersWhileSilent, frameArrives);
   });
 
+  // Only a route bound to one network fades or strands this way: a LAN on its Wi-Fi, a tailnet on
+  // whatever path it rides. The relay is last in line, so nothing sits behind it to move to.
+  const routeQualityCheckEvery = (
+    routeKind: ConnectionRouteKind | undefined,
+  ): Duration.Input | undefined => {
+    if (routeKind === "lan") return ROUTE_QUALITY_CHECK_EVERY;
+    if (routeKind !== "tailnet") return undefined;
+    return wakeups.foreground === undefined
+      ? ROUTE_QUALITY_CHECK_EVERY
+      : MOBILE_TAILNET_QUALITY_CHECK_EVERY;
+  };
+
   // Moves off a live route whose round trips turn slow while its fallback answers sooner, so a
   // fading Wi-Fi hands over to the relay before it drops. The slow route then backs off like a
   // silent one, which a network change forgets, so the better-route check does not move straight
   // back. This move ignores cooldowns: they keep the session off flaky routes, not on them.
-  const watchRouteQuality = Effect.fnUntraced(function* (lease: ConnectedLease) {
+  const watchRouteQuality = Effect.fnUntraced(function* (
+    lease: ConnectedLease,
+    routeKind: ConnectionRouteKind,
+    every: Duration.Input,
+  ) {
     const activeId = connectionRouteId(lease.prepared.target);
     let slowSamples = 0;
     for (;;) {
-      yield* Effect.sleep(ROUTE_QUALITY_CHECK_EVERY);
+      yield* Effect.sleep(every);
+      // A phone in the background keeps its radio asleep. Samples taken before it left say
+      // nothing about the network it returns to.
+      if (!(yield* foreground)) {
+        slowSamples = 0;
+        continue;
+      }
       const latest = yield* Ref.get(currentEntry);
       const routes = usableRoutes(latest);
       const position = routes.findIndex((route) => connectionRouteId(route.target) === activeId);
@@ -1383,6 +1409,24 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       slowSamples += 1;
       if (slowSamples < 2) continue;
       slowSamples = 0;
+      // One record per move, so the moves can later be weighed against the round trips they fled.
+      yield* Effect.void.pipe(
+        Effect.withSpan("EnvironmentSupervisor.routeDegraded", {
+          root: true,
+          attributes: {
+            "environment.id": target.environmentId,
+            "environment.label": target.label,
+            "connection.route_quality.platform": Option.match(reconnectLog, {
+              onNone: () => "unknown",
+              onSome: (log) => log.platform,
+            }),
+            "connection.route_quality.from": routeKind,
+            "connection.route_quality.to": connectionRouteKind(fallback),
+            "connection.route_quality.round_trip_ms": Duration.toMillis(live),
+            "connection.route_quality.fallback_round_trip_ms": Duration.toMillis(reachFallback),
+          },
+        }),
+      );
       const now = yield* Clock.monotonicTimeNanos;
       yield* Ref.update(silentRoutes, ({ generation, routes: silent }) => ({
         generation,
@@ -1412,10 +1456,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       Effect.forkScoped,
     );
     const routeKind = yield* leaseRouteKind(lease);
-    // Only a route bound to one Wi-Fi fades or strands this way; the rest skip the periodic
-    // probes, which keep a phone's radio awake.
     const routeFollowsWifi = routeKind === "lan";
-    if (routeFollowsWifi) yield* watchRouteQuality(lease).pipe(Effect.forkScoped);
+    const qualityCheckEvery = routeQualityCheckEvery(routeKind);
+    if (routeKind !== undefined && qualityCheckEvery !== undefined) {
+      yield* watchRouteQuality(lease, routeKind, qualityCheckEvery).pipe(Effect.forkScoped);
+    }
     // A move to another route, connecting beside this session. It closes with the attempt
     // unless it is handed over.
     let pendingSwitch:

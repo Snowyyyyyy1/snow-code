@@ -111,6 +111,7 @@ const applicationActiveChanges = Stream.callback<
 );
 
 const layerWakeups = Wakeups.layer({
+  foreground: Effect.sync(() => currentAppState() !== "background"),
   changes: Stream.mergeAll(
     [
       applicationActiveChanges,
