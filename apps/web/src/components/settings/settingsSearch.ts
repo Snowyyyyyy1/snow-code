@@ -906,9 +906,15 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "follow-up-behavior",
-    title: msg("Follow-up behavior"),
+    title: msg("Project thread follow-ups"),
     to: "/settings/chat",
     searchTerms: [msg("queue steer running turn send default behavior composer")],
+  },
+  {
+    id: "bot-follow-up-behavior",
+    title: msg("Bot chat follow-ups"),
+    to: "/settings/chat",
+    searchTerms: [msg("bot group chat queue steer running reply send default behavior")],
   },
   {
     id: "side-thread-open-target",

@@ -12,6 +12,7 @@ import {
   type BotUpdateInput,
   type EnvironmentId,
   type ModelSelection,
+  botGroupIdFromThreadTags,
   botIdFromThreadTags,
   botRunsHere,
 } from "@t3tools/contracts";
@@ -159,6 +160,19 @@ export function threadBot(
   const id = botIdFromThreadTags(tags);
   if (id === undefined) return null;
   return bots?.find((bot) => bot.id === id) ?? null;
+}
+
+/**
+ * The queue-or-steer choice for a follow-up sent while a turn runs. A bot chat (a bot's own
+ * thread or a group chat) has its own setting; a project thread a bot dispatched is a project thread.
+ */
+export function threadFollowUpBehavior<Behavior>(
+  tags: ReadonlyArray<string> | undefined,
+  behaviors: { readonly project: Behavior; readonly bot: Behavior },
+): Behavior {
+  const botChat =
+    botIdFromThreadTags(tags) !== undefined || botGroupIdFromThreadTags(tags) !== undefined;
+  return botChat ? behaviors.bot : behaviors.project;
 }
 
 /** The bot's name after its emoji, for places that show text only. */

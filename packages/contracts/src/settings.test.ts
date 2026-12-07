@@ -96,6 +96,28 @@ describe("ClientSettings seasonal effects", () => {
   });
 });
 
+describe("ClientSettings follow-up behavior", () => {
+  it("decodes an old settings file: bot chats queue, project threads keep their saved choice", () => {
+    const settings = decodeClientSettings({ followUpBehavior: "queue" });
+    expect(settings.followUpBehavior).toBe("queue");
+    expect(settings.botFollowUpBehavior).toBe("queue");
+
+    const steering = decodeClientSettings({ followUpBehavior: "steer" });
+    expect(steering.followUpBehavior).toBe("steer");
+    expect(steering.botFollowUpBehavior).toBe("queue");
+  });
+
+  it("keeps the two settings apart", () => {
+    const settings = decodeClientSettings({ botFollowUpBehavior: "steer" });
+    expect(settings.followUpBehavior).toBe("steer");
+    expect(settings.botFollowUpBehavior).toBe("steer");
+    expect(decodeClientSettings({}).botFollowUpBehavior).toBe("queue");
+    expect(decodeClientSettingsPatch({ botFollowUpBehavior: "steer" })).toEqual({
+      botFollowUpBehavior: "steer",
+    });
+  });
+});
+
 describe("ServerSettings usage price overrides", () => {
   const prices = { inputCostPerMillionTokens: 2, outputCostPerMillionTokens: 8 };
 

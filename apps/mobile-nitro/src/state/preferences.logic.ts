@@ -255,6 +255,8 @@ const Preferences = Schema.Struct({
   /** Android-only: `null` defaults to One UI on Samsung, Material elsewhere. */
   androidNavigationStyle: Schema.NullOr(AndroidNavigationStyle),
   followUpBehavior: FollowUpBehavior,
+  /** Bot chats' own follow-up behavior, apart from project threads. */
+  botFollowUpBehavior: FollowUpBehavior,
   composerEnterBehavior: ComposerEnterBehavior,
   projectGroupingMode: SidebarProjectGroupingMode,
   threadListFilters: ThreadListFilters,
@@ -307,6 +309,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   terminalFontSize: null,
   androidNavigationStyle: null,
   followUpBehavior: "steer",
+  botFollowUpBehavior: "queue",
   composerEnterBehavior: "send",
   projectGroupingMode: "repository",
   threadListFilters: { environmentId: null, projectKey: null },
@@ -399,6 +402,11 @@ export function decodePreferences(raw: string | undefined): Preferences {
       FollowUpBehavior,
       record.followUpBehavior,
       DEFAULT_PREFERENCES.followUpBehavior,
+    ),
+    botFollowUpBehavior: fieldOr(
+      FollowUpBehavior,
+      record.botFollowUpBehavior,
+      DEFAULT_PREFERENCES.botFollowUpBehavior,
     ),
     composerEnterBehavior: fieldOr(
       ComposerEnterBehavior,

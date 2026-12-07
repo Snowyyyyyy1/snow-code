@@ -28,6 +28,7 @@ import {
   SidebarProjectSortOrder,
   ScreenReaderAnnouncements,
   ToolCallVisibility,
+  type UnifiedSettings,
 } from "@t3tools/contracts/settings";
 import {
   managedUpdatesDenial,
@@ -607,7 +608,10 @@ export function useSettingsRestore(onRestored?: () => void) {
       : []),
     ...(settings.sendShortcut !== DEFAULT_UNIFIED_SETTINGS.sendShortcut ? [gt`Send shortcut`] : []),
     ...(settings.followUpBehavior !== DEFAULT_UNIFIED_SETTINGS.followUpBehavior
-      ? [gt`Follow-up behavior`]
+      ? [gt`Project thread follow-ups`]
+      : []),
+    ...(settings.botFollowUpBehavior !== DEFAULT_UNIFIED_SETTINGS.botFollowUpBehavior
+      ? [gt`Bot chat follow-ups`]
       : []),
     ...(settings.sideThreadOpenTarget !== DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget
       ? [gt`Open subagents and side chats in`]
@@ -744,6 +748,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       composerRichTextEnabled: DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled,
       sendShortcut: DEFAULT_UNIFIED_SETTINGS.sendShortcut,
       followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
+      botFollowUpBehavior: DEFAULT_UNIFIED_SETTINGS.botFollowUpBehavior,
       sideThreadOpenTarget: DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget,
       toolCallVisibility: DEFAULT_UNIFIED_SETTINGS.toolCallVisibility,
       screenReaderAnnouncements: DEFAULT_UNIFIED_SETTINGS.screenReaderAnnouncements,
@@ -814,6 +819,34 @@ export function useSettingsRestore(onRestored?: () => void) {
 }
 
 const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays ?? 7;
+
+function FollowUpBehaviorSelect(props: {
+  readonly value: UnifiedSettings["followUpBehavior"];
+  readonly ariaLabel: string;
+  readonly onChange: (value: UnifiedSettings["followUpBehavior"]) => void;
+}) {
+  const gt = useGT();
+  return (
+    <Select
+      value={props.value}
+      onValueChange={(value) => {
+        if (value === "queue" || value === "steer") props.onChange(value);
+      }}
+    >
+      <SelectTrigger size="sm" className="w-auto min-w-0" aria-label={props.ariaLabel}>
+        <SelectValue>{props.value === "queue" ? gt`Queue` : gt`Steer`}</SelectValue>
+      </SelectTrigger>
+      <SelectPopup align="end" alignItemWithTrigger={false}>
+        <SelectItem value="queue">
+          <T>Queue</T>
+        </SelectItem>
+        <SelectItem value="steer">
+          <T>Steer</T>
+        </SelectItem>
+      </SelectPopup>
+    </Select>
+  );
+}
 
 function AutoSettleDaysInput({
   value,
@@ -1378,7 +1411,7 @@ export function ChatSettingsPanel() {
           resetAction={
             settings.followUpBehavior !== DEFAULT_UNIFIED_SETTINGS.followUpBehavior ? (
               <SettingResetButton
-                ariaLabel={gt`Reset follow-up behavior to default`}
+                ariaLabel={gt`Reset project thread follow-ups to default`}
                 onClick={() =>
                   updateSettings({
                     followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
@@ -1388,32 +1421,34 @@ export function ChatSettingsPanel() {
             ) : null
           }
           control={
-            <Select
+            <FollowUpBehaviorSelect
               value={settings.followUpBehavior}
-              onValueChange={(value) => {
-                if (value === "queue" || value === "steer") {
-                  updateSettings({ followUpBehavior: value });
+              ariaLabel={gt`Project thread follow-ups`}
+              onChange={(value) => updateSettings({ followUpBehavior: value })}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("bot-follow-up-behavior")}
+          description={gt`What happens when you message a bot or a group chat while it is still replying.`}
+          resetAction={
+            settings.botFollowUpBehavior !== DEFAULT_UNIFIED_SETTINGS.botFollowUpBehavior ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset bot chat follow-ups to default`}
+                onClick={() =>
+                  updateSettings({
+                    botFollowUpBehavior: DEFAULT_UNIFIED_SETTINGS.botFollowUpBehavior,
+                  })
                 }
-              }}
-            >
-              <SelectTrigger
-                size="sm"
-                className="w-auto min-w-0"
-                aria-label={gt`Follow-up behavior`}
-              >
-                <SelectValue>
-                  {settings.followUpBehavior === "queue" ? gt`Queue` : gt`Steer`}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup align="end" alignItemWithTrigger={false}>
-                <SelectItem value="queue">
-                  <T>Queue</T>
-                </SelectItem>
-                <SelectItem value="steer">
-                  <T>Steer</T>
-                </SelectItem>
-              </SelectPopup>
-            </Select>
+              />
+            ) : null
+          }
+          control={
+            <FollowUpBehaviorSelect
+              value={settings.botFollowUpBehavior}
+              ariaLabel={gt`Bot chat follow-ups`}
+              onChange={(value) => updateSettings({ botFollowUpBehavior: value })}
+            />
           }
         />
       </SettingsSection>
