@@ -1,6 +1,10 @@
+import "~/index.css";
+
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { ScopedTodo } from "@t3tools/client-runtime/state/todos";
 import {
   EnvironmentId,
+  ThreadId,
   type Todo,
   TodoId,
   type TodoDeleteInput,
@@ -28,6 +32,7 @@ const testState = vi.hoisted(() => {
     todos: [] as ScopedTodo[],
     deleted: [] as ScopedTodo[],
     projects: [] as Array<{ environmentId: EnvironmentId; id: string; title: string }>,
+    threads: [] as EnvironmentThreadShell[],
     openedThreads: [] as Array<{ projectId: string; prompt: string | undefined }>,
     view: { todos: [], waiting: false, failedEnvironmentIds: [] } as {
       todos: ScopedTodo[];
@@ -79,7 +84,15 @@ vi.mock(import("~/state/entities"), async (original) => {
   return {
     ...actual,
     useProjects: (() => testState.projects) as never,
-    useQuietThreadShell: () => null,
+    useVisibleThreadShells: (() => testState.threads) as never,
+    useQuietThreadShell: ((ref: { environmentId: EnvironmentId; threadId: ThreadId } | null) => {
+      if (ref === null) return null;
+      return (
+        testState.threads.find(
+          (shell) => shell.environmentId === ref.environmentId && shell.id === ref.threadId,
+        ) ?? null
+      );
+    }) as never,
   };
 });
 
@@ -196,24 +209,55 @@ function execute(command: unknown, value: unknown) {
 }
 
 import { TodosPage } from "./TodosPage";
+import { getSelectionOffsets, measureCaretRect, readEditableText } from "./todoOutlineCaret";
 
-const inputs = (container: HTMLElement) => [
-  ...container.querySelectorAll<HTMLInputElement>("[data-todo-input-key]"),
+const rowEls = (container: HTMLElement) => [
+  ...container.querySelectorAll<HTMLLIElement>("[data-todo-row-key]"),
 ];
+
+const contentEls = (container: HTMLElement) => [
+  ...container.querySelectorAll<HTMLDivElement>("[data-todo-content-key]"),
+];
+
+const activeEditors = (container: HTMLElement) => [
+  ...container.querySelectorAll<HTMLElement>("[data-todo-input-key]"),
+];
+
+const rowTexts = (container: HTMLElement) =>
+  contentEls(container).map((el) => {
+    const active = el.querySelector<HTMLElement>("[data-todo-input-key]");
+    return readEditableText(active ?? el);
+  });
+
+const localToday = () =>
+  DateTime.formatIsoDate(DateTime.setZone(DateTime.nowUnsafe(), DateTime.zoneMakeLocal()));
+
+function resetState(todos: ScopedTodo[] = [], threads: EnvironmentThreadShell[] = []) {
+  testState.todos = todos;
+  testState.deleted = [];
+  testState.projects = [];
+  testState.threads = threads;
+  testState.openedThreads = [];
+  refreshView();
+}
 
 async function addLine(
   screen: { getByRole: (...args: never[]) => unknown; container: HTMLElement },
   text: string,
 ) {
-  const count = inputs(screen.container).length;
+  const count = rowEls(screen.container).length;
   await userEvent.click(
     (screen.getByRole as (role: string, options: { name: string }) => HTMLElement)("button", {
       name: "Add a line",
     }),
   );
-  await vi.waitFor(() => expect(inputs(screen.container)).toHaveLength(count + 1));
-  await vi.waitFor(() => expect(document.activeElement).toBe(inputs(screen.container).at(-1)));
-  await userEvent.keyboard(text);
+  await vi.waitFor(() => expect(rowEls(screen.container)).toHaveLength(count + 1));
+  await vi.waitFor(() => {
+    const editor = activeEditors(screen.container)[0];
+    expect(editor).toBeDefined();
+    expect(document.activeElement).toBe(editor);
+  });
+  if (text !== "") await userEvent.keyboard(text);
 }
 
 async function writeOutline(
@@ -248,6 +292,32 @@ const seedTodo = (id: string, overrides: Partial<Todo>): ScopedTodo => ({
   },
 });
 
+const seedThread = (id: string, title: string): EnvironmentThreadShell =>
+  ({
+    environmentId: EnvironmentId.make("home"),
+    id: ThreadId.make(id),
+    title,
+    branch: null,
+    createdAt: "2026-12-01T09:00:00.000Z",
+    updatedAt: "2026-12-04T09:00:00.000Z",
+    deletedAt: null,
+    archivedAt: null,
+    latestUserMessageAt: null,
+    opens: null,
+    snoozedUntil: null,
+    settledAt: null,
+    unread: false,
+    session: null,
+    latestTurn: null,
+    pendingApprovals: [],
+    pendingUserInputs: [],
+    lineage: {
+      rootThreadId: ThreadId.make(id),
+      parentThreadId: null,
+      relationshipToParent: null,
+    },
+  }) as unknown as EnvironmentThreadShell;
+
 const textsAndParents = () => {
   const byId = new Map(testState.todos.map(({ todo }) => [todo.id, todo]));
   return testState.todos
@@ -258,26 +328,28 @@ const textsAndParents = () => {
 describe("TodosPage outline editing", () => {
   it("writes a three-level outline and checks off the leaf without leaving the keyboard", async () => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
-    testState.todos = [];
-    refreshView();
+    resetState();
     await using screen = await render(<TodosPage />, { router: "/todos" });
 
     await addLine(screen as never, "Plan");
-    expect(inputs(screen.container)[0]).toHaveValue("Plan");
-    expect(document.activeElement).toBe(inputs(screen.container)[0]);
+    expect(rowTexts(screen.container)).toEqual(["Plan"]);
+    expect(activeEditors(screen.container)).toHaveLength(1);
+    expect(document.activeElement).toBe(activeEditors(screen.container)[0]);
 
     await userEvent.keyboard("{Enter}First{Tab}{Enter}Second{Tab}");
-    await vi.waitFor(() => expect(inputs(screen.container)).toHaveLength(3));
+    await vi.waitFor(() => expect(rowEls(screen.container)).toHaveLength(3));
 
-    const values = inputs(screen.container).map((input) => input.value);
-    expect(values).toEqual(["Plan", "First", "Second"]);
+    expect(rowTexts(screen.container)).toEqual(["Plan", "First", "Second"]);
+    expect(activeEditors(screen.container)).toHaveLength(1);
     const byText = new Map(testState.todos.map(({ todo }) => [todo.text, todo]));
     const plan = byText.get("Plan")!;
     const first = byText.get("First")!;
     const second = byText.get("Second")!;
     expect(first.parentId).toBe(plan.id);
     expect(second.parentId).toBe(first.id);
-    expect(document.activeElement).toBe(inputs(screen.container)[2]);
+    expect(activeEditors(screen.container)[0]?.dataset.todoInputKey).toBe(
+      rowEls(screen.container)[2]?.dataset.todoRowKey,
+    );
 
     await userEvent.keyboard("{Control>}{Enter}{/Control}");
     await vi.waitFor(() =>
@@ -287,11 +359,352 @@ describe("TodosPage outline editing", () => {
     );
   });
 
+  it("renders inactive rows as pure DOM, keeps active row frameless without gray highlight, and activates at clicked character", async () => {
+    const today = localToday();
+    resetState([
+      seedTodo("a", { text: "Alpha beta gamma", day: today, orderKey: "b" }),
+      seedTodo("b", { text: "Second line here", day: today, orderKey: "c" }),
+    ]);
+    await using screen = await render(<TodosPage />, { router: "/todos" });
+
+    // Inactive rows use pure DOM with no text <input> or contentEditable editors mounted.
+    expect(screen.container.querySelectorAll('ol input:not([type="checkbox"])')).toHaveLength(0);
+    expect(activeEditors(screen.container)).toHaveLength(0);
+
+    const firstRow = rowEls(screen.container)[0]!;
+    const firstContent = contentEls(screen.container)[0]!;
+    const inactiveHeight = firstRow.getBoundingClientRect().height;
+    const inactiveBg = getComputedStyle(firstRow).backgroundColor;
+
+    // Locate the bounding box of character index 6 ('b' in "beta") in the inactive text node.
+    const textNode = firstContent.firstChild as Text;
+    const charRange = document.createRange();
+    charRange.setStart(textNode, 6);
+    charRange.setEnd(textNode, 7);
+    const charRect = charRange.getBoundingClientRect();
+
+    firstContent.dispatchEvent(
+      new MouseEvent("mousedown", {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        buttons: 1,
+        clientX: charRect.left + 1,
+        clientY: charRect.top + charRect.height / 2,
+      }),
+    );
+    window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+
+    await vi.waitFor(() => expect(activeEditors(screen.container)).toHaveLength(1));
+    const editor = activeEditors(screen.container)[0]!;
+    expect(document.activeElement).toBe(editor);
+    expect(editor.tagName).not.toBe("INPUT");
+
+    // Caret lands right at the clicked character.
+    const offsets = getSelectionOffsets(editor);
+    expect(offsets).not.toBeNull();
+    expect(offsets?.collapsed).toBe(true);
+    expect(offsets?.start).toBeGreaterThanOrEqual(5);
+    expect(offsets?.start).toBeLessThanOrEqual(7);
+
+    // Zero focus ring, zero border, zero gray fill jump, and zero vertical jump.
+    const editorStyle = getComputedStyle(editor);
+    const activeRowStyle = getComputedStyle(firstRow);
+    expect(editorStyle.boxShadow).toBe("none");
+    expect(editorStyle.outlineStyle).toBe("none");
+    expect(activeRowStyle.backgroundColor).toBe(inactiveBg);
+    expect(Math.abs(firstRow.getBoundingClientRect().height - inactiveHeight)).toBeLessThanOrEqual(
+      1,
+    );
+  });
+
+  it("wraps long text across visual lines and preserves goalX when moving across rows with ArrowUp/ArrowDown", async () => {
+    const today = localToday();
+    const longText =
+      "This is a deliberately long outline item that must wrap onto multiple visual lines inside a narrow container without horizontal scrolling.";
+    resetState([
+      seedTodo("top", { text: "Top row alignment text", day: today, orderKey: "b" }),
+      seedTodo("mid", { text: longText, day: today, orderKey: "c" }),
+      seedTodo("bot", { text: "Bottom row alignment text", day: today, orderKey: "d" }),
+    ]);
+    await using screen = await render(
+      <div className="w-[520px]">
+        <TodosPage />
+      </div>,
+      { router: "/todos" },
+    );
+
+    const midContent = contentEls(screen.container)[1]!;
+    const wrappedHeight = midContent.getBoundingClientRect().height;
+    // Wrapped multi-line row grows taller than a single 28px line.
+    expect(wrappedHeight).toBeGreaterThan(44);
+
+    // Click near the middle of the first row to establish a mid-line X position.
+    const topContent = contentEls(screen.container)[0]!;
+    const topTextNode = topContent.firstChild as Text;
+    const targetRange = document.createRange();
+    targetRange.setStart(topTextNode, 14);
+    targetRange.setEnd(topTextNode, 15);
+    const targetRect = targetRange.getBoundingClientRect();
+
+    topContent.dispatchEvent(
+      new MouseEvent("mousedown", {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        buttons: 1,
+        clientX: targetRect.left + 1,
+        clientY: targetRect.top + targetRect.height / 2,
+      }),
+    );
+    window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+
+    await vi.waitFor(() =>
+      expect(activeEditors(screen.container)[0]?.dataset.todoInputKey).toBe(
+        rowEls(screen.container)[0]?.dataset.todoRowKey,
+      ),
+    );
+    const topX = measureCaretRect(activeEditors(screen.container)[0]!)!.left;
+
+    // ArrowDown jumps to the first visual line of the wrapped middle row near topX.
+    await userEvent.keyboard("{ArrowDown}");
+    await vi.waitFor(() =>
+      expect(activeEditors(screen.container)[0]?.dataset.todoInputKey).toBe(
+        rowEls(screen.container)[1]?.dataset.todoRowKey,
+      ),
+    );
+    const midEditor = activeEditors(screen.container)[0]!;
+    const midFirstOffset = getSelectionOffsets(midEditor)!.start;
+    const midFirstX = measureCaretRect(midEditor)!.left;
+    expect(midFirstOffset).toBeGreaterThan(0);
+    expect(midFirstOffset).toBeLessThan(longText.length);
+    expect(Math.abs(midFirstX - topX)).toBeLessThan(28);
+
+    // Pressing ArrowDown inside a multi-line row stays on the middle row first (moves visual lines).
+    await userEvent.keyboard("{ArrowDown}");
+    expect(activeEditors(screen.container)[0]?.dataset.todoInputKey).toBe(
+      rowEls(screen.container)[1]?.dataset.todoRowKey,
+    );
+
+    // Keep pressing ArrowDown until we cross onto the bottom row.
+    for (let i = 0; i < 8; i++) {
+      if (
+        activeEditors(screen.container)[0]?.dataset.todoInputKey ===
+        rowEls(screen.container)[2]?.dataset.todoRowKey
+      ) {
+        break;
+      }
+      await userEvent.keyboard("{ArrowDown}");
+    }
+    await vi.waitFor(() =>
+      expect(activeEditors(screen.container)[0]?.dataset.todoInputKey).toBe(
+        rowEls(screen.container)[2]?.dataset.todoRowKey,
+      ),
+    );
+    const botEditor = activeEditors(screen.container)[0]!;
+    const botOffset = getSelectionOffsets(botEditor)!.start;
+    const botX = measureCaretRect(botEditor)!.left;
+    expect(botOffset).toBeGreaterThan(0);
+    expect(botOffset).toBeLessThan("Bottom row alignment text".length);
+    expect(Math.abs(botX - topX)).toBeLessThan(28);
+
+    // ArrowUp jumps back to the last visual line of the middle row.
+    await userEvent.keyboard("{ArrowUp}");
+    await vi.waitFor(() =>
+      expect(activeEditors(screen.container)[0]?.dataset.todoInputKey).toBe(
+        rowEls(screen.container)[1]?.dataset.todoRowKey,
+      ),
+    );
+    const midLastOffset = getSelectionOffsets(activeEditors(screen.container)[0]!)!.start;
+    expect(midLastOffset).toBeGreaterThan(midFirstOffset);
+  });
+
+  it("protects Chinese IME composition from splitting rows or committing mentions", async () => {
+    const today = localToday();
+    resetState(
+      [seedTodo("a", { text: "你好", day: today, orderKey: "b" })],
+      [seedThread("thread-alpha", "Release plan")],
+    );
+    await using screen = await render(<TodosPage />, { router: "/todos" });
+
+    // Activate row.
+    const content = contentEls(screen.container)[0]!;
+    content.dispatchEvent(
+      new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, buttons: 1 }),
+    );
+    window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    await vi.waitFor(() => expect(activeEditors(screen.container)).toHaveLength(1));
+    const editor = activeEditors(screen.container)[0]!;
+
+    // Begin IME composition and press Enter / Backspace while composing.
+    editor.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
+    editor.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+    editor.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true }),
+    );
+    expect(rowEls(screen.container)).toHaveLength(1);
+
+    // Finish composition with committed Chinese text.
+    editor.textContent = "你好世界";
+    editor.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "世界" }));
+    expect(rowTexts(screen.container)).toEqual(["你好世界"]);
+    expect(rowEls(screen.container)).toHaveLength(1);
+
+    // After composition ends, Enter splits normally.
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(rowEls(screen.container)).toHaveLength(2));
+  });
+
+  it("inserts inline @thread mentions, preserves draft when clicking chip, and removes via Backspace and X button", async () => {
+    const today = localToday();
+    resetState(
+      [seedTodo("a", { text: "Check ", day: today, orderKey: "b" })],
+      [seedThread("thread-rel", "Release plan"), seedThread("thread-bug", "Bug triage")],
+    );
+    await using screen = await render(<TodosPage />, { router: "/todos" });
+
+    // Click row to activate at end of "Check ".
+    const row = rowEls(screen.container)[0]!;
+    row.dispatchEvent(
+      new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, buttons: 1 }),
+    );
+    await vi.waitFor(() => expect(activeEditors(screen.container)).toHaveLength(1));
+
+    await userEvent.keyboard("@rel");
+    expect(readEditableText(activeEditors(screen.container)[0]!)).toBe("Check @rel");
+    await expect.element(screen.getByRole("listbox", { name: "Mention a thread" })).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+
+    await vi.waitFor(() =>
+      expect(testState.todos[0]?.todo.mentionThreadIds).toEqual([ThreadId.make("thread-rel")]),
+    );
+    const chip = screen.container.querySelector<HTMLElement>('[data-todo-mention-id="thread-rel"]');
+    expect(chip).not.toBeNull();
+    expect(chip?.getAttribute("contenteditable")).toBe("false");
+
+    // Type extra unsaved draft text, then click the chip link: draft must flush instead of being lost.
+    await userEvent.keyboard("urgently");
+    const chipLink = chip!.querySelector("a")!;
+    chipLink.dispatchEvent(
+      new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }),
+    );
+    chipLink.click();
+    await vi.waitFor(() => expect(testState.todos[0]?.todo.text).toBe("Check urgently"));
+
+    // Add a second mention, then remove the first with X and the second with Backspace on empty line.
+    await userEvent.keyboard(" @bug");
+    await expect.element(screen.getByRole("listbox", { name: "Mention a thread" })).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() =>
+      expect(testState.todos[0]?.todo.mentionThreadIds).toEqual([
+        ThreadId.make("thread-rel"),
+        ThreadId.make("thread-bug"),
+      ]),
+    );
+
+    // Click X button on the first mention chip.
+    await userEvent.click(screen.getByRole("button", { name: "Remove thread mention" }).first());
+    await vi.waitFor(() =>
+      expect(testState.todos[0]?.todo.mentionThreadIds).toEqual([ThreadId.make("thread-bug")]),
+    );
+
+    // ArrowRight at end of text selects the inline chip; Backspace removes it while keeping text.
+    await userEvent.keyboard("{ArrowRight}{Backspace}");
+    await vi.waitFor(() => expect(testState.todos[0]?.todo.mentionThreadIds).toEqual([]));
+    expect(rowTexts(screen.container)).toEqual(["Check urgently "]);
+    expect(rowEls(screen.container)).toHaveLength(1);
+  });
+
+  it("switches smoothly into cross-row block selection when dragging across rows, supports undo and multi-line paste, and activates via blank canvas", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    const today = localToday();
+    resetState([
+      seedTodo("a", { text: "First row", day: today, orderKey: "b" }),
+      seedTodo("b", { text: "Second row", day: today, orderKey: "c" }),
+      seedTodo("c", { text: "Third row", day: today, orderKey: "d" }),
+    ]);
+    await using screen = await render(<TodosPage />, { router: "/todos" });
+
+    // Drag from row 1 across row 2 into row 3.
+    const firstContent = contentEls(screen.container)[0]!;
+    const thirdRow = rowEls(screen.container)[2]!;
+    const firstRect = firstContent.getBoundingClientRect();
+    const thirdRect = thirdRow.getBoundingClientRect();
+
+    firstContent.dispatchEvent(
+      new MouseEvent("mousedown", {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        buttons: 1,
+        clientX: firstRect.left + 12,
+        clientY: firstRect.top + firstRect.height / 2,
+      }),
+    );
+    window.dispatchEvent(
+      new MouseEvent("mousemove", {
+        bubbles: true,
+        buttons: 1,
+        clientX: thirdRect.left + 12,
+        clientY: thirdRect.top + thirdRect.height / 2,
+      }),
+    );
+    window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+
+    await vi.waitFor(() =>
+      expect(rowEls(screen.container).map((el) => el.getAttribute("aria-selected"))).toEqual([
+        "true",
+        "true",
+        "true",
+      ]),
+    );
+    await expect.element(screen.getByRole("toolbar", { name: "Selected lines" })).toBeVisible();
+
+    // Escape clears block selection; clicking blank canvas appends and activates a new bottom line.
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() =>
+      expect(
+        rowEls(screen.container).every((el) => el.getAttribute("aria-selected") === "false"),
+      ).toBe(true),
+    );
+
+    const blankArea = screen.container.querySelector<HTMLElement>("[data-todo-blank-area]")!;
+    blankArea.dispatchEvent(
+      new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }),
+    );
+    await vi.waitFor(() => expect(rowEls(screen.container)).toHaveLength(4));
+    await vi.waitFor(() => expect(activeEditors(screen.container)).toHaveLength(1));
+
+    // Multi-line paste creates nested outline lines and Ctrl+Z undoes it.
+    const editor = activeEditors(screen.container)[0]!;
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "- Alpha\n  - Beta\n- Gamma");
+    editor.dispatchEvent(
+      new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }),
+    );
+
+    await vi.waitFor(() => expect(rowEls(screen.container)).toHaveLength(6));
+    expect(rowTexts(screen.container).slice(-3)).toEqual(["Alpha", "Beta", "Gamma"]);
+
+    await userEvent.keyboard("{Control>}z{/Control}");
+    await vi.waitFor(() => expect(rowEls(screen.container)).toHaveLength(4));
+
+    // Mid-line Enter splits a row and Backspace at start merges it back.
+    await userEvent.keyboard("HelloWorld");
+    for (let i = 0; i < 5; i++) await userEvent.keyboard("{ArrowLeft}");
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() =>
+      expect(rowTexts(screen.container).slice(-2)).toEqual(["Hello", "World"]),
+    );
+    await userEvent.keyboard("{Backspace}");
+    await vi.waitFor(() => expect(rowTexts(screen.container).at(-1)).toBe("HelloWorld"));
+  });
+
   it("moves, outdents and deletes with undo from the keyboard", async () => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
-    testState.todos = [];
-    testState.deleted = [];
-    refreshView();
+    resetState();
     await using screen = await render(
       <ToastProvider>
         <TodosPage />
@@ -300,14 +713,14 @@ describe("TodosPage outline editing", () => {
     );
 
     await writeOutline(screen as never, "{Enter}A{Tab}{Enter}B");
-    await vi.waitFor(() => expect(inputs(screen.container)).toHaveLength(3));
-    expect(inputs(screen.container).map((input) => input.value)).toEqual(["Plan", "A", "B"]);
+    await vi.waitFor(() => expect(rowEls(screen.container)).toHaveLength(3));
+    expect(rowTexts(screen.container)).toEqual(["Plan", "A", "B"]);
 
     await userEvent.keyboard("{Control>}{Shift>}{ArrowUp}{/Shift}{/Control}");
-    await vi.waitFor(() =>
-      expect(inputs(screen.container).map((input) => input.value)).toEqual(["Plan", "B", "A"]),
+    await vi.waitFor(() => expect(rowTexts(screen.container)).toEqual(["Plan", "B", "A"]));
+    expect(activeEditors(screen.container)[0]?.dataset.todoInputKey).toBe(
+      rowEls(screen.container)[1]?.dataset.todoRowKey,
     );
-    expect(document.activeElement).toBe(inputs(screen.container)[1]);
 
     await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
     await vi.waitFor(() =>
@@ -318,66 +731,62 @@ describe("TodosPage outline editing", () => {
       ]),
     );
 
-    await userEvent.click(inputs(screen.container)[0]!);
+    await userEvent.click(contentEls(screen.container)[0]!);
+    await vi.waitFor(() =>
+      expect(activeEditors(screen.container)[0]?.dataset.todoInputKey).toBe(
+        rowEls(screen.container)[0]?.dataset.todoRowKey,
+      ),
+    );
     await userEvent.keyboard("{Control>}{Shift>}{Backspace}{/Shift}{/Control}");
-    await vi.waitFor(() =>
-      expect(inputs(screen.container).map((input) => input.value)).toEqual(["B"]),
-    );
+    await vi.waitFor(() => expect(rowTexts(screen.container)).toEqual(["B"]));
     await userEvent.click(screen.getByRole("button", { name: "Undo" }));
-    await vi.waitFor(() =>
-      expect(inputs(screen.container).map((input) => input.value)).toEqual(["Plan", "A", "B"]),
-    );
+    await vi.waitFor(() => expect(rowTexts(screen.container)).toEqual(["Plan", "A", "B"]));
   });
 
   it("lists open to-dos from earlier days on today's page and moves one to today", async () => {
-    testState.todos = [
+    resetState([
       seedTodo("open", { text: "Call the bank" }),
       seedTodo("done", {
         text: "Pay rent",
         completedAt: "2020-01-01T10:00:00.000Z",
         completedBy: "user",
       }),
-    ];
-    refreshView();
+    ]);
     await using screen = await render(<TodosPage />, { router: "/todos" });
 
     const leftovers = screen.getByRole("region", { name: "Left over from earlier days" });
     await expect.element(leftovers.getByText("Call the bank")).toBeVisible();
     await expect.element(leftovers.getByText("Pay rent")).not.toBeInTheDocument();
-    expect(inputs(screen.container)).toHaveLength(0);
+    expect(rowEls(screen.container)).toHaveLength(0);
 
     await userEvent.click(leftovers.getByRole("button", { name: "Move to today" }));
-    await vi.waitFor(() =>
-      expect(inputs(screen.container).map((input) => input.value)).toEqual(["Call the bank"]),
-    );
+    await vi.waitFor(() => expect(rowTexts(screen.container)).toEqual(["Call the bank"]));
     await expect.element(leftovers).not.toBeInTheDocument();
   });
 
   it("shows a reminder set in a year before 1000 instead of crashing the page", async () => {
-    const today = DateTime.formatIsoDate(
-      DateTime.setZone(DateTime.nowUnsafe(), DateTime.zoneMakeLocal()),
-    );
-    testState.todos = [
-      seedTodo("old", { text: "Old reminder", day: today, remindAt: "0005-12-07T12:02:00.000Z" }),
-    ];
-    refreshView();
+    resetState([
+      seedTodo("old", {
+        text: "Old reminder",
+        day: localToday(),
+        remindAt: "0005-12-07T12:02:00.000Z",
+      }),
+    ]);
     await using screen = await render(<TodosPage />, { router: "/todos" });
 
     await expect.element(screen.getByText(/Dec 7, 5/)).toBeVisible();
   });
 
   it("turns a to-do with subtasks into a thread draft and links it", async () => {
-    testState.todos = [];
-    testState.openedThreads = [];
+    resetState();
     testState.projects = [
       { environmentId: EnvironmentId.make("home"), id: "project-1", title: "Site" },
     ];
-    refreshView();
     await using screen = await render(<TodosPage />, { router: "/todos" });
 
     await writeOutline(screen as never, "{Enter}Write tests{Tab}");
-    await vi.waitFor(() => expect(inputs(screen.container)).toHaveLength(2));
-    await userEvent.hover(inputs(screen.container)[0]!);
+    await vi.waitFor(() => expect(rowEls(screen.container)).toHaveLength(2));
+    await userEvent.hover(contentEls(screen.container)[0]!);
     await userEvent.click(screen.getByRole("button", { name: "Turn into a thread" }).first());
 
     const dialog = page.getByRole("dialog");

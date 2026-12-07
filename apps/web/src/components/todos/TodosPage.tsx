@@ -33,7 +33,14 @@ import {
   PinOffIcon,
   PlusIcon,
 } from "lucide-react";
-import { useContext, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 
 import { isElectron } from "~/env";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
@@ -92,9 +99,11 @@ import { TODAY_COLUMN_PINNED_STORAGE_KEY } from "./todayColumn";
 import {
   formatDay,
   TodoOutlineRow,
+  type TodoCaretTarget,
   type TodoFocusRequest,
   type TodoRowKeyInput,
 } from "./TodoOutlineRow";
+import { caretOffsetFromPoint, setSelectionOffsets } from "./todoOutlineCaret";
 import {
   applyPending,
   buildOutline,
@@ -187,9 +196,13 @@ export function TodosPage() {
   const restoreTodos = useAtomCommand(todoEnvironment.restore, "Restore to-do");
   const [pending, setPending] = useState<ReadonlyMap<string, PendingTodo>>(new Map());
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const [activeRowKey, setActiveRowKey] = useState<string | null>(null);
   const [focusRequest, setFocusRequest] = useState<TodoFocusRequest | null>(null);
   const [history, setHistory] = useState<OutlineHistory>(EMPTY_OUTLINE_HISTORY);
   const [selection, setSelection] = useState<BlockSelection | null>(null);
+  const goalXRef = useRef<number | null>(null);
+  const activeCommitRef = useRef<{ key: string; commit: () => void } | null>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [fullWidth, setFullWidth] = useLocalStorage(FULL_WIDTH_KEY, false, Schema.Boolean);
   const [todayPinned, setTodayPinned] = useLocalStorage(
@@ -272,9 +285,150 @@ export function TodosPage() {
       ? EVERY_PROJECT
       : projectChoice(projectFilter.environmentId, projectFilter.projectId);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases window drag-selection listeners if the page unmounts mid-drag.
+  useEffect(() => () => dragCleanupRef.current?.(), []);
+
   // A reminder opens the page on its to-do; the request ends once the row has focus.
   const linkedFocus: TodoFocusRequest | null =
     search.todo === undefined ? null : { key: search.todo, caret: "end" };
+  const effectiveFocus = focusRequest ?? linkedFocus;
+  const effectiveActiveRowKey = activeRowKey ?? effectiveFocus?.key ?? null;
+
+  const clearGoalX = () => {
+    goalXRef.current = null;
+  };
+
+  const registerCommit = (key: string, commit: (() => void) | null) => {
+    if (commit === null) {
+      if (activeCommitRef.current?.key === key) activeCommitRef.current = null;
+      return;
+    }
+    activeCommitRef.current = { key, commit };
+  };
+
+  const flushActiveDraft = () => {
+    activeCommitRef.current?.commit();
+  };
+
+  const activateRow = (key: string, caret: TodoCaretTarget) => {
+    if (activeCommitRef.current !== null && activeCommitRef.current.key !== key) {
+      activeCommitRef.current.commit();
+    }
+    setSelection(null);
+    setActiveRowKey(key);
+    setFocusRequest({ key, caret });
+  };
+
+  const deactivateRow = (key: string) => {
+    setActiveRowKey((current) => (current === key ? null : current));
+  };
+
+  const startPointerDragSelect = (
+    anchorKey: string,
+    options: {
+      readonly fromInactive: boolean;
+      readonly startOffset: number;
+      readonly startX: number;
+      readonly startY: number;
+    },
+  ) => {
+    dragCleanupRef.current?.();
+    let crossed = false;
+    let draggedInRow = false;
+
+    const findRowElements = () => {
+      const outline = outlineRef.current;
+      if (outline === null) return [];
+      return [...outline.querySelectorAll<HTMLElement>("[data-todo-row-key]")];
+    };
+
+    const rowKeyAtPoint = (
+      clientX: number,
+      clientY: number,
+      rowEls: ReadonlyArray<HTMLElement>,
+    ) => {
+      const hit = document
+        .elementFromPoint(clientX, clientY)
+        ?.closest<HTMLElement>("[data-todo-row-key]");
+      if (hit?.dataset.todoRowKey !== undefined) return hit.dataset.todoRowKey;
+      for (const el of rowEls) {
+        const rect = el.getBoundingClientRect();
+        if (clientY >= rect.top && clientY <= rect.bottom) {
+          return el.dataset.todoRowKey ?? null;
+        }
+      }
+      const first = rowEls[0];
+      const last = rowEls.at(-1);
+      if (first !== undefined && clientY < first.getBoundingClientRect().top) {
+        return first.dataset.todoRowKey ?? null;
+      }
+      if (last !== undefined && clientY > last.getBoundingClientRect().bottom) {
+        return last.dataset.todoRowKey ?? null;
+      }
+      return null;
+    };
+
+    const onMove = (moveEvent: MouseEvent) => {
+      if ((moveEvent.buttons & 1) === 0) {
+        cleanup();
+        return;
+      }
+      const rowEls = findRowElements();
+      const anchorEl = rowEls.find((el) => el.dataset.todoRowKey === anchorKey);
+      const anchorRect = anchorEl?.getBoundingClientRect() ?? null;
+      const outsideAnchorY =
+        anchorRect !== null &&
+        (moveEvent.clientY < anchorRect.top || moveEvent.clientY > anchorRect.bottom);
+      const overKey = rowKeyAtPoint(moveEvent.clientX, moveEvent.clientY, rowEls);
+
+      if (!crossed && overKey !== null && overKey !== anchorKey && outsideAnchorY) {
+        crossed = true;
+        flushActiveDraft();
+        clearGoalX();
+        setActiveRowKey(null);
+        setFocusRequest(null);
+        window.getSelection()?.removeAllRanges();
+        setSelection({ anchor: anchorKey, head: overKey });
+        outlineRef.current?.focus();
+        return;
+      }
+
+      if (crossed) {
+        if (overKey !== null) setSelection({ anchor: anchorKey, head: overKey });
+        return;
+      }
+
+      if (options.fromInactive) {
+        if (
+          !draggedInRow &&
+          Math.abs(moveEvent.clientX - options.startX) <= 3 &&
+          Math.abs(moveEvent.clientY - options.startY) <= 3
+        ) {
+          return;
+        }
+        draggedInRow = true;
+        const editable = [
+          ...(outlineRef.current?.querySelectorAll<HTMLElement>("[data-todo-input-key]") ?? []),
+        ].find((el) => el.dataset.todoInputKey === anchorKey);
+        if (editable !== undefined) {
+          const endOffset = caretOffsetFromPoint(editable, moveEvent.clientX, moveEvent.clientY);
+          setSelectionOffsets(editable, options.startOffset, endOffset);
+        }
+      }
+    };
+
+    const cleanup = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", cleanup);
+      window.removeEventListener("blur", cleanup);
+      if (dragCleanupRef.current === cleanup) dragCleanupRef.current = null;
+    };
+
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", cleanup);
+    window.addEventListener("blur", cleanup);
+    dragCleanupRef.current = cleanup;
+  };
 
   const selectedKeys: ReadonlySet<string> = (() => {
     if (selection === null) return new Set();
@@ -286,6 +440,10 @@ export function TodosPage() {
   })();
 
   const selectSearch = (nextDay: IsoDate, project: TodoProjectFilter | null) => {
+    flushActiveDraft();
+    clearGoalX();
+    setActiveRowKey(null);
+    setFocusRequest(null);
     setSelection(null);
     void navigate({
       to: "/todos",
@@ -301,6 +459,10 @@ export function TodosPage() {
   };
 
   const zoomTo = (key: string | null) => {
+    flushActiveDraft();
+    clearGoalX();
+    setActiveRowKey(null);
+    setFocusRequest(null);
     setSelection(null);
     void navigate({
       to: "/todos",
@@ -325,7 +487,10 @@ export function TodosPage() {
     } = {},
   ) => {
     const changes = mergeOutlineChanges(changesInput);
-    if (options.focus !== undefined) setFocusRequest(options.focus);
+    if (options.focus !== undefined) {
+      setFocusRequest(options.focus);
+      setActiveRowKey(options.focus?.key ?? null);
+    }
     if (options.collapsed !== undefined) {
       const { key, value } = options.collapsed;
       setCollapsed((current) => {
@@ -413,10 +578,34 @@ export function TodosPage() {
   };
 
   const runHistory = (mode: "undo" | "redo") => {
+    flushActiveDraft();
+    clearGoalX();
     const taken = takeOutlineStep(history, mode);
     if (taken === null) return;
     setHistory(taken.history);
-    commitChanges(taken.step, { history: mode });
+    const activeDeleted =
+      activeRowKey !== null &&
+      taken.step.some(
+        (change) =>
+          change.deleteId !== undefined &&
+          todoKey(change.environmentId, change.deleteId) === activeRowKey,
+      );
+    const fallbackTarget = taken.step.find(
+      (change) =>
+        change.upsert !== undefined || (change.restore !== undefined && change.restore.length > 0),
+    );
+    const fallbackKey =
+      fallbackTarget?.upsert !== undefined
+        ? todoKey(fallbackTarget.environmentId, fallbackTarget.upsert.id)
+        : fallbackTarget?.restore?.[0] !== undefined
+          ? todoKey(fallbackTarget.environmentId, fallbackTarget.restore[0].id)
+          : null;
+    commitChanges(taken.step, {
+      history: mode,
+      ...(activeDeleted && fallbackKey !== null
+        ? { focus: { key: fallbackKey, caret: "end" } }
+        : {}),
+    });
   };
 
   const defaultEnvironmentId = () => {
@@ -431,6 +620,9 @@ export function TodosPage() {
   const appendLine = () => {
     const environmentId = defaultEnvironmentId();
     if (environmentId === null || !canCreate || zoomGone) return;
+    flushActiveDraft();
+    clearGoalX();
+    setSelection(null);
     const id = TodoId.make(randomUUID());
     commitChanges(
       [
@@ -449,7 +641,22 @@ export function TodosPage() {
     );
   };
 
+  const handleBlankCanvasMouseDown = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || !canCreate || zoomGone) return;
+    event.preventDefault();
+    clearGoalX();
+    const last = rows.at(-1);
+    if (last !== undefined && last.todo.text === "" && last.todo.mentionThreadIds.length === 0) {
+      activateRow(last.key, "end");
+      return;
+    }
+    appendLine();
+  };
+
   const selectBlock = (key: string) => {
+    clearGoalX();
+    setActiveRowKey(null);
+    setFocusRequest(null);
     setSelection({ anchor: key, head: key });
     outlineRef.current?.focus();
   };
@@ -462,6 +669,7 @@ export function TodosPage() {
     const row = rows.find((candidate) => candidate.key === key);
     if (row === undefined) return;
     if (command === "zoomIn" || command === "zoomOut" || command === "selectBlock") {
+      clearGoalX();
       if (input.text !== row.todo.text) {
         commitChanges([
           { environmentId: row.environmentId, upsert: { id: row.todo.id, text: input.text } },
@@ -484,11 +692,37 @@ export function TodosPage() {
       day,
     });
     const withText =
-      command === "delete" || command === "removeEmpty"
+      command === "delete" ||
+      command === "removeEmpty" ||
+      command === "mergeUp" ||
+      command === "mergeDown" ||
+      (command === "split" && (input.caret > 0 || input.text === ""))
         ? planned
         : includeUnsavedText(planned, row, input.text);
+    let nextFocus: TodoFocusRequest | null = withText.focus;
+    if (command === "focusPrevious" || command === "focusNext") {
+      if (goalXRef.current === null && input.goalX !== undefined) {
+        goalXRef.current = input.goalX;
+      }
+      const x = goalXRef.current ?? input.goalX;
+      if (nextFocus !== null && x !== undefined) {
+        nextFocus = {
+          key: nextFocus.key,
+          caret: {
+            goalX: x,
+            edge: command === "focusPrevious" ? "bottom" : "top",
+          },
+        };
+      }
+    } else {
+      clearGoalX();
+    }
     commitChanges(withText.changes, {
-      focus: withText.focus,
+      ...(nextFocus !== null
+        ? { focus: nextFocus }
+        : command === "delete" || command === "removeEmpty"
+          ? { focus: null }
+          : {}),
       ...(withText.collapsed === undefined ? {} : { collapsed: withText.collapsed }),
       undoable: command === "delete",
     });
@@ -564,8 +798,7 @@ export function TodosPage() {
         case "Enter":
           if (mod) runBatch("cycleTodo");
           else {
-            setSelection(null);
-            setFocusRequest({ key: selection.head, caret: "end" });
+            activateRow(selection.head, "end");
           }
           return true;
         case "Backspace":
@@ -937,6 +1170,7 @@ export function TodosPage() {
                         row={row}
                         today={today}
                         now={nowIso}
+                        isActive={effectiveActiveRowKey === row.key}
                         selected={selectedKeys.has(row.key)}
                         projectLabel={
                           row.todo.projectId === null
@@ -949,17 +1183,42 @@ export function TodosPage() {
                             ? (environmentLabels.get(row.environmentId) ?? row.environmentId)
                             : null
                         }
-                        focus={focusRequest ?? linkedFocus}
-                        autoFocus={false}
+                        focus={effectiveFocus}
+                        onActivate={(target, caret) => activateRow(target.key, caret)}
+                        onDeactivate={deactivateRow}
+                        onStartDragSelect={(target, startOffset, event) => {
+                          activateRow(target.key, startOffset);
+                          startPointerDragSelect(target.key, {
+                            fromInactive: true,
+                            startOffset,
+                            startX: event.clientX,
+                            startY: event.clientY,
+                          });
+                        }}
+                        onWatchCrossRowDrag={(target, event) => {
+                          startPointerDragSelect(target.key, {
+                            fromInactive: false,
+                            startOffset: 0,
+                            startX: event.clientX,
+                            startY: event.clientY,
+                          });
+                        }}
+                        onRegisterCommit={registerCommit}
+                        onClearGoalX={clearGoalX}
                         onCommand={handleCommand}
                         onPaste={handlePaste}
                         onHistory={runHistory}
                         onZoom={(target) => zoomTo(target.key)}
                         onSelectTo={(target) => {
                           const focused =
-                            document.activeElement instanceof HTMLElement
+                            activeRowKey ??
+                            (document.activeElement instanceof HTMLElement
                               ? document.activeElement.dataset.todoInputKey
-                              : undefined;
+                              : undefined);
+                          flushActiveDraft();
+                          clearGoalX();
+                          setActiveRowKey(null);
+                          setFocusRequest(null);
                           setSelection((current) => ({
                             anchor: current?.anchor ?? focused ?? target.key,
                             head: target.key,
@@ -1019,6 +1278,7 @@ export function TodosPage() {
                         }
                         onToggleCollapsed={toggleCollapsed}
                         onFocusHandled={(key) => {
+                          setActiveRowKey((current) => current ?? key);
                           if (focusRequest?.key === key) setFocusRequest(null);
                           if (search.todo === key) {
                             void navigate({
@@ -1048,17 +1308,24 @@ export function TodosPage() {
               </DndContext>
             )}
             {zoomGone ? null : (
-              <button
-                type="button"
-                aria-label={gt`Add a line`}
-                disabled={!canCreate}
-                onClick={appendLine}
-                className="mt-1 mb-auto flex min-h-9 cursor-text items-center rounded-md px-1.5 text-left text-sm text-placeholder hover:bg-accent/30 disabled:cursor-default"
-              >
-                <span className="ps-18">
-                  {zoom === null ? <T>Write something</T> : <T>Add a child</T>}
-                </span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  aria-label={gt`Add a line`}
+                  disabled={!canCreate}
+                  onClick={appendLine}
+                  className="mt-1 flex min-h-8 cursor-text items-center rounded-md px-1.5 text-left text-sm text-placeholder outline-none hover:text-muted-foreground disabled:cursor-default"
+                >
+                  <span className="ps-18">
+                    {zoom === null ? <T>Write something</T> : <T>Add a child</T>}
+                  </span>
+                </button>
+                <div
+                  data-todo-blank-area=""
+                  onMouseDown={handleBlankCanvasMouseDown}
+                  className={cn("min-h-24 flex-1", canCreate ? "cursor-text" : "cursor-default")}
+                />
+              </>
             )}
           </div>
         </div>

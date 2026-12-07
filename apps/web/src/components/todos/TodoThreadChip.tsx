@@ -22,6 +22,7 @@ const TONE = {
 export function TodoThreadChip(props: {
   readonly shell: EnvironmentThreadShell;
   readonly now: string;
+  readonly onClick?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -46,6 +47,7 @@ export function TodoThreadChip(props: {
       to="/$environmentId/$threadId"
       params={{ environmentId: props.shell.environmentId, threadId: props.shell.id }}
       title={props.shell.title}
+      {...(props.onClick === undefined ? {} : { onClick: props.onClick })}
       onContextMenu={(event) => {
         event.preventDefault();
         openMenu({ x: event.clientX, y: event.clientY }, contextMenuSourceOf(event));

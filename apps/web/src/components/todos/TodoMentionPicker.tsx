@@ -78,25 +78,43 @@ export function TodoMentionChip(props: {
   readonly threadId: ThreadId;
   readonly now: string;
   readonly disabled: boolean;
+  readonly selected?: boolean | undefined;
+  readonly onBeforeOpen?: (() => void) | undefined;
   readonly onRemove: () => void;
 }) {
   const gt = useGT();
   const shell = useQuietThreadShell(scopeThreadRef(props.environmentId, props.threadId));
   const live = shell !== null && shell.deletedAt === null ? shell : null;
   return (
-    <span className="inline-flex shrink-0 items-center gap-0.5">
+    <span
+      contentEditable={false}
+      data-todo-mention-id={props.threadId}
+      // Keeps focus in the active outline row so clicking a chip or its remove button never drops a draft.
+      onMouseDown={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+      className={cn(
+        "inline-flex shrink-0 items-center gap-0.5 rounded-sm align-middle",
+        props.selected && "ring-1 ring-ring",
+      )}
+    >
       {live === null ? (
         <span className="rounded-sm bg-muted/70 px-1 py-0.5 text-2xs text-muted-foreground">
           {gt`Thread unavailable`}
         </span>
       ) : (
-        <TodoThreadChip shell={live} now={props.now} />
+        <TodoThreadChip shell={live} now={props.now} onClick={props.onBeforeOpen} />
       )}
       <button
         type="button"
+        tabIndex={-1}
         disabled={props.disabled}
         aria-label={gt`Remove thread mention`}
-        onClick={props.onRemove}
+        onClick={(event) => {
+          event.stopPropagation();
+          props.onRemove();
+        }}
         className="flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-50"
       >
         <XIcon className="size-3" aria-hidden />
