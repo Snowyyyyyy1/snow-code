@@ -122,7 +122,7 @@ function mergeSha256Sums(existingText, updates) {
   return formatSha256Sums(merged);
 }
 
-function renderReleaseNotes({ tag, sha, assetNames }) {
+function renderReleaseNotes({ tag, sha, assetNames, macosSigned = false, macosNotarized = false }) {
   const names = Array.from(
     new Set(assetNames.filter((name) => name && name !== "SHA256SUMS")),
   ).sort();
@@ -135,9 +135,12 @@ function renderReleaseNotes({ tag, sha, assetNames }) {
 
   const rows = [];
   if (dmg) {
-    rows.push(
-      `| \`${dmg}\` | macOS on Apple silicon. Open the DMG and drag Snow Code to Applications. The app is unsigned, so the first launch needs right-click → Open, or \`xattr -dr com.apple.quarantine "/Applications/Snow Code.app"\`. |`,
-    );
+    const dmgInstallNote = macosSigned
+      ? macosNotarized
+        ? "macOS on Apple silicon. Open the DMG and drag Snow Code to Applications. Signed with Developer ID and notarized by Apple."
+        : "macOS on Apple silicon. Open the DMG and drag Snow Code to Applications. Signed with Developer ID (not notarized)."
+      : 'macOS on Apple silicon. Open the DMG and drag Snow Code to Applications. The app is unsigned, so the first launch needs right-click → Open, or `xattr -dr com.apple.quarantine "/Applications/Snow Code.app"`.';
+    rows.push(`| \`${dmg}\` | ${dmgInstallNote} |`);
   }
   if (apk) {
     rows.push(
@@ -165,11 +168,17 @@ function renderReleaseNotes({ tag, sha, assetNames }) {
     );
   }
 
+  const signingSummary = macosSigned
+    ? macosNotarized
+      ? "The macOS builds (DMG and CLI) are signed and notarized, and the Android APK is signed. The iOS IPA is unsigned."
+      : "The macOS builds and Android APK are signed (macOS not notarized). The iOS IPA is unsigned."
+    : "Only the Android APK is signed. The macOS and iOS builds are unsigned and not notarized.";
+
   const shortSha = String(sha || "").slice(0, 10);
   const lines = [
     `Snow Code ${tag}, built from ${shortSha}.`,
     "",
-    "Only the Android APK is signed. The macOS and iOS builds are unsigned and not notarized.",
+    signingSummary,
     "",
     "| Package | Install |",
     "| --- | --- |",
@@ -257,6 +266,8 @@ if (require.main === module) {
       tag,
       sha,
       assetNames: rawNames.map((name) => name.trim()).filter(Boolean),
+      macosSigned: parseBooleanInput(flags["macos-signed"] ?? "false"),
+      macosNotarized: parseBooleanInput(flags["macos-notarized"] ?? "false"),
     });
     fs.writeFileSync(output, notes, "utf8");
   } else {

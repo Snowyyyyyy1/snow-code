@@ -24,6 +24,7 @@ import {
   packWindowsServerAsar,
   renderMacBaseEntitlements,
   renderMacPasskeyEntitlements,
+  resolveDesktopBuilderEnv,
   resolveMacFileExclusions,
   resolveMacWebAuthnEntitlements,
   resolveMacPasskeySigningConfiguration,
@@ -860,6 +861,16 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 
   it("renders non-restricted macOS base entitlements without requiring a provisioning profile", () => {
     assert.isFalse(hasMacPasskeySigningConfiguration({}));
+    assert.isFalse(
+      hasMacPasskeySigningConfiguration({
+        CSC_LINK: "base64-p12",
+        CSC_KEY_PASSWORD: "secret",
+        APPLE_API_KEY: "/tmp/AuthKey.p8",
+        APPLE_API_KEY_ID: "KEY123",
+        APPLE_API_ISSUER: "issuer-uuid",
+        APPLE_TEAM_ID: "GJ3V8G8R79",
+      }),
+    );
     assert.isTrue(hasMacPasskeySigningConfiguration({ T3CODE_APPLE_TEAM_ID: "GJ3V8G8R79" }));
     assert.isTrue(
       hasMacPasskeySigningConfiguration({
@@ -891,20 +902,108 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
   });
 
   it.effect(
-    "configures signed macOS builds with base entitlements and no provisioning profile",
+    "configures signed macOS DMG builds with base entitlements, zip target, and GitHub publish feed",
     () =>
       Effect.gen(function* () {
-        const config = yield* createBuildConfig("mac", "dir", "0.3.0", true, false, undefined, {
-          entitlementsPath: "/tmp/entitlements.mac.plist",
-          entitlementsInheritPath: "/tmp/entitlements.mac.inherit.plist",
-        });
-        const mac = config.mac as Record<string, unknown>;
-        assert.equal(mac.entitlements, "/tmp/entitlements.mac.plist");
-        assert.equal(mac.entitlementsInherit, "/tmp/entitlements.mac.inherit.plist");
-        assert.notProperty(mac, "provisioningProfile");
-        assert.match(mac.sign as string, /scripts[\\/]sign-macos\.ts$/);
-      }),
+        const signedConfig = yield* createBuildConfig(
+          "mac",
+          "dmg",
+          "0.3.0",
+          true,
+          false,
+          undefined,
+          {
+            entitlementsPath: "/tmp/entitlements.mac.plist",
+            entitlementsInheritPath: "/tmp/entitlements.mac.inherit.plist",
+          },
+        );
+        const signedMac = signedConfig.mac as Record<string, unknown>;
+        const signedFuses = signedConfig.electronFuses as Record<string, unknown>;
+        assert.deepStrictEqual(signedMac.target, ["dmg", "zip"]);
+        assert.equal(signedMac.entitlements, "/tmp/entitlements.mac.plist");
+        assert.equal(signedMac.entitlementsInherit, "/tmp/entitlements.mac.inherit.plist");
+        assert.notProperty(signedMac, "provisioningProfile");
+        assert.match(signedMac.sign as string, /scripts[\\/]sign-macos\.ts$/);
+        assert.equal(signedFuses.resetAdHocDarwinSignature, false);
+        assert.deepStrictEqual(signedConfig.publish, [
+          {
+            provider: "github",
+            owner: "Snowyyyyyy1",
+            repo: "snow-code",
+            releaseType: "release",
+          },
+        ]);
+
+        const unsignedConfig = yield* createBuildConfig(
+          "mac",
+          "dmg",
+          "0.3.0",
+          false,
+          false,
+          undefined,
+          undefined,
+        );
+        const unsignedMac = unsignedConfig.mac as Record<string, unknown>;
+        const unsignedFuses = unsignedConfig.electronFuses as Record<string, unknown>;
+        assert.deepStrictEqual(unsignedMac.target, ["dmg", "zip"]);
+        assert.notProperty(unsignedMac, "sign");
+        assert.notProperty(unsignedMac, "entitlements");
+        assert.notProperty(unsignedMac, "provisioningProfile");
+        assert.equal(unsignedFuses.resetAdHocDarwinSignature, true);
+        assert.deepStrictEqual(unsignedConfig.publish, signedConfig.publish);
+      }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })))),
   );
+
+  it("preserves Apple signing env when signed and scrubs signing env when unsigned or on Windows", () => {
+    const baseEnv = {
+      CSC_LINK: "base64-p12",
+      CSC_KEY_PASSWORD: "secret",
+      APPLE_API_KEY: "/tmp/AuthKey.p8",
+      APPLE_API_KEY_ID: "KEY123",
+      APPLE_API_ISSUER: "issuer-uuid",
+      APPLE_TEAM_ID: "GJ3V8G8R79",
+      EMPTY_VAR: "",
+    };
+
+    const signedMacEnv = resolveDesktopBuilderEnv({
+      baseEnv,
+      platform: "mac",
+      signed: true,
+      packageManager: "pnpm@12.14.0",
+    });
+    assert.equal(signedMacEnv.CSC_LINK, "base64-p12");
+    assert.equal(signedMacEnv.CSC_KEY_PASSWORD, "secret");
+    assert.equal(signedMacEnv.APPLE_API_KEY, "/tmp/AuthKey.p8");
+    assert.equal(signedMacEnv.APPLE_API_KEY_ID, "KEY123");
+    assert.equal(signedMacEnv.APPLE_API_ISSUER, "issuer-uuid");
+    assert.equal(signedMacEnv.APPLE_TEAM_ID, "GJ3V8G8R79");
+    assert.notProperty(signedMacEnv, "CSC_IDENTITY_AUTO_DISCOVERY");
+    assert.notProperty(signedMacEnv, "EMPTY_VAR");
+    assert.equal(signedMacEnv.npm_config_user_agent, "pnpm/12.14.0");
+
+    const unsignedMacEnv = resolveDesktopBuilderEnv({
+      baseEnv,
+      platform: "mac",
+      signed: false,
+      packageManager: "pnpm@12.14.0",
+    });
+    assert.equal(unsignedMacEnv.CSC_IDENTITY_AUTO_DISCOVERY, "false");
+    assert.notProperty(unsignedMacEnv, "CSC_LINK");
+    assert.notProperty(unsignedMacEnv, "CSC_KEY_PASSWORD");
+    assert.notProperty(unsignedMacEnv, "APPLE_API_KEY");
+    assert.notProperty(unsignedMacEnv, "APPLE_API_KEY_ID");
+    assert.notProperty(unsignedMacEnv, "APPLE_API_ISSUER");
+    assert.notProperty(unsignedMacEnv, "APPLE_TEAM_ID");
+
+    const signedWinEnv = resolveDesktopBuilderEnv({
+      baseEnv,
+      platform: "win",
+      signed: true,
+      packageManager: "pnpm@12.14.0",
+    });
+    assert.notProperty(signedWinEnv, "CSC_LINK");
+    assert.notProperty(signedWinEnv, "CSC_KEY_PASSWORD");
+  });
 
   it("derives macOS passkey signing configuration from the Clerk publishable key", () => {
     const configuration = resolveMacPasskeySigningConfiguration({

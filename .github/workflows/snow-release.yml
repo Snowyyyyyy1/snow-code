@@ -1,7 +1,7 @@
-# Snow Code's own release packages. The upstream release workflows need
-# Blacksmith runners and T3's Apple, Azure and Cloudflare credentials, so the
-# fork builds unsigned packages (plus a signed Android APK) on GitHub-hosted
-# runners and leaves them in a draft release for a human to publish.
+# Snow Code's own release packages. Runs on GitHub-hosted runners and leaves
+# built packages in a draft release for a human to publish. macOS desktop and
+# CLI builds use Developer ID signing and Apple notarization when the Apple
+# signing secrets are configured, falling back to unsigned/ad-hoc otherwise.
 name: Snow Code release
 
 on:
@@ -41,7 +41,6 @@ permissions:
 env:
   APP_VARIANT: production
   EXPO_NO_GIT_STATUS: "1"
-  T3CODE_DESKTOP_SIGNED: "false"
   # Only main saves GitHub caches: tag-scoped caches cannot be read by later tags and evict main's 10 GB budget.
   SAVE_CACHES: ${{ github.ref == 'refs/heads/main' }}
   # Optional external S3/R2 cache for Rust builds (sccache); when set, Rust skips GitHub's 10 GB cache.
@@ -104,13 +103,16 @@ jobs:
           node .github/scripts/snow-release-targets.cjs resolve | tee -a "$GITHUB_OUTPUT"
 
   desktop_dmg:
-    name: macOS arm64 DMG (unsigned)
+    name: macOS arm64 DMG
     needs: version
     if: github.repository == 'Snowyyyyyy1/snow-code' && needs.version.outputs.build_desktop_cli == 'true'
     env:
       VERSION: ${{ needs.version.outputs.version }}
     runs-on: macos-26
     timeout-minutes: 90
+    outputs:
+      signed: ${{ steps.build_dmg.outputs.signed }}
+      notarized: ${{ steps.build_dmg.outputs.notarized }}
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -154,24 +156,84 @@ jobs:
           fi
 
       - name: Build DMG
+        id: build_dmg
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.SNOW_SCCACHE_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SNOW_SCCACHE_SECRET_ACCESS_KEY }}
-        run: vp run dist:desktop:dmg:arm64
-
-      - name: Collect DMG
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
+          set -euo pipefail
+          args=(
+            --platform mac
+            --target dmg
+            --arch arm64
+            --build-version "$VERSION"
+          )
+          key_dir=""
+          cleanup() {
+            if [[ -n "$key_dir" ]]; then
+              rm -rf "$key_dir"
+            fi
+          }
+          trap cleanup EXIT
+
+          signed=false
+          notarized=false
+          if [[ -n "${CSC_LINK:-}" && -n "${CSC_KEY_PASSWORD:-}" ]]; then
+            signed=true
+            args+=(--signed)
+            if [[ -n "${APPLE_API_KEY:-}" && -n "${APPLE_API_KEY_ID:-}" && -n "${APPLE_API_ISSUER:-}" ]]; then
+              notarized=true
+              key_dir="$(mktemp -d "$RUNNER_TEMP/snw-desktop-notary.XXXXXXXX")"
+              key_path="$key_dir/AuthKey.p8"
+              (umask 077 && printf '%s' "$APPLE_API_KEY" > "$key_path")
+              export APPLE_API_KEY="$key_path"
+              echo "macOS desktop signing and Apple notarization enabled."
+            else
+              unset APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER
+              echo "macOS desktop signing enabled (notarization skipped: APPLE_API_KEY* incomplete or unset)."
+            fi
+          else
+            unset CSC_LINK CSC_KEY_PASSWORD APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER APPLE_TEAM_ID
+            echo "macOS desktop signing disabled (missing CSC_LINK or CSC_KEY_PASSWORD); building unsigned."
+          fi
+
+          {
+            echo "signed=$signed"
+            echo "notarized=$notarized"
+          } >> "$GITHUB_OUTPUT"
+
+          node scripts/build-desktop-artifact.ts "${args[@]}"
+
+      - name: Cleanup macOS signing material
+        if: always()
+        run: rm -rf "$RUNNER_TEMP"/snw-desktop-notary.*
+
+      - name: Collect desktop artifacts
+        run: |
+          set -euo pipefail
           mkdir -p out
-          find release -maxdepth 1 -name '*.dmg' -exec cp {} out/ \;
+          shopt -s nullglob
+          for pattern in "release/*.dmg" "release/*.zip" "release/*.blockmap" "release/*-mac.yml"; do
+            for file in $pattern; do
+              cp "$file" out/
+            done
+          done
           ls -l out
           test -n "$(ls out/*.dmg)"
 
-      - name: Upload DMG
+      - name: Upload desktop artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pkg-desktop-dmg
-          path: out/*.dmg
+          path: out/*
           if-no-files-found: error
+          compression-level: 0
           retention-days: 7
 
   cli_launcher:
@@ -333,16 +395,89 @@ jobs:
       - name: Build CLI single-executable
         run: node apps/server/scripts/cli.ts build-exe --verbose
 
+      - name: Import macOS signing certificate for the CLI archive
+        if: matrix.platform == 'mac'
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${CSC_LINK:-}" || -z "${CSC_KEY_PASSWORD:-}" ]]; then
+            echo "macOS CLI signing disabled (missing CSC_LINK or CSC_KEY_PASSWORD); signing ad hoc."
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/snw-cli-signing.keychain-db"
+          keychain_password="$(openssl rand -hex 16)"
+          echo "::add-mask::$keychain_password"
+          cert_path="$RUNNER_TEMP/snw-cli-signing.p12"
+          trap 'rm -f "$cert_path"' EXIT
+          (umask 077 && printf '%s' "$CSC_LINK" | tr -d '\r\n ' | base64 --decode > "$cert_path")
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$cert_path" -k "$keychain" -P "$CSC_KEY_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
+          existing_keychains=()
+          while IFS= read -r kc; do
+            kc="${kc#"${kc%%[![:space:]]*}"}"
+            kc="${kc#\"}"
+            kc="${kc%\"}"
+            if [[ -n "$kc" ]]; then
+              existing_keychains+=("$kc")
+            fi
+          done < <(security list-keychains -d user)
+          security list-keychains -d user -s "$keychain" "${existing_keychains[@]}"
+          identity="$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -n 1)"
+          if [[ -z "$identity" ]]; then
+            echo "::error::No Developer ID Application identity found in CSC_LINK."
+            exit 1
+          fi
+          echo "T3CODE_CLI_MAC_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+          echo "SNW_CLI_SIGNING_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+          echo "macOS CLI signing enabled."
+
       - name: Build CLI archive
         env:
           PLATFORM: ${{ matrix.platform }}
           ARCH: ${{ matrix.arch }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
+          set -euo pipefail
+          key_dir=""
+          cleanup() {
+            if [[ -n "$key_dir" ]]; then
+              rm -rf "$key_dir"
+            fi
+          }
+          trap cleanup EXIT
+          if [[ "$PLATFORM" == "mac" ]]; then
+            if [[ -n "${T3CODE_CLI_MAC_SIGN_IDENTITY:-}" && -n "${APPLE_API_KEY:-}" && -n "${APPLE_API_KEY_ID:-}" && -n "${APPLE_API_ISSUER:-}" ]]; then
+              key_dir="$(mktemp -d "$RUNNER_TEMP/snw-cli-notary.XXXXXXXX")"
+              key_path="$key_dir/AuthKey.p8"
+              (umask 077 && printf '%s' "$APPLE_API_KEY" > "$key_path")
+              export APPLE_API_KEY="$key_path"
+              echo "macOS CLI notarization enabled."
+            else
+              unset APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER
+            fi
+          fi
           version="$VERSION"
           node scripts/build-cli-archive.ts --platform "$PLATFORM" --arch "$ARCH" --version "$version" \
             --resource-monitor-dir "$RUNNER_TEMP/cli-resource-monitor" --iroh-dir "$RUNNER_TEMP/cli-iroh" \
             --relay-quic-dir "$RUNNER_TEMP/cli-relay-quic" --output-dir release-cli
           ls -l release-cli
+
+      - name: Cleanup macOS signing material
+        if: always() && matrix.platform == 'mac'
+        run: |
+          if [[ -n "${SNW_CLI_SIGNING_KEYCHAIN:-}" ]]; then
+            security delete-keychain "$SNW_CLI_SIGNING_KEYCHAIN" 2>/dev/null || true
+            rm -f "$SNW_CLI_SIGNING_KEYCHAIN"
+          fi
+          rm -f "$RUNNER_TEMP/snw-cli-signing.p12"
+          rm -rf "$RUNNER_TEMP"/snw-cli-notary.*
 
       - name: Smoke-test CLI archive
         run: |
@@ -821,6 +956,8 @@ jobs:
             --tag "$TAG" \
             --sha "$GITHUB_SHA" \
             --assets-file "$RUNNER_TEMP/all-assets.txt" \
+            --macos-signed "${{ needs.desktop_dmg.outputs.signed || 'false' }}" \
+            --macos-notarized "${{ needs.desktop_dmg.outputs.notarized || 'false' }}" \
             --output "$RUNNER_TEMP/notes.md"
 
           if [ "$existing_draft" = "true" ]; then

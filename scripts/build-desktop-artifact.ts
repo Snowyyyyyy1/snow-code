@@ -2860,6 +2860,45 @@ export function resolveMockUpdateServerUrl(mockUpdateServerPort: number | undefi
   return `http://localhost:${mockUpdateServerPort ?? 3000}`;
 }
 
+export function resolveDesktopBuilderEnv(input: {
+  readonly baseEnv: Readonly<Record<string, string | undefined>>;
+  readonly platform: typeof BuildPlatform.Type;
+  readonly signed: boolean;
+  readonly packageManager: string;
+}): NodeJS.ProcessEnv {
+  // electron-builder treats empty signing variables as enabled; scrub them before spawning.
+  const buildEnv: NodeJS.ProcessEnv = {
+    ...input.baseEnv,
+  };
+  buildEnv.npm_config_user_agent = resolvePackageManagerUserAgent(input.packageManager);
+  for (const [key, value] of Object.entries(buildEnv)) {
+    if (value === "") {
+      delete buildEnv[key];
+    }
+  }
+  if (input.platform === "linux") {
+    // fpm uses system xz through tar; threading cuts compression time on many-core runners.
+    buildEnv.XZ_DEFAULTS = "-T0";
+  }
+  if (input.platform === "win") {
+    // Windows signs only through Azure Trusted Signing. Off Windows,
+    // electron-builder's signtool manager would read CSC_LINK (the macOS
+    // certificate) as a Windows certificate.
+    delete buildEnv.CSC_LINK;
+    delete buildEnv.CSC_KEY_PASSWORD;
+  }
+  if (!input.signed) {
+    buildEnv.CSC_IDENTITY_AUTO_DISCOVERY = "false";
+    delete buildEnv.CSC_LINK;
+    delete buildEnv.CSC_KEY_PASSWORD;
+    delete buildEnv.APPLE_API_KEY;
+    delete buildEnv.APPLE_API_KEY_ID;
+    delete buildEnv.APPLE_API_ISSUER;
+    delete buildEnv.APPLE_TEAM_ID;
+  }
+  return buildEnv;
+}
+
 // electron-builder reads user-agent syntax (pnpm/version), not packageManager syntax (pnpm@version).
 export function resolvePackageManagerUserAgent(packageManager: string): string {
   const trimmed = packageManager.trim();
@@ -4296,35 +4335,12 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     });
   }
 
-  // electron-builder treats empty signing variables as enabled; scrub them before spawning.
-  const buildEnv: NodeJS.ProcessEnv = {
-    ...process.env,
-  };
-  buildEnv.npm_config_user_agent = resolvePackageManagerUserAgent(rootPackageJson.packageManager);
-  for (const [key, value] of Object.entries(buildEnv)) {
-    if (value === "") {
-      delete buildEnv[key];
-    }
-  }
-  if (options.platform === "linux") {
-    // fpm uses system xz through tar; threading cuts compression time on many-core runners.
-    buildEnv.XZ_DEFAULTS = "-T0";
-  }
-  if (options.platform === "win") {
-    // Windows signs only through Azure Trusted Signing. Off Windows,
-    // electron-builder's signtool manager would read CSC_LINK (the macOS
-    // certificate) as a Windows certificate.
-    delete buildEnv.CSC_LINK;
-    delete buildEnv.CSC_KEY_PASSWORD;
-  }
-  if (!options.signed) {
-    buildEnv.CSC_IDENTITY_AUTO_DISCOVERY = "false";
-    delete buildEnv.CSC_LINK;
-    delete buildEnv.CSC_KEY_PASSWORD;
-    delete buildEnv.APPLE_API_KEY;
-    delete buildEnv.APPLE_API_KEY_ID;
-    delete buildEnv.APPLE_API_ISSUER;
-  }
+  const buildEnv = resolveDesktopBuilderEnv({
+    baseEnv: process.env,
+    platform: options.platform,
+    signed: options.signed,
+    packageManager: rootPackageJson.packageManager,
+  });
 
   if (hostPlatform === "win32") {
     const python = yield* resolvePythonForNodeGyp();
