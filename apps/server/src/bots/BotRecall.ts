@@ -1,4 +1,10 @@
-import { type BotId, botThreadTag, MessageId, ThreadId } from "@t3tools/contracts";
+import {
+  botDispatchedTag,
+  type BotId,
+  botThreadTag,
+  MessageId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -235,7 +241,7 @@ export const layer = Layer.effect(
           AND json_valid(threads.payload_json)
           AND EXISTS (
             SELECT 1 FROM json_each(threads.payload_json, '$.tags') AS tag
-            WHERE tag.value = ${botThreadTag(botId)}
+            WHERE tag.value IN (${botThreadTag(botId)}, ${botDispatchedTag(botId)})
           )
       )
     `;

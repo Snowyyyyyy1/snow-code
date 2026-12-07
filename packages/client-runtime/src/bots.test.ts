@@ -1,5 +1,6 @@
 import {
   type Bot,
+  botDispatchedTag,
   BotId,
   botThreadTag,
   type ModelSelection,
@@ -74,8 +75,9 @@ describe("threadBot", () => {
     expect(threadBot([ALPHA, BETA], ["pinned", botThreadTag(BETA.id)])).toBe(BETA);
   });
 
-  it("returns null for an untagged thread or a deleted bot", () => {
+  it("returns null for an untagged, dispatched-only, or deleted bot thread", () => {
     expect(threadBot([ALPHA], ["pinned"])).toBeNull();
+    expect(threadBot([ALPHA], [botDispatchedTag(ALPHA.id)])).toBeNull();
     expect(threadBot([ALPHA], [botThreadTag(GAMMA.id)])).toBeNull();
     expect(threadBot(null, [botThreadTag(ALPHA.id)])).toBeNull();
   });

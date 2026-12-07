@@ -19,7 +19,7 @@
 - 身份：每个 bot 有稳定的内部 id 和可改的显示名、头像。改名不影响绑定。
 - 存储：服务端数据目录 `bots/<id>/` 下存资料文件、人格、长期规矩、记忆和技能。不进主数据库，不加迁移。
 - 工作目录：每个 bot 有自己的 `bots/<id>/workspace/`，主线程在这里工作。T3 线程如何挂在这个目录上（项目，或者线程自己的工作目录）要在实现前验证；做不到时，主线程放在用户指定的一个现有项目里。不注册"隐藏项目"：`Project` 没有隐藏字段，加字段要迁移。
-- 绑定：线程标签 `bot:<id>`。一个线程最多一个 bot。服务端提供原子操作"把线程的 bot 设为 X 或无"，不用两次 `thread.tag.set` 拼。
+- 绑定：线程标签 `bot:<id>` 表示该线程以这个 bot 的身份运行（一个线程最多一个 `bot:` 标签）。服务端提供原子操作"把线程的 bot 设为 X 或无"，不用两次 `thread.tag.set` 拼。由 bot 派发出去的独立项目线程则只打 `bot-dispatched:<id>` 追踪归属，不携带 `bot:` 身份。
 - 切换 harness：换 provider 时线程 id 不变（provider handoff 以同一线程为源和目标），标签也不变，新会话按标签拿到同一段身份文本。
 
 ### 默认模型链
@@ -50,10 +50,12 @@ bot 资料里有一条有序的"provider + 模型"列表，在设置页编辑。
 - Muse：协议没有系统提示字段。身份拼进每轮 `turn/start` 的隐藏首段（和运行时说明同一段），模型看到的是 user 角色文本。设置页要标明这一点。
 - 插话（steer）不重发身份：各家都把插话并进已经带着身份的那一轮。
 
-### 标签继承
+### 标签继承与派发归属
 
-- 本地委派的子线程和 fork 复制父线程对象，已经自动继承标签（`packages/provider-core/src/server/subagentProjection.ts`）。
-- `thread.create` 加可选 `tags`（线程存在 `payload_json` 里，不需要迁移）。`t3_thread_launch`、`create_threads`、定时任务新开的线程，都从来源复制 `bot:` 标签。
+- 本地委派的子线程和 fork 复制父线程对象，自动保留来源标签（`packages/provider-core/src/server/subagentProjection.ts`、`apps/server/src/orchestration-v2/ThreadForkService.ts`）。
+- `thread.create` 加可选 `tags`（线程存在 `payload_json` 里，不需要迁移）。bot 主线程、请教线程、群聊成员线程以及归属该 bot 的定时任务新开线程打上 `bot:<id>`，继续以该 bot 的身份运行。
+- 由 bot（或其派发线程）经 `t3_thread_launch`、`create_threads` 开出的独立项目线程改打 `bot-dispatched:<id>`，不再继承 `bot:<id>`：这类线程是纯粹的项目工作线程，不注入 bot 人格/长期规矩/记忆索引，不套用 bot 工具/技能白名单和 bot 专属 MCP 工具，前端会话内也不显示 bot 头像、座位和标牌。
+- `bot-dispatched:<id>` 仍保留完整的归属闭环：服务端兜底回报（`BotReportReactor`）、Bot「线程」面板与等待横幅、侧栏活跃态、`recall`、7 天闲置归档（`BotTidy`）、私密 bot 隔离与运行模式上限，以及删除 bot 时的标签清理都同时识别 `bot-dispatched:<id>` 和历史 `bot:<id>` 派发线程。
 - 远程委派和跨机 handoff 不继承：bot 存储只在本机。
 - 子任务和新开线程的运行模式不超过调用方。
 
@@ -92,7 +94,7 @@ bot 资料里有一条有序的"provider + 模型"列表，在设置页编辑。
   - 动手就开线程（`threads`）：主线程只聊天、规划、查记忆。读写文件、跑命令、上网和调研，都用 `t3_thread_launch` 在活所属的项目里开线程做。用户说"就在这里做"时例外。
   - 快的在这里做、久的开线程（`mixed`）：简短回答和少量只读查询在主线程做。改仓库、构建测试、大范围调研开线程做。这是 Cindy 起始模板的默认。
   - 全在主线程做（`here`）：用户要求时才开线程。
-- 这段规则只放进主线程的身份文本。bot 开出的线程继承 `bot:<id>` 标签，但拿不到这段规则，所以它们自己动手，不会一层层往下开线程。
+- 这段规则只放进主线程的身份文本。bot 经 `t3_thread_launch` / `create_threads` 开出的独立项目线程只带 `bot-dispatched:<id>`，不注入 bot 身份，直接按普通项目线程干活；其他带 `bot:<id>` 的非主线程同样拿不到这段规则，不会一层层往下开线程。
 - 同一个 PR、issue 或任务，先找原来的线程续上。交代末尾要求线程在做完、卡住、失败或需要用户决定时，用 `t3_thread_send` 的 `mode: "queue"` 把结论、改动、验证方式和剩下的事发回主线程。排队回报在自己的一轮里处理，不插进用户正在和 bot 说话的那一轮。
 - `t3_thread_launch` 开的线程不会自动叫醒发起方，所以回报要求写在交代里。服务端再做一层兜底：由主线程的消息启动的一轮在做完、失败、被打断或取消结束时，如果这个线程在这一轮里没有给主线程发过消息，服务端把线程链接、结束状态和最后一条 assistant 回复（截断后）排进主线程。这个消息标明是系统报告，不是用户在说话；模型主动回报和服务端兜底不会重复。`delegate_task` 的子任务完成时，T3 会叫醒主线程。
 - 主线程开出的线程不能无限堆积：同一时刻已有 4 个它开头的线程在跑时，`t3_thread_launch` 和 `create_threads` 都会失败，提示它等一个回报，或用 `t3_thread_send` 续上已有线程。数量按线程的第一条消息是否来自主线程认定，只限制 bot 的主线程。
@@ -182,7 +184,7 @@ bot 资料里有一条有序的"provider + 模型"列表，在设置页编辑。
 所有 bot 都属于同一个用户，隔离的目的是 bot 之间互不看到对方的内容，不防外人。
 
 - 默认：`recall`、记忆工具和技能目录只查自己的，人设不串味。用户明确要求时，bot 可以用通用工具（`t3_thread_search`、`t3_thread_read`）看别的线程。
-- 私密 bot：每个 bot 有一个"私密"开关，默认关。打开后，别的 bot 线程调用通用读线程工具（`t3_thread_read`、`t3_thread_search`、`t3_thread_list`、`t3_thread_wait` 等）时，它的线程按"不存在"处理。过滤在服务端的一个函数里（`apps/server/src/bots/privateBots.ts`），按调用线程和目标线程的 `bot:` 标签判断。它自己的线程照常能读别的 bot 的非私密线程。
+- 私密 bot：每个 bot 有一个"私密"开关，默认关。打开后，别的 bot 线程（含其派发线程）调用通用读线程工具（`t3_thread_read`、`t3_thread_search`、`t3_thread_list`、`t3_thread_wait` 等）时，私密 bot 的自有线程和派发线程都按"不存在"处理。过滤在服务端的一个函数里（`apps/server/src/bots/privateBots.ts`），同时按 `bot:` 和 `bot-dispatched:` 标签判断。私密 bot 自己的线程及派发线程照常互相可见，也能读别的非私密线程。
 - 私密 bot 的线程不跑 full-access：
   - 新线程（主线程、定时任务新开的线程、`t3_thread_launch`、`delegate_task`、`create_threads`）启动时降到 Auto。这些路径没有人在场，降级比失败好。
   - 用户的命令会让它的线程处在 full-access 时，服务端拒绝：给 full-access 线程选私密 bot、把私密 bot 的线程切到 full-access、直接建带私密 bot 标签的 full-access 线程。拒绝而不是降级，因为模式和 bot 都是用户刚选的，一条命令不能悄悄改另一个。

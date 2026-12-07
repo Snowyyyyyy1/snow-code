@@ -2780,9 +2780,10 @@ describe("OrchestratorMcpService provider resolution", () => {
       }),
   );
 
-  it.effect("create_threads gives each new thread only its parent's bot tag", () =>
+  it.effect("create_threads gives each new thread its parent's dispatched ownership tag", () =>
     Effect.gen(function* () {
-      const botTag = "bot:6f1c2a52-4c4e-4d8e-9a43-1b2f9d1c0a01";
+      const botId = "6f1c2a52-4c4e-4d8e-9a43-1b2f9d1c0a01";
+      const botTag = `bot:${botId}`;
       const parent = parentProjection([]);
       const taggedParent = {
         ...parent,
@@ -2834,7 +2835,7 @@ describe("OrchestratorMcpService provider resolution", () => {
       const created = (yield* Ref.get(dispatched)).find(
         (command) => command.type === "thread.create",
       ) as { readonly tags?: ReadonlyArray<string> } | undefined;
-      assert.deepEqual(created?.tags, [botTag]);
+      assert.deepEqual(created?.tags, [`bot-dispatched:${botId}`]);
     }),
   );
 

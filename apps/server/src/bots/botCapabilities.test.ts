@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it as effectIt } from "@effect/vitest";
 import {
   type Bot,
+  botDispatchedTag,
   botThreadTag,
   DEFAULT_SERVER_SETTINGS,
   type ServerProvider,
@@ -150,6 +151,12 @@ describe("makeThreadBotTools", () => {
         };
 
         expect(yield* threadBotTools(settings, plain)).toEqual({
+          overrides: plain.toolOverrides,
+          bot: undefined,
+        });
+        expect(
+          yield* threadBotTools(settings, { ...plain, tags: ["pinned", botDispatchedTag(bot.id)] }),
+        ).toEqual({
           overrides: plain.toolOverrides,
           bot: undefined,
         });

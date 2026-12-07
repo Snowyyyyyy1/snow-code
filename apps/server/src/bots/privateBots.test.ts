@@ -1,5 +1,6 @@
 import {
   type Bot,
+  botDispatchedTag,
   BotId,
   botThreadTag,
   CommandId,
@@ -31,12 +32,15 @@ const bots = [
   { id: open, private: false, displayName: "Open" },
 ];
 const tagsOf = (botId: BotId) => [botThreadTag(botId)];
+const dispatchedTagsOf = (botId: BotId) => [botDispatchedTag(botId)];
 
 const visibleTo = (callerTags: ReadonlyArray<string> | undefined) => {
   const hidden = hiddenBots(bots, callerTags);
   return {
     secret: !isHiddenThread(hidden, tagsOf(secret)),
+    secretDispatched: !isHiddenThread(hidden, dispatchedTagsOf(secret)),
     open: !isHiddenThread(hidden, tagsOf(open)),
+    openDispatched: !isHiddenThread(hidden, dispatchedTagsOf(open)),
     plain: !isHiddenThread(hidden, []),
   };
 };
@@ -51,23 +55,63 @@ const storeOf = (list: ReadonlyArray<(typeof bots)[number]>) =>
   }) as unknown as BotStore.BotStore["Service"];
 
 describe("private bots", () => {
-  it("hide their threads from every other bot's threads", () => {
-    assert.deepEqual(visibleTo(tagsOf(other)), { secret: false, open: true, plain: true });
+  it("hide their threads and dispatched threads from every other bot and its dispatched threads", () => {
+    assert.deepEqual(visibleTo(tagsOf(other)), {
+      secret: false,
+      secretDispatched: false,
+      open: true,
+      openDispatched: true,
+      plain: true,
+    });
+    assert.deepEqual(visibleTo(dispatchedTagsOf(other)), {
+      secret: false,
+      secretDispatched: false,
+      open: true,
+      openDispatched: true,
+      plain: true,
+    });
   });
 
-  it("stay visible to their own threads", () => {
-    assert.deepEqual(visibleTo(tagsOf(secret)), { secret: true, open: true, plain: true });
+  it("stay visible to their own threads and dispatched threads", () => {
+    assert.deepEqual(visibleTo(tagsOf(secret)), {
+      secret: true,
+      secretDispatched: true,
+      open: true,
+      openDispatched: true,
+      plain: true,
+    });
+    assert.deepEqual(visibleTo(dispatchedTagsOf(secret)), {
+      secret: true,
+      secretDispatched: true,
+      open: true,
+      openDispatched: true,
+      plain: true,
+    });
   });
 
   it("stay visible to the user's threads, which have no bot", () => {
-    assert.deepEqual(visibleTo([]), { secret: true, open: true, plain: true });
-    assert.deepEqual(visibleTo(undefined), { secret: true, open: true, plain: true });
+    assert.deepEqual(visibleTo([]), {
+      secret: true,
+      secretDispatched: true,
+      open: true,
+      openDispatched: true,
+      plain: true,
+    });
+    assert.deepEqual(visibleTo(undefined), {
+      secret: true,
+      secretDispatched: true,
+      open: true,
+      openDispatched: true,
+      plain: true,
+    });
   });
 
-  it("start new threads no higher than auto", () => {
+  it("start new threads and dispatched threads no higher than auto", () => {
     assert.equal(launchRuntimeMode(bots, tagsOf(secret), "full-access"), "auto");
+    assert.equal(launchRuntimeMode(bots, dispatchedTagsOf(secret), "full-access"), "auto");
     assert.equal(launchRuntimeMode(bots, tagsOf(secret), "approval-required"), "approval-required");
     assert.equal(launchRuntimeMode(bots, tagsOf(open), "full-access"), "full-access");
+    assert.equal(launchRuntimeMode(bots, dispatchedTagsOf(open), "full-access"), "full-access");
     assert.equal(launchRuntimeMode(bots, [], "full-access"), "full-access");
   });
 
@@ -78,6 +122,7 @@ describe("private bots", () => {
         "thread:full": { tags: [], runtimeMode: "full-access" },
         "thread:auto": { tags: [], runtimeMode: "auto" },
         "thread:secret": { tags: tagsOf(secret), runtimeMode: "auto" },
+        "thread:secret-dispatched": { tags: dispatchedTagsOf(secret), runtimeMode: "auto" },
         "thread:open": { tags: tagsOf(open), runtimeMode: "auto" },
       };
       const check = (command: OrchestrationV2Command) =>
@@ -106,6 +151,7 @@ describe("private bots", () => {
       assert.equal(yield* setBot("thread:full", null), "allowed");
 
       assert.match(yield* setMode("thread:secret", "full-access"), /Diary is private/);
+      assert.match(yield* setMode("thread:secret-dispatched", "full-access"), /Diary is private/);
       assert.equal(yield* setMode("thread:secret", "approval-required"), "allowed");
       assert.equal(yield* setMode("thread:open", "full-access"), "allowed");
 
@@ -126,6 +172,7 @@ describe("private bots", () => {
           tags,
         });
       assert.match(yield* create(tagsOf(secret)), /Diary is private/);
+      assert.match(yield* create(dispatchedTagsOf(secret)), /Diary is private/);
       assert.equal(yield* create(tagsOf(open)), "allowed");
     }),
   );

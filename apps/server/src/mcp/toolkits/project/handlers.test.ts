@@ -469,40 +469,50 @@ it.effect("a worker launched by a thread starts with that thread's tool override
   }),
 );
 
-it.effect("a worker launched by a thread inherits only that thread's bot tag", () =>
-  Effect.gen(function* () {
-    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
-    const botTag = "bot:6f1c2a52-4c4e-4d8e-9a43-1b2f9d1c0a01";
-    const { projectId, modelSelection, dependencies } = clientLaunchHarness({
-      runtimeModeCeiling: "full-access",
-      launched,
-      callerThread: {
-        id: ThreadId.make("thread:bot"),
-        projectId: ProjectId.make("project:client-target"),
-        modelSelection: {
-          instanceId: ProviderInstanceId.make("claudeAgent"),
-          model: "claude-opus",
-        },
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        tags: ["private", botTag],
-        providerInstanceId: ProviderInstanceId.make("claudeAgent"),
-        activeRunId: "run:bot",
-        archivedAt: null,
-        deletedAt: null,
-      } as unknown as OrchestrationV2ThreadShell,
-    });
-    const toolkit = yield* ProjectToolkit.pipe(
-      Effect.provide(
-        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
-      ),
-    );
-    yield* toolkit
-      .handle("t3_thread_launch", { projectId, title: "Worker", modelSelection })
-      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+it.effect(
+  "a worker launched by a bot thread gets a dispatched ownership tag, not bot identity",
+  () =>
+    Effect.gen(function* () {
+      const botId = "6f1c2a52-4c4e-4d8e-9a43-1b2f9d1c0a01" as BotId;
+      const dispatchedTag = `bot-dispatched:${botId}`;
+      for (const callerTags of [
+        ["private", `bot:${botId}`],
+        ["private", dispatchedTag],
+      ]) {
+        const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+        const { projectId, modelSelection, dependencies } = clientLaunchHarness({
+          runtimeModeCeiling: "full-access",
+          launched,
+          callerThread: {
+            id: ThreadId.make("thread:bot"),
+            projectId: ProjectId.make("project:client-target"),
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("claudeAgent"),
+              model: "claude-opus",
+            },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            tags: callerTags,
+            providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+            activeRunId: "run:bot",
+            archivedAt: null,
+            deletedAt: null,
+          } as unknown as OrchestrationV2ThreadShell,
+        });
+        const toolkit = yield* ProjectToolkit.pipe(
+          Effect.provide(
+            McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+              Layer.provide(dependencies),
+            ),
+          ),
+        );
+        yield* toolkit
+          .handle("t3_thread_launch", { projectId, title: "Worker", modelSelection })
+          .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
 
-    expect(launched[0]?.tags).toEqual([botTag]);
-  }),
+        expect(launched[0]?.tags).toEqual([dispatchedTag]);
+      }
+    }),
 );
 
 it.effect.each([

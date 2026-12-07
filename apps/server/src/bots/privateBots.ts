@@ -2,6 +2,8 @@ import {
   type Bot,
   type BotId,
   botIdFromThreadTags,
+  botOwnerIdFromThreadTags,
+  dispatchedBotIdFromThreadTags,
   isRuntimeModeAbove,
   type OrchestrationV2Command,
   type OrchestrationV2ThreadShell,
@@ -30,7 +32,7 @@ export function hiddenBots(
   bots: ReadonlyArray<Pick<Bot, "id" | "private">>,
   callerTags: ReadonlyArray<string> | undefined,
 ): ReadonlySet<BotId> {
-  const own = botIdFromThreadTags(callerTags);
+  const own = botOwnerIdFromThreadTags(callerTags);
   if (own === undefined) return NONE;
   return new Set(bots.flatMap((bot) => (bot.private && bot.id !== own ? [bot.id] : [])));
 }
@@ -41,7 +43,9 @@ export function isHiddenThread(
 ): boolean {
   if (hidden.size === 0) return false;
   const botId = botIdFromThreadTags(tags);
-  return botId !== undefined && hidden.has(botId);
+  if (botId !== undefined && hidden.has(botId)) return true;
+  const dispatchedBotId = dispatchedBotIdFromThreadTags(tags);
+  return dispatchedBotId !== undefined && hidden.has(dispatchedBotId);
 }
 
 /** A scheduled task hides with the bot that owns it and with the thread it is bound to. */
@@ -63,7 +67,7 @@ export const hiddenBotsFor = (
   store: BotStore.BotStore["Service"],
   callerTags: ReadonlyArray<string> | undefined,
 ): Effect.Effect<ReadonlySet<BotId>> =>
-  botIdFromThreadTags(callerTags) === undefined
+  botOwnerIdFromThreadTags(callerTags) === undefined
     ? Effect.succeed(NONE)
     : store.list.pipe(Effect.map((bots) => hiddenBots(bots, callerTags)));
 
@@ -73,7 +77,7 @@ export function launchRuntimeMode(
   tags: ReadonlyArray<string> | undefined,
   requested: RuntimeMode,
 ): RuntimeMode {
-  const botId = botIdFromThreadTags(tags);
+  const botId = botOwnerIdFromThreadTags(tags);
   const isPrivate = botId !== undefined && bots.some((bot) => bot.id === botId && bot.private);
   return isPrivate && isRuntimeModeAbove(requested, PRIVATE_BOT_MAX_RUNTIME_MODE)
     ? PRIVATE_BOT_MAX_RUNTIME_MODE
@@ -85,7 +89,7 @@ export const launchRuntimeModeFor = (
   tags: ReadonlyArray<string> | undefined,
   requested: RuntimeMode,
 ): Effect.Effect<RuntimeMode> =>
-  botIdFromThreadTags(tags) === undefined ||
+  botOwnerIdFromThreadTags(tags) === undefined ||
   !isRuntimeModeAbove(requested, PRIVATE_BOT_MAX_RUNTIME_MODE)
     ? Effect.succeed(requested)
     : store.list.pipe(Effect.map((bots) => launchRuntimeMode(bots, tags, requested)));
@@ -114,7 +118,7 @@ export const refusePrivateBotFullAccess = Effect.fn("PrivateBots.refusePrivateBo
   ) {
     const result =
       command.type === "thread.create"
-        ? { botId: botIdFromThreadTags(command.tags), runtimeMode: command.runtimeMode }
+        ? { botId: botOwnerIdFromThreadTags(command.tags), runtimeMode: command.runtimeMode }
         : command.type === "thread.bot.set" && command.botId !== null
           ? {
               botId: command.botId,
@@ -123,7 +127,7 @@ export const refusePrivateBotFullAccess = Effect.fn("PrivateBots.refusePrivateBo
           : command.type === "thread.runtime-mode.set" &&
               isRuntimeModeAbove(command.runtimeMode, PRIVATE_BOT_MAX_RUNTIME_MODE)
             ? {
-                botId: botIdFromThreadTags((yield* readShell(command.threadId))?.tags),
+                botId: botOwnerIdFromThreadTags((yield* readShell(command.threadId))?.tags),
                 runtimeMode: command.runtimeMode,
               }
             : null;

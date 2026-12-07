@@ -49,7 +49,12 @@ function makeBot(): Bot {
   };
 }
 
-function makeDispatchedThread(id: string, title: string, running: boolean): EnvironmentThreadShell {
+function makeDispatchedThread(
+  id: string,
+  title: string,
+  running: boolean,
+  tag = `bot-dispatched:${BOT_ID}`,
+): EnvironmentThreadShell {
   return {
     environmentId: ENV_ID,
     id: ThreadId.make(id),
@@ -92,7 +97,7 @@ function makeDispatchedThread(id: string, title: string, running: boolean): Envi
     pinOrderKey: null,
     activeOrderKey: null,
     pullRequests: [],
-    source: { tags: [`bot:${BOT_ID}`] } as never,
+    source: { tags: [tag] } as never,
   } as unknown as EnvironmentThreadShell;
 }
 
@@ -100,8 +105,8 @@ describe("BotThreadsPanel", () => {
   it("groups running and completed dispatched threads and opens a thread beside", async () => {
     mockState.bot = makeBot();
     mockState.threads = [
-      makeDispatchedThread("worker-1", "Refactor inspector", true),
-      makeDispatchedThread("worker-2", "Fix typo", false),
+      makeDispatchedThread("worker-1", "Refactor inspector", true, `bot-dispatched:${BOT_ID}`),
+      makeDispatchedThread("worker-2", "Fix typo", false, `bot:${BOT_ID}`),
     ];
     useRightPanelStore.getState().removeThread(THREAD_REF);
 

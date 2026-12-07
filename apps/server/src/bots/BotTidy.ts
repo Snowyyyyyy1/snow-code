@@ -1,5 +1,6 @@
 import {
   type Bot,
+  botDispatchedTag,
   type BotId,
   botThreadTag,
   CommandId,
@@ -204,7 +205,7 @@ export const makeArchiveIdleScheduledThreads = Effect.gen(function* () {
         AND threads.updated_at < ${cutoff}
         AND EXISTS (
           SELECT 1 FROM json_each(threads.payload_json, '$.tags') AS tag
-          WHERE tag.value = ${botThreadTag(bot.id)}
+          WHERE tag.value IN (${botThreadTag(bot.id)}, ${botDispatchedTag(bot.id)})
         )
       ORDER BY threads.thread_id
     `.pipe(NodeSqliteClient.readOnly);

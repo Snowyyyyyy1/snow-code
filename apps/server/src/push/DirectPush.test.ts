@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
+  botDispatchedTag,
   BotId,
   botThreadTag,
   EnvironmentId,
@@ -225,6 +226,30 @@ describe("DirectPush", () => {
       assert.equal(harness.sent[0]?.body.alert.body, "Here is the summary you asked for.");
     }).pipe(Effect.provide(harness.layer));
   });
+
+  it.effect(
+    "sends a dispatched project thread's completion under the thread title, not the bot name",
+    () => {
+      const harness = makeHarness({
+        respond: delivered,
+        shell: {
+          tags: [botDispatchedTag(BOT_ID)],
+          latestVisibleMessage: {
+            role: "assistant",
+            text: "Tests pass.",
+          } as OrchestrationV2ThreadShell["latestVisibleMessage"],
+        },
+      });
+      return Effect.gen(function* () {
+        const push = yield* DirectPush.DirectPush;
+        yield* push.registerDevice(register(TOKEN_A, "sandbox"));
+        yield* push.publish(THREAD_ID, state("running"));
+        yield* push.publish(THREAD_ID, state("completed"));
+        assert.equal(harness.sent[0]?.body.alert.title, "Fix the login bug");
+        assert.equal(harness.sent[0]?.body.alert.body, "Tests pass.");
+      }).pipe(Effect.provide(harness.layer));
+    },
+  );
 
   it.effect("tries the gateway again after a dropped connection", () => {
     const harness = makeHarness({ dropFirst: 2, respond: delivered });

@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
   type Bot,
+  botDispatchedTag,
   BotId,
   botThreadTag,
   type OrchestrationV2ServerCommand,
@@ -97,6 +98,7 @@ const task = (id: string, botId: BotId, threadMode: ScheduledTask["threadMode"])
 const insertThread = (input: {
   readonly id: string;
   readonly botId: BotId;
+  readonly dispatched?: boolean;
   readonly updatedAt: string;
   readonly firstMessageTask?: string;
   readonly firstMessageFromMain?: boolean;
@@ -115,7 +117,9 @@ const insertThread = (input: {
         ${input.id}, 'project:any', 'Thread', 'codex', 'auto', 'default',
         '2026-11-01T00:00:00.000Z', ${input.updatedAt},
         ${input.archived ? input.updatedAt : null}, NULL,
-        ${JSON.stringify({ tags: [botThreadTag(input.botId)] })}
+        ${JSON.stringify({
+          tags: [input.dispatched ? botDispatchedTag(input.botId) : botThreadTag(input.botId)],
+        })}
       )
     `;
     const message = (
@@ -286,6 +290,13 @@ describe("BotTidy archive sweep", () => {
         updatedAt: "2026-12-01T00:00:00.000Z",
         firstMessageFromMain: true,
       });
+      yield* insertThread({
+        id: "thread:dispatched-idle",
+        botId: BOT_ID,
+        dispatched: true,
+        updatedAt: "2026-12-01T00:00:00.000Z",
+        firstMessageFromMain: true,
+      });
       const archive = yield* BotTidy.makeArchiveIdleScheduledThreads.pipe(
         Effect.provide(
           Layer.mock(ThreadManagementService.ThreadManagementService)({
@@ -295,6 +306,7 @@ describe("BotTidy archive sweep", () => {
       );
 
       assert.deepEqual(yield* archive({ id: BOT_ID, mainThreadId: MAIN_THREAD } as Bot, []), [
+        ThreadId.make("thread:dispatched-idle"),
         ThreadId.make("thread:opened-no-task"),
       ]);
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),

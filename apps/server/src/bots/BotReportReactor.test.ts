@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
   type Bot,
+  botDispatchedTag,
   BotId,
   botThreadTag,
   CommandId,
@@ -77,6 +78,7 @@ const layerTest = () => {
 const createThread = Effect.fnUntraced(function* (input: {
   readonly prefix: string;
   readonly threadId: ThreadId;
+  readonly tags?: ReadonlyArray<string>;
   readonly initialSenderThreadId?: ThreadId;
 }) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -91,7 +93,7 @@ const createThread = Effect.fnUntraced(function* (input: {
     interactionMode: "default",
     branch: null,
     worktreePath: null,
-    tags: [botThreadTag(botId)],
+    tags: input.tags ?? [botThreadTag(botId)],
     createdBy: "agent",
     creationSource: "mcp",
     ...(input.initialSenderThreadId === undefined
@@ -178,7 +180,10 @@ const finishRun = Effect.fnUntraced(function* (input: {
 
 const setup = Effect.fnUntraced(function* (
   prefix: string,
-  options: { readonly childStartedByMain?: boolean } = {},
+  options: {
+    readonly childStartedByMain?: boolean;
+    readonly childTags?: ReadonlyArray<string>;
+  } = {},
 ) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -188,6 +193,7 @@ const setup = Effect.fnUntraced(function* (
   yield* createThread({
     prefix: `${prefix}:child`,
     threadId: childThreadId,
+    tags: options.childTags ?? [botDispatchedTag(botId)],
     ...(options.childStartedByMain === false ? {} : { initialSenderThreadId: mainThreadId }),
   });
   const childRun = (yield* projections.getThreadRecords(childThreadId, ["runs"])).runs[0]!;
@@ -377,6 +383,20 @@ describe("BotReportReactor", () => {
       const [report] = systemReports(main.messages);
       assert.include(report?.text ?? "", "End state: failed");
       assert.equal(report?.notification?.outcome, "failed");
+    }).pipe(Effect.provide(layerTest())),
+  );
+
+  it.effect("still reports for legacy child threads tagged with bot:", () =>
+    Effect.gen(function* () {
+      const { projections, childThreadId, childRun } = yield* setup("legacy", {
+        childTags: [botThreadTag(botId)],
+      });
+      yield* addAssistantAnswer("legacy", childThreadId, childRun, "Legacy worker finished.");
+      yield* finishRun({ prefix: "legacy", childThreadId, run: childRun, status: "completed" });
+
+      const main = yield* projections.getThreadRecords(mainThreadId, ["messages"]);
+      const [report] = systemReports(main.messages);
+      assert.include(report?.text ?? "", "Legacy worker finished.");
     }).pipe(Effect.provide(layerTest())),
   );
 });

@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { BotId, botThreadTag, MessageId, ThreadId } from "@t3tools/contracts";
+import { botDispatchedTag, BotId, botThreadTag, MessageId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -606,6 +606,44 @@ describe("BotRecall", () => {
           role: "assistant",
         });
         assert.strictEqual(yield* recall.latestOwnerMessageAt(keeper), day("12-01"));
+      }),
+    ),
+  );
+
+  it.effect("recalls threads the bot dispatched with bot-dispatched tags", () =>
+    withRecall((recall) =>
+      Effect.gen(function* () {
+        const dispatcher = BotId.make("3a8d5e21-9c4b-4f6a-b2d7-0e1f2a3b4c06");
+        const dispatchedId = ThreadId.make("thread:dispatched-project");
+        yield* insertThread({
+          id: dispatchedId,
+          title: "Fix flaky CI",
+          tags: [botDispatchedTag(dispatcher)],
+        });
+        yield* insertMessage({
+          id: "m:dispatched-result",
+          threadId: dispatchedId,
+          at: day("12-05"),
+          text: "Dispatched worker fixed the timeout race.",
+          role: "assistant",
+        });
+
+        const hits = yield* recall.search(dispatcher, { query: "timeout race", limit: 10 });
+        assert.deepEqual(
+          hits.map((hit) => hit.threadId),
+          [dispatchedId],
+        );
+        const listed = yield* recall.listThreads(dispatcher, { limit: 10 });
+        assert.deepEqual(
+          listed.map((thread) => thread.threadId),
+          [dispatchedId],
+        );
+        const read = yield* recall.readThread(dispatcher, { threadId: dispatchedId, limit: 10 });
+        assert.deepEqual(
+          read?.messages.map((message) => message.messageId),
+          [MessageId.make("m:dispatched-result")],
+        );
+        assert.isNull(yield* recall.readThread(RANGER, { threadId: dispatchedId, limit: 10 }));
       }),
     ),
   );

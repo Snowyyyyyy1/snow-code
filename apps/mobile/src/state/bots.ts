@@ -10,6 +10,7 @@ import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entitie
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import {
   botIdFromThreadTags,
+  botOwnerIdFromThreadTags,
   type Bot,
   type BotId,
   type EnvironmentId,
@@ -97,7 +98,7 @@ const botActivityAtom = Atom.family((key: string) => {
         (thread) =>
           thread.environmentId === environmentId &&
           thread.deletedAt === null &&
-          botIdFromThreadTags(thread.source.tags) === botId,
+          botOwnerIdFromThreadTags(thread.source.tags) === botId,
       ),
     ),
   ).pipe(Atom.withLabel(`mobile:bots:activity:${key}`));

@@ -5,6 +5,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   type Bot,
+  botDispatchedTag,
   BotId,
   botThreadTag,
   DEFAULT_SERVER_SETTINGS,
@@ -797,11 +798,13 @@ it.effect("another bot's thread tools do not see a private bot's threads", () =>
   const helper = BotId.make("6f1c2a52-4c4e-4d8e-9a43-1b2f9d1c0a0b");
   const open = BotId.make("6f1c2a52-4c4e-4d8e-9a43-1b2f9d1c0a0c");
   const secretThread = ThreadId.make("secret-bot-thread");
+  const secretDispatchedThread = ThreadId.make("secret-dispatched-thread");
   const openThread = ThreadId.make("open-bot-thread");
   const plainThread = ThreadId.make("plain-thread");
   const helperThread = ThreadId.make("helper-bot-thread");
   const tags: Record<string, ReadonlyArray<string>> = {
     [secretThread]: [botThreadTag(secret)],
+    [secretDispatchedThread]: [botDispatchedTag(secret)],
     [openThread]: [botThreadTag(open)],
     [helperThread]: [botThreadTag(helper)],
   };
@@ -828,14 +831,32 @@ it.effect("another bot's thread tools do not see a private bot's threads", () =>
       );
 
     expect(yield* searched(helperThread)).toEqual([openThread, plainThread]);
-    expect(yield* searched(plainThread)).toEqual([secretThread, openThread, plainThread]);
-    expect(yield* searched(secretThread)).toEqual([secretThread, openThread, plainThread]);
+    expect(yield* searched(plainThread)).toEqual([
+      secretThread,
+      secretDispatchedThread,
+      openThread,
+      plainThread,
+    ]);
+    expect(yield* searched(secretThread)).toEqual([
+      secretThread,
+      secretDispatchedThread,
+      openThread,
+      plainThread,
+    ]);
+    expect(yield* searched(secretDispatchedThread)).toEqual([
+      secretThread,
+      secretDispatchedThread,
+      openThread,
+      plainThread,
+    ]);
 
-    const read = yield* call(helperThread, "t3_thread_transfer", {
-      action: "status",
-      threadId: secretThread,
-    });
-    expect(declaredFailure(read)).toMatchObject({ code: "thread_not_found" });
+    for (const target of [secretThread, secretDispatchedThread]) {
+      const read = yield* call(helperThread, "t3_thread_transfer", {
+        action: "status",
+        threadId: target,
+      });
+      expect(declaredFailure(read)).toMatchObject({ code: "thread_not_found" });
+    }
 
     for (const taskId of ["task-secret-owned", "task-secret-bound"]) {
       const ran = yield* call(helperThread, "run_scheduled_task_now", { taskId });
@@ -872,7 +893,7 @@ it.effect("another bot's thread tools do not see a private bot's threads", () =>
           Layer.mock(ThreadSearch.ThreadSearch)({
             searchThreads: ({ hiddenBots }) =>
               Effect.succeed({
-                matches: [secretThread, openThread, plainThread]
+                matches: [secretThread, secretDispatchedThread, openThread, plainThread]
                   .filter((id) => !isHiddenThread(hiddenBots ?? new Set(), tags[id]))
                   .map((id) => ({
                     threadId: id,

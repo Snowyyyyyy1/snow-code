@@ -15,6 +15,7 @@ import {
   type Bot,
   type BotId,
   botIdFromThreadTags,
+  botOwnerIdFromThreadTags,
   type EnvironmentId,
   type ScopedThreadRef,
   type ThreadId,
@@ -55,7 +56,7 @@ const botActivitiesAtom = Atom.make((get) => {
   const threadsByBot = new Map<string, Array<EnvironmentThreadShell>>();
   for (const ref of get(environmentThreadShells.threadRefsAtom)) {
     const shell = get(environmentThreadShells.quietThreadShellAtom(ref));
-    const botId = shell === null ? undefined : botIdFromThreadTags(shell.source.tags);
+    const botId = shell === null ? undefined : botOwnerIdFromThreadTags(shell.source.tags);
     if (shell === null || botId === undefined) continue;
     const key = botActivityKey(shell.environmentId, botId);
     const threads = threadsByBot.get(key);
@@ -126,7 +127,7 @@ const botDispatchedThreadsAtomFamily = Atom.family((key: string) => {
       if (mainThreadId !== null && ref.threadId === mainThreadId) continue;
       const shell = get(environmentThreadShells.quietThreadShellAtom(ref));
       if (shell === null || shell.archivedAt !== null) continue;
-      if (botIdFromThreadTags(shell.source.tags) !== botId) continue;
+      if (botOwnerIdFromThreadTags(shell.source.tags) !== botId) continue;
       dispatched.push(shell);
     }
     return dispatched.toSorted((left, right) => {
@@ -142,7 +143,7 @@ const botDispatchedThreadsAtomFamily = Atom.family((key: string) => {
   }).pipe(Atom.withLabel(`web-bot-dispatched-threads:${key}`));
 });
 
-/** Non-archived threads tagged with this bot, excluding its main thread, active ones first. */
+/** Non-archived threads owned or dispatched by this bot, excluding its main thread, active ones first. */
 export function useBotDispatchedThreads(
   environmentId: EnvironmentId | null,
   botId: BotId | null,

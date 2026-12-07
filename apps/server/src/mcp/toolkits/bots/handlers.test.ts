@@ -4,6 +4,7 @@ import { expect, it } from "@effect/vitest";
 import {
   type Bot,
   type BotCreateInput,
+  botDispatchedTag,
   botThreadTag,
   EnvironmentId,
   MessageId,
@@ -730,6 +731,11 @@ it.effect("ends a scheduled run quietly only from a bot thread with a running tu
       expect(ended).toEqual([{ threadId, runId }]);
 
       expect(yield* endQuietly({ tags: [], activeRunId: runId })).toMatchObject({
+        code: "capability_denied",
+      });
+      expect(
+        yield* endQuietly({ tags: [botDispatchedTag(bot.id)], activeRunId: runId }),
+      ).toMatchObject({
         code: "capability_denied",
       });
       expect(yield* endQuietly({ tags: [botThreadTag(bot.id)], activeRunId: null })).toMatchObject({
