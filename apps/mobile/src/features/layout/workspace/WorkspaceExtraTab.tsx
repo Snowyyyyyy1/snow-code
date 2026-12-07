@@ -1,10 +1,14 @@
+import type { ReactNode } from "react";
 import { type SinglePageTab } from "./navigation-tab-order";
 import { NativeStackScreenOptions } from "../../../native/StackHeader";
 import { TodosScreen } from "../../todos/TodosScreen";
 import { UsageRouteScreen } from "../../usage/UsageRouteScreen";
 import { WorkflowsScreen } from "../../workflows/WorkflowsScreen";
 
-export function WorkspaceExtraTab(props: { tab: SinglePageTab }) {
+export function WorkspaceExtraTab(props: {
+  readonly tab: SinglePageTab;
+  readonly headerTrailing?: ReactNode;
+}) {
   return (
     <>
       <NativeStackScreenOptions options={{ headerSearchBarOptions: undefined }} />
@@ -13,7 +17,7 @@ export function WorkspaceExtraTab(props: { tab: SinglePageTab }) {
       ) : props.tab === "todos" ? (
         <TodosScreen />
       ) : (
-        <UsageRouteScreen workspace />
+        <UsageRouteScreen workspace headerTrailing={props.headerTrailing} />
       )}
     </>
   );
