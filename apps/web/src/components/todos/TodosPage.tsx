@@ -11,7 +11,13 @@ import { restrictToParentElement, restrictToVerticalAxis } from "@dnd-kit/modifi
 import { SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { shiftDay } from "@t3tools/client-runtime/state/todoReminders";
-import { addTodoMention, removeTodoMention } from "@t3tools/client-runtime/state/todoMention";
+import {
+  addTodoMention,
+  removeInlineTodoMention,
+  removeTodoMention,
+  stripTodoInlineMentions,
+  syncTodoMentionThreadIds,
+} from "@t3tools/client-runtime/state/todoMention";
 import {
   EnvironmentId,
   type DesktopTodayCompanionState,
@@ -110,6 +116,7 @@ import {
   includeUnsavedText,
   leftoverTodos,
   pendingFor,
+  planAddChild,
   planDrop,
   planMoveToDay,
   planOutlineCommand,
@@ -197,6 +204,7 @@ export function TodosPage() {
   const [pending, setPending] = useState<ReadonlyMap<string, PendingTodo>>(new Map());
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [activeRowKey, setActiveRowKey] = useState<string | null>(null);
+  const [highlightedRowKey, setHighlightedRowKey] = useState<string | null>(null);
   const [focusRequest, setFocusRequest] = useState<TodoFocusRequest | null>(null);
   const [history, setHistory] = useState<OutlineHistory>(EMPTY_OUTLINE_HISTORY);
   const [selection, setSelection] = useState<BlockSelection | null>(null);
@@ -238,10 +246,35 @@ export function TodosPage() {
     search.environmentId === undefined || search.projectId === undefined
       ? null
       : { environmentId: search.environmentId, projectId: search.projectId };
+  const linkedTarget =
+    search.todo === undefined
+      ? null
+      : (shownTodos.find(
+          (scoped) => todoKey(scoped.environmentId, scoped.todo.id) === search.todo,
+        ) ?? null);
+  const linkedAncestors =
+    linkedTarget === null
+      ? []
+      : outlineAncestors(shownTodos, {
+          environmentId: linkedTarget.environmentId,
+          id: linkedTarget.todo.id,
+        });
+  const linkedRootDay = linkedAncestors[0]?.day ?? linkedTarget?.todo.day ?? null;
+  const linkedCollapsedAncestors =
+    linkedTarget === null
+      ? []
+      : linkedAncestors
+          .slice(0, -1)
+          .map((ancestor) => todoKey(linkedTarget.environmentId, ancestor.id))
+          .filter((key) => collapsed.has(key));
+  const effectiveCollapsed: ReadonlySet<string> =
+    linkedCollapsedAncestors.length === 0
+      ? collapsed
+      : new Set([...collapsed].filter((key) => !linkedCollapsedAncestors.includes(key)));
   const outlineOptions = {
     day,
     project: zoom === null ? projectFilter : null,
-    collapsed,
+    collapsed: effectiveCollapsed,
     zoom: zoomGone ? null : zoom,
   };
   const rows = zoomGone ? [] : buildOutline(shownTodos, outlineOptions);
@@ -288,9 +321,58 @@ export function TodosPage() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases window drag-selection listeners if the page unmounts mid-drag.
   useEffect(() => () => dragCleanupRef.current?.(), []);
 
-  // A reminder opens the page on its to-do; the request ends once the row has focus.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the brief deep-link row highlight after it fades.
+  useEffect(() => {
+    if (highlightedRowKey === null) return;
+    const timer = setTimeout(() => {
+      setHighlightedRowKey((current) => (current === highlightedRowKey ? null : current));
+    }, 1800);
+    return () => clearTimeout(timer);
+  }, [highlightedRowKey]);
+
+  const linkedZoomMismatch =
+    linkedTarget !== null &&
+    zoom !== null &&
+    !linkedAncestors.some(
+      (ancestor) => linkedTarget.environmentId === zoom.environmentId && ancestor.id === zoom.id,
+    );
+  const linkedProjectMismatch =
+    linkedTarget !== null &&
+    projectFilter !== null &&
+    (linkedTarget.environmentId !== projectFilter.environmentId ||
+      linkedTarget.todo.projectId !== projectFilter.projectId);
+  const linkedDayMismatch = linkedRootDay !== null && zoom === null && day !== linkedRootDay;
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aligns the router day, zoom, and project filter when opening a deep link (`?todo=...`).
+  useEffect(() => {
+    if (search.todo === undefined || linkedTarget === null || linkedRootDay === null) return;
+    if (linkedDayMismatch || linkedZoomMismatch || linkedProjectMismatch) {
+      void navigate({
+        to: "/todos",
+        search: {
+          ...(companion ? { companion: true } : {}),
+          ...(linkedRootDay === today ? {} : { day: linkedRootDay }),
+          todo: search.todo,
+        },
+        replace: true,
+      });
+    }
+  }, [
+    companion,
+    linkedDayMismatch,
+    linkedProjectMismatch,
+    linkedRootDay,
+    linkedTarget,
+    linkedZoomMismatch,
+    navigate,
+    search.todo,
+    today,
+  ]);
+
+  // A reminder or item deep link opens the page on its to-do once it is visible in the current outline.
+  const linkedVisible = search.todo !== undefined && rows.some((row) => row.key === search.todo);
   const linkedFocus: TodoFocusRequest | null =
-    search.todo === undefined ? null : { key: search.todo, caret: "end" };
+    linkedVisible && search.todo !== undefined ? { key: search.todo, caret: "end" } : null;
   const effectiveFocus = focusRequest ?? linkedFocus;
   const effectiveActiveRowKey = activeRowKey ?? effectiveFocus?.key ?? null;
 
@@ -774,6 +856,32 @@ export function TodosPage() {
     );
   };
 
+  const handleAddChild = (row: OutlineRow, text: string) => {
+    clearGoalX();
+    const planned = planAddChild(row.key, {
+      rows,
+      todos: shownTodos,
+      newId: () => TodoId.make(randomUUID()),
+      text,
+      day,
+    });
+    commitChanges(planned.changes, {
+      ...(planned.focus === null ? {} : { focus: planned.focus }),
+      ...(planned.collapsed === undefined ? {} : { collapsed: planned.collapsed }),
+    });
+  };
+
+  const copyItemLink = (row: OutlineRow) => {
+    const url = new URL("/todos", window.location.origin);
+    url.searchParams.set("day", row.todo.day);
+    url.searchParams.set("todo", row.key);
+    void writeTextToClipboard(url.toString()).then(
+      () => toastManager.add(stackedThreadToast({ type: "success", title: gt`Link copied` })),
+      () =>
+        toastManager.add(stackedThreadToast({ type: "error", title: gt`Could not copy the link` })),
+    );
+  };
+
   const copyDayLink = () => {
     const url = new URL("/todos", window.location.origin);
     url.searchParams.set("day", day);
@@ -902,7 +1010,8 @@ export function TodosPage() {
             </WorkspaceBreadcrumbItem>
             {zoomChain.map((todo, at) => {
               const current = at === zoomChain.length - 1;
-              const label = todo.text === "" ? gt`Untitled` : todo.text;
+              const plain = stripTodoInlineMentions(todo.text);
+              const label = plain === "" ? gt`Untitled` : plain;
               return [
                 <WorkspaceBreadcrumbSeparator key={`separator-${todo.id}`} />,
                 <WorkspaceBreadcrumbItem key={todo.id} current={current} className="max-w-48">
@@ -1089,7 +1198,7 @@ export function TodosPage() {
                   {leftovers.map((leftover) => (
                     <li key={leftover.key} className="flex items-center gap-2 rounded px-1 py-0.5">
                       <span className="min-w-0 flex-1 truncate text-sm">
-                        {leftover.todo.text === "" ? gt`Untitled` : leftover.todo.text}
+                        {stripTodoInlineMentions(leftover.todo.text) || gt`Untitled`}
                       </span>
                       <span className="shrink-0 text-2xs text-muted-foreground tabular-nums">
                         {formatDay(leftover.day, today)}
@@ -1172,6 +1281,7 @@ export function TodosPage() {
                         now={nowIso}
                         isActive={effectiveActiveRowKey === row.key}
                         selected={selectedKeys.has(row.key)}
+                        highlighted={highlightedRowKey === row.key}
                         projectLabel={
                           row.todo.projectId === null
                             ? null
@@ -1186,11 +1296,11 @@ export function TodosPage() {
                         focus={effectiveFocus}
                         onActivate={(target, caret) => activateRow(target.key, caret)}
                         onDeactivate={deactivateRow}
-                        onStartDragSelect={(target, startOffset, event) => {
-                          activateRow(target.key, startOffset);
+                        onStartDragSelect={(target, startRawOffset, startEditorOffset, event) => {
+                          activateRow(target.key, startRawOffset);
                           startPointerDragSelect(target.key, {
                             fromInactive: true,
-                            startOffset,
+                            startOffset: startEditorOffset,
                             startX: event.clientX,
                             startY: event.clientY,
                           });
@@ -1206,6 +1316,8 @@ export function TodosPage() {
                         onRegisterCommit={registerCommit}
                         onClearGoalX={clearGoalX}
                         onCommand={handleCommand}
+                        onAddChild={handleAddChild}
+                        onCopyItemLink={copyItemLink}
                         onPaste={handlePaste}
                         onHistory={runHistory}
                         onZoom={(target) => zoomTo(target.key)}
@@ -1225,14 +1337,28 @@ export function TodosPage() {
                           }));
                           outlineRef.current?.focus();
                         }}
-                        onTextCommit={(target: OutlineRow, text) =>
+                        onTextCommit={(target: OutlineRow, text) => {
+                          const nextMentions = syncTodoMentionThreadIds(
+                            text,
+                            target.todo.text,
+                            target.todo.mentionThreadIds,
+                          );
+                          const mentionsChanged =
+                            nextMentions.length !== target.todo.mentionThreadIds.length ||
+                            nextMentions.some(
+                              (id, idx) => id !== target.todo.mentionThreadIds[idx],
+                            );
                           commitChanges([
                             {
                               environmentId: target.environmentId,
-                              upsert: { id: target.todo.id, text },
+                              upsert: {
+                                id: target.todo.id,
+                                text,
+                                ...(mentionsChanged ? { mentionThreadIds: nextMentions } : {}),
+                              },
                             },
-                          ])
-                        }
+                          ]);
+                        }}
                         onMentionPick={(target, next, threadId) =>
                           commitChanges(
                             [
@@ -1251,20 +1377,30 @@ export function TodosPage() {
                             { focus: { key: target.key, caret: next.caret } },
                           )
                         }
-                        onMentionRemove={(target, threadId) =>
-                          commitChanges([
-                            {
-                              environmentId: target.environmentId,
-                              upsert: {
-                                id: target.todo.id,
-                                mentionThreadIds: removeTodoMention(
-                                  target.todo.mentionThreadIds,
-                                  threadId,
-                                ),
+                        onMentionRemove={(target, threadId, nextText, nextCaret) => {
+                          const resolvedText =
+                            nextText ?? removeInlineTodoMention(target.todo.text, threadId);
+                          commitChanges(
+                            [
+                              {
+                                environmentId: target.environmentId,
+                                upsert: {
+                                  id: target.todo.id,
+                                  ...(resolvedText === target.todo.text
+                                    ? {}
+                                    : { text: resolvedText }),
+                                  mentionThreadIds: removeTodoMention(
+                                    target.todo.mentionThreadIds,
+                                    threadId,
+                                  ),
+                                },
                               },
-                            },
-                          ])
-                        }
+                            ],
+                            nextCaret === undefined
+                              ? {}
+                              : { focus: { key: target.key, caret: nextCaret } },
+                          );
+                        }}
                         onToggleComplete={(target) =>
                           commitChanges([
                             {
@@ -1281,6 +1417,16 @@ export function TodosPage() {
                           setActiveRowKey((current) => current ?? key);
                           if (focusRequest?.key === key) setFocusRequest(null);
                           if (search.todo === key) {
+                            if (linkedCollapsedAncestors.length > 0) {
+                              setCollapsed((current) => {
+                                const next = new Set(current);
+                                for (const ancestorKey of linkedCollapsedAncestors) {
+                                  next.delete(ancestorKey);
+                                }
+                                return next;
+                              });
+                            }
+                            setHighlightedRowKey(key);
                             void navigate({
                               to: "/todos",
                               search: { ...search, todo: undefined },

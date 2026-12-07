@@ -1,4 +1,6 @@
 import {
+  extractInlineTodoMentionIds,
+  syncTodoMentionThreadIds,
   Todo,
   TodoError,
   type TodoDeleteInput,
@@ -308,11 +310,22 @@ const make = Effect.gen(function* () {
       } else if (input.remindAt === null) {
         remindAt = null;
       }
+      const nextText = input.text ?? current?.text ?? "";
+      const nextMentionThreadIds =
+        input.mentionThreadIds !== undefined
+          ? [...new Set([...extractInlineTodoMentionIds(nextText), ...input.mentionThreadIds])]
+          : input.text !== undefined
+            ? syncTodoMentionThreadIds(
+                nextText,
+                current?.text ?? "",
+                current?.mentionThreadIds ?? [],
+              )
+            : (current?.mentionThreadIds ?? []);
       const next: Todo = {
         id: input.id,
         parentId,
         orderKey,
-        text: input.text ?? current?.text ?? "",
+        text: nextText,
         notes: input.notes === undefined ? (current?.notes ?? null) : input.notes,
         projectId: input.projectId === undefined ? (current?.projectId ?? null) : input.projectId,
         day,
@@ -322,10 +335,7 @@ const make = Effect.gen(function* () {
           remindAt === (current?.remindAt ?? null) ? (current?.reminderFiredAt ?? null) : null,
         ...completion,
         threadId: input.threadId === undefined ? (current?.threadId ?? null) : input.threadId,
-        mentionThreadIds:
-          input.mentionThreadIds === undefined
-            ? (current?.mentionThreadIds ?? [])
-            : [...new Set(input.mentionThreadIds)],
+        mentionThreadIds: nextMentionThreadIds,
         autoComplete: input.autoComplete ?? current?.autoComplete ?? true,
         createdAt: current?.createdAt ?? now,
         updatedAt: now,

@@ -1,9 +1,12 @@
 import type { ScopedTodo } from "./todos.ts";
 import {
   type EnvironmentId,
+  extractInlineTodoMentionIds,
   flattenTodoTree,
   type IsoDate,
   type ProjectId,
+  syncTodoMentionThreadIds,
+  type ThreadId,
   type Todo,
   type TodoId,
   type TodoUpsertInput,
@@ -330,6 +333,9 @@ function visibleParent(rows: ReadonlyArray<OutlineRow>, index: number): OutlineR
   return undefined;
 }
 
+const sameThreadIds = (left: ReadonlyArray<ThreadId>, right: ReadonlyArray<ThreadId>): boolean =>
+  left.length === right.length && left.every((id, index) => id === right[index]);
+
 const NOTHING: OutlinePlan = { changes: [], focus: null };
 
 /** What a command changes and where focus goes next. Pure, so each key is a table row in tests. */
@@ -371,8 +377,25 @@ export function planOutlineCommand(
           focus: { key: row.key, caret: "start" },
         };
       }
-      const textChange =
-        before === todo.text ? [] : [{ environmentId, upsert: { id: todo.id, text: before } }];
+      const beforeMentions = syncTodoMentionThreadIds(before, todo.text, todo.mentionThreadIds);
+      const afterMentions = extractInlineTodoMentionIds(after);
+      const beforeChanged =
+        before !== todo.text || !sameThreadIds(beforeMentions, todo.mentionThreadIds);
+      const textChange = beforeChanged
+        ? [
+            {
+              environmentId,
+              upsert: {
+                id: todo.id,
+                text: before,
+                ...(sameThreadIds(beforeMentions, todo.mentionThreadIds)
+                  ? {}
+                  : { mentionThreadIds: beforeMentions }),
+              },
+            },
+          ]
+        : [];
+      const afterMentionField = afterMentions.length > 0 ? { mentionThreadIds: afterMentions } : {};
       // An open parent takes the new line as its first child, as in other outliners.
       if (row.visibleChildCount > 0 && !row.collapsed) {
         const first = realSiblings(todos, environmentId, todo.id, context.day)[0];
@@ -386,6 +409,7 @@ export function planOutlineCommand(
                 parentId: todo.id,
                 ...withOrderKey(keyBetween(undefined, first)),
                 text: after,
+                ...afterMentionField,
                 ...fields,
               },
             },
@@ -405,6 +429,7 @@ export function planOutlineCommand(
               parentId: todo.parentId,
               ...withOrderKey(keyBetween(todo, siblings[at + 1])),
               text: after,
+              ...afterMentionField,
               ...fields,
             },
           },
@@ -430,11 +455,28 @@ export function planOutlineCommand(
       ) {
         return NOTHING;
       }
+      const mergedText = previous.todo.text + context.text;
+      const mergedMentions = [
+        ...new Set([
+          ...syncTodoMentionThreadIds(
+            mergedText,
+            previous.todo.text,
+            previous.todo.mentionThreadIds,
+          ),
+          ...syncTodoMentionThreadIds(context.text, todo.text, todo.mentionThreadIds),
+        ]),
+      ];
       return {
         changes: [
           {
             environmentId,
-            upsert: { id: previous.todo.id, text: previous.todo.text + context.text },
+            upsert: {
+              id: previous.todo.id,
+              text: mergedText,
+              ...(sameThreadIds(mergedMentions, previous.todo.mentionThreadIds)
+                ? {}
+                : { mentionThreadIds: mergedMentions }),
+            },
           },
           { environmentId, deleteId: todo.id },
         ],
@@ -451,9 +493,25 @@ export function planOutlineCommand(
       ) {
         return NOTHING;
       }
+      const mergedText = context.text + next.todo.text;
+      const mergedMentions = [
+        ...new Set([
+          ...syncTodoMentionThreadIds(mergedText, todo.text, todo.mentionThreadIds),
+          ...syncTodoMentionThreadIds(next.todo.text, next.todo.text, next.todo.mentionThreadIds),
+        ]),
+      ];
       return {
         changes: [
-          { environmentId, upsert: { id: todo.id, text: context.text + next.todo.text } },
+          {
+            environmentId,
+            upsert: {
+              id: todo.id,
+              text: mergedText,
+              ...(sameThreadIds(mergedMentions, todo.mentionThreadIds)
+                ? {}
+                : { mentionThreadIds: mergedMentions }),
+            },
+          },
           { environmentId, deleteId: next.todo.id },
         ],
         focus: { key: row.key, caret: context.text.length },
@@ -558,16 +616,48 @@ export function planOutlineCommand(
   }
 }
 
+/** Adds a new child line under `rowKey`, expanding the parent if folded, and focuses the child. */
+export function planAddChild(rowKey: string, context: Omit<OutlineContext, "caret">): OutlinePlan {
+  const row = context.rows.find((candidate) => candidate.key === rowKey);
+  if (row === undefined) return NOTHING;
+  const { environmentId, todo } = row;
+  const children = realSiblings(context.todos, environmentId, todo.id, context.day);
+  const id = context.newId();
+  const basePlan: OutlinePlan = {
+    changes: [
+      {
+        environmentId,
+        upsert: {
+          id,
+          parentId: todo.id,
+          ...withOrderKey(keyBetween(children.at(-1), undefined)),
+          text: "",
+          projectId: todo.projectId,
+          day: todo.day,
+          isTodo: todo.isTodo,
+        },
+      },
+    ],
+    focus: { key: todoKey(environmentId, id), caret: "start" },
+    ...(row.collapsed ? { collapsed: { key: row.key, value: false } } : {}),
+  };
+  return includeUnsavedText(basePlan, row, context.text);
+}
+
 /** Adds the row's unsaved text to the first update of that row, so a structural key never drops it. */
 export function includeUnsavedText(plan: OutlinePlan, row: OutlineRow, text: string): OutlinePlan {
   if (text === row.todo.text) return plan;
+  const nextMentions = syncTodoMentionThreadIds(text, row.todo.text, row.todo.mentionThreadIds);
+  const mentionPatch = sameThreadIds(nextMentions, row.todo.mentionThreadIds)
+    ? {}
+    : { mentionThreadIds: nextMentions };
   let merged = false;
   const changes = plan.changes.map((change) => {
     if (change.upsert?.id !== row.todo.id) return change;
     merged = true;
     return {
       ...change,
-      upsert: { ...change.upsert, text },
+      upsert: { ...change.upsert, text, ...mentionPatch },
     };
   });
   return {
@@ -577,7 +667,7 @@ export function includeUnsavedText(plan: OutlinePlan, row: OutlineRow, text: str
       : [
           {
             environmentId: row.environmentId,
-            upsert: { id: row.todo.id, text },
+            upsert: { id: row.todo.id, text, ...mentionPatch },
           },
           ...changes,
         ],

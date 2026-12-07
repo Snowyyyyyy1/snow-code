@@ -2,46 +2,61 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { useGT } from "gt-react";
+import { T, useGT } from "gt-react";
 import {
   BellIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  CornerDownRightIcon,
+  EllipsisIcon,
   GripVerticalIcon,
+  LinkIcon,
   Maximize2Icon,
   MessageSquarePlusIcon,
   Trash2Icon,
 } from "lucide-react";
 import {
+  Fragment,
   useLayoutEffect,
   useRef,
   useState,
   type ClipboardEvent,
   type KeyboardEvent,
   type MouseEvent,
+  type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 
 import { cn, isMacPlatform } from "~/lib/utils";
+import { ensureLocalApi } from "~/localApi";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { useQuietThreadShell } from "~/state/entities";
 import { todoEnvironment } from "~/state/todos";
 
+import { TodoMediaEmbedCard } from "./TodoMediaEmbedCard";
 import { TodoMentionChip, TodoMentionPicker, useTodoMentionCandidates } from "./TodoMentionPicker";
 import { TodoSchedulePopover, type TodoSchedulePatch } from "./TodoSchedulePopover";
 import { TodoThreadChip } from "./TodoThreadChip";
 import {
   caretOffsetForGoalX,
   caretOffsetFromPoint,
+  collectMountedChipHosts,
   getSelectionOffsets,
   isCaretOnEdgeVisualLine,
+  linkHrefAtPoint,
   measureCaretRect,
   readEditableText,
   setCaretOffset,
+  syncActiveLinkHighlights,
+  syncEditableDom,
+  type InlineMentionHost,
   type TodoCaretTarget,
   type TodoFocusRequest,
 } from "./todoOutlineCaret";
 
+import { findTodoLinks, parseTodoMediaEmbeds } from "@t3tools/client-runtime/state/todoLinks";
 import {
   resolveOutlineKey,
   type OutlineCommand,
@@ -51,7 +66,15 @@ import {
 import { parsePastedLines, type PastedLine } from "@t3tools/client-runtime/state/todoOutlineEdit";
 import {
   findTodoMentionQuery,
-  removeTodoMentionQuery,
+  insertInlineTodoMention,
+  parseTodoInlineSegments,
+  removeInlineMentionAtEditorEdge,
+  removeInlineTodoMention,
+  stripTodoInlineMentions,
+  todoEditorLength,
+  todoEditorOffsetToRawOffset,
+  todoRawOffsetToEditorOffset,
+  type TodoInlineSegment,
   type TodoMentionQuery,
 } from "@t3tools/client-runtime/state/todoMention";
 import type { ThreadId } from "@t3tools/contracts";
@@ -62,6 +85,25 @@ export interface TodoRowKeyInput {
   readonly text: string;
   readonly caret: number;
   readonly goalX?: number;
+}
+
+function openTodoExternalUrl(href: string): void {
+  void ensureLocalApi()
+    .shell.openExternal(href)
+    .catch(() => undefined);
+}
+
+function sameChipHosts(
+  left: ReadonlyArray<InlineMentionHost>,
+  right: ReadonlyArray<InlineMentionHost>,
+): boolean {
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i++) {
+    if (left[i]!.key !== right[i]!.key || left[i]!.element !== right[i]!.element) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function formatRemindAt(remindAt: string, today: string): string {
@@ -95,6 +137,68 @@ function isImeComposingKey(event: KeyboardEvent<HTMLElement>, composing: boolean
   );
 }
 
+function keyInlineSegments(
+  segments: ReadonlyArray<TodoInlineSegment>,
+): ReadonlyArray<{ readonly key: string; readonly segment: TodoInlineSegment }> {
+  let offset = 0;
+  const mentionCounts = new Map<ThreadId, number>();
+  const keyed: Array<{ readonly key: string; readonly segment: TodoInlineSegment }> = [];
+  for (const segment of segments) {
+    if (segment.type === "text") {
+      keyed.push({ key: `text-${offset}`, segment });
+      offset += segment.text.length;
+    } else {
+      const count = mentionCounts.get(segment.threadId) ?? 0;
+      mentionCounts.set(segment.threadId, count + 1);
+      keyed.push({ key: `mention-${segment.threadId}-${count}`, segment });
+      offset += 1;
+    }
+  }
+  return keyed;
+}
+
+function renderTextWithLinks(text: string, keyPrefix: string) {
+  const links = findTodoLinks(text);
+  if (links.length === 0) return text;
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+  for (const link of links) {
+    if (link.start > cursor) {
+      parts.push(
+        <Fragment key={`${keyPrefix}-text-${cursor}`}>{text.slice(cursor, link.start)}</Fragment>,
+      );
+    }
+    parts.push(
+      <a
+        key={`${keyPrefix}-link-${link.start}`}
+        href={link.href}
+        data-todo-link={link.href}
+        target="_blank"
+        rel="noopener noreferrer"
+        draggable={false}
+        className="cursor-pointer text-primary underline decoration-primary/40 underline-offset-2 hover:decoration-primary"
+        onMouseDown={(event) => {
+          if (event.shiftKey || event.altKey) return;
+          event.stopPropagation();
+        }}
+        onClick={(event) => {
+          event.preventDefault();
+          if (event.shiftKey || event.altKey) return;
+          event.stopPropagation();
+          openTodoExternalUrl(link.href);
+        }}
+      >
+        {link.display}
+      </a>,
+    );
+    cursor = link.end;
+  }
+  if (cursor < text.length) {
+    parts.push(<Fragment key={`${keyPrefix}-text-${cursor}`}>{text.slice(cursor)}</Fragment>);
+  }
+  return parts;
+}
+
 export function TodoOutlineRow(props: {
   readonly row: OutlineRow;
   readonly today: string;
@@ -104,11 +208,13 @@ export function TodoOutlineRow(props: {
   readonly isActive: boolean;
   readonly focus: TodoFocusRequest | null;
   readonly selected: boolean;
+  readonly highlighted?: boolean;
   readonly onActivate: (row: OutlineRow, caret: TodoCaretTarget) => void;
   readonly onDeactivate: (key: string) => void;
   readonly onStartDragSelect: (
     row: OutlineRow,
-    startOffset: number,
+    startRawOffset: number,
+    startEditorOffset: number,
     event: MouseEvent<HTMLElement>,
   ) => void;
   readonly onWatchCrossRowDrag: (row: OutlineRow, event: MouseEvent<HTMLElement>) => void;
@@ -119,13 +225,20 @@ export function TodoOutlineRow(props: {
     key: string,
     input: TodoRowKeyInput,
   ) => void;
-  /** The picked thread joins the line's mentions; the text loses its `@query`, with the caret where the `@` was. */
+  readonly onAddChild: (row: OutlineRow, text: string) => void;
+  readonly onCopyItemLink: (row: OutlineRow) => void;
+  /** The picked thread replaces `@query` inline; caret lands right after the inserted chip. */
   readonly onMentionPick: (
     row: OutlineRow,
     next: { readonly text: string; readonly caret: number },
     threadId: ThreadId,
   ) => void;
-  readonly onMentionRemove: (row: OutlineRow, threadId: ThreadId) => void;
+  readonly onMentionRemove: (
+    row: OutlineRow,
+    threadId: ThreadId,
+    nextText?: string,
+    nextCaret?: number,
+  ) => void;
   readonly onPaste: (
     row: OutlineRow,
     input: TodoRowKeyInput,
@@ -149,9 +262,10 @@ export function TodoOutlineRow(props: {
   const isComposingRef = useRef(false);
   const draftRef = useRef<string | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
+  const [chipHosts, setChipHosts] = useState<ReadonlyArray<InlineMentionHost>>([]);
   const [mention, setMention] = useState<TodoMentionQuery | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
-  const [selectedMentionIndex, setSelectedMentionIndex] = useState<number | null>(null);
+  const [selectedLegacyMentionIndex, setSelectedLegacyMentionIndex] = useState<number | null>(null);
   const canEdit = useAtomValue(todoEnvironment.upsert.permissionAtom(row.environmentId));
   const completed = row.todo.completedAt !== null;
   const threadShell = useQuietThreadShell(
@@ -161,6 +275,18 @@ export function TodoOutlineRow(props: {
   const linkedThread = threadShell !== null && threadShell.deletedAt === null ? threadShell : null;
   const value = draft ?? row.todo.text;
   const isEditing = props.isActive && canEdit;
+  const segments = parseTodoInlineSegments(value, row.todo.mentionThreadIds);
+  const inlineSegments = segments.filter((segment) => segment.type === "text" || !segment.legacy);
+  const keyedInlineSegments = keyInlineSegments(inlineSegments);
+  const expectedInlineCount = inlineSegments.filter((seg) => seg.type === "mention").length;
+  const legacyMentionIds = segments
+    .filter(
+      (segment): segment is Extract<(typeof segments)[number], { readonly type: "mention" }> =>
+        segment.type === "mention" && segment.legacy,
+    )
+    .map((segment) => segment.threadId);
+  const mediaEmbeds = parseTodoMediaEmbeds(stripTodoInlineMentions(value));
+
   const mentionCandidates = useTodoMentionCandidates(
     row.environmentId,
     isEditing ? (mention?.query ?? null) : null,
@@ -168,10 +294,10 @@ export function TodoOutlineRow(props: {
     props.now,
   );
   const activeMention = Math.min(mentionIndex, Math.max(mentionCandidates.length - 1, 0));
-  const activeMentionChip =
-    selectedMentionIndex === null || row.todo.mentionThreadIds.length === 0
+  const activeLegacyChip =
+    selectedLegacyMentionIndex === null || legacyMentionIds.length === 0
       ? null
-      : Math.min(selectedMentionIndex, row.todo.mentionThreadIds.length - 1);
+      : Math.min(selectedLegacyMentionIndex, legacyMentionIds.length - 1);
   const {
     attributes,
     listeners,
@@ -187,6 +313,10 @@ export function TodoOutlineRow(props: {
   const setDraftValue = (next: string | null) => {
     draftRef.current = next;
     setDraft(next);
+  };
+
+  const updateChipHosts = (nextHosts: ReadonlyArray<InlineMentionHost>) => {
+    setChipHosts((previous) => (sameChipHosts(previous, nextHosts) ? previous : nextHosts));
   };
 
   const saveDraft = () => {
@@ -207,35 +337,50 @@ export function TodoOutlineRow(props: {
     };
   }, [isEditing, onRegisterCommit, row.key, saveDraft]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the contentEditable DOM text and caret synced with external updates and explicit focus requests.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the contentEditable DOM nodes, link highlights, and caret synced with external updates and explicit focus requests.
   useLayoutEffect(() => {
     if (!isEditing) return;
     const editable = editableRef.current;
     if (editable === null) return;
-    let syncedText = false;
-    if (!isComposingRef.current && readEditableText(editable) !== value) {
-      editable.textContent = value;
-      syncedText = true;
+    let syncedDom = false;
+    const domMatchesText = readEditableText(editable) === value;
+    const mountedHosts = collectMountedChipHosts(editable);
+    let nextHosts = mountedHosts;
+    if (
+      !isComposingRef.current &&
+      (!domMatchesText || mountedHosts.length !== expectedInlineCount)
+    ) {
+      nextHosts = syncEditableDom(editable, value);
+      syncedDom = true;
     }
+    setChipHosts((previous) => (sameChipHosts(previous, nextHosts) ? previous : nextHosts));
+    syncActiveLinkHighlights(editable);
+
     if (focus === null) {
-      if (syncedText && document.activeElement === editable) {
-        setCaretOffset(editable, value.length);
+      if (syncedDom && document.activeElement === editable) {
+        setCaretOffset(editable, todoEditorLength(value));
       }
-      return;
+      return () => {
+        syncActiveLinkHighlights(null);
+      };
     }
+
     editable.focus({ preventScroll: true });
     editable.scrollIntoView?.({ block: "nearest" });
-    const targetOffset =
+    const targetEditorOffset =
       focus.caret === "start"
         ? 0
         : focus.caret === "end"
-          ? value.length
+          ? todoEditorLength(value)
           : typeof focus.caret === "number"
-            ? Math.max(0, Math.min(focus.caret, value.length))
+            ? todoRawOffsetToEditorOffset(value, focus.caret)
             : caretOffsetForGoalX(editable, focus.caret.goalX, focus.caret.edge);
-    setCaretOffset(editable, targetOffset);
+    setCaretOffset(editable, targetEditorOffset);
     onFocusHandled(row.key);
-  }, [focus, isEditing, onFocusHandled, row.key, value]);
+    return () => {
+      syncActiveLinkHighlights(null);
+    };
+  }, [expectedInlineCount, focus, isEditing, onFocusHandled, row.key, value]);
 
   const currentEditableText = () => {
     const editable = editableRef.current;
@@ -244,20 +389,33 @@ export function TodoOutlineRow(props: {
 
   const pickMention = (threadId: ThreadId) => {
     if (mention === null) return;
-    const next = removeTodoMentionQuery(currentEditableText(), mention);
+    const next = insertInlineTodoMention(currentEditableText(), mention, threadId);
     setDraftValue(null);
     setMention(null);
-    setSelectedMentionIndex(null);
+    setSelectedLegacyMentionIndex(null);
     props.onMentionPick(row, next, threadId);
+  };
+
+  const removeInlineChip = (threadId: ThreadId) => {
+    const currentText = currentEditableText();
+    const nextText = removeInlineTodoMention(currentText, threadId);
+    setDraftValue(null);
+    setMention(null);
+    props.onMentionRemove(row, threadId, nextText);
   };
 
   const syncFromEditable = (editable: HTMLElement) => {
     const next = readEditableText(editable);
+    const mounted = collectMountedChipHosts(editable);
+    updateChipHosts(mounted);
+    syncActiveLinkHighlights(editable);
     const sel = getSelectionOffsets(editable);
+    const editorCaret = sel?.start ?? todoEditorLength(next);
+    const rawCaret = todoEditorOffsetToRawOffset(next, editorCaret);
     setDraftValue(next);
-    setSelectedMentionIndex(null);
+    setSelectedLegacyMentionIndex(null);
     props.onClearGoalX();
-    setMention(findTodoMentionQuery(next, sel?.start ?? next.length));
+    setMention(findTodoMentionQuery(next, rawCaret));
     setMentionIndex(0);
   };
 
@@ -271,7 +429,7 @@ export function TodoOutlineRow(props: {
   const onCompositionStart = () => {
     isComposingRef.current = true;
     setMention(null);
-    setSelectedMentionIndex(null);
+    setSelectedLegacyMentionIndex(null);
   };
 
   const onCompositionEnd = () => {
@@ -315,15 +473,15 @@ export function TodoOutlineRow(props: {
       }
     }
 
-    if (activeMentionChip !== null) {
+    if (activeLegacyChip !== null) {
       if (event.key === "Backspace" || event.key === "Delete") {
         event.preventDefault();
         event.stopPropagation();
-        const threadId = row.todo.mentionThreadIds[activeMentionChip];
+        const threadId = legacyMentionIds[activeLegacyChip];
         if (threadId !== undefined) {
-          const remaining = row.todo.mentionThreadIds.length - 1;
-          setSelectedMentionIndex(
-            remaining <= 0 ? null : Math.min(activeMentionChip, remaining - 1),
+          const remaining = legacyMentionIds.length - 1;
+          setSelectedLegacyMentionIndex(
+            remaining <= 0 ? null : Math.min(activeLegacyChip, remaining - 1),
           );
           props.onMentionRemove(row, threadId);
         }
@@ -331,28 +489,28 @@ export function TodoOutlineRow(props: {
       }
       if (event.key === "ArrowLeft") {
         event.preventDefault();
-        if (activeMentionChip > 0) {
-          setSelectedMentionIndex(activeMentionChip - 1);
+        if (activeLegacyChip > 0) {
+          setSelectedLegacyMentionIndex(activeLegacyChip - 1);
         } else {
-          setSelectedMentionIndex(null);
-          setCaretOffset(editable, readEditableText(editable).length);
+          setSelectedLegacyMentionIndex(null);
+          setCaretOffset(editable, todoEditorLength(readEditableText(editable)));
         }
         return;
       }
       if (event.key === "ArrowRight") {
         event.preventDefault();
-        if (activeMentionChip < row.todo.mentionThreadIds.length - 1) {
-          setSelectedMentionIndex(activeMentionChip + 1);
+        if (activeLegacyChip < legacyMentionIds.length - 1) {
+          setSelectedLegacyMentionIndex(activeLegacyChip + 1);
         }
         return;
       }
       if (event.key === "Escape") {
         event.preventDefault();
-        setSelectedMentionIndex(null);
+        setSelectedLegacyMentionIndex(null);
         return;
       }
       if (!mod && !event.altKey) {
-        setSelectedMentionIndex(null);
+        setSelectedLegacyMentionIndex(null);
       }
     }
 
@@ -362,8 +520,10 @@ export function TodoOutlineRow(props: {
       const pending = draftRef.current;
       if (pending !== null && pending !== row.todo.text && letter === "z" && !event.shiftKey) {
         setDraftValue(null);
-        editable.textContent = row.todo.text;
-        setCaretOffset(editable, row.todo.text.length);
+        const nextHosts = syncEditableDom(editable, row.todo.text);
+        updateChipHosts(nextHosts);
+        syncActiveLinkHighlights(editable);
+        setCaretOffset(editable, todoEditorLength(row.todo.text));
         setMention(null);
         return;
       }
@@ -373,13 +533,41 @@ export function TodoOutlineRow(props: {
     }
 
     const text = readEditableText(editable);
+    const totalEditorLen = todoEditorLength(text);
     const sel = getSelectionOffsets(editable) ?? {
-      start: text.length,
-      end: text.length,
+      start: totalEditorLen,
+      end: totalEditorLen,
       collapsed: true,
     };
+
+    // Atomic removal when Backspace / Delete sits directly beside an inline mention chip.
+    if (!mod && !event.shiftKey && !event.altKey && sel.collapsed) {
+      if (event.key === "Backspace") {
+        const removed = removeInlineMentionAtEditorEdge(text, sel.start, "backward");
+        if (removed !== null) {
+          event.preventDefault();
+          event.stopPropagation();
+          setDraftValue(null);
+          setMention(null);
+          props.onMentionRemove(row, removed.removedThreadId, removed.text, removed.caret);
+          return;
+        }
+      }
+      if (event.key === "Delete") {
+        const removed = removeInlineMentionAtEditorEdge(text, sel.start, "forward");
+        if (removed !== null) {
+          event.preventDefault();
+          event.stopPropagation();
+          setDraftValue(null);
+          setMention(null);
+          props.onMentionRemove(row, removed.removedThreadId, removed.text, removed.caret);
+          return;
+        }
+      }
+    }
+
     const caretAtStart = sel.collapsed && sel.start === 0;
-    const caretAtEnd = sel.collapsed && sel.end === text.length;
+    const caretAtEnd = sel.collapsed && sel.end === totalEditorLen;
 
     if (
       event.key === "ArrowRight" &&
@@ -387,11 +575,11 @@ export function TodoOutlineRow(props: {
       !event.shiftKey &&
       !event.altKey &&
       caretAtEnd &&
-      row.todo.mentionThreadIds.length > 0
+      legacyMentionIds.length > 0
     ) {
       event.preventDefault();
       props.onClearGoalX();
-      setSelectedMentionIndex(0);
+      setSelectedLegacyMentionIndex(0);
       return;
     }
 
@@ -402,11 +590,11 @@ export function TodoOutlineRow(props: {
       !event.altKey &&
       caretAtStart &&
       text === "" &&
-      row.todo.mentionThreadIds.length > 0
+      legacyMentionIds.length > 0
     ) {
       event.preventDefault();
       event.stopPropagation();
-      props.onMentionRemove(row, row.todo.mentionThreadIds.at(-1)!);
+      props.onMentionRemove(row, legacyMentionIds.at(-1)!);
       return;
     }
 
@@ -416,11 +604,11 @@ export function TodoOutlineRow(props: {
       !event.shiftKey &&
       !event.altKey &&
       caretAtEnd &&
-      row.todo.mentionThreadIds.length > 0
+      legacyMentionIds.length > 0
     ) {
       event.preventDefault();
       event.stopPropagation();
-      props.onMentionRemove(row, row.todo.mentionThreadIds[0]!);
+      props.onMentionRemove(row, legacyMentionIds[0]!);
       return;
     }
 
@@ -455,10 +643,10 @@ export function TodoOutlineRow(props: {
     event.stopPropagation();
     setDraftValue(null);
     setMention(null);
-    setSelectedMentionIndex(null);
+    setSelectedLegacyMentionIndex(null);
     props.onCommand(command, row.key, {
       text,
-      caret: sel.start,
+      caret: todoEditorOffsetToRawOffset(text, sel.start),
       ...(goalX === undefined ? {} : { goalX }),
     });
   };
@@ -467,33 +655,38 @@ export function TodoOutlineRow(props: {
     const plain = event.clipboardData.getData("text/plain");
     const editable = event.currentTarget;
     const text = readEditableText(editable);
+    const totalEditorLen = todoEditorLength(text);
     const sel = getSelectionOffsets(editable) ?? {
-      start: text.length,
-      end: text.length,
+      start: totalEditorLen,
+      end: totalEditorLen,
       collapsed: true,
     };
+    const rawStart = todoEditorOffsetToRawOffset(text, sel.start);
+    const rawEnd = todoEditorOffsetToRawOffset(text, sel.end);
     const lines = parsePastedLines(plain);
     event.preventDefault();
     if (lines !== null) {
       setDraftValue(null);
       setMention(null);
-      setSelectedMentionIndex(null);
+      setSelectedLegacyMentionIndex(null);
       props.onPaste(
         row,
-        { text: text.slice(0, sel.start) + text.slice(sel.end), caret: sel.start },
+        { text: text.slice(0, rawStart) + text.slice(rawEnd), caret: rawStart },
         lines,
       );
       return;
     }
     const inserted = plain.replace(/\r?\n/g, " ");
-    const nextText = text.slice(0, sel.start) + inserted + text.slice(sel.end);
-    const nextCaret = sel.start + inserted.length;
-    editable.textContent = nextText;
-    setCaretOffset(editable, nextCaret);
+    const nextText = text.slice(0, rawStart) + inserted + text.slice(rawEnd);
+    const nextRawCaret = rawStart + inserted.length;
+    const nextHosts = syncEditableDom(editable, nextText);
+    updateChipHosts(nextHosts);
+    syncActiveLinkHighlights(editable);
+    setCaretOffset(editable, todoRawOffsetToEditorOffset(nextText, nextRawCaret));
     setDraftValue(nextText);
-    setSelectedMentionIndex(null);
+    setSelectedLegacyMentionIndex(null);
     props.onClearGoalX();
-    setMention(findTodoMentionQuery(nextText, nextCaret));
+    setMention(findTodoMentionQuery(nextText, nextRawCaret));
     setMentionIndex(0);
   };
 
@@ -501,25 +694,39 @@ export function TodoOutlineRow(props: {
     if (event.button !== 0 || event.shiftKey || !canEdit) return;
     if (
       event.target instanceof Element &&
-      event.target.closest("[data-todo-mention-id]") !== null
+      event.target.closest("[data-todo-mention-id], [data-todo-link]") !== null
     ) {
       return;
     }
     props.onClearGoalX();
-    setSelectedMentionIndex(null);
+    setSelectedLegacyMentionIndex(null);
 
     if (!isEditing) {
       const container = contentRef.current;
-      const offset =
+      const editorOffset =
         container === null
-          ? value.length
+          ? todoEditorLength(value)
           : caretOffsetFromPoint(container, event.clientX, event.clientY);
+      const rawOffset = todoEditorOffsetToRawOffset(value, editorOffset);
       event.preventDefault();
-      props.onStartDragSelect(row, offset, event);
+      props.onStartDragSelect(row, rawOffset, editorOffset, event);
       return;
     }
 
     const editable = editableRef.current;
+    const mac = isMacPlatform(navigator.platform);
+    const mod = mac ? event.metaKey : event.ctrlKey;
+    if (mod && editable !== null) {
+      const href = linkHrefAtPoint(editable, event.clientX, event.clientY);
+      if (href !== null) {
+        event.preventDefault();
+        event.stopPropagation();
+        saveDraft();
+        openTodoExternalUrl(href);
+        return;
+      }
+    }
+
     if (editable !== null && event.target === contentRef.current) {
       event.preventDefault();
       const offset = caretOffsetFromPoint(editable, event.clientX, event.clientY);
@@ -529,14 +736,19 @@ export function TodoOutlineRow(props: {
     props.onWatchCrossRowDrag(row, event);
   };
 
-  const mentionChips = row.todo.mentionThreadIds.map((threadId, index) => (
-    <span key={threadId} className="ms-1 inline-flex align-middle">
+  const legacyMentionChips = legacyMentionIds.map((threadId, index) => (
+    <span
+      key={threadId}
+      contentEditable={false}
+      data-todo-legacy-mention-id={threadId}
+      className="ms-1 inline-flex align-middle"
+    >
       <TodoMentionChip
         environmentId={row.environmentId}
         threadId={threadId}
         now={props.now}
         disabled={!canEdit}
-        selected={isEditing && activeMentionChip === index}
+        selected={isEditing && activeLegacyChip === index}
         onBeforeOpen={saveDraft}
         onRemove={() => props.onMentionRemove(row, threadId)}
       />
@@ -550,9 +762,11 @@ export function TodoOutlineRow(props: {
       aria-selected={props.selected}
       data-todo-row-key={row.key}
       data-todo-active={isEditing ? "" : undefined}
+      data-todo-highlighted={props.highlighted ? "" : undefined}
       className={cn(
-        "group relative flex min-h-8 items-start gap-1 rounded-md px-1.5 py-0.5 outline-none",
+        "group relative flex min-h-8 items-start gap-1 rounded-md px-1.5 py-0.5 outline-none transition-colors duration-500",
         props.selected && "bg-primary/12 hover:bg-primary/16",
+        props.highlighted && !props.selected && "bg-primary/10 ring-1 ring-primary/30",
         isDragging && "z-20 bg-background shadow-lg ring-1 ring-border",
       )}
       onMouseDown={(event) => {
@@ -565,7 +779,7 @@ export function TodoOutlineRow(props: {
         if (
           event.target instanceof Element &&
           event.target.closest(
-            "button, a, input, [role='checkbox'], [data-todo-content-key], [data-todo-drag-handle], [data-todo-mention-id]",
+            "button, a, input, [role='checkbox'], [data-todo-content-key], [data-todo-drag-handle], [data-todo-mention-id], [data-todo-media-embed]",
           ) !== null
         ) {
           return;
@@ -642,67 +856,115 @@ export function TodoOutlineRow(props: {
             </button>
           )}
         </span>
-        <div
-          ref={contentRef}
-          data-todo-content-key={row.key}
-          onMouseDown={onContentMouseDown}
-          className={cn(
-            "relative min-h-7 min-w-0 flex-1 px-1 py-1 text-sm leading-5 whitespace-pre-wrap [overflow-wrap:anywhere] outline-none",
-            canEdit ? "cursor-text" : "cursor-default",
-            completed && "text-muted-foreground line-through decoration-muted-foreground/70",
-          )}
-        >
-          {isEditing ? (
-            <>
-              {value === "" && row.todo.mentionThreadIds.length === 0 ? (
+        <div className="min-w-0 flex-1">
+          <div
+            ref={contentRef}
+            data-todo-content-key={row.key}
+            onMouseDown={onContentMouseDown}
+            className={cn(
+              "relative min-h-7 min-w-0 px-1 py-1 text-sm leading-5 whitespace-pre-wrap [overflow-wrap:anywhere] outline-none",
+              canEdit ? "cursor-text" : "cursor-default",
+              completed && "text-muted-foreground line-through decoration-muted-foreground/70",
+            )}
+          >
+            {isEditing ? (
+              <>
+                {value === "" && legacyMentionIds.length === 0 ? (
+                  <span
+                    aria-hidden
+                    className="pointer-events-none absolute inset-x-1 top-1 select-none text-placeholder"
+                  >
+                    {gt`Write something`}
+                  </span>
+                ) : null}
                 <span
-                  aria-hidden
-                  className="pointer-events-none absolute inset-x-1 top-1 select-none text-placeholder"
-                >
-                  {gt`Write something`}
-                </span>
-              ) : null}
-              <span
-                ref={editableRef}
-                contentEditable
-                suppressContentEditableWarning
-                role="textbox"
-                aria-multiline="true"
-                aria-label={gt`To-do text`}
-                data-todo-input-key={row.key}
-                className={cn(
-                  "outline-none",
-                  row.todo.mentionThreadIds.length === 0
-                    ? "block min-h-5 w-full"
-                    : value === ""
-                      ? "inline-block min-h-5 min-w-0.5 align-baseline"
-                      : "inline",
+                  ref={editableRef}
+                  contentEditable
+                  suppressContentEditableWarning
+                  role="textbox"
+                  aria-multiline="true"
+                  aria-label={gt`To-do text`}
+                  data-todo-input-key={row.key}
+                  className={cn(
+                    "outline-none",
+                    legacyMentionIds.length === 0
+                      ? "block min-h-5 w-full"
+                      : value === ""
+                        ? "inline-block min-h-5 min-w-0.5 align-baseline"
+                        : "inline",
+                  )}
+                  onInput={onInput}
+                  onCompositionStart={onCompositionStart}
+                  onCompositionEnd={onCompositionEnd}
+                  onKeyDown={onKeyDown}
+                  onPaste={onPaste}
+                  onBlur={() => {
+                    setMention(null);
+                    setSelectedLegacyMentionIndex(null);
+                    setChipHosts([]);
+                    saveDraft();
+                    props.onDeactivate(row.key);
+                  }}
+                />
+                {chipHosts.map((host) =>
+                  createPortal(
+                    <TodoMentionChip
+                      environmentId={row.environmentId}
+                      threadId={host.threadId}
+                      now={props.now}
+                      disabled={!canEdit}
+                      onBeforeOpen={saveDraft}
+                      onRemove={() => removeInlineChip(host.threadId)}
+                    />,
+                    host.element,
+                    host.key,
+                  ),
                 )}
-                onInput={onInput}
-                onCompositionStart={onCompositionStart}
-                onCompositionEnd={onCompositionEnd}
-                onKeyDown={onKeyDown}
-                onPaste={onPaste}
-                onBlur={() => {
-                  setMention(null);
-                  setSelectedMentionIndex(null);
-                  saveDraft();
-                  props.onDeactivate(row.key);
-                }}
-              />
-              {mentionChips}
-            </>
-          ) : (
-            <>
-              {value === "" ? (
-                row.todo.mentionThreadIds.length === 0 ? (
-                  <span aria-hidden className="inline-block min-h-5" />
-                ) : null
-              ) : (
-                value
-              )}
-              {mentionChips}
-            </>
+                {legacyMentionChips}
+              </>
+            ) : (
+              <>
+                {keyedInlineSegments.length === 0 ? (
+                  legacyMentionIds.length === 0 ? (
+                    <span aria-hidden className="inline-block min-h-5" />
+                  ) : null
+                ) : (
+                  keyedInlineSegments.map(({ key, segment }) =>
+                    segment.type === "text" ? (
+                      <Fragment key={key}>{renderTextWithLinks(segment.text, key)}</Fragment>
+                    ) : (
+                      <span
+                        key={key}
+                        contentEditable={false}
+                        data-todo-inline-mention-id={segment.threadId}
+                        className="mx-0.5 inline-flex align-middle select-none"
+                      >
+                        <TodoMentionChip
+                          environmentId={row.environmentId}
+                          threadId={segment.threadId}
+                          now={props.now}
+                          disabled={!canEdit}
+                          onBeforeOpen={saveDraft}
+                          onRemove={() => removeInlineChip(segment.threadId)}
+                        />
+                      </span>
+                    ),
+                  )
+                )}
+                {legacyMentionChips}
+              </>
+            )}
+          </div>
+          {mediaEmbeds.length === 0 ? null : (
+            <div className="px-1 pb-1">
+              {mediaEmbeds.map((embed) => (
+                <TodoMediaEmbedCard
+                  key={embed.key}
+                  embed={embed}
+                  onOpenExternal={openTodoExternalUrl}
+                />
+              ))}
+            </div>
           )}
         </div>
         {isEditing && mention !== null ? (
@@ -798,6 +1060,42 @@ export function TodoOutlineRow(props: {
             >
               <Trash2Icon />
             </Button>
+            <Menu>
+              <MenuTrigger
+                render={
+                  <Button
+                    type="button"
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    aria-label={gt`Row actions`}
+                    title={gt`Row actions`}
+                  />
+                }
+              >
+                <EllipsisIcon />
+              </MenuTrigger>
+              <MenuPopup align="end">
+                <MenuItem
+                  onClick={() => {
+                    const text = currentEditableText();
+                    setDraftValue(null);
+                    props.onAddChild(row, text);
+                  }}
+                >
+                  <CornerDownRightIcon className="size-3.5" aria-hidden />
+                  <T>Add child</T>
+                </MenuItem>
+                <MenuItem
+                  onClick={() => {
+                    saveDraft();
+                    props.onCopyItemLink(row);
+                  }}
+                >
+                  <LinkIcon className="size-3.5" aria-hidden />
+                  <T>Copy link to item</T>
+                </MenuItem>
+              </MenuPopup>
+            </Menu>
           </span>
         ) : null}
       </span>

@@ -1,5 +1,12 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId, TodoId } from "@t3tools/contracts";
+import {
+  encodeInlineTodoMention,
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+  TodoId,
+} from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -126,6 +133,19 @@ describe("to-do toolkit handlers", () => {
         expect(Exit.isFailure(exit)).toBe(true);
       }
       expect((yield* call("list_todos", { view: "all" })).todos).toHaveLength(0);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("strips inline mention tokens from MCP list_todos text output", () =>
+    Effect.gen(function* () {
+      const { call } = yield* setup;
+      const mentioned = ThreadId.make("thread-mention");
+      yield* call("save_todo", {
+        text: `Review ${encodeInlineTodoMention(mentioned)} soon`,
+        day: "2026-12-04",
+      });
+      const listed = yield* call("list_todos", { view: "all" });
+      expect(listed.todos[0]?.text).toBe("Review soon");
     }).pipe(Effect.scoped),
   );
 });

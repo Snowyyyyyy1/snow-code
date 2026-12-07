@@ -1,3 +1,4 @@
+import { stripTodoInlineMentions } from "@t3tools/client-runtime/state/todoMention";
 import { todoKey } from "@t3tools/client-runtime/state/todoOutline";
 import { upcomingReminders } from "@t3tools/client-runtime/state/todoReminders";
 import type { ScopedTodo } from "@t3tools/client-runtime/state/todos";
@@ -80,7 +81,7 @@ async function syncScheduled(todos: ReadonlyArray<ScopedTodo>): Promise<void> {
       identifier,
       content: {
         title: m(msg("To-do reminder")),
-        body: scoped.todo.text,
+        body: stripTodoInlineMentions(scoped.todo.text),
         data: { [TODO_REMINDER_DATA_KEY]: key, signature: signatureOf(scoped) },
       },
       trigger: {
@@ -92,4 +93,5 @@ async function syncScheduled(todos: ReadonlyArray<ScopedTodo>): Promise<void> {
   }
 }
 
-const signatureOf = (scoped: ScopedTodo) => `${scoped.todo.remindAt}|${scoped.todo.text}`;
+const signatureOf = (scoped: ScopedTodo) =>
+  `${scoped.todo.remindAt}|${stripTodoInlineMentions(scoped.todo.text)}`;

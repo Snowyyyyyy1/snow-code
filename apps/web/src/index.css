@@ -2848,3 +2848,10 @@ code {
 .messages-timeline-scroll:focus-visible {
   outline: none;
 }
+
+/* Highlights clickable URLs inside an active contentEditable Today outline line without wrapping DOM anchors. */
+::highlight(todo-link) {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

@@ -3,6 +3,7 @@ import "~/index.css";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { ScopedTodo } from "@t3tools/client-runtime/state/todos";
 import {
+  encodeInlineTodoMention,
   EnvironmentId,
   ThreadId,
   type Todo,
@@ -34,6 +35,14 @@ const testState = vi.hoisted(() => {
     projects: [] as Array<{ environmentId: EnvironmentId; id: string; title: string }>,
     threads: [] as EnvironmentThreadShell[],
     openedThreads: [] as Array<{ projectId: string; prompt: string | undefined }>,
+    openedExternalUrls: [] as string[],
+    copiedTexts: [] as string[],
+    search: {} as Record<string, unknown>,
+    searchListeners: new Set<() => void>(),
+    setSearch(next: Record<string, unknown>) {
+      this.search = next;
+      for (const listener of this.searchListeners) listener();
+    },
     view: { todos: [], waiting: false, failedEnvironmentIds: [] } as {
       todos: ScopedTodo[];
       waiting: boolean;
@@ -53,9 +62,46 @@ vi.mock(import("@effect/atom-react"), async (original) => {
   };
 });
 
-vi.mock(import("@tanstack/react-router"), async (original) => ({
+vi.mock(import("@tanstack/react-router"), async (original) => {
+  const actual = await original();
+  const React = await import("react");
+  return {
+    ...actual,
+    useSearch: (() =>
+      React.useSyncExternalStore(
+        (listener) => {
+          testState.searchListeners.add(listener);
+          return () => testState.searchListeners.delete(listener);
+        },
+        () => testState.search,
+      )) as never,
+    useNavigate: (() => (options: { search?: Record<string, unknown> }) => {
+      if (options.search !== undefined) {
+        testState.setSearch(options.search);
+      }
+      return Promise.resolve();
+    }) as never,
+  };
+});
+
+vi.mock(import("~/localApi"), async (original) => ({
   ...(await original()),
-  useSearch: (() => ({})) as never,
+  ensureLocalApi: (() => ({
+    shell: {
+      openExternal: (url: string) => {
+        testState.openedExternalUrls.push(url);
+        return Promise.resolve();
+      },
+    },
+  })) as never,
+}));
+
+vi.mock(import("~/hooks/useCopyToClipboard"), async (original) => ({
+  ...(await original()),
+  writeTextToClipboard: (text: string) => {
+    testState.copiedTexts.push(text);
+    return Promise.resolve(true);
+  },
 }));
 
 vi.mock(import("~/state/todos"), async () => ({
@@ -232,12 +278,19 @@ const rowTexts = (container: HTMLElement) =>
 const localToday = () =>
   DateTime.formatIsoDate(DateTime.setZone(DateTime.nowUnsafe(), DateTime.zoneMakeLocal()));
 
-function resetState(todos: ScopedTodo[] = [], threads: EnvironmentThreadShell[] = []) {
+function resetState(
+  todos: ScopedTodo[] = [],
+  threads: EnvironmentThreadShell[] = [],
+  search: Record<string, unknown> = {},
+) {
   testState.todos = todos;
   testState.deleted = [];
   testState.projects = [];
   testState.threads = threads;
   testState.openedThreads = [];
+  testState.openedExternalUrls = [];
+  testState.copiedTexts = [];
+  testState.setSearch(search);
   refreshView();
 }
 
@@ -557,64 +610,244 @@ describe("TodosPage outline editing", () => {
     await vi.waitFor(() => expect(rowEls(screen.container)).toHaveLength(2));
   });
 
-  it("inserts inline @thread mentions, preserves draft when clicking chip, and removes via Backspace and X button", async () => {
+  it("inserts inline @thread mentions mid-sentence, splits/merges with chips, preserves draft on click, and stays compatible with legacy mentions", async () => {
     const today = localToday();
     resetState(
-      [seedTodo("a", { text: "Check ", day: today, orderKey: "b" })],
+      [
+        seedTodo("a", { text: "先看 ，再改 ", day: today, orderKey: "b" }),
+        seedTodo("legacy", {
+          text: "Legacy task",
+          day: today,
+          orderKey: "c",
+          mentionThreadIds: [ThreadId.make("thread-rel")],
+        }),
+      ],
       [seedThread("thread-rel", "Release plan"), seedThread("thread-bug", "Bug triage")],
     );
     await using screen = await render(<TodosPage />, { router: "/todos" });
 
-    // Click row to activate at end of "Check ".
-    const row = rowEls(screen.container)[0]!;
-    row.dispatchEvent(
-      new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, buttons: 1 }),
+    // Verify legacy row renders its trailing mention chip without any inline token in text.
+    const legacyRow = rowEls(screen.container)[1]!;
+    expect(legacyRow.querySelector('[data-todo-legacy-mention-id="thread-rel"]')).not.toBeNull();
+
+    // Click right after "先看 " (character index 3) in row 1 to insert @rel mid-sentence.
+    const firstContent = contentEls(screen.container)[0]!;
+    const textNode = firstContent.firstChild as Text;
+    const range = document.createRange();
+    range.setStart(textNode, 3);
+    range.setEnd(textNode, 4);
+    const rect = range.getBoundingClientRect();
+    firstContent.dispatchEvent(
+      new MouseEvent("mousedown", {
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        buttons: 1,
+        clientX: rect.left + 1,
+        clientY: rect.top + rect.height / 2,
+      }),
     );
+    window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
     await vi.waitFor(() => expect(activeEditors(screen.container)).toHaveLength(1));
 
     await userEvent.keyboard("@rel");
-    expect(readEditableText(activeEditors(screen.container)[0]!)).toBe("Check @rel");
     await expect.element(screen.getByRole("listbox", { name: "Mention a thread" })).toBeVisible();
     await userEvent.keyboard("{Enter}");
 
-    await vi.waitFor(() =>
-      expect(testState.todos[0]?.todo.mentionThreadIds).toEqual([ThreadId.make("thread-rel")]),
-    );
-    const chip = screen.container.querySelector<HTMLElement>('[data-todo-mention-id="thread-rel"]');
-    expect(chip).not.toBeNull();
-    expect(chip?.getAttribute("contenteditable")).toBe("false");
+    const relToken = encodeInlineTodoMention(ThreadId.make("thread-rel"));
+    const bugToken = encodeInlineTodoMention(ThreadId.make("thread-bug"));
+    await vi.waitFor(() => expect(testState.todos[0]?.todo.text).toBe(`先看 ${relToken}，再改 `));
+    expect(testState.todos[0]?.todo.mentionThreadIds).toEqual([ThreadId.make("thread-rel")]);
 
-    // Type extra unsaved draft text, then click the chip link: draft must flush instead of being lost.
-    await userEvent.keyboard("urgently");
-    const chipLink = chip!.querySelector("a")!;
+    // Move right across "，再改 " to the end and insert a second inline mention chip.
+    const editor = activeEditors(screen.container)[0]!;
+    const inlineChip = editor.querySelector<HTMLElement>(
+      '[data-todo-inline-mention-id="thread-rel"]',
+    );
+    expect(inlineChip).not.toBeNull();
+    expect(inlineChip?.getAttribute("contenteditable")).toBe("false");
+
+    await userEvent.keyboard("{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}@bug");
+    await expect.element(screen.getByRole("listbox", { name: "Mention a thread" })).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() =>
+      expect(testState.todos[0]?.todo.text).toBe(`先看 ${relToken}，再改 ${bugToken}`),
+    );
+    expect(testState.todos[0]?.todo.mentionThreadIds).toEqual([
+      ThreadId.make("thread-rel"),
+      ThreadId.make("thread-bug"),
+    ]);
+
+    // Type unsaved text and click the chip link: draft flushes cleanly.
+    await userEvent.keyboard("完成");
+    const chipLink = editor.querySelector<HTMLAnchorElement>(
+      '[data-todo-inline-mention-id="thread-rel"] a',
+    )!;
     chipLink.dispatchEvent(
       new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }),
     );
     chipLink.click();
-    await vi.waitFor(() => expect(testState.todos[0]?.todo.text).toBe("Check urgently"));
-
-    // Add a second mention, then remove the first with X and the second with Backspace on empty line.
-    await userEvent.keyboard(" @bug");
-    await expect.element(screen.getByRole("listbox", { name: "Mention a thread" })).toBeVisible();
-    await userEvent.keyboard("{Enter}");
     await vi.waitFor(() =>
-      expect(testState.todos[0]?.todo.mentionThreadIds).toEqual([
-        ThreadId.make("thread-rel"),
-        ThreadId.make("thread-bug"),
-      ]),
+      expect(testState.todos[0]?.todo.text).toBe(`先看 ${relToken}，再改 ${bugToken}完成`),
     );
 
-    // Click X button on the first mention chip.
+    // Mid-sentence Enter between chip 1 and chip 2 splits each chip onto its own row, then Backspace merges them back.
+    for (let i = 0; i < 6; i++) await userEvent.keyboard("{ArrowLeft}");
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(rowEls(screen.container)).toHaveLength(3));
+    const firstAfterSplit = testState.todos.find(({ todo }) => todo.id === TodoId.make("a"))!.todo;
+    const secondAfterSplit = testState.todos.find(
+      ({ todo }) => todo.id !== TodoId.make("a") && todo.id !== TodoId.make("legacy"),
+    )!.todo;
+    expect(firstAfterSplit.mentionThreadIds).toEqual([ThreadId.make("thread-rel")]);
+    expect(secondAfterSplit.mentionThreadIds).toEqual([ThreadId.make("thread-bug")]);
+
+    await userEvent.keyboard("{Backspace}");
+    await vi.waitFor(() => expect(rowEls(screen.container)).toHaveLength(2));
+    expect(
+      testState.todos.find(({ todo }) => todo.id === TodoId.make("a"))?.todo.mentionThreadIds,
+    ).toEqual([ThreadId.make("thread-rel"), ThreadId.make("thread-bug")]);
+
+    // Backspace immediately after chip 2 deletes chip 2 atomically; X button deletes chip 1.
+    for (let i = 0; i < 6; i++) await userEvent.keyboard("{ArrowRight}");
+    await userEvent.keyboard("{Backspace}{Backspace}{Backspace}");
+    await vi.waitFor(() =>
+      expect(
+        testState.todos.find(({ todo }) => todo.id === TodoId.make("a"))?.todo.mentionThreadIds,
+      ).toEqual([ThreadId.make("thread-rel")]),
+    );
     await userEvent.click(screen.getByRole("button", { name: "Remove thread mention" }).first());
     await vi.waitFor(() =>
-      expect(testState.todos[0]?.todo.mentionThreadIds).toEqual([ThreadId.make("thread-bug")]),
+      expect(
+        testState.todos.find(({ todo }) => todo.id === TodoId.make("a"))?.todo.mentionThreadIds,
+      ).toEqual([]),
+    );
+  });
+
+  it("renders clickable inline URLs, blocks unsafe schemes, and shows collapsible YouTube and X media embed cards", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    const today = localToday();
+    resetState([
+      seedTodo("url", {
+        text: "文档 https://example.com/docs 和 javascript:alert(1)",
+        day: today,
+        orderKey: "b",
+      }),
+      seedTodo("yt", {
+        text: "看视频 https://youtu.be/dQw4w9WgXcQ?t=45",
+        day: today,
+        orderKey: "c",
+      }),
+      seedTodo("x", {
+        text: "推文 https://x.com/t3dotgg/status/1899999999999999999",
+        day: today,
+        orderKey: "d",
+      }),
+    ]);
+    await using screen = await render(<TodosPage />, { router: "/todos" });
+
+    // Inactive row renders safe https link and does not render javascript: as a link.
+    const urlRow = rowEls(screen.container)[0]!;
+    const anchors = urlRow.querySelectorAll<HTMLAnchorElement>("[data-todo-link]");
+    expect(anchors).toHaveLength(1);
+    expect(anchors[0]?.href).toBe("https://example.com/docs");
+    await userEvent.click(anchors[0]!);
+    expect(testState.openedExternalUrls).toEqual(["https://example.com/docs"]);
+    expect(activeEditors(screen.container)).toHaveLength(0);
+
+    // YouTube embed card renders iframe, supports collapse toggle and open-link button.
+    const ytCard = screen.container.querySelector<HTMLElement>(
+      '[data-todo-media-embed="youtube:dQw4w9WgXcQ"]',
+    )!;
+    expect(ytCard).not.toBeNull();
+    const ytIframe = ytCard.querySelector<HTMLIFrameElement>("iframe")!;
+    expect(ytIframe.src).toBe("https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?rel=0&start=45");
+
+    await userEvent.click(ytCard.querySelector<HTMLButtonElement>('[aria-label="Hide preview"]')!);
+    expect(ytCard.querySelector("iframe")).toBeNull();
+    await userEvent.click(ytCard.querySelector<HTMLButtonElement>('[aria-label="Show preview"]')!);
+    expect(ytCard.querySelector("iframe")).not.toBeNull();
+
+    // X embed card renders Tweet.html iframe.
+    const xCard = screen.container.querySelector<HTMLElement>(
+      '[data-todo-media-embed="x:1899999999999999999"]',
+    )!;
+    expect(xCard).not.toBeNull();
+    expect(xCard.querySelector<HTMLIFrameElement>("iframe")?.src).toContain(
+      "https://platform.twitter.com/embed/Tweet.html?id=1899999999999999999",
+    );
+  });
+
+  it("supports row quick menu Add child and Copy link to item, and opens deep links across days and collapsed ancestors", async () => {
+    const today = localToday();
+    resetState([
+      seedTodo("parent", { text: "Parent", day: today, orderKey: "b" }),
+      seedTodo("child", {
+        text: "Existing child",
+        parentId: TodoId.make("parent"),
+        day: today,
+        orderKey: "b",
+      }),
+    ]);
+    await using screen = await render(
+      <ToastProvider>
+        <TodosPage />
+      </ToastProvider>,
+      { router: "/todos" },
     );
 
-    // ArrowRight at end of text selects the inline chip; Backspace removes it while keeping text.
-    await userEvent.keyboard("{ArrowRight}{Backspace}");
-    await vi.waitFor(() => expect(testState.todos[0]?.todo.mentionThreadIds).toEqual([]));
-    expect(rowTexts(screen.container)).toEqual(["Check urgently "]);
-    expect(rowEls(screen.container)).toHaveLength(1);
+    // Collapse parent first, then trigger "Add child" from the row quick menu.
+    await userEvent.click(screen.getByRole("button", { name: "Collapse children" }));
+    await vi.waitFor(() => expect(rowEls(screen.container)).toHaveLength(1));
+
+    await userEvent.hover(contentEls(screen.container)[0]!);
+    await userEvent.click(screen.getByRole("button", { name: "Row actions" }).first());
+    await userEvent.click(page.getByRole("menuitem", { name: "Add child" }));
+
+    // Parent expands automatically and the new child is immediately active and focused.
+    await vi.waitFor(() => expect(rowEls(screen.container)).toHaveLength(3));
+    expect(activeEditors(screen.container)[0]?.dataset.todoInputKey).toBe(
+      rowEls(screen.container)[2]?.dataset.todoRowKey,
+    );
+
+    // Copy link to item from the row quick menu.
+    await userEvent.hover(contentEls(screen.container)[0]!);
+    await userEvent.click(screen.getByRole("button", { name: "Row actions" }).first());
+    await userEvent.click(page.getByRole("menuitem", { name: "Copy link to item" }));
+    await vi.waitFor(() => expect(testState.copiedTexts).toHaveLength(1));
+    const copiedUrl = new URL(testState.copiedTexts[0]!);
+    expect(copiedUrl.pathname).toBe("/todos");
+    expect(copiedUrl.searchParams.get("day")).toBe(today);
+    expect(copiedUrl.searchParams.get("todo")).toBe("home|parent");
+
+    // Deep-link opening: target sits on another day under a collapsed parent and outside current zoom.
+    const otherDay = "2026-12-01";
+    resetState(
+      [
+        seedTodo("other-parent", { text: "Other day parent", day: otherDay, orderKey: "b" }),
+        seedTodo("other-child", {
+          text: "Deep linked target",
+          parentId: TodoId.make("other-parent"),
+          day: otherDay,
+          orderKey: "b",
+        }),
+      ],
+      [],
+      { day: today, focus: "home|nonexistent", todo: "home|other-child" },
+    );
+    await screen.rerender(
+      <ToastProvider>
+        <TodosPage />
+      </ToastProvider>,
+    );
+
+    await vi.waitFor(() =>
+      expect(rowTexts(screen.container)).toEqual(["Other day parent", "Deep linked target"]),
+    );
+    await vi.waitFor(() =>
+      expect(activeEditors(screen.container)[0]?.dataset.todoInputKey).toBe("home|other-child"),
+    );
+    expect(rowEls(screen.container)[1]?.hasAttribute("data-todo-highlighted")).toBe(true);
   });
 
   it("switches smoothly into cross-row block selection when dragging across rows, supports undo and multi-line paste, and activates via blank canvas", async () => {

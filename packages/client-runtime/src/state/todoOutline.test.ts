@@ -1,5 +1,11 @@
 import type { ScopedTodo } from "./todos.ts";
-import { EnvironmentId, type Todo, TodoId } from "@t3tools/contracts";
+import {
+  encodeInlineTodoMention,
+  EnvironmentId,
+  ThreadId,
+  type Todo,
+  TodoId,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -10,11 +16,13 @@ import {
   leftoverTodos,
   dropMaxDepth,
   dropSlotAtOffset,
+  planAddChild,
   planDrop,
   planDropAt,
   planMoveToDay,
   planOutlineCommand,
   resolveOutlineKey,
+  todoKey,
 } from "./todoOutline.ts";
 
 const environmentId = EnvironmentId.make("home");
@@ -459,5 +467,97 @@ describe("drag to a slot on mobile", () => {
     expect(dropSlotAtOffset(rows, heights, keyOfId("a"), 12)).toBe(2);
     expect(dropSlotAtOffset(rows, heights, keyOfId("a"), -1)).toBe(0);
     expect(dropSlotAtOffset(rows, heights, keyOfId("a"), 25)).toBe(3);
+  });
+});
+
+describe("inline mention split/merge and addChild", () => {
+  const keyOfId = (id: string) => todoKey(environmentId, TodoId.make(id));
+  const t1 = ThreadId.make("t-1");
+  const t2 = ThreadId.make("t-2");
+  const legacy = ThreadId.make("t-legacy");
+
+  it("splits and merges inline mentions across rows while preserving legacy mentions", () => {
+    const tok1 = encodeInlineTodoMention(t1);
+    const tok2 = encodeInlineTodoMention(t2);
+    const text = `First ${tok1} then ${tok2}`;
+    const todos = [scoped("a", { text, mentionThreadIds: [t1, t2, legacy] })];
+    const rows = outline(todos);
+    const splitAt = `First ${tok1} `.length;
+
+    const splitPlan = planOutlineCommand("split", keyOfId("a"), {
+      rows,
+      todos,
+      newId: () => TodoId.make("b"),
+      text,
+      caret: splitAt,
+      day,
+    });
+    expect(splitPlan.changes).toEqual([
+      {
+        environmentId,
+        upsert: {
+          id: TodoId.make("a"),
+          text: `First ${tok1}`,
+          mentionThreadIds: [t1, legacy],
+        },
+      },
+      expect.objectContaining({
+        environmentId,
+        upsert: expect.objectContaining({
+          id: TodoId.make("b"),
+          text: `then ${tok2}`,
+          mentionThreadIds: [t2],
+        }),
+      }),
+    ]);
+
+    const mergedTodos = [
+      scoped("a", { text: `First ${tok1} `, mentionThreadIds: [t1, legacy], orderKey: "b" }),
+      scoped("b", { text: `then ${tok2}`, mentionThreadIds: [t2], orderKey: "c" }),
+    ];
+    const mergePlan = planOutlineCommand("mergeUp", keyOfId("b"), {
+      rows: outline(mergedTodos),
+      todos: mergedTodos,
+      newId: () => TodoId.make("unused"),
+      text: `then ${tok2}`,
+      caret: 0,
+      day,
+    });
+    expect(mergePlan.changes[0]).toEqual({
+      environmentId,
+      upsert: {
+        id: TodoId.make("a"),
+        text: `First ${tok1} then ${tok2}`,
+        mentionThreadIds: [t1, t2, legacy],
+      },
+    });
+  });
+
+  it("adds a child under a collapsed row, expands it, and focuses the new child", () => {
+    const todos = [
+      scoped("a", { text: "Parent", orderKey: "b" }),
+      scoped("b", { parentId: TodoId.make("a"), text: "Old child", orderKey: "b" }),
+    ];
+    const rows = buildOutline(todos, { day, project: null, collapsed: new Set([keyOfId("a")]) });
+    const plan = planAddChild(keyOfId("a"), {
+      rows,
+      todos,
+      newId: () => TodoId.make("c"),
+      text: "Parent updated",
+      day,
+    });
+    expect(plan.collapsed).toEqual({ key: keyOfId("a"), value: false });
+    expect(plan.focus).toEqual({ key: keyOfId("c"), caret: "start" });
+    expect(plan.changes).toEqual([
+      { environmentId, upsert: { id: TodoId.make("a"), text: "Parent updated" } },
+      expect.objectContaining({
+        environmentId,
+        upsert: expect.objectContaining({
+          id: TodoId.make("c"),
+          parentId: TodoId.make("a"),
+          text: "",
+        }),
+      }),
+    ]);
   });
 });

@@ -1,3 +1,4 @@
+import { stripTodoInlineMentions } from "@t3tools/client-runtime/state/todoMention";
 import { todoKey } from "@t3tools/client-runtime/state/todoOutline";
 import { createTodoReminderTracker } from "@t3tools/client-runtime/state/todoReminders";
 import type { ScopedTodo } from "@t3tools/client-runtime/state/todos";
@@ -28,11 +29,12 @@ export function startTodoReminderNotifications(
     });
   const notify = (scoped: ScopedTodo) => {
     const title = m(msg("To-do reminder"));
+    const body = stripTodoInlineMentions(scoped.todo.text);
     if (document.visibilityState === "visible" && document.hasFocus()) {
       const toastId = toastManager.add({
         type: "info",
         title,
-        description: scoped.todo.text,
+        description: body,
         actionProps: {
           children: m(msg("Open to-do")),
           onClick: () => {
@@ -46,7 +48,7 @@ export function startTodoReminderNotifications(
     if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
     try {
       const notification = new Notification(title, {
-        body: scoped.todo.text,
+        body,
         tag: `todo-reminder:${todoKey(scoped.environmentId, scoped.todo.id)}`,
       });
       notification.addEventListener("click", () => {

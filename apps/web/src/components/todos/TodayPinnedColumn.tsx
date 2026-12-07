@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { stripTodoInlineMentions } from "@t3tools/client-runtime/state/todoMention";
 import { buildOutline, type OutlineRow } from "@t3tools/client-runtime/state/todoOutline";
 import { useNavigate } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
@@ -156,7 +157,7 @@ export function TodayPinnedColumn() {
                       completed && "text-muted-foreground line-through",
                     )}
                   >
-                    {row.todo.text === "" ? gt`Untitled` : row.todo.text}
+                    {stripTodoInlineMentions(row.todo.text) || gt`Untitled`}
                   </span>
                 </li>
               );
