@@ -217,4 +217,78 @@ it.layer(NodeServices.layer)("build-cli-archive notarization", (it) => {
       assert.isTrue(notarySubcommands(stub.calls)[0]?.includes("--wait"));
     }).pipe(Effect.scoped),
   );
+
+  it.effect(
+    "falls back to ad-hoc signing for executable and sidecars when no identity is set",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const content = yield* makeContent();
+        const sidecarDir = path.join(content.contentDir, "relay-quic");
+        yield* fs.makeDirectory(sidecarDir);
+        const sidecarPath = path.join(sidecarDir, "snw-relay-quic");
+        yield* fs.writeFileString(sidecarPath, "bin");
+        const stub = stubSpawner(() => ({ exitCode: 0 }));
+
+        yield* withStubs(
+          signMacArchiveContents({
+            repoRoot: content.root,
+            contentDir: content.contentDir,
+            executablePath: content.executablePath,
+            notarySubmissionFile: Option.none(),
+          }),
+          stub,
+          {},
+        );
+
+        const codesignCalls = stub.calls.filter((argv) => argv[0] === "codesign");
+        assert.equal(codesignCalls.length, 2);
+        for (const call of codesignCalls) {
+          assert.include(call, "-");
+          assert.notInclude(call, "--timestamp");
+          assert.notInclude(call, "runtime");
+        }
+        assert.isEmpty(notarySubcommands(stub.calls));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "signs with Developer ID and skips notarization when APPLE_API_KEY* is incomplete",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const content = yield* makeContent();
+        const sidecarDir = path.join(content.contentDir, "iroh");
+        yield* fs.makeDirectory(sidecarDir);
+        yield* fs.writeFileString(path.join(sidecarDir, "t3-iroh"), "bin");
+        const stub = stubSpawner(() => ({ exitCode: 0 }));
+
+        yield* withStubs(
+          signMacArchiveContents({
+            repoRoot: content.root,
+            contentDir: content.contentDir,
+            executablePath: content.executablePath,
+            notarySubmissionFile: Option.none(),
+          }),
+          stub,
+          {
+            T3CODE_CLI_MAC_SIGN_IDENTITY: signedEnv.T3CODE_CLI_MAC_SIGN_IDENTITY,
+            APPLE_API_KEY: "   ",
+            APPLE_API_KEY_ID: "TEST",
+            APPLE_API_ISSUER: "issuer",
+          },
+        );
+
+        const codesignCalls = stub.calls.filter((argv) => argv[0] === "codesign");
+        assert.equal(codesignCalls.length, 2);
+        for (const call of codesignCalls) {
+          assert.include(call, signedEnv.T3CODE_CLI_MAC_SIGN_IDENTITY);
+          assert.include(call, "--timestamp");
+          assert.include(call, "runtime");
+        }
+        assert.isEmpty(notarySubcommands(stub.calls));
+      }).pipe(Effect.scoped),
+  );
 });

@@ -1,8 +1,10 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import { fromYaml } from "@t3tools/shared/schemaYaml";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import {
   mergeSha256Sums,
@@ -182,9 +184,114 @@ describe("SHA256SUMS merge and release notes", () => {
     });
     assert.include(notes, "Snow-Code-0.3.0-arm64.dmg");
     assert.include(notes, "snw-0.3.0.tgz");
+    assert.include(notes, "unsigned and not notarized");
     assert.notInclude(notes, ".apk");
     assert.notInclude(notes, ".ipa");
   });
+
+  it("renders signed and notarized macOS release notes when enabled", () => {
+    const notarizedNotes = renderReleaseNotes({
+      tag: "snw-v0.3.0",
+      sha: "1234567890abcdef",
+      assetNames: ["Snow-Code-0.3.0-arm64.dmg", "latest-mac.yml"],
+      macosSigned: true,
+      macosNotarized: true,
+    });
+    assert.include(notarizedNotes, "Signed with Developer ID and notarized by Apple.");
+    assert.notInclude(notarizedNotes, "com.apple.quarantine");
+
+    const signedOnlyNotes = renderReleaseNotes({
+      tag: "snw-v0.3.0",
+      sha: "1234567890abcdef",
+      assetNames: ["Snow-Code-0.3.0-arm64.dmg"],
+      macosSigned: true,
+      macosNotarized: false,
+    });
+    assert.include(signedOnlyNotes, "Signed with Developer ID (not notarized).");
+  });
+});
+
+const WorkflowStep = Schema.Struct({
+  name: Schema.optional(Schema.String),
+  if: Schema.optional(Schema.String),
+  env: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+  run: Schema.optional(Schema.String),
+});
+const WorkflowJob = Schema.Struct({
+  name: Schema.optional(Schema.String),
+  steps: Schema.Array(WorkflowStep),
+});
+const ReleaseWorkflow = Schema.Struct({
+  env: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+  jobs: Schema.Record(Schema.String, WorkflowJob),
+});
+const decodeReleaseWorkflow = Schema.decodeEffect(fromYaml(ReleaseWorkflow));
+
+it.layer(NodeServices.layer)("snow-release workflow YAML", (it) => {
+  it.effect("validates snow-release.yml Apple signing, notarization, and updater assets", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const repoRoot = yield* path.fromFileUrl(new URL("..", import.meta.url));
+      const yamlText = yield* fs.readFileString(
+        path.join(repoRoot, ".github/workflows/snow-release.yml"),
+      );
+      const workflow = yield* decodeReleaseWorkflow(yamlText);
+
+      assert.notProperty(workflow.env ?? {}, "T3CODE_DESKTOP_SIGNED");
+
+      const desktopJob = workflow.jobs.desktop_dmg;
+      assert.isDefined(desktopJob);
+      assert.equal(desktopJob.name, "macOS arm64 DMG");
+      const buildDmgStep = desktopJob.steps.find((step) => step.name === "Build DMG");
+      assert.isDefined(buildDmgStep);
+      for (const secretVar of [
+        "CSC_LINK",
+        "CSC_KEY_PASSWORD",
+        "APPLE_API_KEY",
+        "APPLE_API_KEY_ID",
+        "APPLE_API_ISSUER",
+        "APPLE_TEAM_ID",
+      ]) {
+        assert.property(buildDmgStep.env ?? {}, secretVar);
+      }
+      assert.include(buildDmgStep.run ?? "", "--signed");
+      assert.include(buildDmgStep.run ?? "", "umask 077");
+
+      const collectStep = desktopJob.steps.find(
+        (step) => step.name === "Collect desktop artifacts",
+      );
+      assert.isDefined(collectStep);
+      assert.include(collectStep.run ?? "", "release/*.dmg");
+      assert.include(collectStep.run ?? "", "release/*.zip");
+      assert.include(collectStep.run ?? "", "release/*.blockmap");
+      assert.include(collectStep.run ?? "", "release/*-mac.yml");
+
+      const cliJob = workflow.jobs.cli_archive;
+      assert.isDefined(cliJob);
+      const importCertStep = cliJob.steps.find(
+        (step) => step.name === "Import macOS signing certificate for the CLI archive",
+      );
+      assert.isDefined(importCertStep);
+      assert.property(importCertStep.env ?? {}, "CSC_LINK");
+      assert.property(importCertStep.env ?? {}, "CSC_KEY_PASSWORD");
+      assert.include(importCertStep.run ?? "", "T3CODE_CLI_MAC_SIGN_IDENTITY");
+
+      const buildCliStep = cliJob.steps.find((step) => step.name === "Build CLI archive");
+      assert.isDefined(buildCliStep);
+      assert.property(buildCliStep.env ?? {}, "APPLE_API_KEY");
+      assert.property(buildCliStep.env ?? {}, "APPLE_API_KEY_ID");
+      assert.property(buildCliStep.env ?? {}, "APPLE_API_ISSUER");
+      assert.include(buildCliStep.run ?? "", "umask 077");
+
+      const cliCleanupStep = cliJob.steps.find(
+        (step) => step.name === "Cleanup macOS signing material",
+      );
+      assert.isDefined(cliCleanupStep);
+      assert.include(cliCleanupStep.if ?? "", "always()");
+      assert.include(cliCleanupStep.run ?? "", "security delete-keychain");
+    }),
+  );
 });
 
 describe("snow-native-release planning and security guarantees", () => {

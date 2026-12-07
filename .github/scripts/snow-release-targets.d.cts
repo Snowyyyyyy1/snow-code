@@ -35,4 +35,6 @@ export function renderReleaseNotes(input: {
   readonly tag: string;
   readonly sha: string;
   readonly assetNames: ReadonlyArray<string>;
+  readonly macosSigned?: boolean;
+  readonly macosNotarized?: boolean;
 }): string;

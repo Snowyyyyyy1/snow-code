@@ -352,9 +352,9 @@ const decodeNotarySubmission = Schema.decodeEffect(Schema.fromJsonString(NotaryS
 const resolveNotaryCredentials = Effect.fn("resolveNotaryCredentials")(function* () {
   const signing = yield* MacSigningConfig;
   const identity = Option.getOrUndefined(signing.identity)?.trim() || "-";
-  const key = Option.getOrUndefined(signing.appleApiKey);
-  const keyId = Option.getOrUndefined(signing.appleApiKeyId);
-  const issuer = Option.getOrUndefined(signing.appleApiIssuer);
+  const key = Option.getOrUndefined(signing.appleApiKey)?.trim();
+  const keyId = Option.getOrUndefined(signing.appleApiKeyId)?.trim();
+  const issuer = Option.getOrUndefined(signing.appleApiIssuer)?.trim();
   const credentials =
     identity !== "-" && key && keyId && issuer
       ? Option.some(["--key", key, "--key-id", keyId, "--issuer", issuer])
