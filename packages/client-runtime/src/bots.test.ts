@@ -9,8 +9,19 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import type { EnvironmentConnectionPhase } from "./connection/presentation.ts";
 import {
+  type DelayedStatusState,
+  delayedStatusDeadline,
+  shownDelayedStatus,
+  stepDelayedStatus,
+} from "./delayedStatus.ts";
+
+import {
+  BOT_HOME_OFFLINE_AFTER_MS,
   botCreateFromDraft,
+  botHomeOffline,
+  botHomeReach,
   botGroupMemberChoices,
   botGroupMemberNames,
   botGroupMembersValid,
@@ -153,6 +164,26 @@ describe("botRows", () => {
         { environmentId: mini, bot: arrived },
       ]).map((row) => row.environmentId),
     ).toEqual([mini]);
+  });
+
+  it("names only the computer on a row, whatever this client's connection to it", () => {
+    const label = (id: EnvironmentId) => (id === mini ? "Mac mini" : "MacBook");
+    for (const records of [
+      [{ environmentId: mini, bot: arrived }],
+      [
+        { environmentId: macbook, bot: shadow },
+        { environmentId: mini, bot: arrived },
+      ],
+      [{ environmentId: macbook, bot: shadow }],
+      [{ environmentId: macbook, bot: { ...ALPHA, home: homeOn(mini, "moving") } }],
+    ]) {
+      for (const row of botRows(records)) {
+        expect(botRowMachine(row, label) ?? "").not.toMatch(/offline|离线/i);
+      }
+    }
+    // Out of reach, the row reads as it did while connected.
+    const [offline] = botRows([{ environmentId: macbook, bot: shadow }]);
+    expect(botRowMachine(offline!, label)).toBe(shadow.home.label);
   });
 
   it("shows both computers when each says it runs the bot", () => {
@@ -406,5 +437,75 @@ describe("botLabel", () => {
   it("puts an emoji avatar before the name, and shows an image avatar's bot by name", () => {
     expect(botLabel(SCOUT)).toBe("🦉 Scout");
     expect(botLabel({ ...SCOUT, avatar: { kind: "image", assetId: "asset" } })).toBe("Scout");
+  });
+});
+
+describe("botHomeOffline", () => {
+  /**
+   * Plays the connection phases a bot's thread sees, as the view does: each render steps the
+   * delayed status, and one more render comes when its deadline passes. Returns whether the
+   * thread showed its home computer offline at `at`.
+   */
+  const offlineAt = (
+    phases: ReadonlyArray<readonly [ms: number, phase: EnvironmentConnectionPhase | null]>,
+    at: number,
+  ) => {
+    let state: DelayedStatusState<"connecting"> | null = null;
+    let offline = false;
+    const render = (now: number, phase: EnvironmentConnectionPhase | null) => {
+      const reach = botHomeReach(phase);
+      const deadline = state === null ? null : delayedStatusDeadline(state);
+      state = stepDelayedStatus(
+        state,
+        {
+          key: "env-mini",
+          value: reach === "connecting" ? "connecting" : null,
+          deadlinePassed: deadline !== null && deadline <= now,
+          showDelayMs: BOT_HOME_OFFLINE_AFTER_MS,
+        },
+        () => now,
+      );
+      offline = botHomeOffline(reach, shownDelayedStatus(state, "env-mini") !== null);
+    };
+    let phase: EnvironmentConnectionPhase | null = "connected";
+    for (const [ms, next] of phases) {
+      if (ms > at) break;
+      const deadline = state === null ? null : delayedStatusDeadline(state);
+      if (deadline !== null && deadline <= ms) render(deadline, phase);
+      phase = next;
+      render(ms, phase);
+    }
+    const deadline = state === null ? null : delayedStatusDeadline(state);
+    if (deadline !== null && deadline <= at) render(at, phase);
+    return offline;
+  };
+
+  it("keeps a short drop from reading as offline", () => {
+    const drop = [
+      [0, "connected"],
+      [1_000, "reconnecting"],
+      [12_000, "connected"],
+    ] as const;
+    for (const at of [1_000, 5_000, 11_999, 12_000, 30_000]) {
+      expect(offlineAt(drop, at), `at ${at}`).toBe(false);
+    }
+    // The device between networks is the same kind of wait.
+    expect(offlineAt([[0, "offline"]], 14_999)).toBe(false);
+  });
+
+  it("reads as offline once the drop has lasted 15 seconds", () => {
+    const drop = [
+      [0, "connected"],
+      [1_000, "reconnecting"],
+    ] as const;
+    expect(offlineAt(drop, 15_999)).toBe(false);
+    expect(offlineAt(drop, 16_000)).toBe(true);
+    // Coming back clears it at once.
+    expect(offlineAt([...drop, [40_000, "connected"]], 40_000)).toBe(false);
+  });
+
+  it("reads as offline at once when this client settled that it cannot reach the computer", () => {
+    expect(offlineAt([[0, null]], 0)).toBe(true);
+    expect(offlineAt([[0, "error"]], 0)).toBe(true);
   });
 });

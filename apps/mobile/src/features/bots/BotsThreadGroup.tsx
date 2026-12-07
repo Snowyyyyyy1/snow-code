@@ -1,7 +1,7 @@
 /**
  * [INPUT]: depends on the shared botRows merge (via state/bots), saved environment labels, thread shells, relative-time formatting, and bot avatar state.
  * [OUTPUT]: exports BotsThreadGroup for the mobile thread list and sidebar.
- * [POS]: the mobile bot list entry; one row per bot, which summarizes its main thread on the computer that runs it, names that computer once the bot has moved, and opens the read-only copy here while that computer is offline.
+ * [POS]: the mobile bot list entry; one row per bot, which summarizes its main thread on the computer that runs it and names that computer once the bot has moved. The row never says offline, since connections drop and return; while that computer is not connected it opens the read-only copy here.
  * [PROTOCOL]: Update this header on change, then check CLAUDE.md
  */
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -85,7 +85,7 @@ function BotThreadRow(props: {
   readonly onOpenThread: (params: { environmentId: string; threadId: string }) => void;
 }) {
   const gt = useGT();
-  const { environmentId, bot, offline } = props.row;
+  const { environmentId, bot } = props.row;
   const { machine } = props;
   const activity = useBotActivity(environmentId, bot.id);
   const status = botAvatarStateLabel(gt, activity) ?? gt({ context: "agent status" })`Idle`;
@@ -105,8 +105,7 @@ function BotThreadRow(props: {
         : (activityTimestamp ?? thread.createdAt);
   const timeLabel = timestamp === null ? null : relativeTime(timestamp, nowMs);
   const preview = latestMessage?.text.replace(/\s+/g, " ").trim() || null;
-  const where =
-    machine === null ? null : offline ? gt`${{ machine }} · offline` : gt`On ${{ machine }}`;
+  const where = machine === null ? null : gt`On ${{ machine }}`;
   const detail = [where, ...(activity === "idle" ? [preview ?? status] : [status, preview])]
     .filter(Boolean)
     .join(" · ");

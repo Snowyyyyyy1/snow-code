@@ -113,6 +113,29 @@ export function movedThreadCopyKeys(
   ]);
 }
 
+/** The read-only copy a bot's move left of the thread `ref` continues it, or null. */
+export function botMoveCopyOf(
+  threads: Iterable<
+    Pick<EnvironmentThreadShell, "environmentId" | "id"> & {
+      readonly handoff?: EnvironmentThreadShell["handoff"];
+    }
+  >,
+  ref: ScopedThreadRef,
+): ScopedThreadRef | null {
+  for (const thread of threads) {
+    const handoff = thread.handoff;
+    if (
+      handoff?.state === "departed" &&
+      isBotMoveId(handoff.handoffId) &&
+      handoff.environmentId === ref.environmentId &&
+      handoff.threadId === ref.threadId
+    ) {
+      return { environmentId: thread.environmentId, threadId: thread.id };
+    }
+  }
+  return null;
+}
+
 // Subagents, side chats and tasks delegated from a listed parent have no list row,
 // so an open one is represented by its nearest listed ancestor. A broken chain
 // (missing or archived parent, cycle) resolves to the thread itself, which then matches no row.

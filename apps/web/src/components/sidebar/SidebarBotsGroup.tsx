@@ -87,10 +87,9 @@ export function useSidebarBotThreadKeys(): ReadonlySet<string> {
 }
 
 /**
- * Each bot opens its main thread on the computer that runs it, and each group chat its thread.
- * A bot that moved keeps its one row and names that computer; while that computer is not
- * connected, the row opens the read-only copy here. Hidden while no connected environment has
- * a bot or a group.
+ * Each bot opens its main thread where it runs, and each group chat its thread. A moved bot's
+ * row names that computer and never says offline: connections drop and return. Without one, it
+ * opens the copy here, whose chat view decides when to call the computer offline.
  */
 export function SidebarBotsGroup({ activeThreadKey }: { readonly activeThreadKey: string | null }) {
   const gt = useGT();
@@ -134,13 +133,8 @@ export function SidebarBotsGroup({ activeThreadKey }: { readonly activeThreadKey
                   />
                   <span className="min-w-0 truncate">{row.bot.displayName}</span>
                   {machine === null ? null : (
-                    <span
-                      className={cn(
-                        "ml-auto shrink-0 truncate text-xs text-muted-foreground",
-                        row.offline && "italic",
-                      )}
-                    >
-                      {row.offline ? gt`${{ machine }} · offline` : machine}
+                    <span className="ml-auto shrink-0 truncate text-xs text-muted-foreground">
+                      {machine}
                     </span>
                   )}
                 </>
@@ -165,13 +159,7 @@ export function SidebarBotsGroup({ activeThreadKey }: { readonly activeThreadKey
                     to="/$environmentId/$threadId"
                     params={buildThreadRouteParams(threadRef)}
                     aria-current={active ? "page" : undefined}
-                    title={
-                      machine === null
-                        ? undefined
-                        : row.kind === "bot" && row.offline
-                          ? gt`Runs on ${{ machine }}, which is not connected. This is the history so far.`
-                          : gt`Runs on ${{ machine }}`
-                    }
+                    title={machine === null ? undefined : gt`Runs on ${{ machine }}`}
                     // Unsent text from a copy the bot left behind follows it to where it runs.
                     onClick={() => {
                       for (const copy of copyRefs) carryDraftPrompt(copy, threadRef);

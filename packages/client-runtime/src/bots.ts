@@ -18,6 +18,7 @@ import {
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import type { EnvironmentConnectionPhase } from "./connection/presentation.ts";
 import { type EnvironmentThreadShell, threadRuntimeIsActive } from "./state/models.ts";
 
 /** The primary bot first, then by name. */
@@ -115,6 +116,40 @@ export const botRowMachine = (
   label: (environmentId: EnvironmentId) => string | undefined,
 ): string | null =>
   row.moved ? ((row.offline ? row.bot.home?.label : label(row.environmentId)) ?? null) : null;
+
+/**
+ * A bot's home computer reads as offline only after this long without a connection. Links drop
+ * and return as networks change, and one drop is not the computer going away.
+ */
+export const BOT_HOME_OFFLINE_AFTER_MS = 15_000;
+
+/**
+ * How this client reaches a bot's home computer. `connecting` may still succeed, so it counts as
+ * offline only once it has lasted `BOT_HOME_OFFLINE_AFTER_MS`. `unreachable` is settled: the
+ * client has no connection to that computer, or the connection gave up.
+ */
+export type BotHomeReach = "connected" | "connecting" | "unreachable";
+
+export function botHomeReach(phase: EnvironmentConnectionPhase | null): BotHomeReach {
+  switch (phase) {
+    case "connected":
+      return "connected";
+    // Starting up, retrying, or this device between networks: all may come back on their own.
+    case "available":
+    case "connecting":
+    case "reconnecting":
+    case "offline":
+      return "connecting";
+    case "error":
+    case "unsupported":
+    case null:
+      return "unreachable";
+  }
+}
+
+/** Whether a bot's thread shows its home computer as offline; `waitedOut` is the delay passing. */
+export const botHomeOffline = (reach: BotHomeReach, waitedOut: boolean): boolean =>
+  reach === "unreachable" || (reach === "connecting" && waitedOut);
 
 /** The bot a thread's `bot:` tag names, if the environment still has it. */
 export function threadBot(

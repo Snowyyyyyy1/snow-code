@@ -11,6 +11,7 @@ import type {
   ThreadStructureVisibleTurnItem,
 } from "@t3tools/client-runtime/state/shell";
 import {
+  botMoveCopyOf,
   EMPTY_THREAD_HISTORY_META,
   type EnvironmentThreadStatus,
   type ThreadHistoryMeta,
@@ -58,6 +59,15 @@ const EMPTY_THREAD_SHELLS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>
 ).pipe(Atom.withLabel("web-thread-shells:empty"));
 const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null).pipe(
   Atom.withLabel("web-thread-shell:empty"),
+);
+const NO_THREAD_KEY_ATOM = Atom.make<string | null>(null).pipe(
+  Atom.withLabel("web-thread-key:none"),
+);
+const botMoveCopyKeyAtom = Atom.family((key: string) =>
+  Atom.make((get) => {
+    const copy = botMoveCopyOf(get(environmentThreadShells.threadShellsAtom), parseThreadKey(key));
+    return copy === null ? null : threadKey(copy);
+  }).pipe(Atom.withLabel(`web-bot-move-copy:${key}`)),
 );
 const EMPTY_THREAD_PROJECTION_ATOM = Atom.make<EnvironmentThread | null>(null).pipe(
   Atom.withLabel("web-thread-projection:empty"),
@@ -157,6 +167,12 @@ export function useThreadShellsForProjectRefs(
 
 export function useProject(ref: ScopedProjectRef | null): EnvironmentProject | null {
   return useAtomValue(ref === null ? EMPTY_PROJECT_ATOM : environmentProjects.projectAtom(ref));
+}
+
+/** The read-only copy a bot's move left here of the thread, or null. */
+export function useBotMoveCopy(ref: ScopedThreadRef | null): ScopedThreadRef | null {
+  const key = useAtomValue(ref === null ? NO_THREAD_KEY_ATOM : botMoveCopyKeyAtom(threadKey(ref)));
+  return key === null ? null : parseThreadKey(key);
 }
 
 export function useThreadShell(ref: ScopedThreadRef | null): EnvironmentThreadShell | null {

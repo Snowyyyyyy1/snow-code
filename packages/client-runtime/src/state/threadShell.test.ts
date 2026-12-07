@@ -19,7 +19,11 @@ import { presentThreadShell } from "./models.ts";
 import { applyShellStreamEvent } from "./shellReducer.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { filterVisibleThreadListThreads } from "./threadList.ts";
-import { childThreadInputsTitle, createEnvironmentThreadShellAtoms } from "./threadShell.ts";
+import {
+  botMoveCopyOf,
+  childThreadInputsTitle,
+  createEnvironmentThreadShellAtoms,
+} from "./threadShell.ts";
 
 const environmentId = EnvironmentId.make("environment-v2");
 const remoteEnvironmentId = EnvironmentId.make("remote-environment-v2");
@@ -821,6 +825,20 @@ describe("filterVisibleThreadListThreads", () => {
       },
     };
     expect(filterVisibleThreadListThreads([formerBotThread])).toEqual([]);
+    // The bot's thread there finds the copy here, for when that computer is out of reach.
+    expect(
+      botMoveCopyOf([formerBotThread, left], {
+        environmentId: there,
+        threadId: ThreadId.make("thread-bot-main-there"),
+      }),
+    ).toEqual({ environmentId: here, threadId: ThreadId.make("thread-bot-main-before") });
+    // A thread's own move is not a bot's.
+    expect(
+      botMoveCopyOf([left], {
+        environmentId: there,
+        threadId: ThreadId.make("thread-archived-there"),
+      }),
+    ).toBeNull();
   });
 });
 
