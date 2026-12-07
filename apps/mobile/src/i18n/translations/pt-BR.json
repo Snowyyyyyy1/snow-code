@@ -11220,6 +11220,18 @@
   },
   "464403aea87c6189": "Log de falhas indisponível",
   "7464b878a45eda77": "Os registros de falhas na inicialização só são mantidos nas builds da loja e do TestFlight.",
+  "43e6046a90d8ce28": "Reconnect log",
+  "ba1802f51932c656": "Copy reconnect log",
+  "f2ab1855ba4a5797": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " reconnect recorded"],
+        "other": [["count"], " reconnects recorded"]
+      }
+    ]
+  ],
   "93eb8ae0bf209025": "Lendo log de falhas…",
   "4429ccae147b2b2f": "Cole o relatório em uma issue do GitHub. Ele contém a versão do app, a mensagem de erro do JavaScript e a pilha de componentes. As mensagens de erro podem citar valores do app, então revise antes de compartilhar.",
   "1dd993097b000338": "Não foi possível exibir o diff",

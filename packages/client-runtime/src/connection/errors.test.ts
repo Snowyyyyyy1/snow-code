@@ -1,7 +1,13 @@
 import { RelayEnvironmentConnectNotAuthorizedError } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 
-import { mapManagedRelayError } from "./errors.ts";
+import { EnvironmentAuthInvalidError } from "@t3tools/contracts";
+
+import {
+  isHostCredentialRefusal,
+  mapManagedRelayError,
+  mapRemoteEnvironmentError,
+} from "./errors.ts";
 import { ManagedRelayRequestFailedError } from "../relay/managedRelay.ts";
 
 describe("mapManagedRelayError", () => {
@@ -36,5 +42,20 @@ describe("mapManagedRelayError", () => {
       _tag: "ConnectionBlockedError",
       reason: "permission",
     });
+  });
+});
+
+describe("mapRemoteEnvironmentError", () => {
+  it("keeps a DPoP clock failure apart from a refused credential", () => {
+    const error = mapRemoteEnvironmentError(
+      new EnvironmentAuthInvalidError({
+        code: "auth_invalid",
+        reason: "invalid_credential",
+        dpopFailureReason: "time_window",
+        traceId: "trace-1",
+      }),
+    );
+    expect(error).toMatchObject({ _tag: "ConnectionBlockedError", failureCause: "clock_skew" });
+    expect(isHostCredentialRefusal(error)).toBe(false);
   });
 });

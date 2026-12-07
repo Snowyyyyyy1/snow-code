@@ -11291,6 +11291,18 @@
   },
   "464403aea87c6189": "Journal des plantages indisponible",
   "7464b878a45eda77": "Les plantages au démarrage ne sont enregistrés que dans les builds de l’App Store et de TestFlight.",
+  "43e6046a90d8ce28": "Reconnect log",
+  "ba1802f51932c656": "Copy reconnect log",
+  "f2ab1855ba4a5797": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " reconnect recorded"],
+        "other": [["count"], " reconnects recorded"]
+      }
+    ]
+  ],
   "93eb8ae0bf209025": "Lecture du journal des plantages…",
   "4429ccae147b2b2f": "Collez le rapport dans une issue GitHub. Il contient la version de l’app, le message d’erreur JavaScript et la pile des composants. Les messages d’erreur peuvent citer des valeurs de l’app, relisez-le donc avant de le partager.",
   "1dd993097b000338": "Impossible d’afficher le diff",

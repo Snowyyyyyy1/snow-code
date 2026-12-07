@@ -1,4 +1,5 @@
 import * as Context from "effect/Context";
+import type * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Stream from "effect/Stream";
 
@@ -37,15 +38,15 @@ export function shouldRelistAccountAfterWakeup(reason: ConnectionWakeup): boolea
   );
 }
 
-// Focus fires on every window switch; any wakeup would arm a running probe's silent-socket check.
-export function reachesConnectionSupervisor(reason: ConnectionWakeup): boolean {
-  return reason !== "application-focused";
-}
-
 export class ConnectionWakeups extends Context.Service<
   ConnectionWakeups,
   {
     readonly changes: Stream.Stream<ConnectionWakeup>;
+    /**
+     * Whether someone can see the app. A hidden page retries slowly; absent where scripts stop
+     * in the background (mobile), so a running script is treated as visible.
+     */
+    readonly visible?: Effect.Effect<boolean>;
   }
 >()("@t3tools/client-runtime/connection/wakeups/ConnectionWakeups") {}
 

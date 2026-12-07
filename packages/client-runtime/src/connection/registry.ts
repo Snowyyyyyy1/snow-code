@@ -249,6 +249,7 @@ export const make = Effect.gen(function* () {
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
   const irohTransport = yield* Effect.serviceOption(ClientCapabilities.IrohTransport);
+  const hostKeyPinTrust = yield* Effect.serviceOption(ClientCapabilities.HostKeyPinTrust);
   const persistedTargets = yield* storage.list;
   const disabledEnvironmentIds = new Set(yield* storage.listDisabled);
   const initialPinnedEnvironmentIds = new Set(yield* storage.listPinned);
@@ -1181,8 +1182,14 @@ export const make = Effect.gen(function* () {
     (cleanup) => relayAdoptionLock.withPermits(1)(cleanup),
   );
 
+  // A person retrying a host whose key was refused (a captive portal, say) wants it checked again.
+  const recheckHostKeys = Option.match(hostKeyPinTrust, {
+    onNone: () => Effect.void,
+    onSome: (trust) => trust.recheck ?? Effect.void,
+  });
   const retryNow = (environmentId: EnvironmentId) =>
-    acquireSupervisor(environmentId).pipe(
+    recheckHostKeys.pipe(
+      Effect.andThen(acquireSupervisor(environmentId)),
       Effect.flatMap((supervisor) => supervisor.retryNow),
       Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }),
       Effect.withSpan("EnvironmentRegistry.retryNow"),

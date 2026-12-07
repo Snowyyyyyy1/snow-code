@@ -37,6 +37,7 @@ import type { ConnectionPersistenceError } from "../platform/persistence.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import { NETWORK_BLOCKING_HINT } from "../errors/network.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
+import * as ReconnectLog from "./reconnectLog.ts";
 import {
   connectionRouteId,
   connectionRouteKind,
@@ -51,7 +52,14 @@ import { irohStatusKey } from "./iroh.ts";
 
 const RETRY_BASE_DELAY_MS = 1_000;
 const LEARNED_ROUTE_SAVE_RETRY_DELAY_MS = 1_000;
+// A hidden page climbs to this ceiling; a visible one stops lower, because someone is waiting.
+// Wakeups and network changes cut either wait short, so the ceiling only bounds a silent outage.
 const RETRY_MAX_DELAY_MS = 300_000;
+const RETRY_MAX_VISIBLE_DELAY_MS = 60_000;
+// Focus fires on every window switch. Each cuts at most one retry wait this often.
+const FOCUS_RETRY_SPACING_MS = 2_000;
+// A probe signal older than this did not start the outage it would be blamed for.
+const OUTAGE_TRIGGER_WINDOW_MS = 30_000;
 const SESSION_LOSS_RETRY_DELAY_MS = 250;
 // Someone is approving this device on the host; check back soon rather than climbing the ladder.
 const APPROVAL_PENDING_RETRY_DELAY_MS = 4_000;
@@ -243,9 +251,41 @@ export interface EnvironmentSupervisorOptions {
   ) => Effect.Effect<Option.Option<ConnectionCatalogEntry>, ConnectionPersistenceError>;
 }
 
-function retryDelayMs(failureCount: number, random: number): number {
-  const ceiling = Math.min(RETRY_MAX_DELAY_MS, RETRY_BASE_DELAY_MS * 2 ** (failureCount + 1));
+function retryDelayMs(failureCount: number, random: number, maxDelayMs: number): number {
+  const ceiling = Math.min(maxDelayMs, RETRY_BASE_DELAY_MS * 2 ** (failureCount + 1));
   return Math.round(ceiling / 2 + (ceiling / 2) * random);
+}
+
+function probeCause(signal: ConnectedLeaseSignal): ReconnectLog.ReconnectCause {
+  switch (signal._tag) {
+    case "Wakeup":
+      if (signal.reason === "application-active-long") return "sleep";
+      if (signal.reason === "network-changed") return "network-change";
+      return "app-resume";
+    case "NetworkChanged":
+      return "network-change";
+    case "RetryRequested":
+      return "user-retry";
+    case "RequestUnanswered":
+      return "unanswered-request";
+    case "ConnectRequested":
+    case "DisconnectRequested":
+    case "BetterRouteAvailable":
+      return "socket-closed";
+  }
+}
+
+function closeCause(error: ConnectionAttemptError): ReconnectLog.ReconnectCause {
+  if (error.reason === "timeout") return "timeout";
+  if (error.reason === "remote-unavailable") return "server-closed";
+  return "socket-closed";
+}
+
+interface Outage {
+  readonly cause: ReconnectLog.ReconnectCause;
+  readonly startedAt: number;
+  attempts: number;
+  lastFailure: string | null;
 }
 
 interface SilentRoute {
@@ -388,6 +428,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const connectivity = yield* Connectivity.Connectivity;
   const driver = yield* ConnectionDriver.ConnectionDriver;
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
+  const visible = wakeups.visible ?? Effect.succeed(true);
+  const reconnectLog = yield* Effect.serviceOption(ReconnectLog.ReconnectLog);
   // The primary environment served this client or runs beside it on loopback,
   // so the device reporting offline (often wrongly) never parks it. The report
   // still probes its live session, like any other network change.
@@ -401,6 +443,15 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const signals = yield* Queue.unbounded<SupervisorSignal>();
   const resetRetryState = yield* Ref.make(false);
   const probeUnanswered = yield* Ref.make(false);
+  // The signal that started the latest health check, which names an outage that check finds.
+  const probeTrigger = yield* Ref.make(
+    Option.none<{ readonly cause: ReconnectLog.ReconnectCause; readonly atMs: number }>(),
+  );
+  // Cuts one retry wait short without probing anything. Only the latest nudge matters.
+  const retryNudges = yield* Queue.sliding<void>(1);
+  let lastFocusNudgeAt = Number.NEGATIVE_INFINITY;
+  // The session loss being recovered from; ends with the next published session.
+  let outage: Outage | undefined;
   const state = yield* SubscriptionRef.make<SupervisorConnectionState>(
     !initialIntent.desired
       ? availableState(initialIntent, 0)
@@ -787,6 +838,78 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   });
 
   const signal = (next: SupervisorSignal) => Queue.offer(signals, next).pipe(Effect.asVoid);
+
+  const nudgeRetry = Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    if (now - lastFocusNudgeAt < FOCUS_RETRY_SPACING_MS) return;
+    lastFocusNudgeAt = now;
+    yield* Queue.offer(retryNudges, undefined);
+  });
+
+  // An outage a health check found starts at the signal that asked for the check, such as the
+  // wake from sleep, so its length is what a person waited for.
+  const startOutage = Effect.fnUntraced(function* (
+    failedProbe: boolean,
+    error: ConnectionAttemptError | null,
+  ) {
+    const trigger = yield* Ref.getAndSet(probeTrigger, Option.none());
+    const now = yield* Clock.currentTimeMillis;
+    const found = Option.filter(
+      trigger,
+      (candidate) => failedProbe && now - candidate.atMs <= OUTAGE_TRIGGER_WINDOW_MS,
+    );
+    outage = Option.isSome(found)
+      ? { cause: found.value.cause, startedAt: found.value.atMs, attempts: 0, lastFailure: null }
+      : {
+          cause: error === null ? "socket-closed" : closeCause(error),
+          startedAt: now,
+          attempts: 0,
+          lastFailure: null,
+        };
+  });
+
+  const recordRecovery = Effect.fnUntraced(function* (
+    route: ConnectionRoute | undefined,
+    recoveredAt: number,
+  ) {
+    const ended = outage;
+    if (ended === undefined) return;
+    outage = undefined;
+    const record: ReconnectLog.ReconnectRecord = {
+      environmentId: target.environmentId,
+      platform: Option.match(reconnectLog, {
+        onNone: () => "unknown" as const,
+        onSome: (log) => log.platform,
+      }),
+      cause: ended.cause,
+      lastFailure: ended.lastFailure,
+      disconnectedAt: ended.startedAt,
+      recoveredAt,
+      durationMs: recoveredAt - ended.startedAt,
+      attempts: ended.attempts,
+      route: route === undefined ? "unknown" : connectionRouteKind(route),
+    };
+    yield* Effect.void.pipe(
+      Effect.withSpan("EnvironmentSupervisor.reconnected", {
+        root: true,
+        attributes: {
+          "environment.id": record.environmentId,
+          "environment.label": target.label,
+          "connection.reconnect.platform": record.platform,
+          "connection.reconnect.cause": record.cause,
+          "connection.reconnect.last_failure": record.lastFailure ?? "",
+          "connection.reconnect.disconnected_at": record.disconnectedAt,
+          "connection.reconnect.recovered_at": record.recoveredAt,
+          "connection.reconnect.duration_ms": record.durationMs,
+          "connection.reconnect.attempts": record.attempts,
+          "connection.reconnect.route": record.route,
+        },
+      }),
+    );
+    const keep = Option.isSome(reconnectLog) ? reconnectLog.value.record : undefined;
+    // Storage is file I/O on mobile; the new session's monitor must not wait for it.
+    if (keep !== undefined) yield* keep(record).pipe(Effect.forkIn(supervisorScope));
+  });
 
   const logManagedRelayAccountChange = Effect.logInfo(
     "Managed relay account changed; restarting the environment connection.",
@@ -1388,6 +1511,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         continue;
       }
       yield* Ref.set(probeUnanswered, true);
+      yield* Ref.set(
+        probeTrigger,
+        Option.some({ cause: probeCause(next), atMs: yield* Clock.currentTimeMillis }),
+      );
       // Scoped to the attempt, so a monitor that ends the attempt does not wait
       // the second a dead socket takes to acknowledge the probe's interrupt.
       let probe = yield* Effect.forkScoped(lease.session.probe);
@@ -1732,6 +1859,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       retryAt: null,
       refusedRouteIds,
     });
+    yield* recordRecovery(activeRoute, connectedAt);
 
     const connectedExit = yield* Effect.raceFirst(
       connectedLease.session.closed.pipe(
@@ -1786,9 +1914,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
   const waitForRetrySignal = Effect.fnUntraced(function* (delayMs: number) {
     yield* dropReplacement;
-    // @effect-diagnostics-next-line raceFirstWithSleepToTimeout:off - the sleep is the retry delay (false), not a timeout around the signal loop
-    return yield* Effect.raceFirst(
+    // A focus from before this wait says nothing about it.
+    yield* Queue.clear(retryNudges);
+    return yield* Effect.raceAllFirst([
       Effect.sleep(delayMs).pipe(Effect.as(false)),
+      Queue.take(retryNudges).pipe(Effect.as(false)),
       Effect.gen(function* () {
         for (;;) {
           const next = yield* Queue.take(signals);
@@ -1805,7 +1935,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           }
         }
       }),
-    );
+    ]);
   });
 
   const waitForSignal = dropReplacement.pipe(
@@ -1840,6 +1970,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       }
       const currentIntent = yield* Ref.get(intent);
       if (!currentIntent.desired) {
+        outage = undefined;
         resetRetryLadder();
         latestFailure = null;
         yield* clearLease;
@@ -1862,6 +1993,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
       const attempt = failureCount + 1;
       const nextGeneration = generation + 1;
+      if (outage !== undefined) outage.attempts += 1;
       const outcome: AttemptOutcome = yield* Effect.acquireUseRelease(
         Scope.make(),
         (scope) =>
@@ -1889,6 +2021,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       );
       replacing = false;
       const failedProbe = yield* Ref.getAndSet(probeUnanswered, false);
+      if (outcome.established && (outcome._tag === "Failure" || failedProbe)) {
+        yield* startOutage(failedProbe, outcome._tag === "Failure" ? outcome.failure.error : null);
+      } else if (outage !== undefined && outcome._tag === "Failure") {
+        outage.lastFailure = outcome.failure.error.failureCause ?? outcome.failure.error.reason;
+      }
       if (outcome.established) {
         // A session came up, so no earlier failure describes the connection.
         // Losing a live session is not a failed connection either, for example
@@ -1912,7 +2049,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       if (!outcome.established) {
         latestFailure = error;
       }
-      if (error._tag === "ConnectionBlockedError") {
+      // A clock that is off can come right (NTP after a wake) without any signal, so a DPoP clock
+      // failure retries on the ladder instead of waiting for one.
+      if (error._tag === "ConnectionBlockedError" && error.failureCause !== "clock_skew") {
         const blockedIntent = yield* Ref.get(intent);
         yield* setState({
           desired: blockedIntent.desired,
@@ -1946,6 +2085,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       const awaitingApproval =
         error.reason === "approval-pending" && approvalWaits <= APPROVAL_PENDING_FAST_RETRIES;
       if (!awaitingApproval) backoffFailures += 1;
+      const maxDelayMs = (yield* visible) ? RETRY_MAX_VISIBLE_DELAY_MS : RETRY_MAX_DELAY_MS;
       const delayMs = awaitingApproval
         ? APPROVAL_PENDING_RETRY_DELAY_MS
         : firstLoss
@@ -1953,9 +2093,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           : error.reason === "approval-pending"
             ? Math.max(
                 APPROVAL_PENDING_RETRY_DELAY_MS,
-                retryDelayMs(backoffFailures - 1, yield* Random.next),
+                retryDelayMs(backoffFailures - 1, yield* Random.next, maxDelayMs),
               )
-            : retryDelayMs(backoffFailures - 1, yield* Random.next);
+            : retryDelayMs(backoffFailures - 1, yield* Random.next, maxDelayMs);
       pendingRetry = Option.map(attemptSpan, (previousAttempt) => ({
         previousAttempt,
         failureCount,
@@ -2033,15 +2173,18 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   yield* keepRunning(
     "wakeup-listener",
     wakeups.changes.pipe(
-      Stream.filter(ConnectionWakeups.reachesConnectionSupervisor),
       Stream.runForEach((reason) =>
-        // A mobile app switch can hide a network change even after a brief suspension.
-        (reason === "network-changed" ||
-        reason === "application-active-probe" ||
-        reason === "application-active-long"
-          ? forgetSilentRoutes
-          : Effect.void
-        ).pipe(Effect.andThen(signal({ _tag: "Wakeup", reason }))),
+        // Focus fires on every window switch, so it never probes a live socket: it only cuts a
+        // retry wait short, as someone is looking at the app again.
+        reason === "application-focused"
+          ? nudgeRetry
+          : // A mobile app switch can hide a network change even after a brief suspension.
+            (reason === "network-changed" ||
+            reason === "application-active-probe" ||
+            reason === "application-active-long"
+              ? forgetSilentRoutes
+              : Effect.void
+            ).pipe(Effect.andThen(signal({ _tag: "Wakeup", reason }))),
       ),
     ),
   );

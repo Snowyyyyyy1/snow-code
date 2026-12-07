@@ -12,7 +12,11 @@ import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import { guardHostKeyRequests } from "../../hostKeys/hostKeyRequests.ts";
 import * as HostKeyPins from "../../hostKeys/HostKeyPins.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
-import { HOST_KEY_PIN_MISMATCH_CHANNEL, TRUST_HOST_KEY_PIN_CHANNEL } from "../channels.ts";
+import {
+  HOST_KEY_PIN_MISMATCH_CHANNEL,
+  RECHECK_HOST_KEY_PINS_CHANNEL,
+  TRUST_HOST_KEY_PIN_CHANNEL,
+} from "../channels.ts";
 
 const isHttpsOrigin = (value: string) => {
   const url = URL.parse(value);
@@ -74,6 +78,12 @@ export const installHostKeyPins = Effect.fn("desktop.ipc.installHostKeyPins")(fu
       handler: Effect.fnUntraced(function* ({ origin, hostKeyPin }) {
         const alreadyRevoked = pins.lookup(origin).state === "revoked";
         const result = pins.trust(origin, hostKeyPin);
+        if (result === "mismatch") {
+          yield* Effect.logWarning(
+            "Refusing a pinned host whose key did not match earlier, until the network changes or the user retries.",
+            { origin },
+          );
+        }
         if (result === "restart-required" && !alreadyRevoked) {
           yield* Effect.forEach(
             sessions,
@@ -82,6 +92,22 @@ export const installHostKeyPins = Effect.fn("desktop.ipc.installHostKeyPins")(fu
           );
         }
         return result;
+      }),
+    }),
+  );
+
+  yield* ipc.handle(
+    DesktopIpc.makeIpcMethod({
+      channel: RECHECK_HOST_KEY_PINS_CHANNEL,
+      payload: Schema.Void,
+      result: Schema.Void,
+      handler: Effect.fnUntraced(function* () {
+        const forgotten = pins.forgetRefusals();
+        if (forgotten > 0) {
+          yield* Effect.logInfo("A retry lets refused pinned hosts check their key again.", {
+            hosts: forgotten,
+          });
+        }
       }),
     }),
   );

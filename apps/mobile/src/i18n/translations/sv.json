@@ -11148,6 +11148,18 @@
   },
   "464403aea87c6189": "Kraschloggen är inte tillgänglig",
   "7464b878a45eda77": "Poster om krascher vid start sparas bara i App Store- och TestFlight-versioner.",
+  "43e6046a90d8ce28": "Reconnect log",
+  "ba1802f51932c656": "Copy reconnect log",
+  "f2ab1855ba4a5797": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " reconnect recorded"],
+        "other": [["count"], " reconnects recorded"]
+      }
+    ]
+  ],
   "93eb8ae0bf209025": "Läser kraschloggen…",
   "4429ccae147b2b2f": "Klistra in rapporten i ett GitHub-ärende. Den innehåller appversionen, JavaScript-felmeddelandet och komponentstacken. Felmeddelanden kan citera värden från appen, så läs igenom den innan du delar den.",
   "1dd993097b000338": "Kunde inte visa diffen",

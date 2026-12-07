@@ -384,6 +384,19 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.removeListener(IpcChannels.HOST_KEY_PIN_MISMATCH_CHANNEL, wrappedListener);
     };
   },
+  recheckHostKeyPins: () => ipcRenderer.invoke(IpcChannels.RECHECK_HOST_KEY_PINS_CHANNEL),
+  onConnectionSignal: (listener) => {
+    const wrappedListener = (_event: Electron.IpcRendererEvent, signal: unknown) => {
+      if (signal === "resume" || signal === "unlock" || signal === "network-changed") {
+        listener(signal);
+      }
+    };
+
+    ipcRenderer.on(IpcChannels.CONNECTION_SIGNAL_CHANNEL, wrappedListener);
+    return () => {
+      ipcRenderer.removeListener(IpcChannels.CONNECTION_SIGNAL_CHANNEL, wrappedListener);
+    };
+  },
   webLinks: {
     setReady: (ready) => ipcRenderer.invoke(IpcChannels.WEB_LINK_READY_CHANNEL, ready),
     onOpen: (listener) => {

@@ -50,6 +50,13 @@ export class HostKeyPins extends Context.Service<
       expected: HostKeyPin,
       presented: HostKeyPin | null,
     ) => ReadonlyArray<DesktopHostKeyPinMismatch>;
+    /**
+     * Lets the next connection to each refused host check its key again; returns how many were
+     * refused. A captive portal or a MITM proxy presents another key only while this device sits
+     * behind it, so a network change or a user retry earns one more check. A key that still does
+     * not match is refused again, as before.
+     */
+    readonly forgetRefusals: () => number;
   }
 >()("@t3tools/desktop/hostKeys/HostKeyPins") {}
 
@@ -120,6 +127,16 @@ export const make = (): HostKeyPins["Service"] => {
       const host = hosts.get(hostnameOf(origin));
       if (host?.kind !== "pinned" || host.pin !== expected) return [];
       return recordMismatch(host, presented);
+    },
+    forgetRefusals: () => {
+      let forgotten = 0;
+      for (const host of hosts.values()) {
+        if (host.kind === "pinned" && host.refused) {
+          host.refused = false;
+          forgotten += 1;
+        }
+      }
+      return forgotten;
     },
   });
 };

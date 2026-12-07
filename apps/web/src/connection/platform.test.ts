@@ -7,6 +7,7 @@ import {
   HostKeyPin,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
@@ -14,7 +15,9 @@ import { afterEach, vi } from "vite-plus/test";
 import {
   ConnectionBlockedError,
   ConnectionTransientError,
+  Wakeups,
 } from "@t3tools/client-runtime/connection";
+import * as Stream from "effect/Stream";
 
 import {
   canRetainCachedPlatformRegistrationAfterRefreshFailure,
@@ -379,6 +382,70 @@ describe("desktop host key pins", () => {
           ...(failureCause === undefined ? {} : { hop: "device", failureCause }),
         });
       }
+    }),
+  );
+
+  it.effect("let a user retry check a refused host's key again", () =>
+    Effect.gen(function* () {
+      const trustHostKeyPin = vi
+        .fn<NonNullable<DesktopBridge["trustHostKeyPin"]>>()
+        .mockResolvedValue("trusted");
+      const recheckHostKeyPins = vi
+        .fn<NonNullable<DesktopBridge["recheckHostKeyPins"]>>()
+        .mockResolvedValue(undefined);
+      vi.stubGlobal("window", {
+        desktopBridge: { ...makeBridge([]), trustHostKeyPin, recheckHostKeyPins },
+      });
+      const trust = Option.getOrThrow(yield* hostKeyPinTrust);
+      yield* trust.recheck!;
+      expect(recheckHostKeyPins).toHaveBeenCalledOnce();
+
+      // A main process that cannot recheck still lets the retry run.
+      recheckHostKeyPins.mockRejectedValueOnce(new Error("gone"));
+      yield* trust.recheck!;
+    }),
+  );
+});
+
+describe("desktop connection signals", () => {
+  it.effect("turn a wake, an unlock, and a route change into connection wakeups", () =>
+    Effect.gen(function* () {
+      let emit: ((signal: "resume" | "unlock" | "network-changed") => void) | undefined;
+      const subscribed = yield* Deferred.make<void>();
+      const unsubscribe = vi.fn();
+      const listeners = { addEventListener: vi.fn(), removeEventListener: vi.fn() };
+      vi.stubGlobal("document", { ...listeners, visibilityState: "hidden" });
+      vi.stubGlobal("window", {
+        ...listeners,
+        desktopBridge: {
+          ...makeBridge([]),
+          onConnectionSignal: (listener: typeof emit) => {
+            emit = listener;
+            Deferred.doneUnsafe(subscribed, Effect.void);
+            return unsubscribe;
+          },
+        },
+      });
+      const wakeups = yield* Wakeups.ConnectionWakeups.pipe(Effect.provide(layer));
+      expect(yield* wakeups.visible!).toBe(false);
+
+      const received = yield* wakeups.changes.pipe(
+        Stream.filter((reason) => reason !== "credentials-changed"),
+        Stream.take(3),
+        Stream.runCollect,
+        Effect.forkChild,
+      );
+      // The merged streams subscribe on their own fibers.
+      yield* Deferred.await(subscribed);
+      emit!("resume");
+      emit!("unlock");
+      emit!("network-changed");
+      expect(yield* Fiber.join(received)).toEqual([
+        "application-active-long",
+        "application-active",
+        "network-changed",
+      ]);
+      expect(unsubscribe).toHaveBeenCalledOnce();
     }),
   );
 });

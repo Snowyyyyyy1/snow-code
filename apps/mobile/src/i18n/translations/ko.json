@@ -10566,6 +10566,18 @@
   },
   "464403aea87c6189": "충돌 로그를 사용할 수 없음",
   "7464b878a45eda77": "시작 시 충돌 기록은 스토어 및 TestFlight 빌드에서만 보관됩니다.",
+  "43e6046a90d8ce28": "Reconnect log",
+  "ba1802f51932c656": "Copy reconnect log",
+  "f2ab1855ba4a5797": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " reconnect recorded"],
+        "other": [["count"], " reconnects recorded"]
+      }
+    ]
+  ],
   "93eb8ae0bf209025": "충돌 로그 읽는 중…",
   "4429ccae147b2b2f": "보고서를 GitHub 이슈에 붙여 넣으세요. 앱 버전, JavaScript 오류 메시지, 구성 요소 스택이 포함됩니다. 오류 메시지에 앱의 값이 인용될 수 있으므로 공유하기 전에 읽어 보세요.",
   "1dd993097b000338": "변경 사항을 표시할 수 없습니다",

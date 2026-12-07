@@ -12,6 +12,11 @@ import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import type { MessageResolver } from "../../i18n/messages";
+import { useDelayedStatus } from "../../lib/useDelayedStatus";
+
+// A route or network switch usually reconnects within a second or two; a notice for it would only
+// flash. Matches the web composer's reconnect grace.
+const RETRY_NOTICE_GRACE_MS = 2_000;
 
 function noticeTitle(
   phase: EnvironmentConnectionPhase,
@@ -103,6 +108,12 @@ export function EnvironmentConnectionNotice(props: {
   const m = useMessages();
   const isRetrying =
     props.connection.phase === "connecting" || props.connection.phase === "reconnecting";
+  const shownRetry = useDelayedStatus(
+    "environment-connection-notice",
+    isRetrying ? props.connection.phase : null,
+    RETRY_NOTICE_GRACE_MS,
+  );
+  if (isRetrying && shownRetry === null) return <View className="flex-1" />;
 
   return (
     <View className="flex-1 items-center justify-center px-8">

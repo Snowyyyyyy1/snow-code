@@ -241,6 +241,8 @@ export function mapRemoteEnvironmentError(
         traceId: error.traceId,
         hop: "server",
         via,
+        // Without this a clock failure reads as a refused credential, which refuses the route.
+        ...(error.dpopFailureReason === "time_window" ? { failureCause: "clock_skew" } : {}),
       });
     case "EnvironmentScopeRequiredError":
     case "EnvironmentOperationForbiddenError":

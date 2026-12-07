@@ -10,7 +10,14 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   transport retries. Endpoint resolution and opening an RPC session are single attempts. Transient
   failures use jittered, capped exponential backoff that resets after a connection stays up, or
   when the network path changes (a network-change wakeup, or coming back online): failures on the
-  old path say nothing about the new one. Offline and auth failures wait for an explicit wakeup.
+  old path say nothing about the new one. The cap is lower while the app is visible, since someone
+  is waiting. Offline and auth failures wait for an explicit wakeup, except a DPoP clock failure:
+  a clock can come right without any signal, so it retries on the ladder. Window focus fires on
+  every app switch, so it only cuts a retry wait short and never probes a live session.
+- Chromium on desktop has no `navigator.connection.type`, and a window left visible gets no
+  `visibilitychange` across a sleep, so the desktop main process reports wakes, unlocks, and
+  default-route changes to the renderer. It counts every default route: with a TUN proxy or VPN on,
+  the first one is the tunnel, which keeps its address while the Wi-Fi under it changes.
 - Foregrounding, network changes, explicit retries, offline reports, and a request the socket
   leaves unanswered probe the established session rather than blindly reconnecting (OS offline
   reports are often wrong, especially for loopback). Only a failed probe replaces the socket, with

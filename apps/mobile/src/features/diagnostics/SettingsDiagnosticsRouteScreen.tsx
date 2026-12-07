@@ -7,7 +7,7 @@ import { useAtomValue } from "@effect/atom-react";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { T, useGT } from "gt-react-native";
+import { T, part, plural, useGT } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -16,6 +16,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
+import { formatReconnectRecords, readReconnectRecords } from "../../connection/reconnect-log-store";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import {
@@ -67,6 +68,11 @@ function useCrashLogState(): CrashLogState {
   return AsyncResult.isSuccess(result) ? result.value : { status: "loading" };
 }
 
+// Not kept alive: each visit to the screen re-reads the log.
+const reconnectLogAtom = Atom.make(readReconnectRecords).pipe(
+  Atom.withLabel("mobile:diagnostics-reconnect-log"),
+);
+
 function appIdentity() {
   return {
     version: Constants.expoConfig?.version ?? "0.0.0",
@@ -81,6 +87,10 @@ export function SettingsDiagnosticsRouteScreen() {
   const state = useCrashLogState();
   const gt = useGT();
   const [copied, setCopied] = useState(false);
+  const reconnectResult = useAtomValue(reconnectLogAtom);
+  const reconnectRecords = AsyncResult.isSuccess(reconnectResult) ? reconnectResult.value : null;
+  const reconnectCount = reconnectRecords?.length ?? 0;
+  const [reconnectCopied, setReconnectCopied] = useState(false);
 
   const records = state.status === "ready" ? state.records : [];
   const copyReport = async () => {
@@ -88,6 +98,13 @@ export function SettingsDiagnosticsRouteScreen() {
       target: "crash report",
     });
     if (ok) setCopied(true);
+  };
+  const copyReconnectLog = async () => {
+    if (!reconnectRecords) return;
+    const ok = await tryCopyTextWithHaptic(formatReconnectRecords(reconnectRecords), {
+      target: "reconnect log",
+    });
+    if (ok) setReconnectCopied(true);
   };
 
   return (
@@ -124,6 +141,26 @@ export function SettingsDiagnosticsRouteScreen() {
               <CrashRow key={record.timestamp} record={record} first={index === 0} />
             ))
           )}
+        </SettingsSection>
+
+        <SettingsSection title={gt`Reconnect log`}>
+          <SettingsActionRow
+            icon={reconnectCopied ? "checkmark" : "doc.on.doc"}
+            label={reconnectCopied ? gt`Copied` : gt`Copy reconnect log`}
+            description={
+              reconnectRecords === null
+                ? undefined
+                : gt`${plural(
+                    { count: reconnectCount },
+                    {
+                      one: part`${{ count: reconnectCount }} reconnect recorded`,
+                      other: part`${{ count: reconnectCount }} reconnects recorded`,
+                    },
+                  )}`
+            }
+            disabled={reconnectCount === 0}
+            onPress={() => void copyReconnectLog()}
+          />
         </SettingsSection>
 
         <View className="gap-3">

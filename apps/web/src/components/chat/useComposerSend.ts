@@ -108,6 +108,7 @@ import {
 } from "../../lib/composerContextRecords";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { environmentCatalog } from "../../connection/catalog";
 import { threadEnvironment } from "../../state/threads";
 import { vcsEnvironment } from "../../state/vcs";
 import { runMobileComposerTransition } from "./draftHeroTransition";
@@ -410,6 +411,9 @@ export function useComposerSend(input: ComposerSendInput) {
     reportFailure: false,
   });
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
+    reportFailure: false,
+  });
+  const awaitEnvironmentSession = useAtomCommand(environmentCatalog.awaitSession, {
     reportFailure: false,
   });
   const refreshLocalStatus = useAtomCommand(vcsEnvironment.refreshLocalStatusForPicker, {
@@ -1541,6 +1545,13 @@ export function useComposerSend(input: ComposerSendInput) {
     );
 
     let failure: AtomCommandResult<unknown, unknown> | null = null;
+
+    // A send during a reconnect waits for the session instead of failing at once; a wait that
+    // runs out fails like any send, which restores the draft below.
+    const sessionResult = await awaitEnvironmentSession({ environmentId, input: undefined });
+    if (sessionResult._tag === "Failure") {
+      failure = sessionResult;
+    }
 
     if (failure === null && isServerThread) {
       const settingsResult = await persistThreadSettingsForNextTurn({

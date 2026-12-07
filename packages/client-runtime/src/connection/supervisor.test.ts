@@ -52,6 +52,7 @@ import * as RpcSession from "../rpc/session.ts";
 import { presentConnectionState } from "./presentation.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
+import * as ReconnectLog from "./reconnectLog.ts";
 import { connectionRouteId, entryWithRoutes, isLearned, mergeLearnedRoutes } from "./routes.ts";
 
 const TARGET = new PrimaryConnectionTarget({
@@ -208,6 +209,7 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
   readonly preflight?: (route: ConnectionRoute) => Effect.Effect<ConnectionDriver.RoutePreflight>;
   readonly inboundFrames?: Effect.Effect<number>;
   readonly awaitingReply?: (attempt: number) => Effect.Effect<boolean>;
+  readonly visible?: Effect.Effect<boolean>;
 }) {
   const networkStatus = yield* SubscriptionRef.make<NetworkStatus>(
     options?.networkStatus ?? "online",
@@ -311,6 +313,7 @@ const makeHarness = Effect.fn("TestConnectionHarness.make")(function* (options?:
           Stream.drop(1),
           Stream.map((event) => event.reason),
         ),
+        ...(options?.visible === undefined ? {} : { visible: options.visible }),
       }),
     ),
     Layer.succeed(
@@ -2677,5 +2680,213 @@ describe("EnvironmentSupervisor background fibers", () => {
       yield* TestClock.adjust("10 minutes");
       expect((yield* SubscriptionRef.get(supervisor.state)).phase).toBe("connected");
     }).pipe(Effect.provide(TestClock.layer())),
+  );
+  const retryDelayOf = (supervisor: EnvironmentSupervisor.EnvironmentSupervisor["Service"]) =>
+    Effect.gen(function* () {
+      const state = yield* SubscriptionRef.get(supervisor.state);
+      return state.retryAt! - (yield* Clock.currentTimeMillis);
+    });
+
+  const climbBackoff = (
+    supervisor: EnvironmentSupervisor.EnvironmentSupervisor["Service"],
+    failures: number,
+  ) =>
+    Effect.gen(function* () {
+      for (let failure = 1; failure <= failures; failure++) {
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "backoff" && state.attempt === failure,
+        );
+        if (failure < failures) yield* TestClock.adjust(yield* retryDelayOf(supervisor));
+      }
+    });
+
+  it.effect("caps the retry wait lower while the app is visible than while it is hidden", () =>
+    Effect.gen(function* () {
+      const visible = yield* Ref.make(true);
+      const harness = yield* makeHarness({
+        prepare: () => Effect.fail(transient()),
+        visible: Ref.get(visible),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      yield* climbBackoff(supervisor, 8);
+      expect(yield* retryDelayOf(supervisor)).toBeLessThanOrEqual(60_000);
+      expect(yield* retryDelayOf(supervisor)).toBeGreaterThan(30_000);
+
+      yield* Ref.set(visible, false);
+      yield* TestClock.adjust(yield* retryDelayOf(supervisor));
+      yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "backoff" && state.attempt === 9,
+      );
+      expect(yield* retryDelayOf(supervisor)).toBeGreaterThan(60_000);
+      expect(yield* retryDelayOf(supervisor)).toBeLessThanOrEqual(300_000);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("cuts a retry wait short on focus without starting the ladder over", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ prepare: () => Effect.fail(transient()) });
+      const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      yield* climbBackoff(supervisor, 3);
+      const before = yield* retryDelayOf(supervisor);
+      yield* harness.wake("application-focused");
+      yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "backoff" && state.attempt === 4,
+      );
+      // The ladder kept climbing: a focus says someone looks, not that the network changed.
+      expect(yield* retryDelayOf(supervisor)).toBeGreaterThan(before);
+
+      // A second focus right after the first is a window switch, not another reason to retry.
+      yield* harness.wake("application-focused");
+      yield* TestClock.adjust("1 second");
+      expect((yield* SubscriptionRef.get(supervisor.state)).attempt).toBe(4);
+      expect(yield* Ref.get(harness.prepareCount)).toBe(4);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("never probes a live session on focus", () =>
+    Effect.gen(function* () {
+      const probeCount = yield* Ref.make(0);
+      const harness = yield* makeHarness({
+        probe: () => Ref.update(probeCount, (count) => count + 1),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      yield* harness.wake("application-focused");
+      yield* TestClock.adjust("30 seconds");
+
+      expect(yield* Ref.get(probeCount)).toBe(0);
+      expect(yield* Ref.get(harness.sessionCount)).toBe(1);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("retries a DPoP clock failure on the ladder instead of blocking", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        prepare: (attempt) =>
+          attempt === 1
+            ? Effect.fail(
+                new ConnectionBlockedError({
+                  reason: "authentication",
+                  detail: "The environment credential is invalid.",
+                  hop: "server",
+                  failureCause: "clock_skew",
+                }),
+              )
+            : Effect.succeed(PREPARED_CONNECTION),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      const failed = yield* awaitState(supervisor.state, (state) => state.lastFailure !== null);
+      expect(failed).toMatchObject({
+        phase: "backoff",
+        lastFailure: { failureCause: "clock_skew" },
+      });
+      yield* TestClock.adjust(yield* retryDelayOf(supervisor));
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      expect(yield* Ref.get(harness.prepareCount)).toBe(2);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  // Records are stored on their own fiber, so tests take them from a queue.
+  const recordReconnects = (records: Queue.Queue<ReconnectLog.ReconnectRecord>) =>
+    Effect.provideService(
+      ReconnectLog.ReconnectLog,
+      ReconnectLog.ReconnectLog.of({
+        platform: "desktop",
+        record: (record) => Queue.offer(records, record).pipe(Effect.asVoid),
+      }),
+    );
+
+  it.effect("records how long a session the server closed took to come back", () =>
+    Effect.gen(function* () {
+      const records = yield* Queue.unbounded<ReconnectLog.ReconnectRecord>();
+      const harness = yield* makeHarness({
+        prepare: (attempt) =>
+          attempt === 2 ? Effect.fail(transient()) : Effect.succeed(PREPARED_CONNECTION),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(recordReconnects(records), Effect.provide(harness.dependencies));
+
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      expect(yield* Queue.size(records)).toBe(0);
+      const lostAt = yield* Clock.currentTimeMillis;
+      yield* harness.closeLatestSession(
+        Exit.fail(new ConnectionTransientError({ reason: "remote-unavailable", detail: "Bye." })),
+      );
+      yield* awaitState(supervisor.state, (state) => state.phase === "backoff");
+      yield* TestClock.adjust(yield* retryDelayOf(supervisor));
+      yield* awaitState(supervisor.state, (state) => state.phase === "backoff");
+      yield* TestClock.adjust(yield* retryDelayOf(supervisor));
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+
+      const record = yield* Queue.take(records);
+      expect(record).toMatchObject({
+        environmentId: TARGET.environmentId,
+        platform: "desktop",
+        cause: "server-closed",
+        lastFailure: "transport",
+        disconnectedAt: lostAt,
+        attempts: 2,
+      });
+      expect(record.durationMs).toBe(record.recoveredAt - lostAt);
+      expect(record.durationMs).toBeGreaterThan(0);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("dates an outage found after sleep from the wake, not from the failed check", () =>
+    Effect.gen(function* () {
+      const records = yield* Queue.unbounded<ReconnectLog.ReconnectRecord>();
+      const harness = yield* makeHarness({
+        probe: (attempt) => (attempt === 1 ? Effect.never : Effect.void),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(recordReconnects(records), Effect.provide(harness.dependencies));
+
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      const wokeAt = yield* Clock.currentTimeMillis;
+      yield* harness.wake("application-active-long");
+      yield* TestClock.adjust("5 seconds");
+      yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "connected" && state.generation === 2,
+      );
+
+      const record = yield* Queue.take(records);
+      expect(record).toMatchObject({ cause: "sleep", disconnectedAt: wokeAt, attempts: 1 });
+      expect(record.durationMs).toBeGreaterThan(0);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("records nothing when the user disconnects", () =>
+    Effect.gen(function* () {
+      const records = yield* Queue.unbounded<ReconnectLog.ReconnectRecord>();
+      const harness = yield* makeHarness();
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(recordReconnects(records), Effect.provide(harness.dependencies));
+
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      yield* supervisor.disconnect;
+      yield* awaitState(supervisor.state, (state) => state.phase === "available");
+      yield* supervisor.connect;
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      expect(yield* Queue.size(records)).toBe(0);
+    }),
   );
 });

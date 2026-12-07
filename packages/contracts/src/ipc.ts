@@ -1149,6 +1149,12 @@ export interface DesktopHostKeyPinMismatch {
   readonly presentedKeyPin: HostKeyPin | null;
 }
 
+/**
+ * What the desktop main process tells the app about its network path: a wake from sleep, a
+ * screen unlock, or a change of default route. Chromium reports none of these.
+ */
+export type DesktopConnectionSignal = "resume" | "unlock" | "network-changed";
+
 export interface DesktopBridge {
   getAppBranding: () => DesktopAppBranding | null;
   getDatabaseMigrationProgress?: () => Promise<DatabaseMigrationProgress | null>;
@@ -1287,6 +1293,9 @@ export interface DesktopBridge {
   }) => Promise<string | null>;
   /** Reports a refused TLS key. */
   onHostKeyPinMismatch?: (listener: (mismatch: DesktopHostKeyPinMismatch) => void) => () => void;
+  /** Lets the next connection check a refused pinned host's key again, as a user retry asks. */
+  recheckHostKeyPins?: () => Promise<void>;
+  onConnectionSignal?: (listener: (signal: DesktopConnectionSignal) => void) => () => void;
   cliCommand: {
     getState: () => Promise<DesktopCliCommandState>;
     install: () => Promise<DesktopCliCommandState>;

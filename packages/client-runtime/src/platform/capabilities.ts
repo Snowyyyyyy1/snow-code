@@ -105,6 +105,11 @@ export class HostKeyPinTrust extends Context.Service<
      * also govern every other service on that address.
      */
     readonly pinsEachPort: boolean;
+    /**
+     * Lets the next connection check a host whose key was refused again. A transport that keeps
+     * refusing a host until it restarts implements this; an explicit user retry calls it.
+     */
+    readonly recheck?: Effect.Effect<void>;
   }
 >()("@t3tools/client-runtime/platform/capabilities/HostKeyPinTrust") {}
 

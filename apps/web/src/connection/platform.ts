@@ -17,9 +17,11 @@ import {
   type PlatformConnectionRegistration,
   PrimaryConnectionRegistration,
   PrimaryConnectionTarget,
+  ReconnectLog,
   sshTargetKey,
   Wakeups,
 } from "@t3tools/client-runtime/connection";
+import { isElectron } from "../env";
 import { bootstrapRemoteBearerSession } from "@t3tools/client-runtime/authorization";
 import { fetchRemoteEnvironmentDescriptor } from "@t3tools/client-runtime/environment";
 import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
@@ -126,7 +128,30 @@ const networkPathChanges = Stream.callback<"network-changed">((queue) =>
   ).pipe(Effect.asVoid),
 );
 
+// Chromium on desktop has no `navigator.connection.type` (checked on Electron 44), and a window left
+// visible gets no visibilitychange across a sleep, so the desktop main process reports both.
+const desktopConnectionSignals = Stream.callback<Wakeups.ConnectionWakeup>((queue) =>
+  Effect.acquireRelease(
+    Effect.sync(() =>
+      window.desktopBridge?.onConnectionSignal?.((signal) => {
+        Queue.offerUnsafe(
+          queue,
+          signal === "resume"
+            ? "application-active-long"
+            : signal === "unlock"
+              ? "application-active"
+              : "network-changed",
+        );
+      }),
+    ),
+    (unsubscribe) => Effect.sync(() => unsubscribe?.()),
+  ).pipe(Effect.asVoid),
+);
+
 const layerWakeups = Wakeups.layer({
+  visible: Effect.sync(
+    () => typeof document === "undefined" || document.visibilityState === "visible",
+  ),
   changes: Stream.mergeAll(
     [
       Stream.callback<"application-active">((queue) =>
@@ -168,6 +193,7 @@ const layerWakeups = Wakeups.layer({
         Stream.map(() => "credentials-changed" as const),
       ),
       networkPathChanges,
+      desktopConnectionSignals,
     ],
     { concurrency: "unbounded" },
   ),
@@ -407,9 +433,16 @@ const desktopIrohTransport = (bridge: DesktopBridge | undefined) => {
 const desktopHostKeyPinTrust = (bridge: DesktopBridge | undefined) => {
   const trustHostKeyPin = bridge?.trustHostKeyPin;
   if (trustHostKeyPin === undefined) return null;
+  const recheckHostKeyPins = bridge?.recheckHostKeyPins;
   return ClientCapabilities.HostKeyPinTrust.of({
     // Chromium checks certificates by hostname, so a desktop pin covers every port on the host.
     pinsEachPort: false,
+    ...(recheckHostKeyPins === undefined
+      ? {}
+      : {
+          // A failed recheck leaves the refusal as it was; the retry still runs.
+          recheck: Effect.promise(() => recheckHostKeyPins()).pipe(Effect.ignoreCause),
+        }),
     trust: Effect.fn("web.connectionPlatform.hostKeyPinTrust.trust")(function* (input) {
       const result = yield* Effect.tryPromise({
         try: () => trustHostKeyPin(input),
@@ -961,8 +994,16 @@ const layerRpcRequestObserver = Layer.succeed(
   }),
 );
 
+// Each reconnect is already a span, which this client sends to the primary server's local trace
+// file (`EnvironmentSupervisor.reconnected` in server.trace.ndjson), so nothing more is stored.
+const layerReconnectLog = Layer.succeed(
+  ReconnectLog.ReconnectLog,
+  ReconnectLog.ReconnectLog.of({ platform: isElectron ? "desktop" : "web" }),
+);
+
 type ConnectionPlatformLayerSource =
   | typeof ConnectionStorage.layer
+  | typeof layerReconnectLog
   | typeof layerConnectivity
   | typeof layerWakeups
   | typeof layerCapabilities
@@ -976,6 +1017,7 @@ export const layer: Layer.Layer<
   Layer.Services<ConnectionPlatformLayerSource>
 > = Layer.mergeAll(
   ConnectionStorage.layer,
+  layerReconnectLog,
   layerConnectivity,
   layerWakeups,
   layerCapabilities,

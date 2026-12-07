@@ -29,6 +29,25 @@ describe("HostKeyPins", () => {
     assert.strictEqual(pins.trust(origin, hostPin), "mismatch");
   });
 
+  it("checks a refused host's key again after its refusal is forgotten", () => {
+    const pins = HostKeyPins.make();
+    assert.strictEqual(pins.trust(origin, hostPin), "trusted");
+    assert.strictEqual(pins.verify("relay.example", otherCert).mismatches.length, 1);
+    assert.strictEqual(pins.trust(origin, hostPin), "mismatch");
+
+    // A network change or a retry: the next connection checks again.
+    assert.strictEqual(pins.forgetRefusals(), 1);
+    assert.strictEqual(pins.forgetRefusals(), 0);
+    assert.strictEqual(pins.trust(origin, hostPin), "trusted");
+    // The right key is accepted; another key is still refused, and reported again.
+    assert.strictEqual(pins.verify("relay.example", hostCert).result, 0);
+    assert.deepStrictEqual(pins.verify("relay.example", otherCert), {
+      result: -2,
+      mismatches: [{ origin, hostKeyPin: hostPin, presentedKeyPin: otherPin }],
+    });
+    assert.strictEqual(pins.trust(origin, hostPin), "mismatch");
+  });
+
   it("revokes a replaced pin even while the first handshake could still be starting", () => {
     const pins = HostKeyPins.make();
     assert.strictEqual(pins.trust(origin, hostPin), "trusted");

@@ -13,8 +13,10 @@ import {
   type PullRequestRoutingPermission,
   type StoredPullRequestRoutingPermission,
 } from "../connection/pullRequestRoutingPermissions.ts";
+import { awaitSession as awaitEnvironmentSession } from "../rpc/client.ts";
 import {
   createAtomCommandScheduler,
+  createEnvironmentCommand,
   createRuntimeCommand,
   environmentSessionGenerationAtom,
   followStreamInEnvironment,
@@ -220,6 +222,11 @@ export function createEnvironmentCatalogAtoms<R, E>(
         Effect.flatMap((registry) => registry.retryNow(environmentId)),
       ),
   });
+  // Not on the serial scheduler: a send waiting for its session must not hold up a retry.
+  const awaitSession = createEnvironmentCommand(runtime, {
+    label: "environment-catalog:await-session",
+    execute: () => awaitEnvironmentSession().pipe(Effect.asVoid),
+  });
   const checkHttpOrigin = createCheckHttpOriginCommand(runtime);
 
   return {
@@ -237,6 +244,7 @@ export function createEnvironmentCatalogAtoms<R, E>(
     reorderRoutes,
     removeRelayEnvironments,
     retryNow,
+    awaitSession,
     checkHttpOrigin,
     setEnabled,
     setPinned,

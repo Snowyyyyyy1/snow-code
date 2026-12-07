@@ -29,7 +29,7 @@ import {
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
-import { runStream, subscribe, refreshVcsBranch } from "./client.ts";
+import { awaitSession, runStream, subscribe, refreshVcsBranch } from "./client.ts";
 
 const TARGET = new PrimaryConnectionTarget({
   environmentId: EnvironmentId.make("environment-1"),
@@ -81,8 +81,67 @@ const makeHarness = Effect.fn("TestEnvironmentRpc.makeHarness")(function* () {
   return {
     activeSession,
     retryCount,
+    state,
     supervisor,
   };
+});
+
+const BACKOFF_STATE: SupervisorConnectionState = {
+  ...AVAILABLE_CONNECTION_STATE,
+  desired: true,
+  phase: "backoff",
+  attempt: 3,
+  retryAt: 60_000,
+};
+
+describe("awaitSession", () => {
+  it.effect("asks for the retry once and resolves with the session that comes back", () =>
+    Effect.gen(function* () {
+      const { activeSession, retryCount, state, supervisor } = yield* makeHarness();
+      yield* SubscriptionRef.set(state, BACKOFF_STATE);
+      const provide = Effect.provideService(
+        EnvironmentSupervisor.EnvironmentSupervisor,
+        supervisor,
+      );
+      const first = yield* awaitSession().pipe(provide, Effect.forkChild);
+      // A second send in the same burst waits for the same retry.
+      const second = yield* awaitSession().pipe(provide, Effect.forkChild);
+      yield* Effect.yieldNow;
+      expect(yield* Ref.get(retryCount)).toBe(1);
+
+      const back = session({} as WsRpcProtocolClient);
+      yield* SubscriptionRef.set(activeSession, Option.some(back));
+      expect(yield* Fiber.join(first)).toBe(back);
+      expect(yield* Fiber.join(second)).toBe(back);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("fails once the wait runs out", () =>
+    Effect.gen(function* () {
+      const { state, supervisor } = yield* makeHarness();
+      yield* SubscriptionRef.set(state, BACKOFF_STATE);
+      const waiting = yield* awaitSession("15 seconds").pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.flip,
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("15 seconds");
+      expect((yield* Fiber.join(waiting))._tag).toBe("EnvironmentRpcUnavailableError");
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("fails at once for a blocked connection without asking for a retry", () =>
+    Effect.gen(function* () {
+      const { retryCount, state, supervisor } = yield* makeHarness();
+      yield* SubscriptionRef.set(state, { ...BACKOFF_STATE, phase: "blocked", retryAt: null });
+      const error = yield* awaitSession().pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.flip,
+      );
+      expect(error._tag).toBe("EnvironmentRpcUnavailableError");
+      expect(yield* Ref.get(retryCount)).toBe(0);
+    }),
+  );
 });
 
 describe("environment RPC", () => {

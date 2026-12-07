@@ -17,6 +17,7 @@ import {
   WS_METHODS,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -193,6 +194,50 @@ export const currentSession = Effect.fn("EnvironmentRpc.currentSession")(functio
       }),
     ),
   );
+});
+
+// A send waits this long for a reconnecting session before it fails and keeps the draft.
+const SEND_SESSION_WAIT = "15 seconds";
+// Each send in a burst would otherwise restart the attempt the previous one asked for.
+const SEND_RETRY_SPACING_MS = 2_000;
+const lastSendRetryAt = new WeakMap<object, number>();
+
+/**
+ * The live session, or the next one while the supervisor reconnects, so a send during a reconnect
+ * goes out once it is back. A send during a backoff asks for the retry now. A blocked or unwanted
+ * connection fails at once: nothing brings it back on its own.
+ */
+export const awaitSession = Effect.fn("EnvironmentRpc.awaitSession")(function* (
+  timeout: Duration.Input = SEND_SESSION_WAIT,
+) {
+  const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+  const live = yield* SubscriptionRef.get(supervisor.session);
+  if (Option.isSome(live)) return live.value;
+  const state = yield* SubscriptionRef.get(supervisor.state);
+  if (!state.desired || state.phase === "blocked") return yield* currentSession();
+  if (state.phase === "backoff" || state.phase === "offline") {
+    const now = yield* Clock.currentTimeMillis;
+    if (
+      now - (lastSendRetryAt.get(supervisor) ?? Number.NEGATIVE_INFINITY) >=
+      SEND_RETRY_SPACING_MS
+    ) {
+      lastSendRetryAt.set(supervisor, now);
+      yield* supervisor.retryNow;
+    }
+  }
+  const next = yield* Effect.raceFirst(
+    SubscriptionRef.changes(supervisor.session).pipe(
+      Stream.filter(Option.isSome),
+      Stream.runHead,
+      Effect.map(Option.flatten),
+    ),
+    SubscriptionRef.changes(supervisor.state).pipe(
+      Stream.filter((current) => !current.desired || current.phase === "blocked"),
+      Stream.runHead,
+      Effect.as(Option.none<RpcSession>()),
+    ),
+  ).pipe(Effect.timeoutOption(timeout), Effect.map(Option.flatten));
+  return Option.isSome(next) ? next.value : yield* currentSession();
 });
 
 export const getInitialServerConfig = Effect.fn("EnvironmentRpc.getInitialServerConfig")(

@@ -164,3 +164,5 @@ export const RESTART_AUDIO_SERVICE_CHANNEL = "desktop:restart-audio-service";
 export const START_FILE_DRAG_CHANNEL = "desktop:start-file-drag";
 export const TRUST_HOST_KEY_PIN_CHANNEL = "desktop:trust-host-key-pin";
 export const HOST_KEY_PIN_MISMATCH_CHANNEL = "desktop:host-key-pin-mismatch";
+export const RECHECK_HOST_KEY_PINS_CHANNEL = "desktop:recheck-host-key-pins";
+export const CONNECTION_SIGNAL_CHANNEL = "desktop:connection-signal";
