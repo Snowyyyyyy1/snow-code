@@ -12,7 +12,6 @@ import {
   type BotUpdateInput,
   type ModelSelection,
   botIdFromThreadTags,
-  botRunsHere,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -29,11 +28,15 @@ export function sortBots(bots: ReadonlyArray<Bot>): ReadonlyArray<Bot> {
 }
 
 /**
- * The bots that run on their environment, sorted. A bot that moved to another computer leaves
- * a read-only copy behind, which lists and pickers leave out so each bot shows once.
+ * Whether lists and pickers show the bot. A bot that moved to another computer leaves a
+ * read-only copy behind, left out so each bot shows once. A bot still moving stays in: until
+ * the move settles it is this computer's, and the user may keep it here.
  */
+export const botListed = (bot: Pick<Bot, "home">): boolean => bot.home?.state !== "moved";
+
+/** The bots their environment lists, sorted. */
 export function listedBots(bots: ReadonlyArray<Bot>): ReadonlyArray<Bot> {
-  return sortBots(bots.filter(botRunsHere));
+  return sortBots(bots.filter(botListed));
 }
 
 /** The bot a thread's `bot:` tag names, if the environment still has it. */

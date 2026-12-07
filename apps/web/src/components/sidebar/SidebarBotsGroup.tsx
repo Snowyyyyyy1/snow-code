@@ -48,7 +48,7 @@ function useSidebarBots(): {
     const bots = AsyncResult.getOrElse(result, () => null)?.bots ?? [];
     for (const bot of listedBots(bots)) rows.push({ kind: "bot", environmentId, bot });
     for (const bot of bots) {
-      if (bot.home === undefined || bot.mainThreadId === null) continue;
+      if (bot.home?.state !== "moved" || bot.mainThreadId === null) continue;
       movedMainThreadKeys.push(scopedThreadKey(scopeThreadRef(environmentId, bot.mainThreadId)));
     }
   });

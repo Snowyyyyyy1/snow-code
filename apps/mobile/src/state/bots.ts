@@ -5,13 +5,12 @@ import {
   botLiveItemActivity,
   type BotActivity,
 } from "@t3tools/client-runtime/bot-activity";
-import { listedBots, sortBots, threadBot } from "@t3tools/client-runtime/bots";
+import { botListed, listedBots, sortBots, threadBot } from "@t3tools/client-runtime/bots";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import {
   botIdFromThreadTags,
   botOwnerIdFromThreadTags,
-  botRunsHere,
   type Bot,
   type BotId,
   type EnvironmentId,
@@ -42,9 +41,9 @@ const environmentBotsAtom = Atom.make((get): ReadonlyArray<EnvironmentBot> => {
   return rows;
 }).pipe(Atom.withLabel("mobile:bots:all-environments"));
 
-/** The bots that run on their environment; a bot that moved away is left out. */
+/** The bots their environment lists; a bot that moved away is left out. */
 const listedEnvironmentBotsAtom = Atom.make((get): ReadonlyArray<EnvironmentBot> =>
-  get(environmentBotsAtom).filter(({ bot }) => botRunsHere(bot)),
+  get(environmentBotsAtom).filter(({ bot }) => botListed(bot)),
 ).pipe(Atom.withLabel("mobile:bots:listed"));
 
 export function useAllEnvironmentBots(): ReadonlyArray<EnvironmentBot> {

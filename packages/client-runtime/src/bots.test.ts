@@ -23,6 +23,7 @@ import {
   DEFAULT_BOT_AVATAR,
   emptyBotDraft,
   emptyBotMemoryDraft,
+  listedBots,
   modelChainDraftEntry,
   moveModelChainEntry,
   newBotMemorySlug,
@@ -65,6 +66,23 @@ describe("sortBots", () => {
       "Beta",
       "Alpha",
       "Gamma",
+    ]);
+  });
+});
+
+describe("listedBots", () => {
+  it("leaves out a bot that moved away, but keeps one still moving so it can be kept here", () => {
+    const elsewhere = {
+      moveId: "bot-move-1",
+      environmentId: "env-mini",
+      label: "mini",
+      since: "2026-12-07T00:00:00.000Z",
+    } as const;
+    const moving: Bot = { ...ALPHA, home: { ...elsewhere, state: "moving" } } as Bot;
+    const moved: Bot = { ...GAMMA, home: { ...elsewhere, state: "moved" } } as Bot;
+    expect(listedBots([moved, moving, BETA]).map((entry) => entry.displayName)).toEqual([
+      "Beta",
+      "Alpha",
     ]);
   });
 });
