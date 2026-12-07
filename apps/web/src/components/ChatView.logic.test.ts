@@ -16,7 +16,8 @@ import {
   deriveTimelineWorking,
   snapshotComposerSend,
 } from "./ChatView.logic";
-import { resolveThreadErrorBanner } from "./ChatView.logic";
+import { environmentUnavailableBannerShown, resolveThreadErrorBanner } from "./ChatView.logic";
+import { type EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
 import { ProviderDriverKind, type ServerProvider } from "@t3tools/contracts";
 import { deriveProviderInstanceEntries } from "../providerInstances";
 import { ensureInlineContextReferences } from "../lib/composerContextReferences";
@@ -1040,6 +1041,53 @@ describe("deriveTimelineWorking", () => {
         isSendBusy: false,
         isCompacting: false,
         runlessWorkStartedAt: null,
+      }),
+    ).toBe(true);
+  });
+});
+
+describe("environmentUnavailableBannerShown", () => {
+  const shown = (
+    phase: EnvironmentConnectionPresentation["phase"],
+    overrides: Partial<Parameters<typeof environmentUnavailableBannerShown>[0]> = {},
+  ) =>
+    environmentUnavailableBannerShown({
+      connection: { phase },
+      updateRunning: false,
+      reconnectGraceElapsed: true,
+      botThread: false,
+      botOfflineWaitedOut: false,
+      ...overrides,
+    });
+
+  it("calls a project thread's machine offline at once", () => {
+    expect(shown("offline")).toBe(true);
+    expect(shown("available")).toBe(true);
+  });
+
+  it("waits on a bot's thread until its home stays away", () => {
+    expect(shown("offline", { botThread: true })).toBe(false);
+    expect(shown("available", { botThread: true })).toBe(false);
+    expect(shown("offline", { botThread: true, botOfflineWaitedOut: true })).toBe(true);
+  });
+
+  it("calls a bot's home offline at once when it cannot connect at all", () => {
+    expect(shown("error", { botThread: true })).toBe(true);
+    expect(shown("unsupported", { botThread: true })).toBe(true);
+  });
+
+  it("shows reconnecting after the short grace, on a bot's thread too", () => {
+    expect(shown("reconnecting", { botThread: true })).toBe(true);
+    expect(shown("reconnecting", { botThread: true, reconnectGraceElapsed: false })).toBe(false);
+    expect(shown("connecting", { updateRunning: true })).toBe(false);
+  });
+
+  it("asks for device approval at once", () => {
+    expect(
+      shown("connecting", {
+        connection: { phase: "connecting", awaitingApproval: true },
+        reconnectGraceElapsed: false,
+        botThread: true,
       }),
     ).toBe(true);
   });

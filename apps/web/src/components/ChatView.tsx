@@ -84,6 +84,7 @@ import {
   AuthSourceControlWriteScope,
   AuthPreviewOperateScope,
   AuthTerminalOperateScope,
+  botIdFromThreadTags,
   missingWorkspacePath,
   WORKSPACE_MISSING_ERROR_CODE,
   type AssistantCitation,
@@ -1574,6 +1575,7 @@ export default function ChatView(props: ChatViewProps) {
     hasMultipleRegisteredEnvironments: environments.length > 1,
     automaticEnvironment,
     autoUpdateEnvironments,
+    botThread: botIdFromThreadTags(serverThread?.source.tags) !== undefined,
   });
   const providerInstanceEntries = providerInstanceEntriesFor(
     providerStatuses,

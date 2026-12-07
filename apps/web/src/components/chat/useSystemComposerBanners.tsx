@@ -3,6 +3,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { type EnvironmentId } from "@t3tools/contracts";
+import { BOT_HOME_OFFLINE_AFTER_MS, botHomeReach } from "@t3tools/client-runtime/bots";
 import { type EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
@@ -23,7 +24,11 @@ import {
 import { serverEnvironment } from "../../state/server";
 import { type EnvironmentPresentation } from "../../state/environments";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
-import { ENVIRONMENT_RECONNECT_WARNING_GRACE_MS } from "../ChatView.logic";
+import {
+  ENVIRONMENT_RECONNECT_WARNING_GRACE_MS,
+  environmentUnavailableBannerShown,
+} from "../ChatView.logic";
+import { useDelayedStatus } from "../../hooks/useDelayedStatus";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { ServerUpdateAction, serverUpdateStageLabel } from "../ServerUpdateAction";
@@ -52,6 +57,8 @@ interface SystemComposerBannersInput {
   readonly hasMultipleRegisteredEnvironments: boolean;
   readonly automaticEnvironment: boolean;
   readonly autoUpdateEnvironments: ReadonlyArray<EnvironmentPresentation>;
+  /** A bot's own thread, whose machine counts as offline only once it stays away. */
+  readonly botThread: boolean;
 }
 
 /**
@@ -68,6 +75,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
     hasMultipleRegisteredEnvironments,
     automaticEnvironment,
     autoUpdateEnvironments,
+    botThread,
   } = input;
   const gt = useGT();
   const messages = useMessages();
@@ -88,6 +96,15 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
   const reconnectWarningGraceElapsed = useEnvironmentStateHeldFor(
     activeReconnectingEnvironmentId,
     ENVIRONMENT_RECONNECT_WARNING_GRACE_MS,
+  );
+  // One wait spans the home's reconnect attempts, whatever phase each one shows.
+  const unavailablePhase = activeEnvironmentUnavailableState?.connection.phase ?? null;
+  const botOfflineWait = useDelayedStatus(
+    activeEnvironmentUnavailableState?.environmentId ?? "",
+    botThread && unavailablePhase !== null && botHomeReach(unavailablePhase) === "connecting"
+      ? "connecting"
+      : null,
+    BOT_HOME_OFFLINE_AFTER_MS,
   );
   const handleReconnectActiveEnvironment = async (environmentId: EnvironmentId) => {
     // A retry does nothing while the environment is switched off.
@@ -191,15 +208,17 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
       (unavailableConnection.phase === "connecting" ||
         unavailableConnection.phase === "reconnecting");
     const awaitingApproval = unavailableConnection?.awaitingApproval === true;
-    const suppressUnavailableBanner =
-      environmentReconnecting &&
-      !awaitingApproval &&
-      (updateRunning || !reconnectWarningGraceElapsed);
-    const showUnavailableBanner =
+    if (
       activeEnvironmentUnavailableState !== null &&
       unavailableConnection !== null &&
-      !suppressUnavailableBanner;
-    if (showUnavailableBanner) {
+      environmentUnavailableBannerShown({
+        connection: unavailableConnection,
+        updateRunning,
+        reconnectGraceElapsed: reconnectWarningGraceElapsed,
+        botThread,
+        botOfflineWaitedOut: botOfflineWait !== null,
+      })
+    ) {
       items.push({
         id: `environment-unavailable:${activeEnvironmentUnavailableState.environmentId}`,
         variant: unavailableConnection.phase === "error" ? "error" : "warning",
