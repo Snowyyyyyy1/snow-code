@@ -208,17 +208,21 @@ const make = Effect.gen(function* () {
     return yield* store.setHome(bot.id, null);
   });
 
-  /** Sends a moving bot. A refusal runs it here again; a lost answer leaves it moving. */
+  /** Sends a moving bot. A first send's refusal runs it here again; anything else leaves it moving. */
   const depart = Effect.fn("BotMove.depart")(function* (botId: BotId) {
     const bot = yield* store.get(botId).pipe(Effect.mapError(fromBotError));
     const home = bot.home;
     if (home?.state !== "moving" || bot.mainThreadId === null) return bot;
     const mainThreadId = bot.mainThreadId;
+    // Once a send may have landed, no later failure runs the bot here again: it says nothing
+    // about that send. The move retries until it settles, or the user keeps the bot here.
     const refused = (reason: BotMoveError["reason"], message: string) =>
-      clearMove(bot).pipe(
-        Effect.mapError(fromBotError),
-        Effect.andThen(Effect.fail(fail(reason, message, botId))),
-      );
+      home.confirmingImport === true
+        ? store.setHome(botId, { ...home, lastError: message }).pipe(Effect.mapError(fromBotError))
+        : clearMove(bot).pipe(
+            Effect.mapError(fromBotError),
+            Effect.andThen(Effect.fail(fail(reason, message, botId))),
+          );
     const packed = yield* Effect.result(
       BotBundle.pack(path.join(botsDir, botId)).pipe(Effect.provide(services)),
     );
@@ -228,9 +232,11 @@ const make = Effect.gen(function* () {
         packed.failure.message,
       );
     }
-    const messages = yield* host
-      .conversation(mainThreadId)
-      .pipe(Effect.catch((error) => refused("failed", error.message)));
+    const conversation = yield* Effect.result(host.conversation(mainThreadId));
+    if (conversation._tag === "Failure") {
+      return yield* refused("failed", conversation.failure.message);
+    }
+    const messages = conversation.success;
     const tasks = yield* host.tasks(botId);
     const { home: _home, toolPermissions: _permissions, ...portable } = bot;
     const arrival = {

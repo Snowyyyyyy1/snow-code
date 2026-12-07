@@ -320,17 +320,21 @@ const getBot = (env: Env, id: BotId) =>
   );
 
 /** The bot once its move no longer is under way, as the store announces it. */
-const settledBot = (env: Env, id: BotId) =>
+/** The bot once it matches `done`, as the store's changes report it. */
+const botWhen = (env: Env, id: BotId, done: (bot: Bot | undefined) => boolean) =>
   env.run(
     Effect.flatMap(BotStore.BotStore, (bots) =>
       bots.streamChanges.pipe(
         Stream.map((all) => all.find((bot) => bot.id === id)),
-        Stream.filter((bot) => bot?.home?.state !== "moving"),
+        Stream.filter(done),
         Stream.runHead,
         Effect.map(Option.getOrUndefined),
       ),
     ),
   );
+
+const settledBot = (env: Env, id: BotId) =>
+  botWhen(env, id, (bot) => bot?.home?.state !== "moving");
 
 const runsHere = (env: Env, id: BotId) =>
   env.run(
@@ -582,6 +586,35 @@ describe("BotMove", () => {
           handoff?.state === "departed" ? handoff.threadId : undefined,
           (yield* getBot(b, bot.id))?.mainThreadId,
         );
+      }),
+    ),
+  );
+
+  it.effect("keeps a bot moving when a retry after a lost answer never gets there", () =>
+    withNetwork(({ a, b, network }) =>
+      Effect.gen(function* () {
+        const bot = yield* seedBot(a);
+        network.faults.push("lost-answer", "unreachable");
+        yield* move(a, { id: bot.id, environmentId: b.id });
+        // The lost answer hid an import that landed: the bot runs there now.
+        assert.isTrue(yield* runsHere(b, bot.id));
+
+        yield* a.run(Effect.flatMap(BotMove.BotMove, (moves) => moves.start_()));
+        yield* TestClock.adjust(Duration.seconds(30));
+        const retried = yield* botWhen(
+          a,
+          bot.id,
+          (current) =>
+            current?.home?.state !== "moving" ||
+            current.home.lastError === "The upload never got there.",
+        );
+        // Running it here again would make two bots.
+        assert.equal(retried?.home?.state, "moving");
+        assert.isFalse(yield* runsHere(a, bot.id));
+
+        yield* TestClock.adjust(Duration.seconds(30));
+        assert.equal((yield* settledBot(a, bot.id))?.home?.state, "moved");
+        assert.equal(b.host.imports, 1);
       }),
     ),
   );
