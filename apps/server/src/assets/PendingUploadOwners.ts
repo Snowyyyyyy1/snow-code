@@ -18,6 +18,8 @@ const make = Effect.sync(() => {
       owners.set(id, { owner, issuedAt: now });
     }),
     owns: (id: string, owner: string) => owners.get(id)?.owner === owner,
+    ownedBy: (owner: string): ReadonlyArray<string> =>
+      [...owners].flatMap(([id, entry]) => (entry.owner === owner ? [id] : [])),
     forget: (id: string) => Effect.sync(() => void owners.delete(id)),
   };
 });

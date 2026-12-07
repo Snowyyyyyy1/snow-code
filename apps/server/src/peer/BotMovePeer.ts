@@ -5,7 +5,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
-import { BotArrivalFailure, BotMovePeer } from "../bots/BotMove.ts";
+import { BOT_BUNDLE_EXTENSION, BotArrivalFailure, BotMovePeer } from "../bots/BotMove.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { BotsToolkit } from "../mcp/toolkits/bots/tools.ts";
@@ -71,7 +71,7 @@ export const layer = Layer.effect(
       const attachmentId = yield* uploadToPeer({
         scope,
         environmentId: input.environmentId,
-        name: `${arrival.bot.id}.t3bot`,
+        name: `${arrival.bot.id}.${BOT_BUNDLE_EXTENSION}`,
         mimeType: "application/octet-stream",
         bytes: input.bundle,
       }).pipe(

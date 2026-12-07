@@ -3,7 +3,7 @@ import {
   type BotArrivalInput,
   type BotArrivalResult,
   type BotHomeElsewhere,
-  type BotId,
+  BotId,
   type BotMoveInput,
   type BotMovedTask,
   BotError,
@@ -16,7 +16,7 @@ import {
   type ProviderInteractionMode,
   type RuntimeMode,
   type ScheduledTask,
-  type ThreadId,
+  ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -27,11 +27,18 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import {
+  parseAttachmentFileExtension,
+  parseThreadSegmentFromAttachmentId,
+  PENDING_ATTACHMENT_THREAD_SEGMENT,
+} from "../attachmentStore.ts";
+import { deletePendingAttachment } from "../assets/AttachmentUpload.ts";
 import * as ServerConfig from "../config.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as BotBundle from "./BotBundle.ts";
@@ -45,6 +52,25 @@ const BUSY_POLL = Duration.seconds(2);
 const RETRY_EVERY = Duration.seconds(30);
 // Moves keep their staging and the copy they replaced here, beside the bots but never one.
 const MOVES_DIR = ".moves";
+/** What an arrival wrote down in its move's folder, so a sweep knows what it left. */
+const ARRIVAL_FILE = "arrival.json";
+const MoveArrival = Schema.fromJsonString(
+  Schema.Struct({
+    botId: BotId,
+    /** The main thread the arrival imported, before anything else could stop it. */
+    threadId: ThreadId,
+    startedAt: Schema.String,
+    /** Absent while the arrival has not finished. */
+    arrivedAt: Schema.optionalKey(Schema.String),
+  }),
+);
+const encodeMoveArrival = Schema.encodeEffect(MoveArrival);
+const decodeMoveArrival = Schema.decodeEffect(MoveArrival);
+/** The copy an arrival replaced is kept this long, and only the newest one per bot. */
+const KEEP_PREVIOUS = Duration.days(7);
+const SWEEP_EVERY = Duration.hours(1);
+/** A bot's bundle uploads under this extension, so its leftovers are known by name. */
+export const BOT_BUNDLE_EXTENSION = "t3bot";
 
 /** The other environment's answer to an import, when it did not take the bot. */
 export class BotArrivalFailure extends Schema.TaggedError<BotArrivalFailure>()(
@@ -109,6 +135,8 @@ export class BotMoveHost extends Context.Service<
       readonly interactionMode: ProviderInteractionMode;
       readonly linkOrigin: OrchestrationV2LinkOrigin | undefined;
     }) => Effect.Effect<ThreadId, BotError>;
+    /** Deletes a main thread an arrival imported and never finished. */
+    readonly dropThread: (threadId: ThreadId) => Effect.Effect<void>;
     /** Saves the bot's tasks here; returns a notice for each that could not be. */
     readonly createTasks: (input: {
       readonly bot: Bot;
@@ -150,26 +178,25 @@ export class BotMove extends Context.Service<
   }
 >()("t3/bots/BotMove") {}
 
-// Memory upkeep tasks move too: the bot's folder carries the markers that say they exist.
-const portableTask = (task: ScheduledTask): BotMovedTask | undefined =>
-  task.schedule.type === "webhook"
-    ? undefined
-    : {
-        id: task.id,
-        title: task.title,
-        prompt: task.prompt,
-        enabled: task.enabled,
-        schedule: task.schedule,
-        ...(task.threadMode === undefined ? {} : { threadMode: task.threadMode }),
-        modelSelection: task.modelSelection,
-        interactionMode: task.interactionMode,
-      };
+// Every task moves, as it was switched on or off: memory upkeep (the bot's folder carries the
+// markers that say it exists) and webhooks (they answer at the new computer's address).
+const portableTask = (task: ScheduledTask): BotMovedTask => ({
+  id: task.id,
+  title: task.title,
+  prompt: task.prompt,
+  enabled: task.enabled,
+  schedule: task.schedule,
+  ...(task.threadMode === undefined ? {} : { threadMode: task.threadMode }),
+  modelSelection: task.modelSelection,
+  interactionMode: task.interactionMode,
+});
 
 const make = Effect.gen(function* () {
   const store = yield* BotStore.BotStore;
   const peer = yield* BotMovePeer;
   const host = yield* BotMoveHost;
-  const { botsDir } = yield* ServerConfig.ServerConfig;
+  const config = yield* ServerConfig.ServerConfig;
+  const { botsDir } = config;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
@@ -218,7 +245,9 @@ const make = Effect.gen(function* () {
     // about that send. The move retries until it settles, or the user keeps the bot here.
     const refused = (reason: BotMoveError["reason"], message: string) =>
       home.confirmingImport === true
-        ? store.setHome(botId, { ...home, lastError: message }).pipe(Effect.mapError(fromBotError))
+        ? store
+            .setHome(botId, { ...home, lastError: message, lastErrorReason: reason })
+            .pipe(Effect.mapError(fromBotError))
         : clearMove(bot).pipe(
             Effect.mapError(fromBotError),
             Effect.andThen(Effect.fail(fail(reason, message, botId))),
@@ -244,11 +273,15 @@ const make = Effect.gen(function* () {
       source: { environmentId: yield* peer.here, threadId: mainThreadId },
       bot: { ...portable, toolPermissions: {}, mainThreadId: null },
       messages,
-      tasks: tasks.flatMap((task) => portableTask(task) ?? []),
+      tasks: tasks.map(portableTask),
       sha256: yield* BotBundle.sha256Hex(packed.success).pipe(Effect.provide(services)),
     };
     // Recorded before sending, so a restart knows the other side may have the bot.
-    const { lastError: _lastError, ...sending } = { ...home, confirmingImport: true };
+    const {
+      lastError: _lastError,
+      lastErrorReason: _lastErrorReason,
+      ...sending
+    } = { ...home, confirmingImport: true };
     if (home.confirmingImport !== true) {
       yield* store.setHome(botId, sending).pipe(Effect.mapError(fromBotError));
     }
@@ -263,11 +296,20 @@ const make = Effect.gen(function* () {
     if (sent._tag === "Failure") {
       if (!sent.failure.uncertain) return yield* refused(sent.failure.reason, sent.failure.message);
       return yield* store
-        .setHome(botId, { ...sending, lastError: sent.failure.message })
+        .setHome(botId, {
+          ...sending,
+          lastError: sent.failure.message,
+          lastErrorReason: sent.failure.reason,
+        })
         .pipe(Effect.mapError(fromBotError));
     }
     yield* host.pauseTasks(tasks);
-    const { confirmingImport: _confirming, lastError: _error, ...moved } = home;
+    const {
+      confirmingImport: _confirming,
+      lastError: _error,
+      lastErrorReason: _reason,
+      ...moved
+    } = home;
     const record: BotHomeElsewhere = { ...moved, state: "moved", since: yield* now };
     yield* host
       .markMainThread({
@@ -341,6 +383,91 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const recordArrival = (moveId: string, record: typeof MoveArrival.Type) =>
+    encodeMoveArrival(record).pipe(
+      Effect.flatMap((json) =>
+        fs.writeFileString(path.join(botsDir, MOVES_DIR, moveId, ARRIVAL_FILE), json),
+      ),
+    );
+
+  const removeQuietly = (target: string) =>
+    fs.remove(target, { recursive: true, force: true }).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("could not clear what a bot move left", {
+          target,
+          reason: error.message,
+        }),
+      ),
+    );
+
+  /**
+   * Clears what arrivals left in the moves folder; runs under the move lock. A finished arrival
+   * keeps the copy it replaced for a week, the newest one per bot. One that stopped halfway is
+   * dropped, with the thread it imported, once the bot has arrived here by a later move: until
+   * then its sender may still try it again.
+   */
+  const sweepMoves = Effect.fn("BotMove.sweepMoves")(function* () {
+    const movesDir = path.join(botsDir, MOVES_DIR);
+    const names = yield* fs.readDirectory(movesDir).pipe(Effect.orElseSucceed(() => []));
+    if (names.length === 0) return;
+    const bots = yield* store.listAll.pipe(Effect.orElseSucceed((): ReadonlyArray<Bot> => []));
+    const mainThreads = new Set(bots.flatMap((bot) => bot.mainThreadId ?? []));
+    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+    for (const name of names) {
+      const dir = path.join(movesDir, name);
+      const arrival = yield* fs
+        .readFileString(path.join(dir, ARRIVAL_FILE))
+        .pipe(Effect.flatMap(decodeMoveArrival), Effect.option);
+      // Staged files only: the arrival stopped before importing, and a retry stages them again.
+      if (arrival._tag === "None") {
+        yield* removeQuietly(dir);
+        continue;
+      }
+      const { botId, threadId, startedAt, arrivedAt } = arrival.value;
+      if (arrivedAt === undefined) {
+        const later = bots.find((bot) => bot.id === botId)?.arrivedFrom;
+        if (later === undefined || later.moveId === name) continue;
+        if (Date.parse(later.at) <= Date.parse(startedAt)) continue;
+        if (!mainThreads.has(threadId)) yield* host.dropThread(threadId);
+        yield* removeQuietly(dir);
+        continue;
+      }
+      // The bot's latest arrival here is the newest copy; any other is older.
+      const latest = bots.find((bot) => bot.id === botId)?.arrivedFrom?.moveId;
+      const kept = yield* fs
+        .exists(path.join(dir, "previous"))
+        .pipe(Effect.orElseSucceed(() => false));
+      if (
+        !kept ||
+        name !== latest ||
+        nowMs - Date.parse(arrivedAt) > Duration.toMillis(KEEP_PREVIOUS)
+      ) {
+        yield* removeQuietly(dir);
+      }
+    }
+  });
+
+  /**
+   * Deletes bundles uploaded before this start. Who uploaded each was kept in memory, so none
+   * can be imported any more.
+   */
+  const sweepStaleBundles = Effect.gen(function* () {
+    const { attachmentsDir } = config;
+    const suffix = `.${BOT_BUNDLE_EXTENSION}`;
+    for (const entry of yield* fs
+      .readDirectory(attachmentsDir)
+      .pipe(Effect.orElseSucceed(() => []))) {
+      if (!entry.endsWith(suffix)) continue;
+      const attachmentId = entry.slice(0, -suffix.length);
+      if (
+        parseThreadSegmentFromAttachmentId(attachmentId) === PENDING_ATTACHMENT_THREAD_SEGMENT &&
+        parseAttachmentFileExtension(attachmentId) === BOT_BUNDLE_EXTENSION
+      ) {
+        yield* deletePendingAttachment(attachmentId);
+      }
+    }
+  }).pipe(Effect.provide(services), Effect.provideService(ServerConfig.ServerConfig, config));
+
   const arrive: BotMove["Service"]["arrive"] = Effect.fn("BotMove.arrive")(
     function* (input, bundle, caller) {
       if (input.source.environmentId !== caller.environmentId) {
@@ -360,6 +487,19 @@ const make = Effect.gen(function* () {
             botRunsHere(existing) &&
             existing.mainThreadId !== null
           ) {
+            // It landed before the answer was lost; the record may still read unfinished.
+            const recorded = yield* fs
+              .exists(path.join(botsDir, MOVES_DIR, input.moveId, ARRIVAL_FILE))
+              .pipe(Effect.orElseSucceed(() => false));
+            if (recorded) {
+              const { at } = existing.arrivedFrom;
+              yield* recordArrival(input.moveId, {
+                botId,
+                threadId: existing.mainThreadId,
+                startedAt: at,
+                arrivedAt: at,
+              }).pipe(Effect.ignore);
+            }
             return { botId, mainThreadId: existing.mainThreadId, notices: [] };
           }
           if (existing !== undefined && existing.home?.state !== "moved") {
@@ -394,6 +534,15 @@ const make = Effect.gen(function* () {
               linkOrigin: caller.linkOrigin,
             })
             .pipe(Effect.mapError(fromBotError));
+          const startedAt = yield* now;
+          const writeArrival = (arrivedAt?: string) =>
+            recordArrival(input.moveId, {
+              botId,
+              threadId: mainThreadId,
+              startedAt,
+              ...(arrivedAt === undefined ? {} : { arrivedAt }),
+            }).pipe(Effect.mapError(ioFailure("The bot's arrival could not be recorded.")));
+          yield* writeArrival();
           // The copy this replaces is kept once, beside the move; a retry finds it already there.
           const keptPrevious = yield* fs.exists(previous).pipe(Effect.orElseSucceed(() => false));
           if (existing !== undefined && !keptPrevious) {
@@ -446,6 +595,8 @@ const make = Effect.gen(function* () {
               runtimeMode: caller.runtimeMode,
             })),
           );
+          yield* writeArrival(yield* now);
+          yield* sweepMoves();
           return { botId, mainThreadId, notices };
         }),
       );
@@ -465,13 +616,24 @@ const make = Effect.gen(function* () {
     }),
   );
 
-  const start_: BotMove["Service"]["start_"] = () =>
-    forkParked(
+  const start_: BotMove["Service"]["start_"] = Effect.fn("BotMove.start_")(function* () {
+    yield* forkParked(
       Stream.tick(RETRY_EVERY).pipe(
         Stream.runForEach(() => resume),
         Effect.ignoreCause({ log: true }),
       ),
     );
+    yield* forkParked(
+      sweepStaleBundles.pipe(
+        Effect.andThen(
+          lock
+            .withPermits(1)(sweepMoves())
+            .pipe(Effect.repeat(Schedule.spaced(SWEEP_EVERY))),
+        ),
+        Effect.ignoreCause({ log: true }),
+      ),
+    );
+  });
 
   return BotMove.of({ move, keepHere, arrive, start_ });
 });

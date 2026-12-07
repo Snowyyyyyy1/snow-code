@@ -182,6 +182,18 @@ export const BotChannels = Schema.Struct({
 });
 export type BotChannels = typeof BotChannels.Type;
 
+export const BotMoveFailureReason = Schema.Literals([
+  "busy",
+  "not_here",
+  "no_link",
+  "offline",
+  "outdated",
+  "conflict",
+  "too_large",
+  "failed",
+]);
+export type BotMoveFailureReason = typeof BotMoveFailureReason.Type;
+
 /**
  * Where a bot runs while it is not here: another environment, reached over a peer link. While
  * `moving`, neither copy takes writes; once `moved`, this copy is a read-only shadow. The union
@@ -195,7 +207,9 @@ export const BotHomeElsewhere = Schema.Struct({
   since: IsoDateTime,
   /** The import was sent there and its answer was lost: a retry asks again. */
   confirmingImport: Schema.optionalKey(Schema.Boolean),
+  /** For agents and logs; clients show `lastErrorReason` in their own words. */
   lastError: Schema.optionalKey(Schema.String),
+  lastErrorReason: Schema.optionalKey(BotMoveFailureReason),
 });
 export type BotHomeElsewhere = typeof BotHomeElsewhere.Type;
 
@@ -367,18 +381,6 @@ export type BotMoveInput = typeof BotMoveInput.Type;
 /** Ends a move stuck on an unreachable environment and runs the bot here again. */
 export const BotKeepHereInput = Schema.Struct({ id: BotId });
 export type BotKeepHereInput = typeof BotKeepHereInput.Type;
-
-export const BotMoveFailureReason = Schema.Literals([
-  "busy",
-  "not_here",
-  "no_link",
-  "offline",
-  "outdated",
-  "conflict",
-  "too_large",
-  "failed",
-]);
-export type BotMoveFailureReason = typeof BotMoveFailureReason.Type;
 
 export class BotMoveError extends Schema.TaggedError<BotMoveError>()("BotMoveError", {
   reason: BotMoveFailureReason,

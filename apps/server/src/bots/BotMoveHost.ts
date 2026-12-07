@@ -179,6 +179,22 @@ export const layer = Layer.effect(
       return imported.threadId;
     });
 
+    const dropThread: BotMoveHost["Service"]["dropThread"] = (threadId) =>
+      threads
+        .dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make(`bot-move-drop:${threadId}`),
+          threadId,
+        })
+        .pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("could not delete a bot move's unfinished thread", {
+              threadId,
+              reason: error.message,
+            }),
+          ),
+        );
+
     const createTasks: BotMoveHost["Service"]["createTasks"] = Effect.fn("BotMoveHost.createTasks")(
       function* (input) {
         const projectId = yield* scratchProject.pipe(Effect.option);
@@ -186,8 +202,13 @@ export const layer = Layer.effect(
           return input.tasks.map((task) => `“${task.title}” could not be scheduled here.`);
         }
         const notices: Array<string> = [];
+        const known = new Set(
+          yield* scheduledTasks.list().pipe(
+            Effect.map(({ tasks: all }) => all.map((task) => task.id)),
+            Effect.orElseSucceed((): ReadonlyArray<string> => []),
+          ),
+        );
         for (const task of input.tasks) {
-          if (task.schedule.type === "webhook") continue;
           // The task's own model when this environment has it, else the bot's.
           const pick = yield* botThreads.pickModel({
             chain: [task.modelSelection, ...input.bot.modelChain],
@@ -213,6 +234,19 @@ export const layer = Layer.effect(
               botId: input.bot.id,
             })
             .pipe(
+              // A webhook answers at this computer's address. One that was here before keeps
+              // the address it had; a new one needs its sender pointed here.
+              Effect.tap(({ task: saved }) =>
+                task.schedule.type !== "webhook" || known.has(task.id)
+                  ? Effect.void
+                  : Effect.sync(() =>
+                      notices.push(
+                        saved.webhook?.url == null
+                          ? `“${task.title}” has a new webhook address on this computer. Point its sender there.`
+                          : `“${task.title}” now listens at ${saved.webhook.url}. Point its sender there.`,
+                      ),
+                    ),
+              ),
               Effect.catch((error) =>
                 Effect.sync(() =>
                   notices.push(`“${task.title}” could not be scheduled here: ${error.message}`),
@@ -232,6 +266,7 @@ export const layer = Layer.effect(
       tasks,
       pauseTasks,
       importMainThread,
+      dropThread,
       createTasks,
     });
   }),

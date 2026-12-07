@@ -21,6 +21,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -123,6 +124,7 @@ const fakeHost = (): { host: FakeHost; service: BotMove.BotMoveHost["Service"] }
         }
         return threadId;
       }),
+    dropThread: (threadId) => Effect.sync(() => void host.threads.delete(threadId)),
     createTasks: (input) =>
       Effect.sync(() => {
         for (const moved of input.tasks) {
@@ -430,6 +432,7 @@ describe("BotMove", () => {
           [...b.host.tasks.values()].map((entry) => [entry.id, entry.enabled]).toSorted(),
           [
             [botMemoryReviewTaskId(bot.id), true],
+            ["scheduled-task:hook", true],
             ["scheduled-task:off", false],
             ["scheduled-task:on", true],
           ],
@@ -471,15 +474,85 @@ describe("BotMove", () => {
         );
         assert.deepEqual(homeMemories.map((entry) => entry.slug).toSorted(), ["likes-tea", "trip"]);
         // Its tasks run here again, its memory review among them.
-        for (const id of ["scheduled-task:on", botMemoryReviewTaskId(bot.id)]) {
+        for (const id of [
+          "scheduled-task:on",
+          "scheduled-task:hook",
+          botMemoryReviewTaskId(bot.id),
+        ]) {
           assert.isTrue(a.host.tasks.get(id)?.enabled, id);
         }
+        assert.isFalse(a.host.tasks.get("scheduled-task:off")?.enabled);
+        assert.isTrue([...b.host.tasks.values()].every((entry) => !entry.enabled));
         yield* assertRefusesWrites(b, back);
         // The copy the return replaced is kept beside the move, once.
         const aDir = yield* a.run(Effect.map(ServerConfig.ServerConfig, (c) => c.botsDir));
         assert.isTrue(
           yield* fs.exists(path.join(aDir, ".moves", back.home!.moveId, "previous", "bot.json")),
         );
+      }),
+    ),
+  );
+
+  it.effect("keeps the copy a return replaced only for the newest move, and for a week", () =>
+    withNetwork(({ a, b }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const bot = yield* seedBot(a);
+        const movesDir = path.join(
+          yield* a.run(Effect.map(ServerConfig.ServerConfig, (c) => c.botsDir)),
+          ".moves",
+        );
+        yield* move(a, { id: bot.id, environmentId: b.id });
+        yield* move(b, { id: bot.id, environmentId: a.id });
+        yield* move(a, { id: bot.id, environmentId: b.id });
+        const back = yield* move(b, { id: bot.id, environmentId: a.id });
+        assert.deepEqual(yield* fs.readDirectory(movesDir), [back.home!.moveId]);
+
+        yield* TestClock.adjust(Duration.days(8));
+        yield* a.run(Effect.flatMap(BotMove.BotMove, (moves) => moves.start_()));
+        // The sweep's file work runs on the real clock, while the test clock stands still.
+        const swept = yield* fs.readDirectory(movesDir).pipe(
+          Effect.repeat({
+            until: (names) => names.length === 0,
+            schedule: Schedule.spaced(Duration.millis(10)),
+          }),
+          Effect.timeoutOption(Duration.seconds(5)),
+          TestClock.withLive,
+        );
+        assert.deepEqual(Option.getOrUndefined(swept), []);
+      }),
+    ),
+  );
+
+  it.effect("drops the thread an arrival left halfway once the bot arrives by a later move", () =>
+    withNetwork(({ a, b }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const bot = yield* seedBot(a);
+        const stale = path.join(
+          yield* b.run(Effect.map(ServerConfig.ServerConfig, (c) => c.botsDir)),
+          ".moves",
+          "bot-move-stale",
+        );
+        const staleThread = ThreadId.make("thread:import:stale");
+        yield* fs.makeDirectory(path.join(stale, "incoming"), { recursive: true });
+        yield* fs.writeFileString(
+          path.join(stale, "arrival.json"),
+          JSON.stringify({
+            botId: bot.id,
+            threadId: staleThread,
+            startedAt: "1970-01-01T00:00:00.000Z",
+          }),
+        );
+        b.host.threads.set(staleThread, { handoff: undefined, messages: [] });
+
+        yield* TestClock.adjust(Duration.minutes(1));
+        yield* move(a, { id: bot.id, environmentId: b.id });
+        assert.isFalse(b.host.threads.has(staleThread));
+        assert.isFalse(yield* fs.exists(stale));
+        assert.isTrue(b.host.threads.has((yield* getBot(b, bot.id))!.mainThreadId!));
       }),
     ),
   );
