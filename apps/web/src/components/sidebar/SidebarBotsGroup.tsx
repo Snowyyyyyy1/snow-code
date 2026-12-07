@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { sortBots } from "@t3tools/client-runtime/bots";
+import { listedBots } from "@t3tools/client-runtime/bots";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { Bot, BotGroup, EnvironmentId } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
@@ -28,7 +28,11 @@ type SidebarBotRow =
   | { readonly kind: "bot"; readonly environmentId: EnvironmentId; readonly bot: Bot }
   | { readonly kind: "group"; readonly environmentId: EnvironmentId; readonly group: BotGroup };
 
-function useSidebarBotRows(): ReadonlyArray<SidebarBotRow> {
+/** The rows the Bots group shows, and the main threads of bots that moved to another computer. */
+function useSidebarBots(): {
+  readonly rows: ReadonlyArray<SidebarBotRow>;
+  readonly movedMainThreadKeys: ReadonlyArray<string>;
+} {
   const { environments } = useEnvironments();
   const connectedIds = environments.flatMap((environment) =>
     environment.connection.phase === "connected" && environment.serverConfig !== null
@@ -38,10 +42,14 @@ function useSidebarBotRows(): ReadonlyArray<SidebarBotRow> {
   const results = useAtomValue(sidebarBotsAtom(environmentIdsKey(connectedIds)));
   const groupResults = useAtomValue(sidebarBotGroupsAtom(environmentIdsKey(connectedIds)));
   const rows: Array<SidebarBotRow> = [];
+  const movedMainThreadKeys: Array<string> = [];
   results.forEach((result, index) => {
+    const environmentId = connectedIds[index]!;
     const bots = AsyncResult.getOrElse(result, () => null)?.bots ?? [];
-    for (const bot of sortBots(bots)) {
-      rows.push({ kind: "bot", environmentId: connectedIds[index]!, bot });
+    for (const bot of listedBots(bots)) rows.push({ kind: "bot", environmentId, bot });
+    for (const bot of bots) {
+      if (bot.home === undefined || bot.mainThreadId === null) continue;
+      movedMainThreadKeys.push(scopedThreadKey(scopeThreadRef(environmentId, bot.mainThreadId)));
     }
   });
   groupResults.forEach((result, index) => {
@@ -50,7 +58,7 @@ function useSidebarBotRows(): ReadonlyArray<SidebarBotRow> {
       rows.push({ kind: "group", environmentId: connectedIds[index]!, group });
     }
   });
-  return rows;
+  return { rows, movedMainThreadKeys };
 }
 
 const rowThreadId = (row: SidebarBotRow) =>
@@ -58,14 +66,17 @@ const rowThreadId = (row: SidebarBotRow) =>
 
 /** Keys of the threads the Bots group lists, so the thread list does not list them again. */
 export function useSidebarBotThreadKeys(): ReadonlySet<string> {
-  return new Set(
-    useSidebarBotRows().flatMap((row) => {
+  const { rows, movedMainThreadKeys } = useSidebarBots();
+  // A moved bot's main thread here is its read-only copy, so it is not listed either.
+  return new Set([
+    ...movedMainThreadKeys,
+    ...rows.flatMap((row) => {
       const threadId = rowThreadId(row);
       return threadId === null
         ? []
         : [scopedThreadKey(scopeThreadRef(row.environmentId, threadId))];
     }),
-  );
+  ]);
 }
 
 /**
@@ -76,7 +87,7 @@ export function SidebarBotsGroup({ activeThreadKey }: { readonly activeThreadKey
   const gt = useGT();
   const [expanded, setExpanded] = useState(true);
   const activities = useBotActivities();
-  const rows = useSidebarBotRows();
+  const { rows } = useSidebarBots();
   if (rows.length === 0) return null;
   return (
     <div role="group" aria-label={gt`Bots`} className="mb-1">

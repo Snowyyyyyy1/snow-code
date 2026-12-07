@@ -604,6 +604,19 @@ export const layer = Layer.effect(
     // Optional so hosts without bots, tests included, build the service without one.
     const botThreads = Option.getOrUndefined(yield* Effect.serviceOption(BotThreads.BotThreads));
     const runGate = Option.getOrUndefined(yield* Effect.serviceOption(ScheduledTaskRunGate));
+    /** A bot that moved to another environment runs its tasks there; its copy here keeps them off. */
+    const refuseMovedBot = Effect.fnUntraced(function* (
+      botId: BotId | null | undefined,
+      taskId: ScheduledTaskId | undefined,
+    ) {
+      if (botThreads === undefined || botId == null) return;
+      const bot = yield* botThreads.get(botId);
+      if (bot?.home === undefined) return;
+      return yield* taskError(
+        `${bot.displayName} runs on ${bot.home.label} now, so its tasks run there.`,
+        taskId === undefined ? {} : { taskId },
+      );
+    });
     // A folder that is not a Git repository, Scratch included, cannot hold a worktree.
     // Checked at fire time too: rows saved before this fallback, or whose folder has
     // since stopped being a repository, still carry a worktree strategy. Selected tracked
@@ -1409,6 +1422,7 @@ export const layer = Layer.effect(
           return { task: active, threadId: null, dispatchFailed: false };
         }
         const threadMode = scheduledTaskThreadMode(active);
+        yield* refuseMovedBot(active.botId, active.id);
         // A deleted bot leaves its tasks to run as plain ones.
         const bot =
           botThreads === undefined || active.botId === undefined
@@ -2126,6 +2140,7 @@ export const layer = Layer.effect(
         input.workspaceStrategy,
       );
       const botId = input.botId === undefined ? existingTask?.botId : input.botId;
+      yield* refuseMovedBot(botId, input.id);
       const scheduleUnchanged =
         existingTask !== null &&
         existingTask.enabled === input.enabled &&
@@ -2175,6 +2190,7 @@ export const layer = Layer.effect(
     )(function* (input) {
       const existing = yield* loadTask(input.id);
       if (existing.enabled === input.enabled) return { task: existing };
+      if (input.enabled) yield* refuseMovedBot(existing.botId, input.id);
       if (
         input.enabled &&
         existing.schedule.type === "webhook" &&

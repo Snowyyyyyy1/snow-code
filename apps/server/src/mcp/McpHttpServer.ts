@@ -1399,7 +1399,9 @@ export const layerProjectRegistration = toolkitRegistration(ProjectToolkit, Proj
 
 export const layerMemoryToolkit = toolkitRegistration(MemoryToolkit, MemoryHandlers.layer);
 
-const layerBotsToolkit = toolkitRegistration(BotsToolkit, BotsHandlers.layer);
+const layerBotsToolkit = toolkitRegistration(BotsToolkit, BotsHandlers.layer).pipe(
+  Layer.provide(PendingUploadOwners.layer),
+);
 
 // Reports may name any tool this server advertises, read when a report arrives.
 

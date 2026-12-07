@@ -148,6 +148,7 @@ import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as BotImport from "./bots/BotImport.ts";
 import * as BotMemoryStore from "./bots/BotMemoryStore.ts";
 import * as BotGroups from "./bots/BotGroups.ts";
+import * as BotMove from "./bots/BotMove.ts";
 import * as BotService from "./bots/BotService.ts";
 import * as TelegramChannel from "./bots/channels/TelegramChannel.ts";
 import * as BotStore from "./bots/BotStore.ts";
@@ -1982,6 +1983,7 @@ export const layerWsRpc = (
       const botMemories = yield* BotMemoryStore.BotMemoryStore;
       const botImport = yield* BotImport.BotImport;
       const botService = yield* BotService.BotService;
+      const botMove = yield* BotMove.BotMove;
       const botGroups = yield* BotGroups.BotGroups;
       const telegramChannel = yield* TelegramChannel.TelegramChannel;
       const workflows = yield* Workflows.Workflows;
@@ -3127,7 +3129,7 @@ export const layerWsRpc = (
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(scheduledTasks.rotateWebhookToken(input)),
           ),
-        [WS_METHODS.botsList]: (_input) => Effect.map(botStore.list, (bots) => ({ bots })),
+        [WS_METHODS.botsList]: (_input) => Effect.map(botStore.listAll, (bots) => ({ bots })),
         [WS_METHODS.botsSubscribe]: (_input) =>
           botStore.streamChanges.pipe(Stream.map((bots) => ({ bots }))),
         [WS_METHODS.botsGet]: (input) => Effect.map(botStore.get(input.id), (bot) => ({ bot })),
@@ -3137,6 +3139,9 @@ export const layerWsRpc = (
           Effect.map(botService.update(input), (bot) => ({ bot })),
         [WS_METHODS.botsDelete]: (input) =>
           Effect.as(botService.delete(input.id), { id: input.id }),
+        [WS_METHODS.botsMove]: (input) => Effect.map(botMove.move(input), (bot) => ({ bot })),
+        [WS_METHODS.botsKeepHere]: (input) =>
+          Effect.map(botMove.keepHere(input.id), (bot) => ({ bot })),
         [WS_METHODS.botsMemoryList]: (input) =>
           Effect.map(botMemories.list(input.botId), (entries) => ({ entries })),
         [WS_METHODS.botsMemoryWrite]: (input) =>
@@ -4699,6 +4704,7 @@ export const layer = Layer.unwrap(
     const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const botMove = yield* BotMove.BotMove;
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
       "GET",
@@ -4785,6 +4791,7 @@ export const layer = Layer.unwrap(
               Layer.provide(Layer.succeed(PeerThreadRelay.PeerThreadRelay, peerThreadRelay)),
               Layer.provide(Layer.succeed(PeerClientPairing.PeerClientPairing, peerClientPairing)),
               Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
+              Layer.provide(Layer.succeed(BotMove.BotMove, botMove)),
               Layer.provide(
                 SourceControlDiscovery.layer.pipe(
                   Layer.provide(

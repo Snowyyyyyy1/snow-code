@@ -32,6 +32,7 @@ import { ScrollArea } from "../ui/scroll-area";
 import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { BotAvatar } from "./BotAvatar";
+import { BotHomeSection } from "./BotHomeSection";
 import { BotInspectorCapabilitiesView } from "./BotInspectorCapabilitiesView";
 import { BotInspectorIdentityView } from "./BotInspectorIdentityView";
 import { BotInspectorMemoriesView } from "./BotInspectorMemoriesView";
@@ -276,6 +277,7 @@ export function BotInspectorPanel({
       <ScrollArea className="min-h-0 flex-1">
         {section === "overview" ? (
           <div className="space-y-4 p-3" data-testid="bot-inspector-overview">
+            <BotHomeSection environmentId={environmentId} bot={bot} />
             <InspectorGroup title={gt`Identity & Brain`}>
               <InspectorRow
                 icon={<SlidersHorizontalIcon className="size-3.5" />}

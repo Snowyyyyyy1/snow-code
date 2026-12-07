@@ -501,6 +501,9 @@ import {
   BotGroupMutationResult,
   BotGroupUpdateInput,
   BotImportInput,
+  BotKeepHereInput,
+  BotMoveError,
+  BotMoveInput,
   BotImportResult,
   BotListInput,
   BotListResult,
@@ -763,6 +766,8 @@ export const WS_METHODS = {
   botsCreate: "bots.create",
   botsUpdate: "bots.update",
   botsDelete: "bots.delete",
+  botsMove: "bots.move",
+  botsKeepHere: "bots.keepHere",
   botsMemoryList: "bots.memory.list",
   botsMemoryWrite: "bots.memory.write",
   botsMemoryDelete: "bots.memory.delete",
@@ -2820,6 +2825,18 @@ const WsBotsDeleteRpc = Rpc.make(WS_METHODS.botsDelete, {
   error: Schema.Union([BotError, EnvironmentAuthorizationError]),
 });
 
+const WsBotsMoveRpc = Rpc.make(WS_METHODS.botsMove, {
+  payload: BotMoveInput,
+  success: BotMutationResult,
+  error: Schema.Union([BotMoveError, BotError, EnvironmentAuthorizationError]),
+});
+
+const WsBotsKeepHereRpc = Rpc.make(WS_METHODS.botsKeepHere, {
+  payload: BotKeepHereInput,
+  success: BotMutationResult,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
 const WsBotsMemoryListRpc = Rpc.make(WS_METHODS.botsMemoryList, {
   payload: BotMemoryListInput,
   success: BotMemoryListResult,
@@ -3027,6 +3044,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsCreateRpc,
   WsBotsUpdateRpc,
   WsBotsDeleteRpc,
+  WsBotsMoveRpc,
+  WsBotsKeepHereRpc,
   WsBotsMemoryListRpc,
   WsBotsMemoryWriteRpc,
   WsBotsMemoryDeleteRpc,

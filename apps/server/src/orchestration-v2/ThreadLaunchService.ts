@@ -3,6 +3,8 @@ import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
+  BotError,
+  botOwnerIdFromThreadTags,
   CommandId,
   type ChatAttachment,
   type MessageId,
@@ -1513,6 +1515,22 @@ const make = Effect.gen(function* () {
               normalized.runtimeMode,
             ),
           };
+      // A bot that moved to another environment starts its threads there.
+      const ownerId = botOwnerIdFromThreadTags(input.tags);
+      if (Option.isSome(botStore) && ownerId !== undefined) {
+        const owner = (yield* botStore.value.listAll).find((bot) => bot.id === ownerId);
+        if (owner?.home !== undefined) {
+          return yield* mapError(
+            input,
+            "resolve-project",
+          )(
+            new BotError({
+              message: `${owner.displayName} runs on ${owner.home.label} now. Start its threads there.`,
+              botId: owner.id,
+            }),
+          );
+        }
+      }
       yield* ProjectCloneTracker.rejectCommandsDuringClone(cloneTracker, {
         type: "thread.create",
         projectId: input.projectId,

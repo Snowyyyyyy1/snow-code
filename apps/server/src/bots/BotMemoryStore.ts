@@ -289,34 +289,36 @@ const make = Effect.gen(function* () {
         );
       }
       return yield* writeLock.withPermits(1)(
-        Effect.gen(function* () {
-          yield* bots.get(botId);
-          const current = yield* listEntries(botId);
-          const created = !current.some((existing) => sameKey(existing, entry));
-          if (!created && options?.createOnly === true)
-            return yield* failure(botId, `Memory ${keyLabel(entry)} already exists.`);
-          if (created && current.length >= MAX_MEMORY_ENTRIES_PER_BOT) {
-            return yield* failure(
-              botId,
-              `The bot already has ${MAX_MEMORY_ENTRIES_PER_BOT} memories. Delete or merge some first.`,
-            );
-          }
-          const index = renderIndex([
-            ...current.filter((existing) => !sameKey(existing, entry)),
-            entry,
-          ]);
-          yield* indexWithinCap(botId, index);
-          const { updatedAt: _updatedAt, source: _source, pinned, ...fields } = entry;
-          const saved: BotMemoryEntry = {
-            ...fields,
-            ...(pinned === true ? { pinned: true } : {}),
-            updatedAt: DateTime.formatIso(yield* DateTime.now),
-            ...(options?.source === undefined ? {} : { source: options.source }),
-          };
-          yield* writeFile(botId, entryPath(botId, saved), renderEntryFile(saved));
-          yield* syncIndexFile(botId, index);
-          return { entry: saved, created };
-        }),
+        bots.whileHome(
+          botId,
+          Effect.gen(function* () {
+            const current = yield* listEntries(botId);
+            const created = !current.some((existing) => sameKey(existing, entry));
+            if (!created && options?.createOnly === true)
+              return yield* failure(botId, `Memory ${keyLabel(entry)} already exists.`);
+            if (created && current.length >= MAX_MEMORY_ENTRIES_PER_BOT) {
+              return yield* failure(
+                botId,
+                `The bot already has ${MAX_MEMORY_ENTRIES_PER_BOT} memories. Delete or merge some first.`,
+              );
+            }
+            const index = renderIndex([
+              ...current.filter((existing) => !sameKey(existing, entry)),
+              entry,
+            ]);
+            yield* indexWithinCap(botId, index);
+            const { updatedAt: _updatedAt, source: _source, pinned, ...fields } = entry;
+            const saved: BotMemoryEntry = {
+              ...fields,
+              ...(pinned === true ? { pinned: true } : {}),
+              updatedAt: DateTime.formatIso(yield* DateTime.now),
+              ...(options?.source === undefined ? {} : { source: options.source }),
+            };
+            yield* writeFile(botId, entryPath(botId, saved), renderEntryFile(saved));
+            yield* syncIndexFile(botId, index);
+            return { entry: saved, created };
+          }),
+        ),
       );
     },
   );
@@ -325,18 +327,21 @@ const make = Effect.gen(function* () {
     function* (botId, key) {
       yield* requireSlug(botId, key);
       yield* writeLock.withPermits(1)(
-        Effect.gen(function* () {
-          yield* fs
-            .remove(entryPath(botId, key))
-            .pipe(
-              Effect.mapError((cause) =>
-                cause.reason._tag === "NotFound"
-                  ? failure(botId, `Memory ${keyLabel(key)} does not exist.`)
-                  : failure(botId, "The memory could not be deleted.", cause),
-              ),
-            );
-          yield* syncIndexFile(botId, renderIndex(yield* listEntries(botId)));
-        }),
+        bots.whileHome(
+          botId,
+          Effect.gen(function* () {
+            yield* fs
+              .remove(entryPath(botId, key))
+              .pipe(
+                Effect.mapError((cause) =>
+                  cause.reason._tag === "NotFound"
+                    ? failure(botId, `Memory ${keyLabel(key)} does not exist.`)
+                    : failure(botId, "The memory could not be deleted.", cause),
+                ),
+              );
+            yield* syncIndexFile(botId, renderIndex(yield* listEntries(botId)));
+          }),
+        ),
       );
     },
   );

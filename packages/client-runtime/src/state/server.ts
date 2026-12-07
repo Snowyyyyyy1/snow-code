@@ -2605,6 +2605,18 @@ export function createServerEnvironmentAtoms<R, E>(
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),
+    moveBot: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:move",
+      tag: WS_METHODS.botsMove,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    keepBotHere: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:keep-here",
+      tag: WS_METHODS.botsKeepHere,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
     writeBotMemory: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:bots:memory-write",
       tag: WS_METHODS.botsMemoryWrite,

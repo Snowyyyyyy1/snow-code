@@ -5,7 +5,7 @@ import {
   botLiveItemActivity,
   botThreadActivity,
 } from "@t3tools/client-runtime/bot-activity";
-import { sortBots, threadBot } from "@t3tools/client-runtime/bots";
+import { listedBots, threadBot } from "@t3tools/client-runtime/bots";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import {
   type EnvironmentThreadShell,
@@ -26,18 +26,22 @@ import { useEnvironmentQuery } from "./query";
 import { serverEnvironment } from "./server";
 import { environmentThreadDetails, environmentThreadShells } from "./threads";
 
-/** The environment's bots, primary first, or null until they load. */
-export function useEnvironmentBots(environmentId: EnvironmentId | null): ReadonlyArray<Bot> | null {
-  const bots = useEnvironmentQuery(
+function useEnvironmentBotRecords(environmentId: EnvironmentId | null) {
+  return useEnvironmentQuery(
     environmentId === null ? null : serverEnvironment.botsLive({ environmentId, input: {} }),
   ).data?.bots;
-  return bots === undefined ? null : sortBots(bots);
 }
 
-/** The bot a server thread is tagged with, or null. */
+/** The bots that run on the environment, primary first, or null until they load. */
+export function useEnvironmentBots(environmentId: EnvironmentId | null): ReadonlyArray<Bot> | null {
+  const bots = useEnvironmentBotRecords(environmentId);
+  return bots === undefined ? null : listedBots(bots);
+}
+
+/** The bot a server thread is tagged with, or null; a bot that moved away is its read-only copy. */
 export function useThreadBot(threadRef: ScopedThreadRef | null): Bot | null {
   const tags = useThreadShell(threadRef)?.source.tags;
-  const bots = useEnvironmentBots(tags?.length ? (threadRef?.environmentId ?? null) : null);
+  const bots = useEnvironmentBotRecords(tags?.length ? (threadRef?.environmentId ?? null) : null);
   return threadBot(bots, tags);
 }
 

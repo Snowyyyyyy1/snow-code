@@ -4,6 +4,7 @@ import {
   type Bot,
   BotId,
   botThreadTag,
+  EnvironmentId,
   type MessageId,
   type OrchestrationV2ServerCommand,
   ProviderInstanceId,
@@ -232,6 +233,55 @@ it.effect("a bot's continue task without a thread runs in the bot's main thread"
     );
   }),
 );
+
+it.effect("a bot that runs on another computer now keeps its tasks here off", () => {
+  const bots: Array<Bot> = [bot(BOT_ID)];
+  return Effect.gen(function* () {
+    const sentTo = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
+    yield* withService(
+      ({ service }) =>
+        Effect.gen(function* () {
+          const { task } = yield* service.upsert(
+            yield* taskInput("moved", { threadMode: "continue" }),
+          );
+          bots[0] = {
+            ...bot(BOT_ID),
+            home: {
+              state: "moved",
+              moveId: "bot-move-1",
+              environmentId: EnvironmentId.make("env-mini"),
+              label: "mini",
+              since: "2026-12-07T00:00:00.000Z",
+            },
+          };
+          yield* Effect.exit(service.runNow({ id: task.id }));
+          expect(yield* Ref.get(sentTo)).toEqual([]);
+          // Pausing stays possible: the move itself pauses them.
+          yield* service.setEnabled({ id: task.id, enabled: false });
+          const enabling = yield* service
+            .setEnabled({ id: task.id, enabled: true })
+            .pipe(Effect.flip);
+          expect(enabling.message).toBe("Scout runs on mini now, so its tasks run there.");
+          const saving = yield* service
+            .upsert(yield* taskInput("moved", { threadMode: "continue" }))
+            .pipe(Effect.flip);
+          expect(saving.message).toBe("Scout runs on mini now, so its tasks run there.");
+          const creating = yield* service.upsert(yield* taskInput("new")).pipe(Effect.flip);
+          expect(creating.message).toBe("Scout runs on mini now, so its tasks run there.");
+          expect((yield* service.list()).tasks.map((entry) => entry.enabled)).toEqual([false]);
+        }),
+      {
+        bots,
+        threads: {
+          sendToThread: (input) =>
+            Ref.update(sentTo, (all) => [...all, input.threadId]).pipe(
+              Effect.as({ run: { id: "run:main", status: "queued" } } as never),
+            ),
+        },
+      },
+    );
+  });
+});
 
 it.effect("an edit keeps the task's bot unless it names another or none", () =>
   withService(

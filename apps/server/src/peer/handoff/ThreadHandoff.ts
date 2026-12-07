@@ -1,13 +1,13 @@
 import {
   CommandId,
   type EnvironmentId,
+  isBotMoveId,
   isMovedThreadId,
   linkOriginIsFenced,
   type OrchestratorMcpFailure,
   ThreadHandoffError,
   type OrchestrationV2AppThread,
   type OrchestrationV2ThreadHandoff,
-  type OrchestratorMcpImportedMessage,
   type ProjectId,
   type RuntimeMode,
   type ThreadHandoffOption,
@@ -26,13 +26,10 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
-import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
@@ -44,8 +41,9 @@ import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
-import * as PeerTransport from "../PeerTransport.ts";
+import { uploadToPeer } from "../PeerUpload.ts";
 import * as HandoffGit from "./HandoffGit.ts";
+import { movableConversation } from "./movableConversation.ts";
 
 /** What the thread there starts with, unless the move names its own. */
 const DEFAULT_CONTINUATION =
@@ -268,42 +266,15 @@ const make = Effect.gen(function* () {
 
   /** The conversation as the thread there will see it. */
   const conversation = (threadId: ThreadId) =>
-    threads
-      .getThreadRecords(threadId, ["messages"], {
-        messageRoles: ["user", "assistant"],
-        recentMessageLimit: 2_000,
-      })
-      .pipe(
-        Effect.map((records) => {
-          const messages: Array<OrchestratorMcpImportedMessage> = [];
-          let bytes = 0;
-          for (const message of records.messages.toReversed()) {
-            if (
-              message.streaming ||
-              message.notification !== undefined ||
-              message.delegatedCompletion !== undefined ||
-              message.text.trim() === ""
-            )
-              continue;
-            const imported = {
-              role: message.role === "user" ? ("user" as const) : ("assistant" as const),
-              text: message.text.slice(0, 200_000),
-              createdAt: DateTime.formatIso(message.createdAt),
-            };
-            bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
-            if (bytes > 4 * 1024 * 1024) break;
-            messages.push(imported);
-          }
-          return messages.reverse();
-        }),
-        Effect.mapError(
-          () =>
-            new ThreadHandoffError({
-              reason: "failed",
-              message: "The conversation could not be read.",
-            }),
-        ),
-      );
+    movableConversation(threads, threadId).pipe(
+      Effect.mapError(
+        () =>
+          new ThreadHandoffError({
+            reason: "failed",
+            message: "The conversation could not be read.",
+          }),
+      ),
+    );
 
   /** Uploads the bundle there through its signed upload route. */
   const upload = Effect.fn("ThreadHandoff.upload")(function* (
@@ -311,23 +282,6 @@ const make = Effect.gen(function* () {
     environmentId: EnvironmentId,
     packed: HandoffGit.HandoffPackage,
   ) {
-    const prepared = yield* forwarding
-      .call(scope, AttachmentToolkit.tools.t3_attachment_prepare_upload, environmentId, {
-        upload: {
-          type: "file",
-          name: `${packed.snapshot.slice(0, 12)}.bundle`,
-          mimeType: "application/x-git-bundle",
-          sizeBytes: packed.bundleBytes,
-        },
-      })
-      .pipe(Effect.mapError(fromRemote));
-    const resolved = yield* links
-      .resolve(environmentId)
-      .pipe(
-        Effect.mapError(
-          (error) => new ThreadHandoffError({ reason: "failed", message: error.message }),
-        ),
-      );
     const bytes = yield* fileSystem.readFile(packed.bundlePath).pipe(
       Effect.mapError(
         () =>
@@ -337,39 +291,21 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
-    const client = yield* PeerTransport.httpClientFor(
-      httpClient,
-      resolved.url,
-      resolved.hostKeyPin,
+    return yield* uploadToPeer({
+      scope,
+      environmentId,
+      name: `${packed.snapshot.slice(0, 12)}.bundle`,
+      mimeType: "application/x-git-bundle",
+      bytes,
+    }).pipe(
+      Effect.provideService(PeerForwarding.PeerForwarding, forwarding),
+      Effect.provideService(PeerLinks.PeerLinks, links),
+      Effect.provideService(HttpClient.HttpClient, httpClient),
+      Effect.mapError(
+        (error) =>
+          new ThreadHandoffError({ reason: "failed", message: error.message, cause: error }),
+      ),
     );
-    const response = yield* client
-      .execute(
-        HttpClientRequest.post(`${resolved.url}${prepared.relativeUrl}`).pipe(
-          HttpClientRequest.setBody(HttpBody.uint8Array(bytes, "application/x-git-bundle")),
-        ),
-      )
-      .pipe(
-        Effect.mapError(
-          (error) =>
-            new ThreadHandoffError({
-              reason: "failed",
-              message: PeerTransport.isPinMismatch(error)
-                ? PeerTransport.pinFailure(resolved.url).message
-                : "The linked environment stopped answering mid-upload.",
-            }),
-        ),
-      );
-    if (response.status !== 204) {
-      // The route answers a refusal with its reason as text.
-      const detail = (yield* response.text.pipe(Effect.orElseSucceed(() => ""))).trim();
-      return yield* new ThreadHandoffError({
-        reason: "failed",
-        message: `The linked environment refused the upload (HTTP ${response.status})${
-          detail === "" ? "." : `: ${detail.slice(0, 300)}`
-        }`,
-      });
-    }
-    return prepared.attachmentId;
   });
 
   /** The move itself, from `departing`: package, send, import, then mark departed. */
@@ -554,6 +490,8 @@ const make = Effect.gen(function* () {
       recovering.delete(threadId);
       return handoff;
     }
+    // A bot's main thread moves with its bot, which settles the move itself.
+    if (isBotMoveId(handoff.handoffId)) return handoff;
     const { handoffId } = handoff;
     if (departing.has(handoffId)) return undefined;
     departing.add(handoffId);

@@ -101,6 +101,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.botsCreate]: AuthSettingsWriteScope,
   [WS_METHODS.botsUpdate]: AuthSettingsWriteScope,
   [WS_METHODS.botsDelete]: AuthSettingsWriteScope,
+  [WS_METHODS.botsMove]: AuthSettingsWriteScope,
+  [WS_METHODS.botsKeepHere]: AuthSettingsWriteScope,
   [WS_METHODS.botsMemoryWrite]: AuthSettingsWriteScope,
   [WS_METHODS.botsMemoryDelete]: AuthSettingsWriteScope,
   // Imports read a path on the server and write the bot's persona, rules and memories.

@@ -12,6 +12,7 @@ import {
   type BotUpdateInput,
   type ModelSelection,
   botIdFromThreadTags,
+  botRunsHere,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -25,6 +26,14 @@ export function sortBots(bots: ReadonlyArray<Bot>): ReadonlyArray<Bot> {
       Number(right.primary) - Number(left.primary) ||
       left.displayName.localeCompare(right.displayName),
   );
+}
+
+/**
+ * The bots that run on their environment, sorted. A bot that moved to another computer leaves
+ * a read-only copy behind, which lists and pickers leave out so each bot shows once.
+ */
+export function listedBots(bots: ReadonlyArray<Bot>): ReadonlyArray<Bot> {
+  return sortBots(bots.filter(botRunsHere));
 }
 
 /** The bot a thread's `bot:` tag names, if the environment still has it. */

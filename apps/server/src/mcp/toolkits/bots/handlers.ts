@@ -13,11 +13,17 @@ import {
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 
+import { deletePendingAttachment } from "../../../assets/AttachmentUpload.ts";
+import * as PendingUploadOwners from "../../../assets/PendingUploadOwners.ts";
+import { resolveAttachmentPathById } from "../../../attachmentStore.ts";
 import * as BotConsultAnswers from "../../../bots/BotConsultAnswers.ts";
+import * as BotMove from "../../../bots/BotMove.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import { saveBotSkill } from "../../../bots/BotSkills.ts";
 import * as BotStore from "../../../bots/BotStore.ts";
+import * as ServerConfig from "../../../config.ts";
 import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -50,6 +56,32 @@ const CONSULT_RUNTIME_MODE_CEILING: RuntimeMode = "auto";
 
 const lowerRuntimeMode = (left: RuntimeMode, right: RuntimeMode) =>
   isRuntimeModeAbove(left, right) ? right : left;
+
+/** A caller's pending upload, read once: it is gone after this, whatever the import does. */
+const takePendingUpload = Effect.fn("BotTools.takePendingUpload")(function* (
+  attachmentId: string,
+  owner: string,
+) {
+  const owners = yield* PendingUploadOwners.PendingUploadOwners;
+  const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+  const fs = yield* FileSystem.FileSystem;
+  const unusable = (message: string) =>
+    new OrchestratorMcpFailure({ code: "invalid_request", message });
+  if (!owners.owns(attachmentId, owner)) {
+    return yield* unusable("Only the caller that prepared a pending upload can import it.");
+  }
+  const file = resolveAttachmentPathById({ attachmentsDir, attachmentId });
+  if (file === null) return yield* unusable("The bot's upload was not found. Move it again.");
+  return yield* fs.readFile(file).pipe(
+    Effect.mapError(() => unusable("The bot's upload could not be read. Move it again.")),
+    Effect.ensuring(
+      deletePendingAttachment(attachmentId).pipe(
+        Effect.ignore,
+        Effect.andThen(owners.forget(attachmentId)),
+      ),
+    ),
+  );
+});
 
 interface RelayCaller {
   readonly caller: Caller;
@@ -328,5 +360,43 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
         );
       return { quiet: true };
     }),
+  ),
+  t3_bot_import: McpToolAccess.startsThreads(
+    () => ({}),
+    (input, { runtimeMode, interactionMode, linkOrigin }) =>
+      Effect.gen(function* () {
+        // The receiving half of a bot's move, which only arrives over a link from its main thread.
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const sender = scope.client?.senderThread;
+        if (scope.client?.linked !== true || sender === undefined) {
+          return yield* denied("Only a linked environment moving a bot here can import one.");
+        }
+        if (
+          sender.environmentId !== input.source.environmentId ||
+          sender.threadId !== input.source.threadId
+        ) {
+          return yield* denied("A bot moves here only from the main thread that runs it.");
+        }
+        const bundle = yield* takePendingUpload(
+          input.bundle.attachmentId,
+          McpInvocationContext.pendingUploadOwner(scope),
+        );
+        const moves = yield* BotMove.BotMove;
+        return yield* moves
+          .arrive(input, bundle, {
+            environmentId: sender.environmentId,
+            label: linkOrigin?.label ?? scope.client.label,
+            runtimeMode,
+            interactionMode,
+            linkOrigin,
+          })
+          .pipe(
+            Effect.mapError(
+              (error) =>
+                new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),
+            ),
+          );
+      }),
+    "stamped",
   ),
 });

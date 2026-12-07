@@ -104,6 +104,7 @@ import * as ProviderHostPathWatcher from "./provider/ProviderHostPathWatcher.ts"
 import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrideSweep.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as McpHttpServer from "./mcp/McpHttpServer.ts";
+import * as BotMovePeer from "./peer/BotMovePeer.ts";
 import * as PeerForwarding from "./peer/PeerForwarding.ts";
 import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
@@ -139,6 +140,8 @@ import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as BotImport from "./bots/BotImport.ts";
 import * as BotMemoryStore from "./bots/BotMemoryStore.ts";
 import * as BotRecall from "./bots/BotRecall.ts";
+import * as BotMove from "./bots/BotMove.ts";
+import * as BotMoveHost from "./bots/BotMoveHost.ts";
 import * as BotService from "./bots/BotService.ts";
 import * as BotGroupStore from "./bots/BotGroupStore.ts";
 import * as BotGroups from "./bots/BotGroups.ts";
@@ -1045,6 +1048,8 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.effectDiscard(
     ThreadHandoff.ThreadHandoff.pipe(Effect.flatMap((handoff) => handoff.start_())),
   ),
+  // Resumes bot moves a restart cut short or whose answer was lost.
+  Layer.effectDiscard(BotMove.BotMove.pipe(Effect.flatMap((moves) => moves.start_()))),
 ).pipe(
   Layer.provide(
     PullRequestReviewGuideService.layer.pipe(Layer.provide(PullRequestReviewGuides.layer)),
@@ -1056,9 +1061,18 @@ const layerMakeRoutes = Layer.mergeAll(
   // Moving a thread to a linked environment, from Settings, menus and agents,
   // and applying one moved here (t3_thread_import).
   Layer.provide(
-    Layer.merge(
+    Layer.mergeAll(
       ThreadHandoff.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
       HandoffImport.layer,
+      // Moving a bot to a linked environment, and taking one moved here (t3_bot_import).
+      BotMove.layer.pipe(
+        Layer.provide(
+          Layer.merge(
+            BotMovePeer.layer,
+            BotMoveHost.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
+          ),
+        ),
+      ),
     ).pipe(Layer.provideMerge(HandoffGit.layer)),
   ),
   // Share the service so HTTP/WS clients single-flight reads and invalidate each other's cached patches.

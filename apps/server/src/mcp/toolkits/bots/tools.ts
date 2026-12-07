@@ -1,4 +1,6 @@
 import {
+  BotArrivalInput,
+  BotArrivalResult,
   BotCreateInput,
   BotId,
   OrchestratorMcpFailure,
@@ -12,7 +14,9 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
+import * as PendingUploadOwners from "../../../assets/PendingUploadOwners.ts";
 import * as BotConsultAnswers from "../../../bots/BotConsultAnswers.ts";
+import * as BotMove from "../../../bots/BotMove.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import * as BotStore from "../../../bots/BotStore.ts";
 import { BotSkillInput } from "../../../bots/BotSkills.ts";
@@ -126,10 +130,25 @@ const BotEndQuietlyTool = Tool.make("bot_end_quietly", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenUnlessBotThread);
 
+const BotImportTool = Tool.make("t3_bot_import", {
+  ...shared,
+  description:
+    "Take a bot moved here from another T3 Code environment: its files, main conversation and scheduled tasks. A retry with the same `moveId` returns the same bot.",
+  parameters: BotArrivalInput,
+  success: BotArrivalResult,
+  dependencies: [...shared.dependencies, BotMove.BotMove, PendingUploadOwners.PendingUploadOwners],
+})
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  // A linked environment moving a bot calls this; nothing else is offered it.
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly);
+
 export const BotsToolkit = Toolkit.make(
   BotCreateTool,
   BotSaveSkillTool,
   BotConsultTool,
   BotHandoffTool,
   BotEndQuietlyTool,
+  BotImportTool,
 );

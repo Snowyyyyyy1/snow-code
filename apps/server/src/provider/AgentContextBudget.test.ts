@@ -16,6 +16,7 @@ import { BotMemoryStore } from "../bots/BotMemoryStore.ts";
 import { BotRecall } from "../bots/BotRecall.ts";
 import { BotConsultAnswers } from "../bots/BotConsultAnswers.ts";
 import { BotService } from "../bots/BotService.ts";
+import { BotMove } from "../bots/BotMove.ts";
 import { BotStore } from "../bots/BotStore.ts";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import { ServerConfig } from "../config.ts";
@@ -121,6 +122,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(BotService)({}),
   Layer.mock(BotConsultAnswers)({}),
   Layer.mock(BotStore)({}),
+  Layer.mock(BotMove)({}),
   Layer.mock(VcsStatusBroadcaster)({}),
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 

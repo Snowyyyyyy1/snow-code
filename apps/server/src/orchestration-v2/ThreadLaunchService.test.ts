@@ -562,12 +562,15 @@ it.effect("a private bot's thread starts no higher than auto", () => {
     Effect.provide(
       harness.layer.pipe(
         Layer.provide(
-          Layer.mock(BotStore.BotStore)({
-            list: Effect.succeed([
-              { id: secret, private: true },
-              { id: open, private: false },
-            ] as unknown as ReadonlyArray<Bot>),
-          }),
+          Layer.mock(BotStore.BotStore)(
+            (() => {
+              const bots = Effect.succeed([
+                { id: secret, private: true },
+                { id: open, private: false },
+              ] as unknown as ReadonlyArray<Bot>);
+              return { list: bots, listAll: bots };
+            })(),
+          ),
         ),
       ),
     ),

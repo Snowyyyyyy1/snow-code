@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import {
+  EnvironmentId,
   ForwardCompatibleArray,
   IsoDateTime,
   MessageId,
@@ -181,6 +182,32 @@ export const BotChannels = Schema.Struct({
 });
 export type BotChannels = typeof BotChannels.Type;
 
+/**
+ * Where a bot runs while it is not here: another environment, reached over a peer link. While
+ * `moving`, neither copy takes writes; once `moved`, this copy is a read-only shadow. The union
+ * leaves room for another kind of owner later, such as a snapshot service.
+ */
+export const BotHomeElsewhere = Schema.Struct({
+  state: Schema.Literals(["moving", "moved"]),
+  moveId: TrimmedNonEmptyString,
+  environmentId: EnvironmentId,
+  label: Schema.String,
+  since: IsoDateTime,
+  /** The import was sent there and its answer was lost: a retry asks again. */
+  confirmingImport: Schema.optionalKey(Schema.Boolean),
+  lastError: Schema.optionalKey(Schema.String),
+});
+export type BotHomeElsewhere = typeof BotHomeElsewhere.Type;
+
+/** The move that brought the bot here, so a retried import finds it. */
+export const BotArrival = Schema.Struct({
+  moveId: TrimmedNonEmptyString,
+  environmentId: EnvironmentId,
+  label: Schema.String,
+  at: IsoDateTime,
+});
+export type BotArrival = typeof BotArrival.Type;
+
 export const Bot = Schema.Struct({
   id: BotId,
   displayName: BotDisplayName,
@@ -196,10 +223,15 @@ export const Bot = Schema.Struct({
   capabilities: BotCapabilities,
   toolPermissions: BotToolPermissions,
   channels: Schema.optionalKey(BotChannels),
+  /** Absent: this environment runs the bot. */
+  home: Schema.optionalKey(BotHomeElsewhere),
+  arrivedFrom: Schema.optionalKey(BotArrival),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
 export type Bot = typeof Bot.Type;
+
+export const botRunsHere = (bot: Pick<Bot, "home">): boolean => bot.home === undefined;
 
 export const BotListInput = Schema.Struct({});
 export type BotListInput = typeof BotListInput.Type;
@@ -322,6 +354,36 @@ export class BotError extends Schema.TaggedError<BotError>()("BotError", {
   message: Schema.String,
   botId: Schema.optional(BotId),
   cause: Schema.optional(Schema.Defect()),
+}) {}
+
+export const BotMoveInput = Schema.Struct({
+  id: BotId,
+  environmentId: EnvironmentId,
+  /** While the bot is still replying: wait for it, or stop it. Absent fails with `busy`. */
+  whenBusy: Schema.optionalKey(Schema.Literals(["wait", "stop"])),
+});
+export type BotMoveInput = typeof BotMoveInput.Type;
+
+/** Ends a move stuck on an unreachable environment and runs the bot here again. */
+export const BotKeepHereInput = Schema.Struct({ id: BotId });
+export type BotKeepHereInput = typeof BotKeepHereInput.Type;
+
+export const BotMoveFailureReason = Schema.Literals([
+  "busy",
+  "not_here",
+  "no_link",
+  "offline",
+  "outdated",
+  "conflict",
+  "too_large",
+  "failed",
+]);
+export type BotMoveFailureReason = typeof BotMoveFailureReason.Type;
+
+export class BotMoveError extends Schema.TaggedError<BotMoveError>()("BotMoveError", {
+  reason: BotMoveFailureReason,
+  message: Schema.String,
+  botId: Schema.optional(BotId),
 }) {}
 
 /** The shape BotFather issues; it goes into the Bot API's URL path, so nothing else is accepted. */

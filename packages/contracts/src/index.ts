@@ -76,6 +76,7 @@ export * from "./todo.ts";
 export * from "./directPush.ts";
 export * from "./pushGateway.ts";
 export * from "./bots.ts";
+export * from "./botMove.ts";
 export * from "./milestones.ts";
 export * from "./workflow.ts";
 export * from "./worktreeMcp.ts";

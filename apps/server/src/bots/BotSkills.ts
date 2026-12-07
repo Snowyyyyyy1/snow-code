@@ -6,6 +6,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
+import * as BotStore from "./BotStore.ts";
 
 // A memory slug's rules keep path separators and dots out of the skill's folder name too.
 const BotSkillSlug = BotMemorySlug;
@@ -38,7 +39,7 @@ const skillFile = (skill: BotSkillInput) =>
   ].join("\n");
 
 /** `skills/<slug>/SKILL.md`, the layout both a Claude plugin and the skill scanners read. */
-export const saveBotSkill = Effect.fn("BotSkills.save")(function* (botId: BotId, input: unknown) {
+const writeBotSkill = Effect.fn("BotSkills.save")(function* (botId: BotId, input: unknown) {
   const { botsDir } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -72,4 +73,13 @@ export const saveBotSkill = Effect.fn("BotSkills.save")(function* (botId: BotId,
     Effect.mapError(io),
   );
   return { slug: skill.slug, created };
+});
+
+/** Refused once the bot runs on another environment. */
+export const saveBotSkill = Effect.fn("BotSkills.saveWhileHome")(function* (
+  botId: BotId,
+  input: unknown,
+) {
+  const bots = yield* BotStore.BotStore;
+  return yield* bots.whileHome(botId, writeBotSkill(botId, input));
 });

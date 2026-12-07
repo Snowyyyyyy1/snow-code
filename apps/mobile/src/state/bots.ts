@@ -5,12 +5,13 @@ import {
   botLiveItemActivity,
   type BotActivity,
 } from "@t3tools/client-runtime/bot-activity";
-import { sortBots, threadBot } from "@t3tools/client-runtime/bots";
+import { listedBots, sortBots, threadBot } from "@t3tools/client-runtime/bots";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import {
   botIdFromThreadTags,
   botOwnerIdFromThreadTags,
+  botRunsHere,
   type Bot,
   type BotId,
   type EnvironmentId,
@@ -41,8 +42,13 @@ const environmentBotsAtom = Atom.make((get): ReadonlyArray<EnvironmentBot> => {
   return rows;
 }).pipe(Atom.withLabel("mobile:bots:all-environments"));
 
+/** The bots that run on their environment; a bot that moved away is left out. */
+const listedEnvironmentBotsAtom = Atom.make((get): ReadonlyArray<EnvironmentBot> =>
+  get(environmentBotsAtom).filter(({ bot }) => botRunsHere(bot)),
+).pipe(Atom.withLabel("mobile:bots:listed"));
+
 export function useAllEnvironmentBots(): ReadonlyArray<EnvironmentBot> {
-  return useAtomValue(environmentBotsAtom);
+  return useAtomValue(listedEnvironmentBotsAtom);
 }
 
 /** Keys of the bots' main threads, which the Bots group lists instead of the thread list. */
@@ -71,20 +77,24 @@ export function useWithoutBotMainThreads<
   );
 }
 
-/** The environment's bots, primary first, or null until they load. */
-export function useEnvironmentBots(environmentId: EnvironmentId | null): ReadonlyArray<Bot> | null {
-  const bots = useEnvironmentQuery(
+function useEnvironmentBotRecords(environmentId: EnvironmentId | null) {
+  return useEnvironmentQuery(
     environmentId === null ? null : serverEnvironment.botsLive({ environmentId, input: {} }),
   ).data?.bots;
-  return bots === undefined ? null : sortBots(bots);
 }
 
-/** The bot a thread's tags name, or null. */
+/** The bots that run on the environment, primary first, or null until they load. */
+export function useEnvironmentBots(environmentId: EnvironmentId | null): ReadonlyArray<Bot> | null {
+  const bots = useEnvironmentBotRecords(environmentId);
+  return bots === undefined ? null : listedBots(bots);
+}
+
+/** The bot a thread's tags name, or null; a bot that moved away is its read-only copy. */
 export function useThreadBot(
   environmentId: EnvironmentId | null,
   tags: ReadonlyArray<string> | undefined,
 ): Bot | null {
-  const bots = useEnvironmentBots(tags?.length ? environmentId : null);
+  const bots = useEnvironmentBotRecords(tags?.length ? environmentId : null);
   return threadBot(bots, tags);
 }
 

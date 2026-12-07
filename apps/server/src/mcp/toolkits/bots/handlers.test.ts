@@ -1,6 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { expect, it } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
 import {
   type Bot,
   type BotCreateInput,
@@ -26,7 +26,10 @@ import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import * as PendingUploadOwners from "../../../assets/PendingUploadOwners.ts";
+import { createPendingAttachmentId } from "../../../attachmentStore.ts";
 import * as BotConsultAnswers from "../../../bots/BotConsultAnswers.ts";
+import * as BotMove from "../../../bots/BotMove.ts";
 import * as BotService from "../../../bots/BotService.ts";
 import { BOT_SKILL_BODY_MAX_LENGTH, saveBotSkill } from "../../../bots/BotSkills.ts";
 import * as BotStore from "../../../bots/BotStore.ts";
@@ -755,3 +758,164 @@ it.effect("ends a scheduled run quietly only from a bot thread with a running tu
     }),
   ),
 );
+
+describe("t3_bot_import", () => {
+  const sourceEnvironment = EnvironmentId.make("environment:laptop");
+  const sourceThread = ThreadId.make("thread:lumi-main");
+  const movedBot: Bot = {
+    id: "6f1c2a52-4c4e-4d8e-9a43-1b2f9d1c0a01" as Bot["id"],
+    displayName: "Lumi",
+    avatar: { kind: "emoji", emoji: "🤖", color: "#6366f1" },
+    persona: "",
+    rules: "",
+    modelChain: [],
+    primary: false,
+    private: false,
+    mainThreadId: null,
+    capabilities: {
+      skills: "inherit",
+      mcp: "inherit",
+      tools: "inherit",
+      skillAllow: [],
+      mcpAllow: [],
+      toolAllow: [],
+    },
+    toolPermissions: {},
+    createdAt: "2026-12-07T00:00:00.000Z",
+    updatedAt: "2026-12-07T00:00:00.000Z",
+  };
+
+  const linkScope = (client: Partial<McpInvocationContext.McpClientCaller>) => ({
+    environmentId,
+    requestNamespace: "client:link-laptop",
+    thread: undefined,
+    client: {
+      sessionId: "link-laptop",
+      label: "laptop",
+      access: "auto-accept-edits" as const,
+      ...client,
+    },
+    capabilities: new Set(["orchestration" as const]),
+    issuedAt: 0,
+  });
+
+  /** Calls the tool as `client` with an upload of `bytes` that `uploader` prepared. */
+  const importAs = (input: {
+    readonly client: Partial<McpInvocationContext.McpClientCaller>;
+    readonly uploader: string;
+  }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+      const owners = yield* PendingUploadOwners.PendingUploadOwners;
+      const attachmentId = createPendingAttachmentId("t3bot");
+      const upload = path.join(attachmentsDir, `${attachmentId}.t3bot`);
+      yield* fs.makeDirectory(attachmentsDir, { recursive: true });
+      yield* fs.writeFileString(upload, "bundle-bytes");
+      yield* owners.record(attachmentId, input.uploader);
+      const arrivals: Array<{ bytes: string; environmentId: EnvironmentId }> = [];
+      const toolkit = yield* BotsToolkit.pipe(
+        Effect.provide(McpToolAccess.HandlersLayer.layer(BotsHandlers.layer)),
+      );
+      const result = yield* toolkit
+        .handle("t3_bot_import", {
+          moveId: "bot-move-1",
+          source: { environmentId: sourceEnvironment, threadId: sourceThread },
+          bot: movedBot,
+          bundle: { attachmentId, sha256: "a".repeat(64) },
+          messages: [],
+          tasks: [],
+        })
+        .pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.map((parts) => parts.at(-1)?.result),
+          Effect.provide(
+            Layer.mergeAll(
+              Layer.mock(ThreadManagement.ThreadManagementService)({}),
+              unusedScheduledTasks,
+              Layer.mock(BotConsultAnswers.BotConsultAnswers)({}),
+              Layer.mock(BotService.BotService)({}),
+              Layer.succeed(
+                BotMove.BotMove,
+                BotMove.BotMove.of({
+                  move: () => Effect.die("unused"),
+                  keepHere: () => Effect.die("unused"),
+                  start_: () => Effect.void,
+                  arrive: (_arrival, bytes, caller) =>
+                    Effect.sync(() => {
+                      arrivals.push({
+                        bytes: new TextDecoder().decode(bytes),
+                        environmentId: caller.environmentId,
+                      });
+                      return { botId: movedBot.id, mainThreadId: sourceThread, notices: [] };
+                    }),
+                }),
+              ),
+              Layer.succeed(
+                McpInvocationContext.McpInvocationContext,
+                linkScope(input.client) as McpInvocationContext.McpInvocationScope,
+              ),
+            ),
+          ),
+        );
+      return { result, arrivals, uploadLeft: yield* fs.exists(upload) };
+    });
+
+  const withImportState = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    withBotState(effect.pipe(Effect.provide(PendingUploadOwners.layer)));
+
+  const sender = { environmentId: sourceEnvironment, threadId: sourceThread, title: "Lumi" };
+
+  it.effect("takes a bot only from the linked environment's main thread that runs it", () =>
+    withImportState(
+      Effect.gen(function* () {
+        const unlinked = yield* importAs({
+          client: { senderThread: sender },
+          uploader: "client:link-laptop",
+        });
+        expect(unlinked.result).toMatchObject({ code: "capability_denied" });
+        expect(unlinked.arrivals).toEqual([]);
+
+        const otherThread = yield* importAs({
+          client: {
+            linked: true,
+            senderThread: { ...sender, threadId: ThreadId.make("thread:other") },
+          },
+          uploader: "client:link-laptop",
+        });
+        expect(otherThread.result).toMatchObject({ code: "capability_denied" });
+        expect(otherThread.arrivals).toEqual([]);
+      }),
+    ),
+  );
+
+  it.effect("claims only the caller's own upload, and removes it once read", () =>
+    withImportState(
+      Effect.gen(function* () {
+        const stolen = yield* importAs({
+          client: { linked: true, senderThread: sender },
+          uploader: "client:someone-else",
+        });
+        expect(stolen.result).toMatchObject({ code: "invalid_request" });
+        expect(stolen.arrivals).toEqual([]);
+        expect(stolen.uploadLeft).toBe(true);
+
+        const taken = yield* importAs({
+          client: { linked: true, senderThread: sender },
+          uploader: "client:link-laptop",
+        });
+        expect(taken.result).toEqual({
+          botId: movedBot.id,
+          mainThreadId: sourceThread,
+          notices: [],
+        });
+        expect(taken.arrivals).toEqual([
+          { bytes: "bundle-bytes", environmentId: sourceEnvironment },
+        ]);
+        expect(taken.uploadLeft).toBe(false);
+      }),
+    ),
+  );
+});

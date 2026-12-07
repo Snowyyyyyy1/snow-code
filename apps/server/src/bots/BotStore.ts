@@ -7,7 +7,9 @@ import {
   BOT_AVATAR_IMAGE_MIME_TYPES,
   type BotCreateInput,
   BotError,
+  type BotHomeElsewhere,
   BotId,
+  botRunsHere,
   type BotUpdateInput,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
@@ -120,14 +122,29 @@ interface PublishedBots {
 export class BotStore extends Context.Service<
   BotStore,
   {
+    /** The bots this environment runs: a bot moved elsewhere is left out. */
     readonly list: Effect.Effect<ReadonlyArray<Bot>>;
+    /** Every bot here, moved ones included, for the user's view of them. */
+    readonly listAll: Effect.Effect<ReadonlyArray<Bot>>;
     readonly get: (id: BotId) => Effect.Effect<Bot, BotError>;
     /** Also creates the bot's memories, skills and workspace directories. */
     readonly create: (input: BotCreateInput) => Effect.Effect<Bot, BotError>;
-    /** Making a bot primary clears `primary` on every other bot first. */
+    /** Making a bot primary clears `primary` on every other bot first. Refused once moved. */
     readonly update: (input: BotUpdateInput) => Effect.Effect<Bot, BotError>;
-    /** Removes the bot's whole directory, memories and workspace included. */
+    /** Removes the bot's whole directory, memories and workspace included. Refused mid-move. */
     readonly delete: (id: BotId) => Effect.Effect<void, BotError>;
+    /**
+     * Runs a write to the bot's files while it runs here, refusing it once the bot moves. A move
+     * takes the same lock to start, so no write that began before it can land after it.
+     */
+    readonly whileHome: <A, E, R>(
+      id: BotId,
+      write: Effect.Effect<A, E, R>,
+    ) => Effect.Effect<A, E | BotError, R>;
+    /** The move's own record of where the bot runs; `null` runs it here again. */
+    readonly setHome: (id: BotId, home: BotHomeElsewhere | null) => Effect.Effect<Bot, BotError>;
+    /** Saves a bot that arrived from another environment, over any copy already here. */
+    readonly receive: (bot: Bot) => Effect.Effect<Bot, BotError>;
     /** The picture file, while `assetId` is the bot's current image avatar; otherwise none. */
     readonly avatarFile: (id: BotId, assetId: string) => Effect.Effect<BotAvatarFile | undefined>;
     /** Emits the current list, then the list after each change. */
@@ -141,6 +158,15 @@ const byCreation = (left: Bot, right: Bot) =>
     : left.createdAt.localeCompare(right.createdAt);
 
 const notFound = (botId: BotId) => new BotError({ message: `Bot ${botId} does not exist.`, botId });
+
+const notHere = (bot: Bot) =>
+  new BotError({
+    message:
+      bot.home?.state === "moving"
+        ? `${bot.displayName} is moving to ${bot.home.label}. It takes no changes until the move ends.`
+        : `${bot.displayName} runs on ${bot.home?.label ?? "another computer"} now. Change it there.`,
+    botId: bot.id,
+  });
 
 const make = Effect.gen(function* () {
   const { botsDir, attachmentsDir } = yield* ServerConfig.ServerConfig;
@@ -462,6 +488,7 @@ const make = Effect.gen(function* () {
     return yield* writeLock.withPermits(1)(
       Effect.gen(function* () {
         const current = yield* requireBot(id);
+        if (!botRunsHere(current)) return yield* notHere(current);
         const timestamp = yield* now;
         const avatar =
           patch.avatar === undefined
@@ -484,7 +511,8 @@ const make = Effect.gen(function* () {
   const deleteBot: BotStore["Service"]["delete"] = Effect.fn("BotStore.delete")(function* (id) {
     yield* writeLock.withPermits(1)(
       Effect.gen(function* () {
-        yield* requireBot(id);
+        const current = yield* requireBot(id);
+        if (current.home?.state === "moving") return yield* notHere(current);
         yield* fs
           .remove(botDir(id), { recursive: true })
           .pipe(
@@ -503,6 +531,38 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const whileHome: BotStore["Service"]["whileHome"] = (id, write) =>
+    writeLock.withPermits(1)(
+      Effect.gen(function* () {
+        const current = yield* requireBot(id);
+        if (!botRunsHere(current)) return yield* notHere(current);
+        return yield* write;
+      }),
+    );
+
+  const setHome: BotStore["Service"]["setHome"] = Effect.fn("BotStore.setHome")(
+    function* (id, home) {
+      return yield* writeLock.withPermits(1)(
+        Effect.gen(function* () {
+          const { home: _previous, ...current } = yield* requireBot(id);
+          const next: Bot = {
+            ...current,
+            ...(home === null ? {} : { home }),
+            updatedAt: yield* now,
+          };
+          yield* persist(next);
+          return next;
+        }).pipe(Effect.ensuring(publish)),
+      );
+    },
+  );
+
+  const receive: BotStore["Service"]["receive"] = Effect.fn("BotStore.receive")(function* (bot) {
+    return yield* writeLock.withPermits(1)(
+      persist(bot).pipe(Effect.as(bot), Effect.ensuring(publish)),
+    );
+  });
+
   const avatarFile: BotStore["Service"]["avatarFile"] = Effect.fn("BotStore.avatarFile")(
     function* (id, assetId) {
       const avatar = (yield* Ref.get(cache)).get(id)?.avatar;
@@ -518,11 +578,15 @@ const make = Effect.gen(function* () {
   );
 
   return {
-    list: Effect.map(Ref.get(published), (state) => state.bots),
+    list: Effect.map(Ref.get(published), (state) => state.bots.filter(botRunsHere)),
+    listAll: Effect.map(Ref.get(published), (state) => state.bots),
     get,
     create,
     update,
     delete: deleteBot,
+    whileHome,
+    setHome,
+    receive,
     avatarFile,
     get streamChanges() {
       return Stream.unwrap(

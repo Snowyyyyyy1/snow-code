@@ -1,0 +1,238 @@
+import {
+  BotError,
+  botDispatchedTag,
+  botThreadTag,
+  CommandId,
+  isRuntimeModeAbove,
+  type OrchestrationV2ThreadHandoff,
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ThreadImportService from "../orchestration-v2/ThreadImportService.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import { movableConversation } from "../peer/handoff/movableConversation.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import { BotMoveHost } from "./BotMove.ts";
+import { BOT_MAIN_THREAD_RUNTIME_MODE } from "./BotService.ts";
+import * as BotThreads from "./BotThreads.ts";
+
+/** A bot's threads and tasks on this environment, as BotMove reads and changes them. */
+export const layer = Layer.effect(
+  BotMoveHost,
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
+    const imports = yield* ThreadImportService.ThreadImportService;
+    const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
+    const botThreads = yield* BotThreads.BotThreads;
+
+    const failed = (message: string) => (cause: unknown) => new BotError({ message, cause });
+    const scratchProject = managedFolders.ensureScratchProject.pipe(
+      Effect.map(({ projectId }) => projectId),
+      Effect.mapError(failed("The bot's project could not be prepared here.")),
+    );
+
+    const busyShells = (botId: Parameters<BotMoveHost["Service"]["busyThreads"]>[0]) =>
+      projections.getShellSnapshot().pipe(
+        Effect.map((snapshot) =>
+          snapshot.threads.filter(
+            (shell) =>
+              shell.activeRunId !== null &&
+              (shell.tags ?? []).some(
+                (tag) => tag === botThreadTag(botId) || tag === botDispatchedTag(botId),
+              ),
+          ),
+        ),
+        // Waiting is a courtesy: once moving, the bot's data refuses writes whatever still runs.
+        Effect.orElseSucceed((): ReadonlyArray<OrchestrationV2ThreadShell> => []),
+      );
+
+    const busyThreads: BotMoveHost["Service"]["busyThreads"] = (botId) =>
+      busyShells(botId).pipe(Effect.map((shells) => shells.map((shell) => shell.id)));
+
+    const stopTurns: BotMoveHost["Service"]["stopTurns"] = (botId) =>
+      busyShells(botId).pipe(
+        Effect.flatMap((shells) =>
+          Effect.forEach(
+            shells,
+            (shell) =>
+              threads
+                .interruptThread({
+                  projectId: shell.projectId,
+                  commandId: CommandId.make(`bot-move-stop:${shell.id}:${shell.activeRunId}`),
+                  threadId: shell.id,
+                  ...(shell.activeRunId === null ? {} : { runId: shell.activeRunId }),
+                  reason: "The bot is moving to another computer.",
+                })
+                .pipe(Effect.ignore),
+            { discard: true },
+          ),
+        ),
+      );
+
+    const conversation: BotMoveHost["Service"]["conversation"] = (threadId) =>
+      movableConversation(threads, threadId).pipe(
+        Effect.mapError(failed("The bot's main conversation could not be read.")),
+      );
+
+    const markMainThread: BotMoveHost["Service"]["markMainThread"] = Effect.fn(
+      "BotMoveHost.markMainThread",
+    )(function* (input) {
+      const shell = yield* threads
+        .getThreadShell(input.threadId)
+        .pipe(Effect.mapError(failed("The bot's main thread could not be read.")));
+      if (shell === null) return;
+      const current = shell.handoff;
+      const { home } = input;
+      const wanted: OrchestrationV2ThreadHandoff | null =
+        input.state === "moving"
+          ? {
+              state: "departing",
+              handoffId: home.moveId,
+              environmentId: home.environmentId,
+              label: home.label,
+            }
+          : input.state === "moved"
+            ? {
+                state: "departed",
+                handoffId: home.moveId,
+                environmentId: home.environmentId,
+                label: home.label,
+                threadId: input.destinationThreadId,
+              }
+            : null;
+      // Retries find the step done; a move other than this one is not this one's to clear.
+      if (wanted === null ? current?.handoffId !== home.moveId : current?.state === wanted.state) {
+        return;
+      }
+      yield* threads
+        .dispatch({
+          type: "thread.handoff.update",
+          commandId: CommandId.make(
+            `command:bot-move:${input.threadId}:${home.moveId}:${input.state ?? "clear"}`,
+          ),
+          threadId: input.threadId,
+          expected: current?.state ?? null,
+          handoff: wanted,
+        })
+        .pipe(Effect.mapError(failed("The bot's main thread could not be marked.")));
+    });
+
+    const tasks: BotMoveHost["Service"]["tasks"] = (botId) =>
+      scheduledTasks.list().pipe(
+        Effect.map(({ tasks: all }) => all.filter((task) => task.botId === botId)),
+        Effect.orElseSucceed(() => []),
+      );
+
+    const pauseTasks: BotMoveHost["Service"]["pauseTasks"] = (paused) =>
+      Effect.forEach(
+        paused.filter((task) => task.enabled),
+        (task) =>
+          scheduledTasks.setEnabled({ id: task.id, enabled: false }).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("could not pause a moved bot's task", {
+                taskId: task.id,
+                reason: error.message,
+              }),
+            ),
+          ),
+        { discard: true },
+      );
+
+    /** The bot's main-thread mode, lowered to what the link that moved it allows. */
+    const mainThreadMode = (linkMode: Parameters<typeof isRuntimeModeAbove>[0]) =>
+      isRuntimeModeAbove(BOT_MAIN_THREAD_RUNTIME_MODE, linkMode)
+        ? linkMode
+        : BOT_MAIN_THREAD_RUNTIME_MODE;
+
+    const importMainThread: BotMoveHost["Service"]["importMainThread"] = Effect.fn(
+      "BotMoveHost.importMainThread",
+    )(function* (input) {
+      const projectId = yield* scratchProject;
+      const pick = yield* botThreads.pickModel({ chain: input.bot.modelChain, projectId });
+      const imported = yield* imports
+        .importThread({
+          source: { ...input.source, handoffId: input.moveId },
+          projectId,
+          title: input.bot.displayName,
+          modelSelection: pick.selection,
+          worktreePath: input.workspacePath,
+          messages: input.messages,
+          runtimeMode: mainThreadMode(input.runtimeMode),
+          interactionMode: input.interactionMode,
+          linkOrigin: input.linkOrigin,
+        })
+        .pipe(Effect.mapError(failed("The bot's main thread could not be created here.")));
+      yield* threads
+        .dispatch({
+          type: "thread.bot.set",
+          commandId: CommandId.make(`bot-move-main:${input.moveId}`),
+          threadId: imported.threadId,
+          botId: input.bot.id,
+        })
+        .pipe(Effect.mapError(failed("The bot's main thread could not be tagged.")));
+      return imported.threadId;
+    });
+
+    const createTasks: BotMoveHost["Service"]["createTasks"] = Effect.fn("BotMoveHost.createTasks")(
+      function* (input) {
+        const projectId = yield* scratchProject.pipe(Effect.option);
+        if (projectId._tag === "None") {
+          return input.tasks.map((task) => `“${task.title}” could not be scheduled here.`);
+        }
+        const notices: Array<string> = [];
+        for (const task of input.tasks) {
+          if (task.schedule.type === "webhook") continue;
+          // The task's own model when this environment has it, else the bot's.
+          const pick = yield* botThreads.pickModel({
+            chain: [task.modelSelection, ...input.bot.modelChain],
+            projectId: projectId.value,
+          });
+          yield* scheduledTasks
+            .upsert({
+              id: task.id,
+              title: task.title,
+              prompt: task.prompt,
+              enabled: task.enabled,
+              schedule: task.schedule,
+              projectId: projectId.value,
+              // With no thread of its own, a bot's continue task runs in the bot's main thread.
+              unbindThread: true,
+              ...(task.threadMode === undefined ? {} : { threadMode: task.threadMode }),
+              workspaceStrategy: { type: "existing_worktree", worktreePath: input.workspacePath },
+              modelSelection: pick.selection,
+              runtimeMode: mainThreadMode(input.runtimeMode),
+              interactionMode: task.interactionMode,
+              createdBy: "user",
+              creationSource: "server",
+              botId: input.bot.id,
+            })
+            .pipe(
+              Effect.catch((error) =>
+                Effect.sync(() =>
+                  notices.push(`“${task.title}” could not be scheduled here: ${error.message}`),
+                ),
+              ),
+            );
+        }
+        return notices;
+      },
+    );
+
+    return BotMoveHost.of({
+      busyThreads,
+      stopTurns,
+      conversation,
+      markMainThread,
+      tasks,
+      pauseTasks,
+      importMainThread,
+      createTasks,
+    });
+  }),
+);

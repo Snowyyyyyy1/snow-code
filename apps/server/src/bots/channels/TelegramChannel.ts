@@ -343,6 +343,8 @@ export const layer = Layer.effect(
 
     const desiredConfig = Effect.fnUntraced(function* (bot: Bot) {
       const telegram = bot.channels?.telegram;
+      // A bot that moved away polls from where it runs now: two pollers would split its updates.
+      if (bot.home !== undefined) return null;
       if (telegram === undefined || !telegram.enabled || telegram.ownerUserIds.length === 0) {
         return null;
       }
