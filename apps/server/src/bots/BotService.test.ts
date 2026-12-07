@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  botDispatchedTag,
   type BotId,
   botThreadTag,
   CommandId,
@@ -339,6 +340,10 @@ describe("BotService", () => {
         const other = yield* service.create({ displayName: "Other" });
         yield* insertThread({ id: "thread:active", tags: ["pinned", botThreadTag(bot.id)] });
         yield* insertThread({
+          id: "thread:dispatched",
+          tags: [botDispatchedTag(bot.id), botThreadTag(other.id)],
+        });
+        yield* insertThread({
           id: "thread:archived",
           tags: [botThreadTag(bot.id)],
           archived: true,
@@ -361,9 +366,15 @@ describe("BotService", () => {
           (yield* Ref.get(commands)).map((command) =>
             command.type === "thread.bot.set"
               ? `${command.threadId} -> ${command.botId}`
-              : command.type,
+              : command.type === "thread.tag.set"
+                ? `${command.threadId} - ${command.tag}`
+                : command.type,
           ),
-          ["thread:active -> null", "thread:archived -> null"],
+          [
+            "thread:active -> null",
+            "thread:archived -> null",
+            `thread:dispatched - ${botDispatchedTag(bot.id)}`,
+          ],
         );
         assert.deepEqual(
           (yield* Ref.get(tasks)).map((entry) => entry.id),
@@ -667,6 +678,11 @@ describe("BotService", () => {
           const tag = botThreadTag(bot.id);
           yield* insertThread({ id: "thread:full", tags: [tag], runtimeMode: "full-access" });
           yield* insertThread({
+            id: "thread:dispatched-full",
+            tags: [botDispatchedTag(bot.id)],
+            runtimeMode: "full-access",
+          });
+          yield* insertThread({
             id: "thread:archived-full",
             tags: [tag],
             runtimeMode: "full-access",
@@ -700,6 +716,7 @@ describe("BotService", () => {
           assert.isTrue(saved.private);
           assert.sameMembers(yield* modeChanges, [
             "thread:full -> auto",
+            "thread:dispatched-full -> auto",
             "thread:archived-full -> auto",
           ]);
           assert.deepEqual(yield* Ref.get(notices), [
@@ -715,7 +732,7 @@ describe("BotService", () => {
 
           // Only the switch to private moves threads; saving a bot that is already private does not.
           yield* service.update({ id: bot.id, private: true, persona: "Quiet." });
-          assert.lengthOf(yield* modeChanges, 2);
+          assert.lengthOf(yield* modeChanges, 3);
         }),
       ),
   );

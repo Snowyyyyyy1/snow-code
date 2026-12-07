@@ -1,6 +1,7 @@
 import {
   type Bot,
   type BotCreateInput,
+  botDispatchedTag,
   BotError,
   type BotId,
   botThreadTag,
@@ -468,11 +469,20 @@ export const layer = Layer.effect(
         readonly threadId: string;
         readonly title: string;
         readonly runtimeMode: RuntimeMode;
+        readonly hasBotTag: number;
+        readonly hasDispatchedTag: number;
       }>`
-        SELECT DISTINCT t.thread_id AS "threadId", t.title, t.runtime_mode AS "runtimeMode"
+        SELECT
+          t.thread_id AS "threadId",
+          t.title,
+          t.runtime_mode AS "runtimeMode",
+          MAX(CASE WHEN tag.value = ${botThreadTag(id)} THEN 1 ELSE 0 END) AS "hasBotTag",
+          MAX(CASE WHEN tag.value = ${botDispatchedTag(id)} THEN 1 ELSE 0 END) AS "hasDispatchedTag"
         FROM orchestration_v2_projection_threads AS t
         JOIN json_each(t.payload_json, '$.tags') AS tag
-        WHERE t.deleted_at IS NULL AND tag.value = ${botThreadTag(id)}
+        WHERE t.deleted_at IS NULL
+          AND tag.value IN (${botThreadTag(id)}, ${botDispatchedTag(id)})
+        GROUP BY t.thread_id, t.title, t.runtime_mode
       `.pipe(
         NodeSqliteClient.readOnly,
         Effect.mapError(failed("The bot's threads could not be read.", id)),
@@ -549,12 +559,25 @@ export const layer = Layer.effect(
         const tagged = yield* taggedThreads(id);
         yield* Effect.forEach(
           tagged,
-          ({ threadId }) =>
-            threads.dispatch({
-              type: "thread.bot.set",
-              commandId: CommandId.make(`bot-delete:${id}:${threadId}`),
-              threadId: ThreadId.make(threadId),
-              botId: null,
+          ({ threadId, hasBotTag, hasDispatchedTag }) =>
+            Effect.gen(function* () {
+              if (hasBotTag === 1) {
+                yield* threads.dispatch({
+                  type: "thread.bot.set",
+                  commandId: CommandId.make(`bot-delete:${id}:${threadId}`),
+                  threadId: ThreadId.make(threadId),
+                  botId: null,
+                });
+              }
+              if (hasDispatchedTag === 1) {
+                yield* threads.dispatch({
+                  type: "thread.tag.set",
+                  commandId: CommandId.make(`bot-delete-dispatched:${id}:${threadId}`),
+                  threadId: ThreadId.make(threadId),
+                  tag: botDispatchedTag(id),
+                  tagged: false,
+                });
+              }
             }),
           { discard: true },
         ).pipe(Effect.mapError(failed("The bot's threads could not be untagged.", id)));

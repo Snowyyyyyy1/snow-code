@@ -174,17 +174,20 @@ describe("resolveBotIdentity", () => {
     ),
   );
 
-  it.effect("runs a thread without a bot, or whose bot is gone, as a plain thread", () =>
-    withStore((store) =>
-      Effect.gen(function* () {
-        assert.isUndefined(yield* resolveBotIdentity(store, undefined, { id: threadId }));
-        for (const tag of ["bot:not-a-uuid", `bot:${bot.id}`]) {
-          assert.isUndefined(
-            yield* resolveBotIdentity(store, undefined, { id: threadId, tags: [tag] }),
-          );
-        }
-      }),
-    ),
+  it.effect(
+    "runs a thread without a bot, dispatched-only, or whose bot is gone, as a plain thread",
+    () =>
+      withStore((store) =>
+        Effect.gen(function* () {
+          const created = yield* store.create({ displayName: "Pip", persona: "Owl." });
+          assert.isUndefined(yield* resolveBotIdentity(store, undefined, { id: threadId }));
+          for (const tag of ["bot:not-a-uuid", `bot:${bot.id}`, `bot-dispatched:${created.id}`]) {
+            assert.isUndefined(
+              yield* resolveBotIdentity(store, undefined, { id: threadId, tags: [tag] }),
+            );
+          }
+        }),
+      ),
   );
 
   it.effect("gives the bot's main thread its work style", () =>

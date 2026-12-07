@@ -38,7 +38,7 @@ const handOffRules = (mainThreadId: ThreadId) =>
     "Recall and your memory tools are not work: use them here.",
   ].join("\n");
 
-/** Only the main thread gets this: threads it opens carry the bot too and must do the work. */
+/** Only the main thread gets this: other threads acting as the bot do the work directly. */
 export function botWorkStyleRules(workStyle: BotWorkStyle, mainThreadId: ThreadId): string {
   switch (workStyle) {
     case "threads":

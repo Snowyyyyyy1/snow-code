@@ -20,27 +20,52 @@ const BOT_RULES_MAX_LENGTH = 12_000;
 export const BotId = TrimmedNonEmptyString.check(Schema.isUUID()).pipe(Schema.brand("BotId"));
 export type BotId = typeof BotId.Type;
 
-// A thread's bot is the thread tag `bot:<id>`; a thread carries at most one.
+// A thread's bot identity is `bot:<id>`. A project thread opened from a bot carries
+// `bot-dispatched:<id>` instead so reports, panels, recall and privacy stay linked without
+// injecting the bot's identity or tools.
 const BOT_THREAD_TAG_PREFIX = "bot:";
+const BOT_DISPATCHED_TAG_PREFIX = "bot-dispatched:";
 
 export const botThreadTag = (botId: BotId): string => `${BOT_THREAD_TAG_PREFIX}${botId}`;
 
 export const isBotThreadTag = (tag: string): boolean => tag.startsWith(BOT_THREAD_TAG_PREFIX);
 
-/** The tags a new thread copies from the thread that started it: its bot and nothing else. */
-export const inheritedThreadTags = (tags: ReadonlyArray<string> | undefined): Array<string> =>
-  (tags ?? []).filter(isBotThreadTag);
+export const botDispatchedTag = (botId: BotId): string => `${BOT_DISPATCHED_TAG_PREFIX}${botId}`;
 
 const isBotId = Schema.is(BotId);
 
-/** The first `bot:` tag naming a valid bot id. */
-export function botIdFromThreadTags(tags: ReadonlyArray<string> | undefined): BotId | undefined {
+function prefixedBotId(tags: ReadonlyArray<string> | undefined, prefix: string): BotId | undefined {
   for (const tag of tags ?? []) {
-    if (!isBotThreadTag(tag)) continue;
-    const id = tag.slice(BOT_THREAD_TAG_PREFIX.length);
+    if (!tag.startsWith(prefix)) continue;
+    const id = tag.slice(prefix.length);
     if (isBotId(id)) return id;
   }
   return undefined;
+}
+
+/** The first `bot:` tag naming a valid bot id. */
+export function botIdFromThreadTags(tags: ReadonlyArray<string> | undefined): BotId | undefined {
+  return prefixedBotId(tags, BOT_THREAD_TAG_PREFIX);
+}
+
+/** The first `bot-dispatched:` tag naming a valid bot id. */
+export function dispatchedBotIdFromThreadTags(
+  tags: ReadonlyArray<string> | undefined,
+): BotId | undefined {
+  return prefixedBotId(tags, BOT_DISPATCHED_TAG_PREFIX);
+}
+
+/** The bot that owns this thread: its `bot:` identity, or else the bot that dispatched it. */
+export function botOwnerIdFromThreadTags(
+  tags: ReadonlyArray<string> | undefined,
+): BotId | undefined {
+  return botIdFromThreadTags(tags) ?? dispatchedBotIdFromThreadTags(tags);
+}
+
+/** The tags a launched project thread gets from its caller: dispatch ownership, not bot identity. */
+export function dispatchedThreadTags(tags: ReadonlyArray<string> | undefined): Array<string> {
+  const botId = botOwnerIdFromThreadTags(tags);
+  return botId === undefined ? [] : [botDispatchedTag(botId)];
 }
 
 // The server clamps new threads to this mode and refuses user commands that go above it.

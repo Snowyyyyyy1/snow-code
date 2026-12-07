@@ -68,7 +68,7 @@ import {
   latestProviderTurnForAttempt,
   resolveProjectProviderInstanceEnabled,
   SECRET_REQUEST_UNSAVED_NOTE,
-  inheritedThreadTags,
+  dispatchedThreadTags,
 } from "@t3tools/contracts";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -3634,9 +3634,10 @@ const make = Effect.gen(function* () {
                 skipProjectEnablementFilter: isRetryOfAcceptedCreation,
                 skipAgentModeRefusal: isRetryOfAcceptedCreation,
               });
+              const launchedTags = dispatchedThreadTags(parent.thread.tags);
               const runtimeMode = yield* launchRuntimeModeFor(
                 botStore,
-                inheritedThreadTags(parent.thread.tags),
+                launchedTags,
                 yield* resolveRuntimeMode(parent.thread.runtimeMode, request.runtimeMode, target),
               );
               const interactionMode = yield* resolveInteractionMode(
@@ -3681,7 +3682,7 @@ const make = Effect.gen(function* () {
                   ...(parent.thread.toolOverrides === undefined
                     ? {}
                     : { toolOverrides: parent.thread.toolOverrides }),
-                  tags: inheritedThreadTags(parent.thread.tags),
+                  tags: launchedTags,
                   ...(parent.thread.linkOrigin === undefined
                     ? {}
                     : { linkOrigin: parent.thread.linkOrigin }),

@@ -5,8 +5,15 @@ import * as Schema from "effect/Schema";
 import {
   BotAvatar,
   BotCreateInput,
+  BotId,
   BotUpdateInput,
   botAvatarMaterial,
+  botDispatchedTag,
+  botIdFromThreadTags,
+  botOwnerIdFromThreadTags,
+  botThreadTag,
+  dispatchedBotIdFromThreadTags,
+  dispatchedThreadTags,
   privateBotExceedsRuntimeMode,
 } from "./bots.ts";
 
@@ -53,5 +60,32 @@ describe("bot contracts", () => {
     assert.strictEqual(materialOf(look), "solid");
     assert.strictEqual(materialOf({ ...look, material: "braille" }), "braille");
     assert.strictEqual(materialOf({ ...look, material: "hologram" }), "solid");
+  });
+
+  it("separates bot identity tags from dispatched ownership tags", () => {
+    const first = BotId.make(VALID_BOT_ID);
+    const second = BotId.make("00000000-0000-4000-8000-000000000002");
+
+    assert.strictEqual(botIdFromThreadTags([botThreadTag(first)]), first);
+    assert.isUndefined(botIdFromThreadTags([botDispatchedTag(first)]));
+    assert.strictEqual(dispatchedBotIdFromThreadTags([botDispatchedTag(first)]), first);
+    assert.isUndefined(dispatchedBotIdFromThreadTags([botThreadTag(first)]));
+
+    assert.strictEqual(botOwnerIdFromThreadTags([botThreadTag(first)]), first);
+    assert.strictEqual(botOwnerIdFromThreadTags([botDispatchedTag(first)]), first);
+    assert.strictEqual(
+      botOwnerIdFromThreadTags([botDispatchedTag(first), botThreadTag(second)]),
+      second,
+    );
+    assert.isUndefined(botOwnerIdFromThreadTags(["bot:not-a-uuid", "bot-dispatched:nope"]));
+
+    assert.deepEqual(dispatchedThreadTags(["private", botThreadTag(first)]), [
+      botDispatchedTag(first),
+    ]);
+    assert.deepEqual(dispatchedThreadTags(["pinned", botDispatchedTag(first)]), [
+      botDispatchedTag(first),
+    ]);
+    assert.deepEqual(dispatchedThreadTags(["pinned", "bot:not-a-uuid"]), []);
+    assert.deepEqual(dispatchedThreadTags(undefined), []);
   });
 });

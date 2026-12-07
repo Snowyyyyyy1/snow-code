@@ -14,6 +14,7 @@ import { assert, it, vi } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
   type Bot,
+  botDispatchedTag,
   BotId,
   botThreadTag,
   ChatAttachmentId,
@@ -546,15 +547,17 @@ it.effect("a private bot's thread starts no higher than auto", () => {
   const open = BotId.make("6f1c2a52-4c4e-4d8e-9a43-1b2f9d1c0a02");
   return Effect.gen(function* () {
     const launches = yield* ThreadLaunch.ThreadLaunchService;
-    const launchFor = (botId: BotId) =>
+    const launchFor = (label: string, tag: string) =>
       launches
         .launch({
-          ...launchInput({ command: `command:${botId}`, thread: `thread:${botId}` }),
-          tags: [botThreadTag(botId)],
+          ...launchInput({ command: `command:${label}`, thread: `thread:${label}` }),
+          tags: [tag],
         })
         .pipe(Effect.map((launched) => launched.projection.thread.runtimeMode));
-    assert.equal(yield* launchFor(secret), "auto");
-    assert.equal(yield* launchFor(open), "full-access");
+    assert.equal(yield* launchFor("secret", botThreadTag(secret)), "auto");
+    assert.equal(yield* launchFor("secret-dispatched", botDispatchedTag(secret)), "auto");
+    assert.equal(yield* launchFor("open", botThreadTag(open)), "full-access");
+    assert.equal(yield* launchFor("open-dispatched", botDispatchedTag(open)), "full-access");
   }).pipe(
     Effect.provide(
       harness.layer.pipe(

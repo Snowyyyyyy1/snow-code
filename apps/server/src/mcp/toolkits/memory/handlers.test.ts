@@ -3,6 +3,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
+  botDispatchedTag,
   type BotId,
   botThreadTag,
   EnvironmentId,
@@ -85,11 +86,13 @@ it.effect("acts only on the calling thread's bot and refuses threads without one
       const scout = yield* bots.create({ displayName: "Scout" });
       const ranger = yield* bots.create({ displayName: "Ranger" });
       const scoutThread = ThreadId.make("thread:scout");
+      const dispatchedThread = ThreadId.make("thread:dispatched");
       const rangerThread = ThreadId.make("thread:ranger");
       const plainThread = ThreadId.make("thread:plain");
       const threads = threadsTagged(
         new Map([
           [scoutThread, ["pinned", botThreadTag(scout.id)]],
+          [dispatchedThread, [botDispatchedTag(scout.id)]],
           [rangerThread, [botThreadTag(ranger.id)]],
           [plainThread, ["pinned"]],
         ]),
@@ -152,14 +155,16 @@ it.effect("acts only on the calling thread's bot and refuses threads without one
       expect(yield* rangerCalls("memory_delete", key)).toMatchObject({ code: "invalid_request" });
       expect(yield* memories.list(scout.id)).toHaveLength(1);
 
-      const plainCalls = yield* as(plainThread);
-      for (const call of [
-        plainCalls("memory_list", {}),
-        plainCalls("memory_read", key),
-        plainCalls("memory_search", { query: "中文" }),
-        plainCalls("memory_delete", key),
-      ]) {
-        expect(yield* call).toMatchObject({ code: "capability_denied" });
+      for (const nonBotThread of [plainThread, dispatchedThread]) {
+        const calls = yield* as(nonBotThread);
+        for (const call of [
+          calls("memory_list", {}),
+          calls("memory_read", key),
+          calls("memory_search", { query: "中文" }),
+          calls("memory_delete", key),
+        ]) {
+          expect(yield* call).toMatchObject({ code: "capability_denied" });
+        }
       }
       expect(yield* memories.list(scout.id)).toHaveLength(1);
     }).pipe(Effect.provide(stores));

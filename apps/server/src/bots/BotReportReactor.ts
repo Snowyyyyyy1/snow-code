@@ -1,5 +1,5 @@
 import {
-  botIdFromThreadTags,
+  botOwnerIdFromThreadTags,
   CommandId,
   MessageId,
   type OrchestrationV2DomainEvent,
@@ -59,7 +59,7 @@ const make = Effect.gen(function* () {
       // Every run end in the server lands here: read messages only for a bot's opened thread.
       const shell = (yield* projections.getThreadRecords(event.threadId, [])).thread;
       if (shell.archivedAt !== null || shell.deletedAt !== null) return;
-      const botId = botIdFromThreadTags(shell.tags);
+      const botId = botOwnerIdFromThreadTags(shell.tags);
       if (botId === undefined) return;
       const bot = yield* botStore.get(botId).pipe(Effect.orElseSucceed(() => null));
       const mainThreadId = bot?.mainThreadId ?? null;
