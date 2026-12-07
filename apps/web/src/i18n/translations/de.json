@@ -9414,7 +9414,6 @@
   "55bb7d8e71c3d10d": "Fragt nach",
   "66bca6cda01cb81d": "Übergibt",
   "ada603a773c08be1": ["Dieser Bot läuft jetzt auf ", ["machine"]],
-  "23f2da4b9dd49b07": ["Bot auf ", ["machine"], " öffnen"],
   "0c3f2c86715e8b7c": ["Soll ", ["name"], " auf diesem Computer bleiben?"],
   "d90790be1ab5da21": ["Der Umzug auf ", ["machine"], " endet hier."],
   "1001485f958a097f": [
@@ -9427,13 +9426,7 @@
   "b212835d8403f220": "Trotzdem hier behalten?",
   "d9990fd34fe6f7bb": "Der Bot konnte hier nicht behalten werden",
   "9fc74d4e879282e0": ["Wird nach ", ["machine"], " verschoben…"],
-  "9c4f76293d403645": "Bis der Umzug endet, werden keine Änderungen angenommen.",
-  "d4f69cda5a421ef9": [
-    ["machine"],
-    " hat nicht geantwortet: ",
-    ["reason"],
-    ". Der Umzug versucht es automatisch erneut."
-  ],
+  "9d8661ea115638b2": ["Läuft auf ", ["machine"]],
   "7ba53cc566eb20e7": ["Konnte ", ["name"], " nicht auf ", ["machine"], " verschieben"],
   "0330a19efe6144d2": [["name"], " auf einen anderen Computer verschieben"],
   "7c45c2cd37f9f754": [["name"], " antwortet noch. Auf das Ende warten oder jetzt stoppen?"],
@@ -9442,6 +9435,23 @@
   "c3e397f926592b33": "Computer für den Bot",
   "66ff7f3696d053b0": "Bot verschieben",
   "66e4b3e778f6dc5b": ["Nach ", ["machine"], " verschieben"],
+  "9c4f76293d403645": "Bis der Umzug endet, werden keine Änderungen angenommen.",
+  "784581dd2c1a3101": [
+    "Verbindung zu ",
+    ["machine"],
+    " nicht möglich. Neuer Versuch folgt in Kürze."
+  ],
+  "82be9132111765bb": [["machine"], " benötigt zuerst ein Update. Neuer Versuch folgt in Kürze."],
+  "5e0adef5d78ed976": [
+    ["machine"],
+    " hat bereits einen Bot namens ",
+    ["name"],
+    ". Neuer Versuch folgt in Kürze."
+  ],
+  "9731f3cecf1c234e": [
+    ["machine"],
+    " hat den Bot noch nicht übernommen. Neuer Versuch folgt in Kürze."
+  ],
   "5d1159544b797ec8": "Diese Kopie ist schreibgeschützt.",
   "bb0edfb857a9e1ed": "Auf diesem Computer behalten",
   "73feb72195466179": "Läuft auf diesem Computer",
@@ -11086,6 +11096,8 @@
   "baf64071cc2e04c5": "Wenn du eine Nachricht sendest, bleibt er stattdessen hier.",
   "a7035bda0397843c": "Das Verschieben konnte nicht abgebrochen werden",
   "7741c39a6118bd1b": "Hier behalten",
+  "85c008045c774474": ["Verbinde mit ", ["machine"], "…"],
+  "03f60bfa49fac05f": [["environment"], " ist offline"],
   "fa8c2a354a92a66a": ["Dieser Thread wird auf ", ["machine"], " fortgesetzt"],
   "99203222db28dd1c": "Diese Kopie ist schreibgeschützt.",
   "be370e07948a1bd6": ["Auf ", ["machine"], " öffnen"],
@@ -11123,6 +11135,7 @@
   "2a61b633ec5035a5": "Noch keine Agenten",
   "04d6a4d2ca010de1": "Nachrichten, die auf das Senden warten",
   "ac5d49f80442fba6": ["Nicht gesendet: ", ["reason"]],
+  "d9fb5f81e4193e31": "Nicht gesendet",
   "913a53464de2bdb7": "Senden dieser Nachricht abbrechen",
   "30219b2ec77ebd34": "Wartet auf das Senden",
   "54eaafb9b0e0a582": "Senden abbrechen",
@@ -11996,7 +12009,6 @@
   "d64269d2c1506700": "Threads dieses Servers ausblenden. Schalte ihn unter Umgebungen wieder ein.",
   "b06850d51cab5711": [["environment"], " wartet darauf, dieses Gerät zu genehmigen"],
   "a6528cf818473317": [["environment"], " verbindet sich neu"],
-  "03f60bfa49fac05f": [["environment"], " ist offline"],
   "231ebd12f91c2ba1": "Jetzt erneut versuchen",
   "79be67c8885af022": "Neu verbinden",
   "48ce6c77a1a4c1a7": ["Server ", ["environment"], " konnte nicht aktualisiert werden"],
@@ -13065,7 +13077,6 @@
   "d498e8e9a32fe62b": "Der Server ist nicht erreichbar.",
   "0f6d03b1323bca27": "Etwas ist schiefgelaufen. Versuche es erneut.",
   "7227c80299491e90": "Gesendet",
-  "d9fb5f81e4193e31": "Nicht gesendet",
   "480022a9b9a61408": "Dieser Link ist abgelaufen oder ungültig",
   "514428a5026a2e75": "Bitte den Besitzer um einen neuen Link. Jeder Link funktioniert in einem Browser.",
   "df5572b5037fcc00": "Dieser Link ist abgelaufen",

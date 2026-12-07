@@ -5,13 +5,19 @@ import {
   botLiveItemActivity,
   type BotActivity,
 } from "@t3tools/client-runtime/bot-activity";
-import { listedBots, sortBots, threadBot } from "@t3tools/client-runtime/bots";
+import {
+  type BotRow,
+  type EnvironmentBot,
+  botRows,
+  listedBots,
+  sortBots,
+  threadBot,
+} from "@t3tools/client-runtime/bots";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import {
   botIdFromThreadTags,
   botOwnerIdFromThreadTags,
-  botRunsHere,
   type Bot,
   type BotId,
   type EnvironmentId,
@@ -26,11 +32,6 @@ import { useEnvironmentQuery } from "./query";
 import { environmentServerConfigsAtom, serverEnvironment } from "./server";
 import { environmentThreadDetails, environmentThreadShells } from "./threads";
 
-export interface EnvironmentBot {
-  readonly environmentId: EnvironmentId;
-  readonly bot: Bot;
-}
-
 /** Every connected environment's bots, primary first within each environment. */
 const environmentBotsAtom = Atom.make((get): ReadonlyArray<EnvironmentBot> => {
   const rows: EnvironmentBot[] = [];
@@ -42,16 +43,19 @@ const environmentBotsAtom = Atom.make((get): ReadonlyArray<EnvironmentBot> => {
   return rows;
 }).pipe(Atom.withLabel("mobile:bots:all-environments"));
 
-/** The bots that run on their environment; a bot that moved away is left out. */
-const listedEnvironmentBotsAtom = Atom.make((get): ReadonlyArray<EnvironmentBot> =>
-  get(environmentBotsAtom).filter(({ bot }) => botRunsHere(bot)),
-).pipe(Atom.withLabel("mobile:bots:listed"));
+/** One row per bot, on the computer that runs it, however many environments hold a record of it. */
+const botRowsAtom = Atom.make((get): ReadonlyArray<BotRow> =>
+  botRows(get(environmentBotsAtom)),
+).pipe(Atom.withLabel("mobile:bots:rows"));
 
-export function useAllEnvironmentBots(): ReadonlyArray<EnvironmentBot> {
-  return useAtomValue(listedEnvironmentBotsAtom);
+export function useAllEnvironmentBots(): ReadonlyArray<BotRow> {
+  return useAtomValue(botRowsAtom);
 }
 
-/** Keys of the bots' main threads, which the Bots group lists instead of the thread list. */
+/**
+ * Keys of the bots' main threads, which the Bots group lists instead of the thread list. The
+ * read-only copies a move left behind count too: the bot's one row stands for them.
+ */
 const botMainThreadKeysAtom = Atom.make(
   (get): ReadonlySet<string> =>
     new Set(

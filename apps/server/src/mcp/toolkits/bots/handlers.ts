@@ -377,11 +377,10 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
         ) {
           return yield* denied("A bot moves here only from the main thread that runs it.");
         }
-        const bundle = yield* takePendingUpload(
-          input.bundle.attachmentId,
-          McpInvocationContext.pendingUploadOwner(scope),
-        );
+        const owner = McpInvocationContext.pendingUploadOwner(scope);
+        const bundle = yield* takePendingUpload(input.bundle.attachmentId, owner);
         const moves = yield* BotMove.BotMove;
+        const owners = yield* PendingUploadOwners.PendingUploadOwners;
         return yield* moves
           .arrive(input, bundle, {
             environmentId: sender.environmentId,
@@ -391,6 +390,18 @@ export const layer = McpToolAccess.toLayer(BotsToolkit, {
             linkOrigin,
           })
           .pipe(
+            // Bundles from tries whose import never got here: the move is over, so none is due.
+            Effect.tap(() =>
+              Effect.forEach(
+                owners.ownedBy(owner),
+                (attachmentId) =>
+                  deletePendingAttachment(attachmentId).pipe(
+                    Effect.ignore,
+                    Effect.andThen(owners.forget(attachmentId)),
+                  ),
+                { discard: true },
+              ),
+            ),
             Effect.mapError(
               (error) =>
                 new OrchestratorMcpFailure({ code: "invalid_request", message: error.message }),

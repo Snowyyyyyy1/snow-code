@@ -84,6 +84,7 @@ import {
   AuthSourceControlWriteScope,
   AuthPreviewOperateScope,
   AuthTerminalOperateScope,
+  botIdFromThreadTags,
   missingWorkspacePath,
   WORKSPACE_MISSING_ERROR_CODE,
   type AssistantCitation,
@@ -233,6 +234,7 @@ import { LinkPullRequestDialogHost } from "./pullRequest/LinkPullRequestDialog";
 import { GuestPendingMessages } from "./chat/GuestShareControls";
 import {
   ThreadHandoffFollower,
+  useBotHomeAway,
   threadHandoffSendBlockReason,
   useThreadHandoffBannerItem,
 } from "./chat/ThreadHandoffBanner";
@@ -1573,6 +1575,7 @@ export default function ChatView(props: ChatViewProps) {
     hasMultipleRegisteredEnvironments: environments.length > 1,
     automaticEnvironment,
     autoUpdateEnvironments,
+    botThread: botIdFromThreadTags(serverThread?.source.tags) !== undefined,
   });
   const providerInstanceEntries = providerInstanceEntriesFor(
     providerStatuses,
@@ -2948,7 +2951,8 @@ export default function ChatView(props: ChatViewProps) {
       : null,
     messages,
   );
-  const threadHandoffBannerItem = useThreadHandoffBannerItem(activeThreadShell);
+  const botHomeAway = useBotHomeAway(activeThreadShell);
+  const threadHandoffBannerItem = useThreadHandoffBannerItem(activeThreadShell, botHomeAway);
   const composerBannerItems = (() => {
     const handoffItems = threadHandoffBannerItem === null ? [] : [threadHandoffBannerItem];
     const fallbackSelection = draftFallback?.selection;
@@ -4634,7 +4638,9 @@ export default function ChatView(props: ChatViewProps) {
         onConfirm={onConfirmRevertStable}
       />
       {embedded ? null : <LinkPullRequestDialogHost />}
-      {embedded || backgroundThread ? null : <ThreadHandoffFollower shell={activeThreadShell} />}
+      {embedded || backgroundThread ? null : (
+        <ThreadHandoffFollower shell={activeThreadShell} botHome={botHomeAway} />
+      )}
       <ThreadVisitWatermark threadRef={routeThreadRef} />
       <ExpandedImageDialogHost
         threadKey={routeThreadKey}

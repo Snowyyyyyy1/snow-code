@@ -2,14 +2,26 @@ import {
   type Bot,
   botDispatchedTag,
   BotId,
+  EnvironmentId,
   botThreadTag,
   type ModelSelection,
   ProviderInstanceId,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import type { EnvironmentConnectionPhase } from "./connection/presentation.ts";
 import {
+  type DelayedStatusState,
+  delayedStatusDeadline,
+  shownDelayedStatus,
+  stepDelayedStatus,
+} from "./delayedStatus.ts";
+
+import {
+  BOT_HOME_OFFLINE_AFTER_MS,
   botCreateFromDraft,
+  botHomeOffline,
+  botHomeReach,
   botGroupMemberChoices,
   botGroupMemberNames,
   botGroupMembersValid,
@@ -17,12 +29,15 @@ import {
   botLabel,
   botMemoryEntryFromDraft,
   botMemoryToDraft,
+  botRowMachine,
+  botRows,
   botSwitchBlockedByWork,
   botToDraft,
   botUpdateFromDraft,
   DEFAULT_BOT_AVATAR,
   emptyBotDraft,
   emptyBotMemoryDraft,
+  listedBots,
   modelChainDraftEntry,
   moveModelChainEntry,
   newBotMemorySlug,
@@ -66,6 +81,117 @@ describe("sortBots", () => {
       "Alpha",
       "Gamma",
     ]);
+  });
+});
+
+describe("listedBots", () => {
+  it("leaves out a bot that moved away, but keeps one still moving so it can be kept here", () => {
+    const elsewhere = {
+      moveId: "bot-move-1",
+      environmentId: "env-mini",
+      label: "mini",
+      since: "2026-12-07T00:00:00.000Z",
+    } as const;
+    const moving: Bot = { ...ALPHA, home: { ...elsewhere, state: "moving" } } as Bot;
+    const moved: Bot = { ...GAMMA, home: { ...elsewhere, state: "moved" } } as Bot;
+    expect(listedBots([moved, moving, BETA]).map((entry) => entry.displayName)).toEqual([
+      "Beta",
+      "Alpha",
+    ]);
+  });
+});
+
+describe("botRows", () => {
+  const macbook = EnvironmentId.make("env-macbook");
+  const mini = EnvironmentId.make("env-mini");
+  const homeOn = (
+    environmentId: EnvironmentId,
+    state: "moving" | "moved",
+    since = "2026-12-07T00:00:00.000Z",
+  ) => ({ state, moveId: "bot-move-1", environmentId, label: String(environmentId), since });
+  const shadow = { ...ALPHA, home: homeOn(mini, "moved") };
+  const arrived = {
+    ...ALPHA,
+    arrivedFrom: {
+      moveId: "bot-move-1",
+      environmentId: macbook,
+      label: "macbook",
+      at: "2026-12-07T00:00:00.000Z",
+    },
+  };
+
+  it("shows a moved bot once, opening the computer that runs it", () => {
+    const rows = botRows([
+      { environmentId: macbook, bot: shadow },
+      { environmentId: mini, bot: arrived },
+      { environmentId: macbook, bot: BETA },
+    ]);
+    expect(
+      rows.map((row) => [row.bot.displayName, row.environmentId, row.offline, row.moved]),
+    ).toEqual([
+      ["Beta", macbook, false, false],
+      ["Alpha", mini, false, true],
+    ]);
+    expect(rows[1]?.copies).toEqual([{ environmentId: macbook, bot: shadow }]);
+    // Only the moved bot names a computer: the one that runs it.
+    expect(rows.map((row) => botRowMachine(row, (id) => `label of ${id}`))).toEqual([
+      null,
+      `label of ${mini}`,
+    ]);
+  });
+
+  it("keeps the row while the computer that runs it is not connected, opening the newest copy", () => {
+    const older = { ...ALPHA, home: homeOn(macbook, "moved", "2026-12-01T00:00:00.000Z") };
+    const rows = botRows([
+      { environmentId: mini, bot: older },
+      { environmentId: macbook, bot: shadow },
+    ]);
+    expect(
+      rows.map((row) => [row.environmentId, row.offline, row.bot.home?.environmentId]),
+    ).toEqual([[macbook, true, mini]]);
+    // Offline, it names the computer its copy points at.
+    expect(botRowMachine(rows[0]!, () => undefined)).toBe(String(mini));
+  });
+
+  it("opens a bot still moving where it was, until the other side runs it", () => {
+    const moving = { ...ALPHA, home: homeOn(mini, "moving") };
+    expect(
+      botRows([{ environmentId: macbook, bot: moving }]).map((row) => row.environmentId),
+    ).toEqual([macbook]);
+    expect(
+      botRows([
+        { environmentId: macbook, bot: moving },
+        { environmentId: mini, bot: arrived },
+      ]).map((row) => row.environmentId),
+    ).toEqual([mini]);
+  });
+
+  it("names only the computer on a row, whatever this client's connection to it", () => {
+    const label = (id: EnvironmentId) => (id === mini ? "Mac mini" : "MacBook");
+    for (const records of [
+      [{ environmentId: mini, bot: arrived }],
+      [
+        { environmentId: macbook, bot: shadow },
+        { environmentId: mini, bot: arrived },
+      ],
+      [{ environmentId: macbook, bot: shadow }],
+      [{ environmentId: macbook, bot: { ...ALPHA, home: homeOn(mini, "moving") } }],
+    ]) {
+      for (const row of botRows(records)) {
+        expect(botRowMachine(row, label) ?? "").not.toMatch(/offline|离线/i);
+      }
+    }
+    // Out of reach, the row reads as it did while connected.
+    const [offline] = botRows([{ environmentId: macbook, bot: shadow }]);
+    expect(botRowMachine(offline!, label)).toBe(shadow.home.label);
+  });
+
+  it("shows both computers when each says it runs the bot", () => {
+    const rows = botRows([
+      { environmentId: macbook, bot: ALPHA },
+      { environmentId: mini, bot: arrived },
+    ]);
+    expect(rows.map((row) => row.environmentId)).toEqual([macbook, mini]);
   });
 });
 
@@ -311,5 +437,75 @@ describe("botLabel", () => {
   it("puts an emoji avatar before the name, and shows an image avatar's bot by name", () => {
     expect(botLabel(SCOUT)).toBe("🦉 Scout");
     expect(botLabel({ ...SCOUT, avatar: { kind: "image", assetId: "asset" } })).toBe("Scout");
+  });
+});
+
+describe("botHomeOffline", () => {
+  /**
+   * Plays the connection phases a bot's thread sees, as the view does: each render steps the
+   * delayed status, and one more render comes when its deadline passes. Returns whether the
+   * thread showed its home computer offline at `at`.
+   */
+  const offlineAt = (
+    phases: ReadonlyArray<readonly [ms: number, phase: EnvironmentConnectionPhase | null]>,
+    at: number,
+  ) => {
+    let state: DelayedStatusState<"connecting"> | null = null;
+    let offline = false;
+    const render = (now: number, phase: EnvironmentConnectionPhase | null) => {
+      const reach = botHomeReach(phase);
+      const deadline = state === null ? null : delayedStatusDeadline(state);
+      state = stepDelayedStatus(
+        state,
+        {
+          key: "env-mini",
+          value: reach === "connecting" ? "connecting" : null,
+          deadlinePassed: deadline !== null && deadline <= now,
+          showDelayMs: BOT_HOME_OFFLINE_AFTER_MS,
+        },
+        () => now,
+      );
+      offline = botHomeOffline(reach, shownDelayedStatus(state, "env-mini") !== null);
+    };
+    let phase: EnvironmentConnectionPhase | null = "connected";
+    for (const [ms, next] of phases) {
+      if (ms > at) break;
+      const deadline = state === null ? null : delayedStatusDeadline(state);
+      if (deadline !== null && deadline <= ms) render(deadline, phase);
+      phase = next;
+      render(ms, phase);
+    }
+    const deadline = state === null ? null : delayedStatusDeadline(state);
+    if (deadline !== null && deadline <= at) render(at, phase);
+    return offline;
+  };
+
+  it("keeps a short drop from reading as offline", () => {
+    const drop = [
+      [0, "connected"],
+      [1_000, "reconnecting"],
+      [12_000, "connected"],
+    ] as const;
+    for (const at of [1_000, 5_000, 11_999, 12_000, 30_000]) {
+      expect(offlineAt(drop, at), `at ${at}`).toBe(false);
+    }
+    // The device between networks is the same kind of wait.
+    expect(offlineAt([[0, "offline"]], 14_999)).toBe(false);
+  });
+
+  it("reads as offline once the drop has lasted 15 seconds", () => {
+    const drop = [
+      [0, "connected"],
+      [1_000, "reconnecting"],
+    ] as const;
+    expect(offlineAt(drop, 15_999)).toBe(false);
+    expect(offlineAt(drop, 16_000)).toBe(true);
+    // Coming back clears it at once.
+    expect(offlineAt([...drop, [40_000, "connected"]], 40_000)).toBe(false);
+  });
+
+  it("reads as offline at once when this client settled that it cannot reach the computer", () => {
+    expect(offlineAt([[0, null]], 0)).toBe(true);
+    expect(offlineAt([[0, "error"]], 0)).toBe(true);
   });
 });

@@ -32,7 +32,7 @@ function useEnvironmentBotRecords(environmentId: EnvironmentId | null) {
   ).data?.bots;
 }
 
-/** The bots that run on the environment, primary first, or null until they load. */
+/** The bots the environment lists, primary first, or null until they load. */
 export function useEnvironmentBots(environmentId: EnvironmentId | null): ReadonlyArray<Bot> | null {
   const bots = useEnvironmentBotRecords(environmentId);
   return bots === undefined ? null : listedBots(bots);

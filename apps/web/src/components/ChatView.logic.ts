@@ -1,4 +1,6 @@
+import { botHomeOffline, botHomeReach } from "@t3tools/client-runtime/bots";
 import { toServerClock } from "@t3tools/client-runtime/clock";
+import { type EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { msg, plural, part } from "gt-react";
@@ -130,6 +132,25 @@ export const LAST_INVOKED_SCRIPT_BY_PROJECT_KEY = "t3code:last-invoked-script-by
 export const MAX_HIDDEN_MOUNTED_TERMINAL_THREADS = 10;
 
 export const ENVIRONMENT_RECONNECT_WARNING_GRACE_MS = 2_000;
+
+/**
+ * Whether the composer warns that the thread's machine is unreachable. Reconnecting shows after a
+ * short grace; on a bot's thread, "offline" waits until the bot's home stays away.
+ */
+export function environmentUnavailableBannerShown(input: {
+  readonly connection: Pick<EnvironmentConnectionPresentation, "phase" | "awaitingApproval">;
+  readonly updateRunning: boolean;
+  readonly reconnectGraceElapsed: boolean;
+  readonly botThread: boolean;
+  readonly botOfflineWaitedOut: boolean;
+}): boolean {
+  const { phase, awaitingApproval } = input.connection;
+  if (awaitingApproval === true) return true;
+  if (phase === "connecting" || phase === "reconnecting") {
+    return !input.updateRunning && input.reconnectGraceElapsed;
+  }
+  return !input.botThread || botHomeOffline(botHomeReach(phase), input.botOfflineWaitedOut);
+}
 
 export function agentControlledBrowserCloseConfirmation(
   surfaces: readonly RightPanelSurface[],

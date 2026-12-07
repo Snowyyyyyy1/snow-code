@@ -1,13 +1,19 @@
 import { useAtomValue } from "@effect/atom-react";
-import { listedBots } from "@t3tools/client-runtime/bots";
+import {
+  type BotRow,
+  type EnvironmentBot,
+  botRowMachine,
+  botRows,
+} from "@t3tools/client-runtime/bots";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { Bot, BotGroup, EnvironmentId } from "@t3tools/contracts";
+import type { BotGroup, EnvironmentId } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react";
 import { UsersIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
+import { carryDraftPrompt } from "~/lib/carryDraftPrompt";
 import { cn } from "~/lib/utils";
 import { botActivityIn, useBotActivities } from "../../state/bots";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
@@ -25,13 +31,19 @@ const sidebarBotGroupsAtom = environmentAtomList("web-sidebar-bot-groups", (envi
 );
 
 type SidebarBotRow =
-  | { readonly kind: "bot"; readonly environmentId: EnvironmentId; readonly bot: Bot }
+  | ({ readonly kind: "bot" } & BotRow)
   | { readonly kind: "group"; readonly environmentId: EnvironmentId; readonly group: BotGroup };
 
-/** The rows the Bots group shows, and the main threads of bots that moved to another computer. */
+const mainThreadRef = ({ environmentId, bot }: EnvironmentBot) =>
+  bot.mainThreadId === null ? null : scopeThreadRef(environmentId, bot.mainThreadId);
+
+/**
+ * The rows the Bots group shows, one per bot however many computers hold a record of it, and
+ * the keys of every thread those rows stand for.
+ */
 function useSidebarBots(): {
   readonly rows: ReadonlyArray<SidebarBotRow>;
-  readonly movedMainThreadKeys: ReadonlyArray<string>;
+  readonly threadKeys: ReadonlySet<string>;
 } {
   const { environments } = useEnvironments();
   const connectedIds = environments.flatMap((environment) =>
@@ -41,54 +53,53 @@ function useSidebarBots(): {
   );
   const results = useAtomValue(sidebarBotsAtom(environmentIdsKey(connectedIds)));
   const groupResults = useAtomValue(sidebarBotGroupsAtom(environmentIdsKey(connectedIds)));
-  const rows: Array<SidebarBotRow> = [];
-  const movedMainThreadKeys: Array<string> = [];
-  results.forEach((result, index) => {
-    const environmentId = connectedIds[index]!;
-    const bots = AsyncResult.getOrElse(result, () => null)?.bots ?? [];
-    for (const bot of listedBots(bots)) rows.push({ kind: "bot", environmentId, bot });
-    for (const bot of bots) {
-      if (bot.home === undefined || bot.mainThreadId === null) continue;
-      movedMainThreadKeys.push(scopedThreadKey(scopeThreadRef(environmentId, bot.mainThreadId)));
-    }
-  });
+  const records = results.flatMap((result, index) =>
+    (AsyncResult.getOrElse(result, () => null)?.bots ?? []).map((bot) => ({
+      environmentId: connectedIds[index]!,
+      bot,
+    })),
+  );
+  const rows: Array<SidebarBotRow> = botRows(records).map((row) => ({ kind: "bot", ...row }));
   groupResults.forEach((result, index) => {
     const groups = AsyncResult.getOrElse(result, () => null)?.groups ?? [];
     for (const group of groups) {
       rows.push({ kind: "group", environmentId: connectedIds[index]!, group });
     }
   });
-  return { rows, movedMainThreadKeys };
+  // Every record's main thread, the read-only copies too: the bot's row stands for all of them.
+  const threadKeys = new Set([
+    ...records.flatMap((record) => {
+      const ref = mainThreadRef(record);
+      return ref === null ? [] : [scopedThreadKey(ref)];
+    }),
+    ...rows.flatMap((row) =>
+      row.kind === "group" && row.group.threadId !== null
+        ? [scopedThreadKey(scopeThreadRef(row.environmentId, row.group.threadId))]
+        : [],
+    ),
+  ]);
+  return { rows, threadKeys };
 }
 
-const rowThreadId = (row: SidebarBotRow) =>
-  row.kind === "bot" ? row.bot.mainThreadId : row.group.threadId;
-
-/** Keys of the threads the Bots group lists, so the thread list does not list them again. */
+/** Keys of the threads the Bots group stands for, so the thread list does not list them again. */
 export function useSidebarBotThreadKeys(): ReadonlySet<string> {
-  const { rows, movedMainThreadKeys } = useSidebarBots();
-  // A moved bot's main thread here is its read-only copy, so it is not listed either.
-  return new Set([
-    ...movedMainThreadKeys,
-    ...rows.flatMap((row) => {
-      const threadId = rowThreadId(row);
-      return threadId === null
-        ? []
-        : [scopedThreadKey(scopeThreadRef(row.environmentId, threadId))];
-    }),
-  ]);
+  return useSidebarBots().threadKeys;
 }
 
 /**
- * Each bot opens its main thread, and each group chat its thread. Hidden while no connected
- * environment has either.
+ * Each bot opens its main thread where it runs, and each group chat its thread. A moved bot's
+ * row names that computer and never says offline: connections drop and return. Without one, it
+ * opens the copy here, whose chat view decides when to call the computer offline.
  */
 export function SidebarBotsGroup({ activeThreadKey }: { readonly activeThreadKey: string | null }) {
   const gt = useGT();
   const [expanded, setExpanded] = useState(true);
   const activities = useBotActivities();
+  const { environments } = useEnvironments();
   const { rows } = useSidebarBots();
   if (rows.length === 0) return null;
+  const environmentLabel = (environmentId: EnvironmentId) =>
+    environments.find((environment) => environment.environmentId === environmentId)?.label;
   return (
     <div role="group" aria-label={gt`Bots`} className="mb-1">
       <CollapsibleSectionHeader expanded={expanded} onClick={() => setExpanded(!expanded)}>
@@ -98,9 +109,18 @@ export function SidebarBotsGroup({ activeThreadKey }: { readonly activeThreadKey
         <ul className="flex flex-col gap-px">
           {rows.map((row) => {
             const { environmentId } = row;
-            const threadId = rowThreadId(row);
-            const threadRef = threadId === null ? null : scopeThreadRef(environmentId, threadId);
-            const active = threadRef !== null && scopedThreadKey(threadRef) === activeThreadKey;
+            const threadRef =
+              row.kind === "bot"
+                ? mainThreadRef(row)
+                : row.group.threadId === null
+                  ? null
+                  : scopeThreadRef(environmentId, row.group.threadId);
+            const copyRefs =
+              row.kind === "bot" ? row.copies.flatMap((copy) => mainThreadRef(copy) ?? []) : [];
+            const active = [threadRef, ...copyRefs].some(
+              (ref) => ref !== null && scopedThreadKey(ref) === activeThreadKey,
+            );
+            const machine = row.kind === "bot" ? botRowMachine(row, environmentLabel) : null;
             const content: ReactNode =
               row.kind === "bot" ? (
                 <>
@@ -112,6 +132,11 @@ export function SidebarBotsGroup({ activeThreadKey }: { readonly activeThreadKey
                     size="base"
                   />
                   <span className="min-w-0 truncate">{row.bot.displayName}</span>
+                  {machine === null ? null : (
+                    <span className="ml-auto shrink-0 truncate text-xs text-muted-foreground">
+                      {machine}
+                    </span>
+                  )}
                 </>
               ) : (
                 <>
@@ -134,6 +159,11 @@ export function SidebarBotsGroup({ activeThreadKey }: { readonly activeThreadKey
                     to="/$environmentId/$threadId"
                     params={buildThreadRouteParams(threadRef)}
                     aria-current={active ? "page" : undefined}
+                    title={machine === null ? undefined : gt`Runs on ${{ machine }}`}
+                    // Unsent text from a copy the bot left behind follows it to where it runs.
+                    onClick={() => {
+                      for (const copy of copyRefs) carryDraftPrompt(copy, threadRef);
+                    }}
                     className={cn(
                       className,
                       "outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",

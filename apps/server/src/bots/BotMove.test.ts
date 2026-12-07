@@ -21,6 +21,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -39,10 +40,14 @@ interface FakeHost {
     {
       handoff: OrchestrationV2ThreadHandoff | undefined;
       readonly messages: ReadonlyArray<OrchestratorMcpImportedMessage>;
+      /** The bot whose `bot:` tag the thread carries. */
+      readonly botId?: BotId;
     }
   >;
   readonly tasks: Map<string, ScheduledTask>;
   readonly busy: Set<BotId>;
+  /** Bots whose main thread holds a queued message, which starts once the running turn ends. */
+  readonly queued: Set<BotId>;
   imports: number;
 }
 
@@ -75,34 +80,55 @@ const MAIN_MESSAGES: ReadonlyArray<OrchestratorMcpImportedMessage> = [
 ];
 
 const fakeHost = (): { host: FakeHost; service: BotMove.BotMoveHost["Service"] } => {
-  const host: FakeHost = { threads: new Map(), tasks: new Map(), busy: new Set(), imports: 0 };
+  const host: FakeHost = {
+    threads: new Map(),
+    tasks: new Map(),
+    busy: new Set(),
+    queued: new Set(),
+    imports: 0,
+  };
   const service = BotMove.BotMoveHost.of({
     busyThreads: (botId) =>
       Effect.sync(() => (host.busy.has(botId) ? [ThreadId.make(`thread:busy:${botId}`)] : [])),
-    stopTurns: (botId) => Effect.sync(() => void host.busy.delete(botId)),
-    conversation: (threadId) => Effect.sync(() => host.threads.get(threadId)?.messages ?? []),
-    markMainThread: (input) =>
+    stopTurns: (botId) =>
       Effect.sync(() => {
-        const thread = host.threads.get(input.threadId);
-        if (thread === undefined) return;
+        const moving = [...host.threads.values()].some(
+          (thread) => thread.handoff?.state === "departing",
+        );
+        // A thread on its way out starts nothing more, as the orchestrator does.
+        if (host.queued.delete(botId) && !moving) return;
+        host.busy.delete(botId);
+      }),
+    conversation: (threadId) => Effect.sync(() => host.threads.get(threadId)?.messages ?? []),
+    markThreads: (input) =>
+      Effect.sync(() => {
         const { home } = input;
-        if (input.state === "moved") {
-          thread.handoff = {
-            state: "departed",
-            handoffId: home.moveId,
-            environmentId: home.environmentId,
-            label: home.label,
-            threadId: input.destinationThreadId,
-          };
-        } else if (input.state === "moving") {
-          thread.handoff = {
-            state: "departing",
-            handoffId: home.moveId,
-            environmentId: home.environmentId,
-            label: home.label,
-          };
-        } else if (thread.handoff?.handoffId === home.moveId) {
-          thread.handoff = undefined;
+        for (const [threadId, thread] of host.threads) {
+          if (threadId !== input.mainThreadId && thread.botId !== input.botId) continue;
+          if (input.state === "moved" && threadId === input.mainThreadId) {
+            thread.handoff = {
+              state: "departed",
+              handoffId: home.moveId,
+              environmentId: home.environmentId,
+              label: home.label,
+              threadId: input.destinationThreadId,
+            };
+          } else if (thread.handoff?.state !== "departed") {
+            thread.handoff = {
+              state: "departing",
+              handoffId: home.moveId,
+              environmentId: home.environmentId,
+              label: home.label,
+            };
+          }
+        }
+      }),
+    releaseThreads: (botId) =>
+      Effect.sync(() => {
+        for (const thread of host.threads.values()) {
+          if (thread.botId === botId && thread.handoff?.state === "departing") {
+            thread.handoff = undefined;
+          }
         }
       }),
     tasks: (botId) =>
@@ -123,6 +149,7 @@ const fakeHost = (): { host: FakeHost; service: BotMove.BotMoveHost["Service"] }
         }
         return threadId;
       }),
+    dropThread: (threadId) => Effect.sync(() => void host.threads.delete(threadId)),
     createTasks: (input) =>
       Effect.sync(() => {
         for (const moved of input.tasks) {
@@ -276,7 +303,11 @@ const seedBot = (env: Env) =>
       const path = yield* Path.Path;
       const created = yield* bots.create({ displayName: "Lumi", persona: "Direct." });
       const mainThreadId = ThreadId.make(`thread:main:${created.id}`);
-      env.host.threads.set(mainThreadId, { handoff: undefined, messages: MAIN_MESSAGES });
+      env.host.threads.set(mainThreadId, {
+        handoff: undefined,
+        messages: MAIN_MESSAGES,
+        botId: created.id,
+      });
       const bot = yield* bots.update({
         id: created.id,
         mainThreadId,
@@ -320,17 +351,21 @@ const getBot = (env: Env, id: BotId) =>
   );
 
 /** The bot once its move no longer is under way, as the store announces it. */
-const settledBot = (env: Env, id: BotId) =>
+/** The bot once it matches `done`, as the store's changes report it. */
+const botWhen = (env: Env, id: BotId, done: (bot: Bot | undefined) => boolean) =>
   env.run(
     Effect.flatMap(BotStore.BotStore, (bots) =>
       bots.streamChanges.pipe(
         Stream.map((all) => all.find((bot) => bot.id === id)),
-        Stream.filter((bot) => bot?.home?.state !== "moving"),
+        Stream.filter(done),
         Stream.runHead,
         Effect.map(Option.getOrUndefined),
       ),
     ),
   );
+
+const settledBot = (env: Env, id: BotId) =>
+  botWhen(env, id, (bot) => bot?.home?.state !== "moving");
 
 const runsHere = (env: Env, id: BotId) =>
   env.run(
@@ -396,6 +431,8 @@ describe("BotMove", () => {
         const path = yield* Path.Path;
         const bot = yield* seedBot(a);
         const sourceThread = bot.mainThreadId!;
+        const taskThread = ThreadId.make(`thread:task:${bot.id}`);
+        a.host.threads.set(taskThread, { handoff: undefined, messages: [], botId: bot.id });
 
         const moved = yield* move(a, { id: bot.id, environmentId: b.id });
         assert.equal(moved.home?.state, "moved");
@@ -425,6 +462,8 @@ describe("BotMove", () => {
         assert.deepEqual(
           [...b.host.tasks.values()].map((entry) => [entry.id, entry.enabled]).toSorted(),
           [
+            [botMemoryReviewTaskId(bot.id), true],
+            ["scheduled-task:hook", true],
             ["scheduled-task:off", false],
             ["scheduled-task:on", true],
           ],
@@ -438,6 +477,13 @@ describe("BotMove", () => {
           environmentId: b.id,
           label: "mini",
           threadId: destinationThread,
+        });
+        // Its other threads stay here, held: no new turn, and their queues wait.
+        assert.deepEqual(a.host.threads.get(taskThread)?.handoff, {
+          state: "departing",
+          handoffId: moved.home!.moveId,
+          environmentId: b.id,
+          label: "mini",
         });
         assert.isTrue([...a.host.tasks.values()].every((entry) => !entry.enabled));
         yield* assertRefusesWrites(a, moved);
@@ -459,23 +505,95 @@ describe("BotMove", () => {
         assert.isTrue(yield* runsHere(a, bot.id));
         const home = (yield* getBot(a, bot.id))!;
         assert.isUndefined(home.home);
+        // Back here, its held threads take turns again; the copy it left stays read-only.
+        assert.isUndefined(a.host.threads.get(taskThread)?.handoff);
+        assert.equal(a.host.threads.get(sourceThread)?.handoff?.state, "departed");
         // Its permissions here are this computer's, as they were.
         assert.deepEqual(home.toolPermissions, { shell: "allow" });
         const homeMemories = yield* a.run(
           Effect.flatMap(BotMemoryStore.BotMemoryStore, (store) => store.list(bot.id)),
         );
         assert.deepEqual(homeMemories.map((entry) => entry.slug).toSorted(), ["likes-tea", "trip"]);
-        assert.isTrue(
-          [...a.host.tasks.values()].some(
-            (entry) => entry.id === "scheduled-task:on" && entry.enabled,
-          ),
-        );
+        // Its tasks run here again, its memory review among them.
+        for (const id of [
+          "scheduled-task:on",
+          "scheduled-task:hook",
+          botMemoryReviewTaskId(bot.id),
+        ]) {
+          assert.isTrue(a.host.tasks.get(id)?.enabled, id);
+        }
+        assert.isFalse(a.host.tasks.get("scheduled-task:off")?.enabled);
+        assert.isTrue([...b.host.tasks.values()].every((entry) => !entry.enabled));
         yield* assertRefusesWrites(b, back);
         // The copy the return replaced is kept beside the move, once.
         const aDir = yield* a.run(Effect.map(ServerConfig.ServerConfig, (c) => c.botsDir));
         assert.isTrue(
           yield* fs.exists(path.join(aDir, ".moves", back.home!.moveId, "previous", "bot.json")),
         );
+      }),
+    ),
+  );
+
+  it.effect("keeps the copy a return replaced only for the newest move, and for a week", () =>
+    withNetwork(({ a, b }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const bot = yield* seedBot(a);
+        const movesDir = path.join(
+          yield* a.run(Effect.map(ServerConfig.ServerConfig, (c) => c.botsDir)),
+          ".moves",
+        );
+        yield* move(a, { id: bot.id, environmentId: b.id });
+        yield* move(b, { id: bot.id, environmentId: a.id });
+        yield* move(a, { id: bot.id, environmentId: b.id });
+        const back = yield* move(b, { id: bot.id, environmentId: a.id });
+        assert.deepEqual(yield* fs.readDirectory(movesDir), [back.home!.moveId]);
+
+        yield* TestClock.adjust(Duration.days(8));
+        yield* a.run(Effect.flatMap(BotMove.BotMove, (moves) => moves.start_()));
+        // The sweep's file work runs on the real clock, while the test clock stands still.
+        const swept = yield* fs.readDirectory(movesDir).pipe(
+          Effect.repeat({
+            until: (names) => names.length === 0,
+            schedule: Schedule.spaced(Duration.millis(10)),
+          }),
+          Effect.timeoutOption(Duration.seconds(5)),
+          TestClock.withLive,
+        );
+        assert.deepEqual(Option.getOrUndefined(swept), []);
+      }),
+    ),
+  );
+
+  it.effect("drops the thread an arrival left halfway once the bot arrives by a later move", () =>
+    withNetwork(({ a, b }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const bot = yield* seedBot(a);
+        const stale = path.join(
+          yield* b.run(Effect.map(ServerConfig.ServerConfig, (c) => c.botsDir)),
+          ".moves",
+          "bot-move-stale",
+        );
+        const staleThread = ThreadId.make("thread:import:stale");
+        yield* fs.makeDirectory(path.join(stale, "incoming"), { recursive: true });
+        yield* fs.writeFileString(
+          path.join(stale, "arrival.json"),
+          JSON.stringify({
+            botId: bot.id,
+            threadId: staleThread,
+            startedAt: "1970-01-01T00:00:00.000Z",
+          }),
+        );
+        b.host.threads.set(staleThread, { handoff: undefined, messages: [] });
+
+        yield* TestClock.adjust(Duration.minutes(1));
+        yield* move(a, { id: bot.id, environmentId: b.id });
+        assert.isFalse(b.host.threads.has(staleThread));
+        assert.isFalse(yield* fs.exists(stale));
+        assert.isTrue(b.host.threads.has((yield* getBot(b, bot.id))!.mainThreadId!));
       }),
     ),
   );
@@ -506,6 +624,20 @@ describe("BotMove", () => {
 
         const moved = yield* move(a, { id: bot.id, environmentId: b.id, whenBusy: "stop" });
         assert.equal(moved.home?.state, "moved");
+      }),
+    ),
+  );
+
+  it.effect("stops a reply with a message queued behind it, and moves the bot", () =>
+    withNetwork(({ a, b }) =>
+      Effect.gen(function* () {
+        const bot = yield* seedBot(a);
+        a.host.busy.add(bot.id);
+        a.host.queued.add(bot.id);
+
+        const moved = yield* move(a, { id: bot.id, environmentId: b.id, whenBusy: "stop" });
+        assert.equal(moved.home?.state, "moved");
+        assert.isFalse(a.host.busy.has(bot.id));
       }),
     ),
   );
@@ -582,6 +714,35 @@ describe("BotMove", () => {
           handoff?.state === "departed" ? handoff.threadId : undefined,
           (yield* getBot(b, bot.id))?.mainThreadId,
         );
+      }),
+    ),
+  );
+
+  it.effect("keeps a bot moving when a retry after a lost answer never gets there", () =>
+    withNetwork(({ a, b, network }) =>
+      Effect.gen(function* () {
+        const bot = yield* seedBot(a);
+        network.faults.push("lost-answer", "unreachable");
+        yield* move(a, { id: bot.id, environmentId: b.id });
+        // The lost answer hid an import that landed: the bot runs there now.
+        assert.isTrue(yield* runsHere(b, bot.id));
+
+        yield* a.run(Effect.flatMap(BotMove.BotMove, (moves) => moves.start_()));
+        yield* TestClock.adjust(Duration.seconds(30));
+        const retried = yield* botWhen(
+          a,
+          bot.id,
+          (current) =>
+            current?.home?.state !== "moving" ||
+            current.home.lastError === "The upload never got there.",
+        );
+        // Running it here again would make two bots.
+        assert.equal(retried?.home?.state, "moving");
+        assert.isFalse(yield* runsHere(a, bot.id));
+
+        yield* TestClock.adjust(Duration.seconds(30));
+        assert.equal((yield* settledBot(a, bot.id))?.home?.state, "moved");
+        assert.equal(b.host.imports, 1);
       }),
     ),
   );

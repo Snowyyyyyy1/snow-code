@@ -1,4 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  BOT_HOME_OFFLINE_AFTER_MS,
+  botHomeOffline,
+  botHomeReach,
+} from "@t3tools/client-runtime/bots";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   threadAwaitsAdoption,
@@ -9,14 +14,19 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { type ScopedThreadRef, isBotMoveId } from "@t3tools/contracts";
 import { Navigate, useNavigate } from "@tanstack/react-router";
 import { msg, useGT } from "gt-react";
 import { ArrowUpRightIcon, MonitorUpIcon, TriangleAlertIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
+import { useDelayedStatus } from "~/hooks/useDelayedStatus";
 import { m, type MessageResolver } from "~/i18n/messages";
+import { carryDraftPrompt } from "~/lib/carryDraftPrompt";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { useBotMoveCopy } from "~/state/entities";
 import { useConnectedEnvironmentIds } from "~/state/environments";
+import { useEnvironmentPresentation } from "~/state/presentation";
 import {
   canMoveThreadsAtom,
   dismissedThreadHandoffsAtom,
@@ -27,6 +37,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { linkedThreadRouteParams } from "../../linkedThreadSurface";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { Button } from "../ui/button";
+import { Spinner } from "../ui/spinner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 
@@ -47,22 +58,70 @@ export function threadHandoffSendBlockReason(
 }
 
 /**
+ * A bot's thread while this client is not connected to the bot's home computer: the copy its
+ * move left here, or the thread there that the copy continues as. `offline` turns true only once
+ * the connection has stayed down for `BOT_HOME_OFFLINE_AFTER_MS`, or was settled down from the
+ * start, so a reconnect does not flash the offline view.
+ */
+export interface BotHomeAway {
+  readonly offline: boolean;
+  /** For the thread there: the copy here to show once its computer is offline. */
+  readonly copy: ScopedThreadRef | null;
+}
+
+/**
+ * Read once per chat view, which stays mounted across threads, so the wait carries on when the
+ * view switches from the thread there to the copy here.
+ */
+export function useBotHomeAway(shell: HandoffShell | null | undefined): BotHomeAway | null {
+  const copy = useBotMoveCopy(shell == null ? null : scopeThreadRef(shell.environmentId, shell.id));
+  const handoff = shell?.handoff;
+  // A copy names its bot's computer itself; it may also continue an older copy, which is no use.
+  const copyHome =
+    handoff?.state === "departed" && isBotMoveId(handoff.handoffId) ? handoff.environmentId : null;
+  const thereCopy = copyHome === null ? copy : null;
+  const homeId = copyHome ?? (thereCopy !== null && shell != null ? shell.environmentId : null);
+  const { presentation } = useEnvironmentPresentation(homeId);
+  const reach = botHomeReach(presentation?.connection.phase ?? null);
+  const waitedOut = useDelayedStatus(
+    homeId ?? "",
+    homeId !== null && reach === "connecting" ? reach : null,
+    BOT_HOME_OFFLINE_AFTER_MS,
+  );
+  if (homeId === null || reach === "connected") return null;
+  return { offline: botHomeOffline(reach, waitedOut !== null), copy: thereCopy };
+}
+
+/**
  * Takes the client to where a moved thread continues, so the conversation reads as one thread:
  * its own connection to that machine when it has one, else a view over the link that pairs
- * with the machine by itself.
+ * with the machine by itself. A bot's former main thread stays put without a connection: the
+ * bot's row opened it on purpose, as the history so far while its computer is out of reach.
  */
 export function ThreadHandoffFollower({
   shell,
+  botHome,
 }: {
   readonly shell: HandoffShell | null | undefined;
+  readonly botHome: BotHomeAway | null;
 }) {
   const connected = useConnectedEnvironmentIds();
+  // The bot's computer stayed out of reach: its thread there gives way to the copy here.
+  if (botHome?.offline === true && botHome.copy !== null) {
+    return (
+      <Navigate
+        to="/$environmentId/$threadId"
+        params={buildThreadRouteParams(botHome.copy)}
+        replace
+      />
+    );
+  }
   const handoff = shell?.handoff;
   if (shell == null || handoff?.state !== "departed") return null;
+  const here = scopeThreadRef(shell.environmentId, shell.id);
   const there = scopeThreadRef(handoff.environmentId, handoff.threadId);
-  return connected.includes(handoff.environmentId) ? (
-    <Navigate to="/$environmentId/$threadId" params={buildThreadRouteParams(there)} replace />
-  ) : (
+  if (connected.includes(handoff.environmentId)) return <FollowThread from={here} to={there} />;
+  return isBotMoveId(handoff.handoffId) ? null : (
     <Navigate
       to="/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId"
       params={linkedThreadRouteParams({ viaEnvironmentId: shell.environmentId, ...there })}
@@ -72,12 +131,34 @@ export function ThreadHandoffFollower({
   );
 }
 
+/** Opens the thread a conversation continues as, with the unsent text typed here. */
+function FollowThread({
+  from,
+  to,
+}: {
+  readonly from: ScopedThreadRef;
+  readonly to: ScopedThreadRef;
+}) {
+  const navigate = useNavigate();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- redirects the router to where the thread continues, taking its unsent text along
+  useEffect(() => {
+    carryDraftPrompt(from, to);
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(to),
+      replace: true,
+    });
+  }, [from, to, navigate]);
+  return null;
+}
+
 /**
  * The notice for a thread's move to a linked machine: waiting (with a way to keep it here),
  * under way, moved (with a way to open it there), or failed (with a way to try again).
  */
 export function useThreadHandoffBannerItem(
   shell: HandoffShell | null | undefined,
+  botHome: BotHomeAway | null,
 ): ComposerBannerStackItem | null {
   const gt = useGT();
   const navigate = useNavigate();
@@ -180,11 +261,23 @@ export function useThreadHandoffBannerItem(
       return { id, variant: "info", icon, title: gt`Moving to ${{ machine }}…` };
     case "departed": {
       const there = scopeThreadRef(handoff.environmentId, handoff.threadId);
+      // A bot's copy while its computer is out of reach: wait quietly before calling it offline.
+      if (botHome !== null && botHome.copy === null && !botHome.offline) {
+        return {
+          id,
+          variant: "info",
+          icon: <Spinner size="sm" />,
+          title: gt`Connecting to ${{ machine }}…`,
+        };
+      }
       return {
         id,
         variant: "info",
         icon,
-        title: gt`This thread continues on ${{ machine }}`,
+        title:
+          botHome !== null && botHome.copy === null
+            ? gt`${{ environment: machine }} is offline`
+            : gt`This thread continues on ${{ machine }}`,
         description: gt`This copy is read-only.`,
         actions: (
           <Button

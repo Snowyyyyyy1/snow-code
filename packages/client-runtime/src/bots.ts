@@ -10,6 +10,7 @@ import {
   type BotMemoryKey,
   type BotMemoryType,
   type BotUpdateInput,
+  type EnvironmentId,
   type ModelSelection,
   botIdFromThreadTags,
   botRunsHere,
@@ -17,6 +18,7 @@ import {
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import type { EnvironmentConnectionPhase } from "./connection/presentation.ts";
 import { type EnvironmentThreadShell, threadRuntimeIsActive } from "./state/models.ts";
 
 /** The primary bot first, then by name. */
@@ -29,12 +31,125 @@ export function sortBots(bots: ReadonlyArray<Bot>): ReadonlyArray<Bot> {
 }
 
 /**
- * The bots that run on their environment, sorted. A bot that moved to another computer leaves
- * a read-only copy behind, which lists and pickers leave out so each bot shows once.
+ * Whether lists and pickers show the bot. A bot that moved to another computer leaves a
+ * read-only copy behind, left out so each bot shows once. A bot still moving stays in: until
+ * the move settles it is this computer's, and the user may keep it here.
  */
+const botListed = (bot: Pick<Bot, "home">): boolean => bot.home?.state !== "moved";
+
+/** The bots their environment lists, sorted. */
 export function listedBots(bots: ReadonlyArray<Bot>): ReadonlyArray<Bot> {
-  return sortBots(bots.filter(botRunsHere));
+  return sortBots(bots.filter(botListed));
 }
+
+/** A bot as one connected environment knows it. */
+export interface EnvironmentBot {
+  readonly environmentId: EnvironmentId;
+  readonly bot: Bot;
+}
+
+/**
+ * One bot across the connected environments, as its single row in a list. `environmentId` and
+ * `bot` are the record the row opens: the copy that runs the bot, or is still moving it away.
+ */
+export interface BotRow extends EnvironmentBot {
+  /**
+   * The computer that runs the bot is not connected, so the row opens the newest read-only copy
+   * here: its history so far, with no way to send. `bot.home` names that computer.
+   */
+  readonly offline: boolean;
+  /** The bot ran somewhere else before, so the row names the computer it runs on. */
+  readonly moved: boolean;
+  /** The bot's other records: the read-only copies its moves left behind. */
+  readonly copies: ReadonlyArray<EnvironmentBot>;
+}
+
+/**
+ * One row per bot, however many environments hold a record of it. A move leaves a read-only
+ * copy behind, so a client connected to both computers sees the bot twice; the row resolves to
+ * the computer that runs it. Two records that both run the bot are both kept, so the user sees
+ * the conflict instead of one copy going quiet.
+ */
+export function botRows(records: ReadonlyArray<EnvironmentBot>): ReadonlyArray<BotRow> {
+  const byBot = new Map<BotId, Array<EnvironmentBot>>();
+  for (const record of records) {
+    const group = byBot.get(record.bot.id);
+    if (group === undefined) byBot.set(record.bot.id, [record]);
+    else group.push(record);
+  }
+  const rows: Array<BotRow> = [];
+  for (const group of byBot.values()) {
+    const running = group.filter((record) => botRunsHere(record.bot));
+    // A bot that is still moving runs nowhere else yet: the user may keep it where it was.
+    const opened =
+      running.length > 0
+        ? running
+        : group.filter((record) => record.bot.home?.state === "moving").slice(0, 1);
+    const offline = opened.length === 0;
+    const shown = offline
+      ? [
+          group.reduce((newest, record) =>
+            (record.bot.home?.since ?? "") > (newest.bot.home?.since ?? "") ? record : newest,
+          ),
+        ]
+      : opened;
+    for (const record of shown) {
+      const copies = group.filter((other) => !shown.includes(other));
+      rows.push({
+        ...record,
+        offline,
+        moved: offline || copies.length > 0 || record.bot.arrivedFrom !== undefined,
+        copies,
+      });
+    }
+  }
+  const order = new Map(sortBots(rows.map((row) => row.bot)).map((bot, index) => [bot, index]));
+  return rows.sort((left, right) => (order.get(left.bot) ?? 0) - (order.get(right.bot) ?? 0));
+}
+
+/**
+ * The computer a bot's row names: none until the bot has moved, then the one that runs it.
+ * `label` names a connected environment; an offline row names the computer its copy points at.
+ */
+export const botRowMachine = (
+  row: BotRow,
+  label: (environmentId: EnvironmentId) => string | undefined,
+): string | null =>
+  row.moved ? ((row.offline ? row.bot.home?.label : label(row.environmentId)) ?? null) : null;
+
+/**
+ * A bot's home computer reads as offline only after this long without a connection. Links drop
+ * and return as networks change, and one drop is not the computer going away.
+ */
+export const BOT_HOME_OFFLINE_AFTER_MS = 15_000;
+
+/**
+ * How this client reaches a bot's home computer. `connecting` may still succeed, so it counts as
+ * offline only once it has lasted `BOT_HOME_OFFLINE_AFTER_MS`. `unreachable` is settled: the
+ * client has no connection to that computer, or the connection gave up.
+ */
+export type BotHomeReach = "connected" | "connecting" | "unreachable";
+
+export function botHomeReach(phase: EnvironmentConnectionPhase | null): BotHomeReach {
+  switch (phase) {
+    case "connected":
+      return "connected";
+    // Starting up, retrying, or this device between networks: all may come back on their own.
+    case "available":
+    case "connecting":
+    case "reconnecting":
+    case "offline":
+      return "connecting";
+    case "error":
+    case "unsupported":
+    case null:
+      return "unreachable";
+  }
+}
+
+/** Whether a bot's thread shows its home computer as offline; `waitedOut` is the delay passing. */
+export const botHomeOffline = (reach: BotHomeReach, waitedOut: boolean): boolean =>
+  reach === "unreachable" || (reach === "connecting" && waitedOut);
 
 /** The bot a thread's `bot:` tag names, if the environment still has it. */
 export function threadBot(

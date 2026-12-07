@@ -4,8 +4,10 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { BOT_HOME_OFFLINE_AFTER_MS, botHomeReach } from "@t3tools/client-runtime/bots";
 import { threadAwaitsAdoption } from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { isBotMoveId } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
 import { useEffect, useEffectEvent, useState } from "react";
 import { View } from "react-native";
@@ -14,10 +16,12 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { cn } from "../../lib/cn";
+import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import { useEnvironments } from "../../state/environments";
 import { useConnectLinkedEnvironment } from "../../state/linkedThread";
 import { threadHandoffEnvironment, useCanMoveThreads } from "../../state/threadHandoff";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { departedCardNotice } from "./threadHandoffCard.logic";
 import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 
 /** Machines an unasked connect was tried for; a failed one leaves the card's button after that. */
@@ -91,8 +95,18 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
   const handoff = thread.handoff;
   const moved = handoff?.state === "departed" ? handoff : null;
   const movedId = moved?.handoffId;
-  const connectedThere =
-    moved !== null && presentationById.get(moved.environmentId)?.connection.phase === "connected";
+  const botMove = moved !== null && isBotMoveId(moved.handoffId);
+  const reach = botHomeReach(
+    moved === null
+      ? "connected"
+      : (presentationById.get(moved.environmentId)?.connection.phase ?? null),
+  );
+  const connectedThere = moved !== null && reach === "connected";
+  const homeWait = useDelayedStatus(
+    moved?.environmentId ?? "",
+    botMove && reach === "connecting" ? reach : null,
+    BOT_HOME_OFFLINE_AFTER_MS,
+  );
   const connection = useConnectLinkedEnvironment({
     viaEnvironmentId: thread.environmentId,
     environmentId: moved?.environmentId ?? thread.environmentId,
@@ -128,6 +142,15 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
     return null;
   }
   const machine = handoff.label;
+  const notice = departedCardNotice({
+    botMove,
+    // The first look at a moved thread pairs with its machine before calling it offline.
+    pairing:
+      connection.state.phase === "connecting" ||
+      (moved !== null && !connectedThere && !followTried.has(moved.environmentId)),
+    reach,
+    waitedOut: homeWait !== null,
+  });
 
   const keepHere = async () => {
     setCancelling(true);
@@ -164,15 +187,19 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
       : handoff.state === "departing"
         ? gt`Moving to ${{ machine }}…`
         : handoff.state === "departed"
-          ? connection.state.phase === "connecting"
+          ? notice === "connecting"
             ? gt`Connecting to ${{ machine }}…`
-            : gt`This thread continues on ${{ machine }}`
+            : notice === "offline"
+              ? gt`${{ environment: machine }} is offline`
+              : gt`This thread continues on ${{ machine }}`
           : gt`Could not move to ${{ machine }}`;
   const detail =
     handoff.state === "pending"
       ? gt`Sending a message keeps it here instead.`
       : handoff.state === "departed"
-        ? gt`This copy is read-only.`
+        ? botMove && notice === "connecting"
+          ? null
+          : gt`This copy is read-only.`
         : handoff.state === "failed"
           ? handoff.lastError
           : null;
@@ -196,7 +223,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
           disabled={!canMove}
           onPress={() => void keepHere()}
         />
-      ) : handoff.state === "departed" ? (
+      ) : handoff.state === "departed" && !(botMove && notice === "connecting") ? (
         <Button
           label={gt`Open on ${{ machine }}`}
           size="compact"
