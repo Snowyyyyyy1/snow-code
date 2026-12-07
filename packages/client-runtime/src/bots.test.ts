@@ -43,6 +43,7 @@ import {
   modelChainDraftEntry,
   moveModelChainEntry,
   newBotMemorySlug,
+  parseAllowlistItems,
   sortBots,
   threadBot,
   threadFollowUpBehavior,
@@ -532,5 +533,11 @@ describe("botHomeOffline", () => {
   it("reads as offline at once when this client settled that it cannot reach the computer", () => {
     expect(offlineAt([[0, null]], 0)).toBe(true);
     expect(offlineAt([[0, "error"]], 0)).toBe(true);
+  });
+});
+
+describe("parseAllowlistItems", () => {
+  it("parses and deduplicates allowlist entries", () => {
+    expect(parseAllowlistItems("github, linear\ngithub,  ")).toEqual(["github", "linear"]);
   });
 });

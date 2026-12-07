@@ -4,6 +4,7 @@ import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import {
   type BotMemoryDraft,
   botMemoryEntryFromDraft,
+  botMemoryMaintenance,
   botMemoryToDraft,
   emptyBotMemoryDraft,
 } from "@t3tools/client-runtime/bots";
@@ -14,6 +15,7 @@ import {
   type BotMemoryEntry,
   type BotMemoryType,
   type EnvironmentId,
+  type ScheduledTask,
 } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useRef, useState } from "react";
@@ -25,7 +27,9 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
+import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListRow } from "../../components/ui/ListRow";
+import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { Menu } from "../../components/ui/Menu";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useEnvironmentBots } from "../../state/bots";
@@ -366,5 +370,88 @@ function MemoryForm(props: {
         />
       ) : null}
     </View>
+  );
+}
+
+/**
+ * The bot page's memory section: the way into its memories, and the switch for the two system
+ * tasks that review its chats and tidy its memories.
+ */
+export function BotMemorySection(props: {
+  readonly environmentId: EnvironmentId;
+  readonly botId: BotId;
+  readonly onOpenMemory: () => void;
+}) {
+  const gt = useGT();
+  const { environmentId } = props;
+  const tasks = useEnvironmentQuery(
+    serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
+  );
+  const canToggle = useAtomValue(
+    serverEnvironment.setScheduledTaskEnabled.permissionAtom(environmentId),
+  );
+  const canRun = useAtomValue(serverEnvironment.runScheduledTaskNow.permissionAtom(environmentId));
+  const setEnabled = useAtomCommand(serverEnvironment.setScheduledTaskEnabled, {
+    reportFailure: false,
+  });
+  const runNow = useAtomCommand(serverEnvironment.runScheduledTaskNow, { reportFailure: false });
+  const [toggling, setToggling] = useState(false);
+  const [runningTaskId, setRunningTaskId] = useState<string | null>(null);
+  const maintenance = botMemoryMaintenance(tasks.data?.tasks ?? [], props.botId);
+
+  const toggle = async (enabled: boolean) => {
+    if (!canToggle) return;
+    setToggling(true);
+    for (const task of maintenance.tasks) {
+      if (task.blockedByPolicy !== undefined || task.enabled === enabled) continue;
+      const error = failureMessage(
+        await setEnabled({ environmentId, input: { id: task.id, enabled } }),
+      );
+      if (error !== null) Dialog.alert(gt`Could not update memory maintenance`, error);
+    }
+    setToggling(false);
+  };
+  const run = async (task: ScheduledTask) => {
+    setRunningTaskId(task.id);
+    const error = failureMessage(await runNow({ environmentId, input: { id: task.id } }));
+    setRunningTaskId(null);
+    if (error !== null) Dialog.alert(gt`Could not start memory maintenance`, error);
+  };
+  const runRow = (task: ScheduledTask | null, label: string) =>
+    task === null ? null : (
+      <View className="border-t border-border-subtle">
+        <ListActionRow
+          icon="play"
+          label={label}
+          disabled={!canRun || task.blockedByPolicy !== undefined}
+          loading={runningTaskId === task.id}
+          onPress={() => void run(task)}
+        />
+      </View>
+    );
+
+  return (
+    <SettingsSection
+      title={gt({ context: "a bot's saved facts, not RAM" })`Memory`}
+      footer={gt`Facts the bot saved, which you can read, change and delete.`}
+    >
+      <ListRow icon="brain" label={gt`Open memory`} onPress={props.onOpenMemory} />
+      {maintenance.tasks.length > 0 ? (
+        <>
+          <View className="border-t border-border-subtle">
+            <ListToggleRow
+              icon="clock"
+              label={gt`Auto-organize memories`}
+              description={gt`Reviews new chats hourly and tidies memories weekly.`}
+              value={maintenance.enabled}
+              disabled={!canToggle || toggling || maintenance.blocked}
+              onValueChange={(enabled) => void toggle(enabled)}
+            />
+          </View>
+          {runRow(maintenance.review, gt`Review now`)}
+          {runRow(maintenance.tidy, gt`Tidy now`)}
+        </>
+      ) : null}
+    </SettingsSection>
   );
 }

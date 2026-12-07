@@ -225,7 +225,7 @@ export function AppBar(props: AppBarProps) {
             onPress={props.onClose}
           />
         </Toolbar>
-      ) : rootBack || splitBack || sidebarToggle || compose ? (
+      ) : rootBack || splitBack || sidebarToggle || compose || props.backAccessory ? (
         <Toolbar placement="left">
           {rootBack ? (
             <ScreenHeaderButton
@@ -254,6 +254,7 @@ export function AppBar(props: AppBarProps) {
               separateBackground
             />
           ) : null}
+          {props.backAccessory ? <Toolbar.Custom>{props.backAccessory}</Toolbar.Custom> : null}
         </Toolbar>
       ) : null}
       {actions.length ||

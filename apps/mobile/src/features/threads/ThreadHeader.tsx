@@ -3,6 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationOperateScope, EnvironmentId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
+import type { ReactElement, ReactNode } from "react";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { serverEnvironment } from "../../state/server";
@@ -27,6 +28,10 @@ import {
 export function ThreadHeader(props: {
   readonly title: string;
   readonly subtitle: string;
+  /** Android: drawn in place of the title and subtitle, such as a bot's avatar and name. */
+  readonly titleContent?: ReactNode;
+  /** iOS: an item after Back, such as a bot's avatar. */
+  readonly backAccessory?: ReactElement;
   readonly gitControls: ThreadGitControlsProps;
   readonly onReturnToThread?: () => void;
   readonly draft?: boolean;
@@ -85,6 +90,8 @@ export function ThreadHeader(props: {
     <AppBar
       title={props.title}
       subtitle={props.subtitle}
+      titleContent={props.titleContent}
+      backAccessory={props.backAccessory}
       onBackToList={goBack}
       onCompose={props.draft ? undefined : startNewTask}
       backInSplitView={

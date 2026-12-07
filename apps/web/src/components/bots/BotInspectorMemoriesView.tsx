@@ -2,13 +2,13 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   type BotMemoryDraft,
   botMemoryEntryFromDraft,
+  botMemoryMaintenance,
   botMemoryToDraft,
   emptyBotMemoryDraft,
 } from "@t3tools/client-runtime/bots";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import {
   BOT_MEMORY_TYPES,
-  botMemoryMaintenanceTaskKind,
   type Bot,
   type BotMemoryEntry,
   type BotMemoryType,
@@ -349,15 +349,13 @@ export function BotInspectorMemoriesView({
   const filteredEntries = filterBotMemories(visibleEntries, query);
   const { pinned, searchable } = groupBotMemories(filteredEntries);
   const footprint = botPromptFootprint(bot, visibleEntries);
-  const maintenanceTasks = (tasksQuery.data?.tasks ?? []).filter(
-    (task) => task.botId === bot.id && botMemoryMaintenanceTaskKind(task) !== null,
-  );
-  const reviewTask =
-    maintenanceTasks.find((task) => botMemoryMaintenanceTaskKind(task) === "review") ?? null;
-  const tidyTask =
-    maintenanceTasks.find((task) => botMemoryMaintenanceTaskKind(task) === "tidy") ?? null;
-  const autoOrganizeEnabled = maintenanceTasks.some((task) => task.enabled);
-  const autoOrganizeBlocked = maintenanceTasks.every((task) => task.blockedByPolicy !== undefined);
+  const {
+    tasks: maintenanceTasks,
+    review: reviewTask,
+    tidy: tidyTask,
+    enabled: autoOrganizeEnabled,
+    blocked: autoOrganizeBlocked,
+  } = botMemoryMaintenance(tasksQuery.data?.tasks ?? [], bot.id);
 
   const handleToggleAutoOrganize = async (enabled: boolean) => {
     if (!canToggleTasks || maintenanceTasks.length === 0) return;

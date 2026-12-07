@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { isBotMoveBusyRefusal } from "@t3tools/client-runtime/bots";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -29,12 +30,6 @@ import {
 import { Radio, RadioGroup } from "../ui/radio-group";
 import { Spinner } from "../ui/spinner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-
-const isBusyRefusal = (error: unknown) =>
-  typeof error === "object" &&
-  error !== null &&
-  (error as { readonly _tag?: unknown })._tag === "BotMoveError" &&
-  (error as { readonly reason?: unknown }).reason === "busy";
 
 /**
  * What holds a move up, in the user's words. `lastError` is written for agents and can carry
@@ -72,10 +67,11 @@ export function BotHomeSection({
   const canWrite = useAtomValue(serverEnvironment.moveBot.permissionAtom(environmentId));
   const keepHere = useAtomCommand(serverEnvironment.keepBotHere, { reportFailure: false });
   const [moving, setMoving] = useState(false);
-  const home = bot.home;
+  // Name the computer: the panel may show a bot of a remote environment.
   const machine = useEnvironments().environments.find(
     (environment) => environment.environmentId === environmentId,
   )?.label;
+  const home = bot.home;
 
   if (home?.state === "moved") {
     return (
@@ -186,7 +182,7 @@ function BotMoveDialog({
     setPending(false);
     if (outcome._tag === "Failure") {
       if (isAtomCommandInterrupted(outcome)) return;
-      if (isBusyRefusal(squashAtomCommandFailure(outcome))) {
+      if (isBotMoveBusyRefusal(squashAtomCommandFailure(outcome))) {
         setBusy(true);
         return;
       }

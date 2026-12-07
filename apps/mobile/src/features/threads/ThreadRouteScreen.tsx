@@ -30,6 +30,8 @@ import {
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
   AuthTerminalReadScope,
+  type Bot,
+  type BotId,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   isProviderNativeSubagentThread,
@@ -136,6 +138,8 @@ import {
   type ThreadUnavailableReason,
 } from "./thread-route-hydration";
 import { ThreadHeader } from "./ThreadHeader";
+import { BotThreadHeaderAvatar, BotThreadHeaderTitle } from "../bots/BotThreadHeaderTitle";
+import { openBotSettings } from "../settings/botEditorState";
 import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
 import {
   useAndroidWorkspaceBack,
@@ -656,22 +660,46 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
 }
 
 function ThreadRouteHeader(
-  props: Omit<ComponentProps<typeof ThreadHeader>, "subtitle"> & {
+  props: Omit<
+    ComponentProps<typeof ThreadHeader>,
+    "subtitle" | "titleContent" | "backAccessory"
+  > & {
     readonly project: EnvironmentProject | null;
     readonly statusLabel: string | null;
     readonly environmentLabel: string | null;
     readonly originLabel: string | null;
+    /** The bot whose main thread this is; its avatar and name open its settings. */
+    readonly mainThreadBot: { readonly environmentId: EnvironmentId; readonly botId: BotId } | null;
   },
 ) {
+  const navigation = useNavigation();
   const projects = useProjects();
   const projectGroupingSettings = useMobileProjectGroupingSettings();
-  const { project, statusLabel, environmentLabel, originLabel, ...headerProps } = props;
+  const { project, statusLabel, environmentLabel, originLabel, mainThreadBot, ...headerProps } =
+    props;
   const projectTitle = project
     ? resolveProjectDisplayTitle(project, projects, projectGroupingSettings)
     : null;
   const subtitle =
     statusLabel ?? [projectTitle, environmentLabel, originLabel].filter(Boolean).join(" · ");
-  return <ThreadHeader {...headerProps} subtitle={subtitle} />;
+  const openBot = (bot: Bot) => {
+    if (mainThreadBot) openBotSettings(navigation, mainThreadBot.environmentId, bot);
+  };
+  // iOS shows the avatar beside Back, Android in place of the title; each ignores the other.
+  return (
+    <ThreadHeader
+      {...headerProps}
+      subtitle={subtitle}
+      titleContent={
+        mainThreadBot ? (
+          <BotThreadHeaderTitle {...mainThreadBot} subtitle={subtitle} onOpen={openBot} />
+        ) : undefined
+      }
+      backAccessory={
+        mainThreadBot ? <BotThreadHeaderAvatar {...mainThreadBot} onOpen={openBot} /> : undefined
+      }
+    />
+  );
 }
 
 function ThreadRouteContent(
@@ -1445,6 +1473,11 @@ function ThreadRouteContent(
           props.inspectorPresentation ? null : (
             <ThreadRouteHeader
               title={isSelectedBotMainThread ? selectedThreadBot.displayName : selectedThread.title}
+              mainThreadBot={
+                isSelectedBotMainThread
+                  ? { environmentId: selectedThread.environmentId, botId: selectedThreadBot.id }
+                  : null
+              }
               project={isSelectedBotMainThread ? null : selectedThreadProject}
               statusLabel={threadStatusLabel}
               environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}

@@ -3,7 +3,6 @@ import {
   type Bot,
   type BotMemoryEntry,
   type BotMemoryType,
-  type BotToolPermission,
   type ScheduledTaskSchedule,
 } from "@t3tools/contracts";
 import { msg } from "gt-react";
@@ -116,28 +115,6 @@ export function groupBotMemories(entries: ReadonlyArray<BotMemoryEntry>): {
     else searchable.push(entry);
   }
   return { pinned, searchable };
-}
-
-export function parseAllowlistItems(raw: string): Array<string> {
-  const seen = new Set<string>();
-  const items: Array<string> = [];
-  for (const part of raw.split(/[\n,]+/)) {
-    const trimmed = part.trim();
-    if (trimmed.length === 0 || seen.has(trimmed)) continue;
-    seen.add(trimmed);
-    items.push(trimmed);
-  }
-  return items;
-}
-
-export function formatAllowlistItems(items: ReadonlyArray<string>): string {
-  return items.join(", ");
-}
-
-export function botToolPermissionEntries(
-  permissions: Bot["toolPermissions"],
-): ReadonlyArray<readonly [string, BotToolPermission]> {
-  return Object.entries(permissions).toSorted(([left], [right]) => left.localeCompare(right));
 }
 
 export function botCapabilitiesCustomCount(bot: Bot): number {
