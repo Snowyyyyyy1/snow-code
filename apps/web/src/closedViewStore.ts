@@ -119,7 +119,6 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
         typeof surface.title === "string"
       );
     case "bot-inspector":
-    case "bot-threads":
       return true;
     default:
       return false;

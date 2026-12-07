@@ -185,6 +185,13 @@ const clientLaunchHarness = (input: {
               projectId: launch.projectId,
               title: launch.title,
               modelSelection: launch.modelSelection,
+              worktreePath:
+                launch.workspaceStrategy?.type === "existing_worktree"
+                  ? launch.workspaceStrategy.worktreePath
+                  : launch.workspaceStrategy?.type === "worktree"
+                    ? "/projects/client-target/.worktrees/feat"
+                    : null,
+              branch: launch.workspaceStrategy?.type === "worktree" ? "feat" : null,
             },
             runs: [],
           },
@@ -198,12 +205,14 @@ const clientLaunchHarness = (input: {
           id === projectId
             ? Option.some({
                 id,
+                title: "Client Target",
                 workspaceRoot: input.workspaceRoot ?? "/projects/client-target",
                 defaultModelSelection: projectDefaults.model,
               } as unknown as ProjectRecord)
             : id === scratchProjectId
               ? Option.some({
                   id,
+                  title: "No project",
                   workspaceRoot: "/projects/scratch",
                   defaultModelSelection: null,
                 } as unknown as ProjectRecord)
@@ -287,6 +296,8 @@ it.effect(
       });
       expect(belowCeiling.result).toMatchObject({
         projectId: belowCeiling.projectId,
+        projectName: "Client Target",
+        cwd: "/projects/client-target",
         modelSelection: belowCeiling.modelSelection,
         link: `[Fix](t3-thread://v2/environment/${belowCeiling.launched[0]?.threadId})`,
       });

@@ -17,7 +17,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react";
-import { ChevronDownIcon, MessagesSquareIcon, Settings2Icon } from "lucide-react";
+import { ChevronDownIcon, Settings2Icon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -53,8 +53,7 @@ import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { BotAvatar } from "../bots/BotAvatar";
-import { ThreadBotBadge } from "../bots/ThreadBotBadge";
-import { useBotDispatchedThreads, useThreadBot, useThreadBotActivity } from "../../state/bots";
+import { useThreadBot, useThreadBotActivity } from "../../state/bots";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -96,16 +95,8 @@ function BotMainThreadHeader({
 }) {
   const gt = useGT();
   const activity = useThreadBotActivity(threadRef);
-  const dispatchedThreads = useBotDispatchedThreads(
-    threadRef.environmentId,
-    bot.id,
-    bot.mainThreadId,
-  );
   const toggleBotInspector = () => {
     useRightPanelStore.getState().toggle(threadRef, "bot-inspector");
-  };
-  const toggleBotThreads = () => {
-    useRightPanelStore.getState().toggle(threadRef, "bot-threads");
   };
   return (
     <div
@@ -146,26 +137,6 @@ function BotMainThreadHeader({
       </div>
       <div className="flex shrink-0 items-center gap-1">
         <GuestShareIndicator threadRef={threadRef} />
-        <SharedTooltipTrigger
-          render={
-            <Button
-              type="button"
-              variant="ghost-muted"
-              size="xs"
-              data-testid="bot-header-threads-button"
-              aria-label={gt`Bot threads (${{ count: dispatchedThreads.length }})`}
-              onClick={toggleBotThreads}
-            />
-          }
-          label={gt`Bot threads`}
-        >
-          <MessagesSquareIcon aria-hidden />
-          <span>
-            <T>
-              Threads (<Var>{dispatchedThreads.length}</Var>)
-            </T>
-          </span>
-        </SharedTooltipTrigger>
         <SharedTooltipTrigger
           render={
             <Button
@@ -531,9 +502,6 @@ export const ChatHeader = memo(function ChatHeader({
               <WorkspaceBreadcrumbText>{activeThreadTitle}</WorkspaceBreadcrumbText>
             </SharedTooltipTrigger>
           )}
-          {renamingTitle === null && isServerThread ? (
-            <ThreadBotBadge threadRef={activeThreadRef} />
-          ) : null}
           {renamingTitle === null && activeThreadLinkOrigin ? (
             <SharedTooltipTrigger
               render={<Badge variant="info" size="sm" />}

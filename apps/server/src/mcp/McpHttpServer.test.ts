@@ -2133,25 +2133,20 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
 it.effect("hides delegation tools from bot main threads using threads or mixed work styles", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const threadsBotId = BotId.make("11111111-1111-4111-8111-111111111111");
-      const mixedBotId = BotId.make("22222222-2222-4222-8222-222222222222");
-      const hereBotId = BotId.make("33333333-3333-4333-8333-333333333333");
-      const threadsMainId = ThreadId.make("thread:bot-main-threads");
-      const mixedMainId = ThreadId.make("thread:bot-main-mixed");
-      const hereMainId = ThreadId.make("thread:bot-main-here");
+      const botId = BotId.make("11111111-1111-4111-8111-111111111111");
+      const mainId = ThreadId.make("thread:bot-main");
       const botChildId = ThreadId.make("thread:bot-child");
       const plainThreadId = ThreadId.make("thread:plain");
 
-      const makeBot = (id: BotId, workStyle: Bot["workStyle"], mainThreadId: ThreadId): Bot => ({
+      const makeBot = (id: BotId, mainThreadId: ThreadId): Bot => ({
         id,
-        displayName: `Bot-${workStyle}`,
+        displayName: "Bot-Main",
         avatar: { kind: "emoji", emoji: "🦉", color: "#123456" },
         persona: "",
         rules: "",
         modelChain: [],
         primary: false,
         private: false,
-        workStyle,
         mainThreadId,
         capabilities: {
           skills: "inherit",
@@ -2165,16 +2160,10 @@ it.effect("hides delegation tools from bot main threads using threads or mixed w
         createdAt: "2026-12-01T00:00:00.000Z",
         updatedAt: "2026-12-01T00:00:00.000Z",
       });
-      const bots = new Map<BotId, Bot>([
-        [threadsBotId, makeBot(threadsBotId, "threads", threadsMainId)],
-        [mixedBotId, makeBot(mixedBotId, "mixed", mixedMainId)],
-        [hereBotId, makeBot(hereBotId, "here", hereMainId)],
-      ]);
+      const bots = new Map<BotId, Bot>([[botId, makeBot(botId, mainId)]]);
       const threadTags = new Map<ThreadId, ReadonlyArray<string>>([
-        [threadsMainId, [`bot:${threadsBotId}`]],
-        [mixedMainId, [`bot:${mixedBotId}`]],
-        [hereMainId, [`bot:${hereBotId}`]],
-        [botChildId, [`bot:${threadsBotId}`]],
+        [mainId, [`bot:${botId}`]],
+        [botChildId, [`bot:${botId}`]],
         [plainThreadId, []],
       ]);
 
@@ -2191,9 +2180,7 @@ it.effect("hides delegation tools from bot main threads using threads or mixed w
         client: undefined,
       });
       const scopes = new Map([
-        ["tok-threads-main", makeScope(threadsMainId, "sess-threads-main")],
-        ["tok-mixed-main", makeScope(mixedMainId, "sess-mixed-main")],
-        ["tok-here-main", makeScope(hereMainId, "sess-here-main")],
+        ["tok-bot-main", makeScope(mainId, "sess-bot-main")],
         ["tok-bot-child", makeScope(botChildId, "sess-bot-child")],
         ["tok-plain", makeScope(plainThreadId, "sess-plain")],
       ]);
@@ -2306,14 +2293,12 @@ it.effect("hides delegation tools from bot main threads using threads or mixed w
         "task_status",
       ];
 
-      expect((yield* listTools("tok-threads-main")).names).toEqual(expectedWithoutDelegation);
-      expect((yield* listTools("tok-mixed-main")).names).toEqual(expectedWithoutDelegation);
-      expect((yield* listTools("tok-here-main")).names).toEqual(expectedWithDelegation);
+      expect((yield* listTools("tok-bot-main")).names).toEqual(expectedWithoutDelegation);
       expect((yield* listTools("tok-bot-child")).names).toEqual(expectedWithDelegation);
       expect((yield* listTools("tok-plain")).names).toEqual(expectedWithDelegation);
 
       // Deferred-proxy mode omits delegate_task/task_status from both tools/list and tool_search.
-      const deferredMain = yield* listTools("tok-threads-main", "deferred-proxy");
+      const deferredMain = yield* listTools("tok-bot-main", "deferred-proxy");
       expect(deferredMain.names).not.toContain("delegate_task");
       expect(deferredMain.names).not.toContain("task_status");
       expect(deferredMain.searchText).not.toContain("delegate_task");

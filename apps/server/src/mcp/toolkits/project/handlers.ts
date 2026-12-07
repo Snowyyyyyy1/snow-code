@@ -559,10 +559,22 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         );
         const thread = result.projection.thread;
         const run = result.projection.runs.find((run) => run.userMessageId === messageId);
+        const resolvedProject =
+          project ??
+          (yield* Project.ProjectService.pipe(
+            Effect.flatMap((projects) => projects.getById(thread.projectId)),
+            Effect.map(Option.getOrUndefined),
+            Effect.orElseSucceed(() => undefined),
+          ));
+        const cwd = thread.worktreePath ?? resolvedProject?.workspaceRoot;
         return {
           threadId: thread.id,
           link: McpInvocationContext.threadLinkFor(scope, thread.id, thread.title),
           projectId: thread.projectId,
+          ...(resolvedProject?.title === undefined ? {} : { projectName: resolvedProject.title }),
+          ...(cwd === undefined ? {} : { cwd }),
+          ...(thread.worktreePath == null ? {} : { worktreePath: thread.worktreePath }),
+          ...(thread.branch == null ? {} : { branch: thread.branch }),
           modelSelection: thread.modelSelection,
           runId: run?.id ?? null,
           status: run?.status ?? null,

@@ -18,6 +18,7 @@ import type {
   ScheduledTaskUpsertInput,
 } from "@t3tools/contracts";
 import {
+  isBotMemoryMaintenanceTask,
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   MAX_WEBHOOK_FILTERS,
   resolveEnvironmentMachineKind,
@@ -1820,7 +1821,9 @@ function EnvironmentTasks({
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
   );
   const visibleTasks = tasks.data?.tasks.filter(
-    (task) => projectIds === null || projectIds.includes(task.projectId),
+    (task) =>
+      !isBotMemoryMaintenanceTask(task) &&
+      (projectIds === null || projectIds.includes(task.projectId)),
   );
   // Every bot gets its own review and tidy tasks, which share a title.
   const bots = useEnvironmentBots(environmentId);

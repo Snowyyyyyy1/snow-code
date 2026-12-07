@@ -1,6 +1,8 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   BotId,
+  botMemoryReviewTaskId,
+  botMemoryTidyTaskId,
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
@@ -19,13 +21,13 @@ const mockState = vi.hoisted(() => ({
   updateBotCalls: [] as Array<unknown>,
   deleteMemoryCalls: [] as Array<unknown>,
   runTaskNowCalls: [] as Array<unknown>,
+  setTaskEnabledCalls: [] as Array<unknown>,
 }));
 
 vi.mock(import("../../state/bots"), async (importOriginal) => ({
   ...(await importOriginal()),
   useThreadBot: () => mockState.bot,
   useThreadBotActivity: () => "idle" as const,
-  useBotDispatchedThreads: () => [],
 }));
 
 vi.mock(import("../../state/query"), async (importOriginal) => ({
@@ -48,6 +50,7 @@ vi.mock(import("../../state/use-atom-command"), () => ({
     if (label.includes("bots:update")) mockState.updateBotCalls.push(payload.input);
     if (label.includes("memory-delete")) mockState.deleteMemoryCalls.push(payload.input);
     if (label.includes("run-now")) mockState.runTaskNowCalls.push(payload.input);
+    if (label.includes("set-enabled")) mockState.setTaskEnabledCalls.push(payload.input);
     return { _tag: "Success", value: {} };
   }) as never,
 }));
@@ -81,7 +84,6 @@ function makeBot(): Bot {
     modelChain: [],
     primary: true,
     private: false,
-    workStyle: "threads",
     mainThreadId: THREAD_ID,
     capabilities: {
       skills: "inherit",
@@ -97,7 +99,7 @@ function makeBot(): Bot {
   };
 }
 
-function makeTask(): ScheduledTask {
+function makeTask(overrides: Partial<ScheduledTask> = {}): ScheduledTask {
   return {
     id: ScheduledTaskId.make("task-1"),
     title: "Morning brief",
@@ -120,6 +122,7 @@ function makeTask(): ScheduledTask {
     lastRunError: null,
     runCount: 0,
     botId: BOT_ID,
+    ...overrides,
   };
 }
 
@@ -143,8 +146,20 @@ describe("BotInspectorPanel", () => {
         body: "Fast checks before push.",
       },
     ];
-    mockState.tasks = [makeTask()];
+    mockState.tasks = [
+      makeTask(),
+      makeTask({
+        id: ScheduledTaskId.make(botMemoryReviewTaskId(BOT_ID)),
+        title: "Memory review",
+      }),
+      makeTask({
+        id: ScheduledTaskId.make(botMemoryTidyTaskId(BOT_ID)),
+        title: "Weekly memory tidy",
+      }),
+    ];
     mockState.deleteMemoryCalls = [];
+    mockState.runTaskNowCalls = [];
+    mockState.setTaskEnabledCalls = [];
     useRightPanelStore.getState().openBotInspector(THREAD_REF, "overview");
 
     await using screen = await render(
@@ -152,9 +167,11 @@ describe("BotInspectorPanel", () => {
     );
 
     await expect.element(screen.getByTestId("bot-inspector-overview")).toBeVisible();
+    await expect.element(screen.getByTestId("bot-inspector-footprint")).toBeVisible();
     await expect
       .element(screen.getByTestId("bot-inspector-row-memories").getByText("2", { exact: true }))
       .toBeVisible();
+    // System memory review and tidy tasks are hidden from the routines count.
     await expect
       .element(screen.getByTestId("bot-inspector-row-routines").getByText("1", { exact: true }))
       .toBeVisible();
@@ -162,6 +179,12 @@ describe("BotInspectorPanel", () => {
     await screen.rerender(
       <BotInspectorPanel threadRef={THREAD_REF} environmentId={ENV_ID} section="memories" />,
     );
+    await expect.element(screen.getByTestId("bot-memory-index-size")).toBeVisible();
+    await expect.element(screen.getByTestId("bot-memory-auto-organize")).toBeVisible();
+    await screen.getByRole("button", { name: "Tidy now" }).click();
+    expect(mockState.runTaskNowCalls).toEqual([
+      { id: ScheduledTaskId.make(botMemoryTidyTaskId(BOT_ID)) },
+    ]);
     await expect.element(screen.getByTestId("bot-memories-pinned-group")).toBeVisible();
     await expect.element(screen.getByTestId("bot-memories-searchable-group")).toBeVisible();
 
@@ -178,9 +201,19 @@ describe("BotInspectorPanel", () => {
     expect(mockState.deleteMemoryCalls).toHaveLength(0);
   });
 
-  it("renders capabilities and routines subpages", async () => {
+  it("renders capabilities and routines subpages while hiding memory maintenance tasks", async () => {
     mockState.bot = makeBot();
-    mockState.tasks = [makeTask()];
+    mockState.tasks = [
+      makeTask(),
+      makeTask({
+        id: ScheduledTaskId.make(botMemoryReviewTaskId(BOT_ID)),
+        title: "Memory review",
+      }),
+      makeTask({
+        id: ScheduledTaskId.make(botMemoryTidyTaskId(BOT_ID)),
+        title: "Weekly memory tidy",
+      }),
+    ];
     mockState.runTaskNowCalls = [];
 
     await using screen = await render(
@@ -198,6 +231,12 @@ describe("BotInspectorPanel", () => {
       <BotInspectorPanel threadRef={THREAD_REF} environmentId={ENV_ID} section="routines" />,
     );
     await expect.element(screen.getByTestId("bot-routine-row:task-1")).toBeVisible();
+    await expect
+      .element(screen.getByTestId(`bot-routine-row:${botMemoryReviewTaskId(BOT_ID)}`))
+      .not.toBeInTheDocument();
+    await expect
+      .element(screen.getByTestId(`bot-routine-row:${botMemoryTidyTaskId(BOT_ID)}`))
+      .not.toBeInTheDocument();
     await screen.getByRole("button", { name: "Run Morning brief now" }).click();
     expect(mockState.runTaskNowCalls).toEqual([{ id: ScheduledTaskId.make("task-1") }]);
   });

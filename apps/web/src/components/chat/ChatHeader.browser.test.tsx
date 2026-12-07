@@ -15,7 +15,6 @@ vi.mock(import("../../state/bots"), async (importOriginal) => ({
   ...(await importOriginal()),
   useThreadBot: () => activeBotState.bot,
   useThreadBotActivity: () => "idle" as const,
-  useBotDispatchedThreads: () => [],
 }));
 vi.mock(import("../../state/use-orchestration-command"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -44,7 +43,6 @@ function makeBot(mainThreadId: ThreadId | null): Bot {
     modelChain: [],
     primary: true,
     private: false,
-    workStyle: "threads",
     mainThreadId,
     capabilities: {
       skills: "inherit",
@@ -135,7 +133,7 @@ it.each(["blur", "Enter"] as const)(
   },
 );
 
-it("renders an IM-style header on a bot main thread and toggles inspector & threads panes", async () => {
+it("renders an IM-style header on a bot main thread and toggles inspector without a threads button", async () => {
   const threadRef = scopeThreadRef(EnvironmentId.make("environment"), ThreadId.make("thread"));
   useRightPanelStore.getState().removeThread(threadRef);
   activeBotState.bot = makeBot(ThreadId.make("thread"));
@@ -149,19 +147,15 @@ it("renders an IM-style header on a bot main thread and toggles inspector & thre
   await expect
     .element(screen.getByRole("button", { name: "New thread in No project" }))
     .not.toBeInTheDocument();
+  await expect.element(screen.getByTestId("bot-header-threads-button")).not.toBeInTheDocument();
 
   await screen.getByRole("button", { name: "Bot inspector for Lumi" }).click();
   expect(
     selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef)?.kind,
   ).toBe("bot-inspector");
-
-  await screen.getByTestId("bot-header-threads-button").click();
-  expect(
-    selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef)?.kind,
-  ).toBe("bot-threads");
 });
 
-it("keeps the project breadcrumb and bot badge on a bot's non-main thread", async () => {
+it("keeps the project breadcrumb without a bot badge on a bot's non-main thread", async () => {
   activeBotState.bot = makeBot(ThreadId.make("other-main-thread"));
   await using screen = await render(header("Fix login", SCRATCH_PROJECT));
 
@@ -173,5 +167,5 @@ it("keeps the project breadcrumb and bot badge on a bot's non-main thread", asyn
   await expect
     .element(screen.getByRole("button", { name: "Thread actions for Fix login" }))
     .toBeVisible();
-  await expect.element(screen.getByText("Lumi")).toBeVisible();
+  await expect.element(screen.getByText("Lumi")).not.toBeInTheDocument();
 });

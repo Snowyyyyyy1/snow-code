@@ -9,7 +9,7 @@ function BotsSettingsRoute() {
 }
 
 export const Route = createFileRoute("/_chat/settings/bots")({
-  validateSearch: (search: Record<string, unknown>) => ({
+  validateSearch: (search: Record<string, unknown>): { readonly botId?: string | undefined } => ({
     botId:
       typeof search.botId === "string" && search.botId.trim().length > 0
         ? search.botId.trim()

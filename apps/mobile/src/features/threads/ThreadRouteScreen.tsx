@@ -147,7 +147,6 @@ import { useStartSideChat } from "./useStartSideChat";
 import { useThreadStatusAnnouncements } from "./useThreadStatusAnnouncements";
 import type { ThreadInspectorMode, ThreadInspectorTarget } from "./thread-inspector-navigation";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
-import { botLabel } from "@t3tools/client-runtime/bots";
 import { useThreadBot } from "../../state/bots";
 import {
   forgetWorkspaceThread,
@@ -662,18 +661,16 @@ function ThreadRouteHeader(
     readonly statusLabel: string | null;
     readonly environmentLabel: string | null;
     readonly originLabel: string | null;
-    readonly botName: string | null;
   },
 ) {
   const projects = useProjects();
   const projectGroupingSettings = useMobileProjectGroupingSettings();
-  const { project, statusLabel, environmentLabel, originLabel, botName, ...headerProps } = props;
+  const { project, statusLabel, environmentLabel, originLabel, ...headerProps } = props;
   const projectTitle = project
     ? resolveProjectDisplayTitle(project, projects, projectGroupingSettings)
     : null;
   const subtitle =
-    statusLabel ??
-    [botName, projectTitle, environmentLabel, originLabel].filter(Boolean).join(" · ");
+    statusLabel ?? [projectTitle, environmentLabel, originLabel].filter(Boolean).join(" · ");
   return <ThreadHeader {...headerProps} subtitle={subtitle} />;
 }
 
@@ -1452,11 +1449,6 @@ function ThreadRouteContent(
               statusLabel={threadStatusLabel}
               environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}
               originLabel={headerOriginLabel}
-              botName={
-                selectedThreadBot === null || isSelectedBotMainThread
-                  ? null
-                  : botLabel(selectedThreadBot)
-              }
               gitControls={threadGitControlProps}
               hasThreadCwd={selectedThreadCwd !== null}
               cwd={requiresWorktreePath ? selectedThreadWorktreePath : selectedThreadCwd}

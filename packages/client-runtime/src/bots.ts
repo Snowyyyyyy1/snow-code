@@ -10,7 +10,6 @@ import {
   type BotMemoryKey,
   type BotMemoryType,
   type BotUpdateInput,
-  type BotWorkStyle,
   type ModelSelection,
   botIdFromThreadTags,
 } from "@t3tools/contracts";
@@ -160,7 +159,6 @@ export interface BotDraft {
   readonly rules: string;
   readonly primary: boolean;
   readonly private: boolean;
-  readonly workStyle: BotWorkStyle;
   readonly modelChain: ReadonlyArray<ModelChainDraftEntry>;
 }
 
@@ -172,7 +170,6 @@ export function emptyBotDraft(): BotDraft {
     rules: "",
     primary: false,
     private: false,
-    workStyle: "threads",
     modelChain: [],
   };
 }
@@ -185,7 +182,6 @@ export function botToDraft(bot: Bot): BotDraft {
     rules: bot.rules,
     primary: bot.primary,
     private: bot.private,
-    workStyle: bot.workStyle,
     modelChain: bot.modelChain.map(modelChainDraftEntry),
   };
 }
@@ -211,7 +207,6 @@ export function botCreateFromDraft(draft: BotDraft): BotCreateInput | null {
     rules: draft.rules,
     primary: draft.primary,
     private: draft.private,
-    workStyle: draft.workStyle,
     modelChain: draft.modelChain.map((entry) => entry.selection),
   };
 }
@@ -226,7 +221,6 @@ export function botUpdateFromDraft(bot: Bot, draft: BotDraft): BotUpdateInput | 
   if (draft.rules !== bot.rules) update.rules = draft.rules;
   if (draft.primary !== bot.primary) update.primary = draft.primary;
   if (draft.private !== bot.private) update.private = draft.private;
-  if (draft.workStyle !== bot.workStyle) update.workStyle = draft.workStyle;
   const modelChain = draft.modelChain.map((entry) => entry.selection);
   if (!sameJson(modelChain, bot.modelChain)) update.modelChain = modelChain;
   return Object.keys(update).length > 1 ? update : null;

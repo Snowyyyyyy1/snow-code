@@ -1202,7 +1202,7 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "bot-size",
     title: msg("Bot size"),
-    to: "/settings/bots",
+    to: "/settings/appearance",
     searchTerms: [msg("bot avatar character bigger smaller scale composer working row")],
   },
   {

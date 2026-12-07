@@ -5,16 +5,24 @@ import type {
   Bot,
   BotAvatar as BotAvatarValue,
   BotUpdateInput,
-  BotWorkStyle,
   EnvironmentId,
   ModelSelection,
 } from "@t3tools/contracts";
+import {
+  DEFAULT_UNIFIED_SETTINGS,
+  MAX_THREAD_BOT_SIZE,
+  MIN_THREAD_BOT_SIZE,
+} from "@t3tools/contracts/settings";
 import { createModelSelection } from "@t3tools/shared/model";
-import { T, useGT } from "gt-react";
-import { ArrowDownIcon, ArrowUpIcon, PlusIcon, XIcon } from "lucide-react";
-import { useState } from "react";
+import { T, useGT, Var } from "gt-react";
+import { ArrowDownIcon, ArrowUpIcon, PlusIcon, RotateCcwIcon, XIcon } from "lucide-react";
+import { type CSSProperties, useState } from "react";
 
-import { useEnvironmentSettings } from "../../hooks/useSettings";
+import {
+  updateClientSettings,
+  useClientSettings,
+  useEnvironmentSettings,
+} from "../../hooks/useSettings";
 import { getCustomModelOptionsByInstance } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
@@ -26,10 +34,11 @@ import { scheduledTaskDefaultModel } from "../settings/scheduledTasksSettings.lo
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
-import { Radio, RadioGroup } from "../ui/radio-group";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import { BotAvatar } from "./BotAvatar";
+import { estimateTokenCount, formatByteSize, utf8ByteLength } from "./botInspector.logic";
 
 function reportSaveFailure(title: string, description: string) {
   toastManager.add(stackedThreadToast({ type: "error", title, description }));
@@ -94,11 +103,9 @@ export function BotInspectorIdentityView({
     void savePatch({ avatar });
   };
 
-  const handleWorkStyleChange = (value: unknown) => {
-    if (value !== "threads" && value !== "mixed" && value !== "here") return;
-    const next: BotWorkStyle = value;
-    if (next !== bot.workStyle) {
-      void savePatch({ workStyle: next });
+  const handlePrimaryChange = (checked: boolean) => {
+    if (checked !== bot.primary) {
+      void savePatch({ primary: checked });
     }
   };
 
@@ -107,6 +114,18 @@ export function BotInspectorIdentityView({
       void savePatch({ private: checked });
     }
   };
+
+  const botSize = useClientSettings((client) => client.threadBotSize);
+  const botSizeRatio =
+    (botSize - MIN_THREAD_BOT_SIZE) / (MAX_THREAD_BOT_SIZE - MIN_THREAD_BOT_SIZE);
+  const botSizeSliderStyle = {
+    "--settings-slider-progress": `${botSizeRatio * 100}%`,
+    "--settings-slider-fill-offset": `${0.5 - botSizeRatio}rem`,
+  } as CSSProperties;
+
+  const identityDraftText = [persona.trim(), rules.trim()].filter(Boolean).join("\n\n");
+  const identityBytes = utf8ByteLength(identityDraftText);
+  const identityTokens = estimateTokenCount(identityDraftText);
 
   const updateModelChain = (nextChain: ReadonlyArray<ModelSelection>) => {
     void savePatch({ modelChain: [...nextChain] });
@@ -144,45 +163,90 @@ export function BotInspectorIdentityView({
         onUploadingChange={setUploadingAvatar}
       />
 
-      <div className="space-y-1.5">
-        <Label>
-          <T>Work style</T>
-        </Label>
-        <RadioGroup value={bot.workStyle} disabled={disabled} onValueChange={handleWorkStyleChange}>
-          <label className="flex cursor-pointer items-start gap-2 rounded-md border border-border/70 px-2.5 py-2 text-xs">
-            <Radio value="threads" className="mt-0.5" />
-            <span className="space-y-0.5">
-              <span className="block font-medium text-foreground">
-                <T>New threads</T>
-              </span>
-              <span className="block text-muted-foreground">
-                <T>Dispatches work into separate threads and keeps this chat clean.</T>
-              </span>
-            </span>
-          </label>
-          <label className="flex cursor-pointer items-start gap-2 rounded-md border border-border/70 px-2.5 py-2 text-xs">
-            <Radio value="mixed" className="mt-0.5" />
-            <span className="space-y-0.5">
-              <span className="block font-medium text-foreground">
-                <T>Mixed</T>
-              </span>
-              <span className="block text-muted-foreground">
-                <T>Quick lookups stay here; longer work runs in a thread.</T>
-              </span>
-            </span>
-          </label>
-          <label className="flex cursor-pointer items-start gap-2 rounded-md border border-border/70 px-2.5 py-2 text-xs">
-            <Radio value="here" className="mt-0.5" />
-            <span className="space-y-0.5">
-              <span className="block font-medium text-foreground">
-                <T>Stay in chat</T>
-              </span>
-              <span className="block text-muted-foreground">
-                <T>Runs all tool calls directly inside this conversation.</T>
-              </span>
-            </span>
-          </label>
-        </RadioGroup>
+      <div className="space-y-2 rounded-md border border-border/70 px-2.5 py-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0 space-y-0.5">
+            <Label htmlFor="bot-inspector-size">
+              <T>Bot size (this device)</T>
+            </Label>
+            <p className="text-2xs text-muted-foreground">
+              <T>Size on the composer and working row.</T>
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            <output
+              htmlFor="bot-inspector-size"
+              className="min-w-10 rounded bg-muted px-1.5 py-0.5 text-center font-mono text-2xs tabular-nums text-foreground"
+            >
+              {botSize}px
+            </output>
+            {botSize !== DEFAULT_UNIFIED_SETTINGS.threadBotSize ? (
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost-muted"
+                aria-label={gt`Reset bot size to default`}
+                onClick={() =>
+                  void updateClientSettings({
+                    threadBotSize: DEFAULT_UNIFIED_SETTINGS.threadBotSize,
+                  })
+                }
+              >
+                <RotateCcwIcon className="size-3" />
+              </Button>
+            ) : null}
+          </div>
+        </div>
+        <input
+          id="bot-inspector-size"
+          aria-label={gt`Bot size`}
+          className="settings-slider w-full"
+          type="range"
+          min={MIN_THREAD_BOT_SIZE}
+          max={MAX_THREAD_BOT_SIZE}
+          step={1}
+          style={botSizeSliderStyle}
+          value={botSize}
+          onChange={(event) => {
+            const threadBotSize = Number(event.currentTarget.value);
+            if (
+              Number.isInteger(threadBotSize) &&
+              threadBotSize >= MIN_THREAD_BOT_SIZE &&
+              threadBotSize <= MAX_THREAD_BOT_SIZE
+            ) {
+              void updateClientSettings({ threadBotSize });
+            }
+          }}
+        />
+        <div
+          data-testid="bot-size-preview"
+          className="flex items-end"
+          style={{ height: MAX_THREAD_BOT_SIZE }}
+        >
+          <BotAvatar
+            avatar={bot.avatar}
+            displayName={displayName.trim() || bot.displayName}
+            source={{ environmentId, botId: bot.id }}
+            size={botSize}
+          />
+        </div>
+      </div>
+
+      <div className="flex items-center justify-between gap-3 rounded-md border border-border/70 px-2.5 py-2">
+        <div className="min-w-0 space-y-0.5">
+          <p className="text-xs font-medium text-foreground">
+            <T>Primary bot</T>
+          </p>
+          <p className="text-xs text-muted-foreground">
+            <T>One bot can be primary. Making this one primary clears the others.</T>
+          </p>
+        </div>
+        <Switch
+          checked={bot.primary}
+          disabled={disabled}
+          aria-label={gt`Primary bot`}
+          onCheckedChange={handlePrimaryChange}
+        />
       </div>
 
       <div className="flex items-center justify-between gap-3 rounded-md border border-border/70 px-2.5 py-2">
@@ -293,9 +357,20 @@ export function BotInspectorIdentityView({
       </div>
 
       <div className="space-y-1.5">
-        <Label htmlFor="bot-inspector-persona">
-          <T>Persona</T>
-        </Label>
+        <div className="flex items-center justify-between gap-2">
+          <Label htmlFor="bot-inspector-persona">
+            <T>Persona</T>
+          </Label>
+          <span
+            data-testid="bot-identity-size"
+            className="font-mono text-2xs tabular-nums text-muted-foreground"
+          >
+            <T>
+              <Var>{formatByteSize(identityBytes)}</Var> · ≈ <Var>{identityTokens}</Var> tokens
+              (est.)
+            </T>
+          </span>
+        </div>
         <Textarea
           id="bot-inspector-persona"
           size="sm"

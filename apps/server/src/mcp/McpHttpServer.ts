@@ -405,10 +405,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
                   const bot = bots.find((candidate) => candidate.id === botId);
                   return {
                     botId,
-                    botMainThreadHandoff:
-                      bot !== undefined &&
-                      bot.mainThreadId === threadId &&
-                      bot.workStyle !== "here",
+                    botMainThreadHandoff: bot !== undefined && bot.mainThreadId === threadId,
                   };
                 }),
                 Effect.orElseSucceed(() => ({ botId, botMainThreadHandoff: false })),

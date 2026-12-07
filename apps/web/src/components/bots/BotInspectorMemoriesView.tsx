@@ -8,10 +8,12 @@ import {
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import {
   BOT_MEMORY_TYPES,
+  botMemoryMaintenanceTaskKind,
   type Bot,
   type BotMemoryEntry,
   type BotMemoryType,
   type EnvironmentId,
+  type ScheduledTask,
 } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import {
@@ -20,6 +22,7 @@ import {
   PencilIcon,
   PinIcon,
   PinOffIcon,
+  PlayIcon,
   PlusIcon,
   SearchIcon,
   Trash2Icon,
@@ -37,9 +40,17 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { botMemoryEntryKey, filterBotMemories, groupBotMemories } from "./botInspector.logic";
+import {
+  BOT_MEMORY_INDEX_MAX_BYTES,
+  botMemoryEntryKey,
+  botPromptFootprint,
+  filterBotMemories,
+  formatByteSize,
+  groupBotMemories,
+} from "./botInspector.logic";
 
 const UNDO_DELETE_TIMEOUT_MS = 5_000;
 
@@ -295,6 +306,17 @@ export function BotInspectorMemoriesView({
   const memoriesQuery = useEnvironmentQuery(
     serverEnvironment.botMemories({ environmentId, input: { botId: bot.id } }),
   );
+  const tasksQuery = useEnvironmentQuery(
+    serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
+  );
+  const canToggleTasks = useAtomValue(
+    serverEnvironment.setScheduledTaskEnabled.permissionAtom(environmentId),
+  );
+  const canRunTasks = useAtomValue(
+    serverEnvironment.runScheduledTaskNow.permissionAtom(environmentId),
+  );
+  const setTaskEnabled = useAtomCommand(serverEnvironment.setScheduledTaskEnabled);
+  const runTaskNow = useAtomCommand(serverEnvironment.runScheduledTaskNow);
   const writeMemory = useAtomCommand(serverEnvironment.writeBotMemory);
   const deleteMemory = useAtomCommand(serverEnvironment.deleteBotMemory);
 
@@ -305,6 +327,8 @@ export function BotInspectorMemoriesView({
   const [editingDraft, setEditingDraft] = useState<BotMemoryDraft | null>(null);
   const [pendingDeletes, setPendingDeletes] = useState<ReadonlySet<string>>(() => new Set());
   const [saving, setSaving] = useState(false);
+  const [togglingMaintenance, setTogglingMaintenance] = useState(false);
+  const [runningMaintenanceTaskId, setRunningMaintenanceTaskId] = useState<string | null>(null);
   const deleteTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears pending delete timers on unmount
@@ -324,6 +348,64 @@ export function BotInspectorMemoriesView({
   );
   const filteredEntries = filterBotMemories(visibleEntries, query);
   const { pinned, searchable } = groupBotMemories(filteredEntries);
+  const footprint = botPromptFootprint(bot, visibleEntries);
+  const maintenanceTasks = (tasksQuery.data?.tasks ?? []).filter(
+    (task) => task.botId === bot.id && botMemoryMaintenanceTaskKind(task) !== null,
+  );
+  const reviewTask =
+    maintenanceTasks.find((task) => botMemoryMaintenanceTaskKind(task) === "review") ?? null;
+  const tidyTask =
+    maintenanceTasks.find((task) => botMemoryMaintenanceTaskKind(task) === "tidy") ?? null;
+  const autoOrganizeEnabled = maintenanceTasks.some((task) => task.enabled);
+  const autoOrganizeBlocked = maintenanceTasks.every((task) => task.blockedByPolicy !== undefined);
+
+  const handleToggleAutoOrganize = async (enabled: boolean) => {
+    if (!canToggleTasks || maintenanceTasks.length === 0) return;
+    setTogglingMaintenance(true);
+    for (const task of maintenanceTasks) {
+      if (task.blockedByPolicy !== undefined || task.enabled === enabled) continue;
+      const outcome = await setTaskEnabled({
+        environmentId,
+        input: { id: task.id, enabled },
+      });
+      if (outcome._tag === "Failure" && !isAtomCommandInterrupted(outcome)) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Could not update memory maintenance`,
+            description: failureMessage(outcome),
+          }),
+        );
+      }
+    }
+    setTogglingMaintenance(false);
+  };
+
+  const handleRunMaintenanceTask = async (task: ScheduledTask) => {
+    if (!canRunTasks || task.blockedByPolicy !== undefined) return;
+    setRunningMaintenanceTaskId(task.id);
+    const outcome = await runTaskNow({
+      environmentId,
+      input: { id: task.id },
+    });
+    setRunningMaintenanceTaskId(null);
+    if (outcome._tag === "Failure" && !isAtomCommandInterrupted(outcome)) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not start memory maintenance`,
+          description: failureMessage(outcome),
+        }),
+      );
+      return;
+    }
+    toastManager.add(
+      stackedThreadToast({
+        type: "success",
+        title: gt`Started "${{ title: task.title }}"`,
+      }),
+    );
+  };
 
   const toggleExpand = (key: string) => {
     setExpandedKeys((current) => {
@@ -506,6 +588,84 @@ export function BotInspectorMemoriesView({
 
   return (
     <div className="space-y-3 p-3" data-testid="bot-inspector-memories">
+      <div
+        className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-card/40 px-2.5 py-2 text-2xs"
+        data-testid="bot-memory-index-size"
+      >
+        <span className="text-muted-foreground">
+          <T>MEMORY.md index</T>
+        </span>
+        <span className="font-mono tabular-nums text-foreground">
+          {memoriesQuery.data === undefined ? (
+            "…"
+          ) : (
+            <T>
+              <Var>{formatByteSize(footprint.memoryIndexBytes)}</Var> /{" "}
+              <Var>{formatByteSize(BOT_MEMORY_INDEX_MAX_BYTES)}</Var> · ≈{" "}
+              <Var>{footprint.memoryIndexTokens}</Var> tokens (est.)
+            </T>
+          )}
+        </span>
+      </div>
+
+      {maintenanceTasks.length > 0 ? (
+        <div
+          className="space-y-2 rounded-lg border border-border/70 bg-card/40 p-2.5"
+          data-testid="bot-memory-auto-organize"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-xs font-medium text-foreground">
+                <T>Auto-organize memories</T>
+              </p>
+              <p className="text-2xs text-muted-foreground">
+                <T>Reviews new chats hourly and tidies memories weekly.</T>
+              </p>
+            </div>
+            <Switch
+              checked={autoOrganizeEnabled}
+              disabled={!canToggleTasks || togglingMaintenance || autoOrganizeBlocked}
+              aria-label={gt`Auto-organize memories`}
+              onCheckedChange={(checked) => void handleToggleAutoOrganize(checked)}
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {reviewTask ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                disabled={
+                  !canRunTasks ||
+                  reviewTask.blockedByPolicy !== undefined ||
+                  runningMaintenanceTaskId === reviewTask.id
+                }
+                onClick={() => void handleRunMaintenanceTask(reviewTask)}
+              >
+                <PlayIcon className="size-3" />
+                <T>Review now</T>
+              </Button>
+            ) : null}
+            {tidyTask ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                disabled={
+                  !canRunTasks ||
+                  tidyTask.blockedByPolicy !== undefined ||
+                  runningMaintenanceTaskId === tidyTask.id
+                }
+                onClick={() => void handleRunMaintenanceTask(tidyTask)}
+              >
+                <PlayIcon className="size-3" />
+                <T>Tidy now</T>
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
       <div className="flex items-center gap-1.5">
         <div className="relative min-w-0 flex-1">
           <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />

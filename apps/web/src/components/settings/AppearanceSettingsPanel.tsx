@@ -11,9 +11,11 @@ import {
   MAX_APPEARANCE_CONTRAST,
   MAX_GLASS_OPACITY,
   MAX_PANEL_ANIMATION_DURATION_MS,
+  MAX_THREAD_BOT_SIZE,
   MIN_APPEARANCE_CONTRAST,
   MIN_GLASS_OPACITY,
   MIN_PANEL_ANIMATION_DURATION_MS,
+  MIN_THREAD_BOT_SIZE,
 } from "@t3tools/contracts/settings";
 import {
   resolveSidebarStageBackdropVariant,
@@ -154,6 +156,12 @@ export function AppearanceSettingsPanel() {
     "--settings-slider-progress": `${panelAnimationDurationRatio * 100}%`,
     "--settings-slider-fill-offset": `${0.5 - panelAnimationDurationRatio}rem`,
   } as CSSProperties;
+  const threadBotSizeRatio =
+    (settings.threadBotSize - MIN_THREAD_BOT_SIZE) / (MAX_THREAD_BOT_SIZE - MIN_THREAD_BOT_SIZE);
+  const threadBotSizeSliderStyle = {
+    "--settings-slider-progress": `${threadBotSizeRatio * 100}%`,
+    "--settings-slider-fill-offset": `${0.5 - threadBotSizeRatio}rem`,
+  } as CSSProperties;
 
   return (
     <SettingsPageContainer>
@@ -265,6 +273,53 @@ export function AppearanceSettingsPanel() {
                 style={glassOpacitySliderStyle}
                 type="range"
                 value={settings.glassOpacity}
+              />
+            </div>
+          }
+        />
+
+        <SettingsRow
+          {...searchableSetting("bot-size")}
+          devicePreference
+          description={gt`How big a thread's bot stands on the composer and in its working row.`}
+          resetAction={
+            settings.threadBotSize !== DEFAULT_UNIFIED_SETTINGS.threadBotSize ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset bot size to default`}
+                onClick={() =>
+                  updateSettings({ threadBotSize: DEFAULT_UNIFIED_SETTINGS.threadBotSize })
+                }
+              />
+            ) : null
+          }
+          control={
+            <div className="flex w-full items-center gap-3 sm:w-52">
+              <output
+                className="min-w-12 rounded-md bg-muted px-2 py-1 text-center font-mono text-xs font-medium tabular-nums text-foreground"
+                htmlFor="thread-bot-size"
+              >
+                {settings.threadBotSize}px
+              </output>
+              <input
+                aria-label={gt`Bot size`}
+                className="settings-slider min-w-0 flex-1"
+                id="thread-bot-size"
+                max={MAX_THREAD_BOT_SIZE}
+                min={MIN_THREAD_BOT_SIZE}
+                onChange={(event) => {
+                  const threadBotSize = Number(event.currentTarget.value);
+                  if (
+                    Number.isInteger(threadBotSize) &&
+                    threadBotSize >= MIN_THREAD_BOT_SIZE &&
+                    threadBotSize <= MAX_THREAD_BOT_SIZE
+                  ) {
+                    updateSettings({ threadBotSize });
+                  }
+                }}
+                step={1}
+                style={threadBotSizeSliderStyle}
+                type="range"
+                value={settings.threadBotSize}
               />
             </div>
           }

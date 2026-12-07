@@ -35,12 +35,7 @@ vi.mock("./threads", () => ({
   },
 }));
 
-import {
-  botActivityIn,
-  useBotActivities,
-  useBotDispatchedThreads,
-  useThreadBotActivity,
-} from "./bots";
+import { botActivityIn, useBotActivities, useThreadBotActivity } from "./bots";
 
 const ENV_ID = EnvironmentId.make("env-1");
 const BOT_ID = BotId.make("00000000-0000-4000-8000-000000000042");
@@ -82,7 +77,7 @@ describe("web bot state selectors", () => {
     registry.current = null;
   });
 
-  it("tracks dispatched threads in bot activity and threads panel while keeping open-thread activity idle", () => {
+  it("tracks dispatched threads in bot activity while keeping open-thread activity idle", () => {
     registry.current = AtomRegistry.make();
     const main = makeShell({
       id: MAIN_ID,
@@ -106,10 +101,6 @@ describe("web bot state selectors", () => {
 
     const activities = useBotActivities();
     expect(botActivityIn(activities, ENV_ID, BOT_ID)).toBe("thinking");
-    expect(useBotDispatchedThreads(ENV_ID, BOT_ID, MAIN_ID).map((thread) => thread.id)).toEqual([
-      ThreadId.make("thread-dispatched"),
-      ThreadId.make("thread-legacy"),
-    ]);
     expect(useThreadBotActivity(scopeThreadRef(ENV_ID, dispatched.id))).toBe("idle");
     expect(useThreadBotActivity(scopeThreadRef(ENV_ID, main.id))).toBe("idle");
   });
