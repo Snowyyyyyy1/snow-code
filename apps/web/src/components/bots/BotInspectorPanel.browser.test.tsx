@@ -61,6 +61,7 @@ vi.mock(import("@effect/atom-react"), async (importOriginal) => ({
   },
 }));
 
+import "~/index.css";
 import { render } from "../../../test/render";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { BotInspectorPanel } from "./BotInspectorPanel";
@@ -186,6 +187,12 @@ describe("BotInspectorPanel", () => {
       <BotInspectorPanel threadRef={THREAD_REF} environmentId={ENV_ID} section="capabilities" />,
     );
     await expect.element(screen.getByTestId("bot-tool-rule:Bash")).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "Skills" }).element().textContent?.trim()).toBe(
+      "Inherit",
+    );
+    expect(
+      screen.getByRole("combobox", { name: "Permission for Bash" }).element().textContent?.trim(),
+    ).toBe("Ask");
 
     await screen.rerender(
       <BotInspectorPanel threadRef={THREAD_REF} environmentId={ENV_ID} section="routines" />,
@@ -193,5 +200,64 @@ describe("BotInspectorPanel", () => {
     await expect.element(screen.getByTestId("bot-routine-row:task-1")).toBeVisible();
     await screen.getByRole("button", { name: "Run Morning brief now" }).click();
     expect(mockState.runTaskNowCalls).toEqual([{ id: ScheduledTaskId.make("task-1") }]);
+  });
+
+  it("keeps capability and memory selects inside narrow sidebars with localized labels", async () => {
+    mockState.bot = makeBot();
+    mockState.memories = [];
+
+    const container = document.createElement("div");
+    container.style.width = "320px";
+    container.style.height = "640px";
+
+    await using screen = await render(
+      <BotInspectorPanel threadRef={THREAD_REF} environmentId={ENV_ID} section="capabilities" />,
+      { container, locale: "zh" },
+    );
+
+    const capabilitiesRoot = screen.getByTestId("bot-inspector-capabilities").element();
+    const rootRect = capabilitiesRoot.getBoundingClientRect();
+
+    const skillsTrigger = screen.getByRole("combobox", { name: "技能" }).element();
+    const mcpTrigger = screen.getByRole("combobox", { name: "MCP 服务器" }).element();
+    const toolsTrigger = screen.getByRole("combobox", { name: "内置工具" }).element();
+    const bashTrigger = screen.getByRole("combobox", { name: "Bash 的权限" }).element();
+    const newRuleTrigger = screen.getByRole("combobox", { name: "新增工具权限" }).element();
+    const removeBashButton = screen.getByRole("button", { name: "移除 Bash 的规则" }).element();
+    const addRuleButton = screen.getByRole("button", { name: "添加工具规则" }).element();
+
+    expect(skillsTrigger.textContent?.trim()).toBe("继承");
+    expect(mcpTrigger.textContent?.trim()).toBe("继承");
+    expect(toolsTrigger.textContent?.trim()).toBe("继承");
+    expect(bashTrigger.textContent?.trim()).toBe("询问");
+    expect(newRuleTrigger.textContent?.trim()).toBe("询问");
+
+    for (const trigger of [skillsTrigger, mcpTrigger, toolsTrigger, bashTrigger, newRuleTrigger]) {
+      const card = trigger.closest(".rounded-lg");
+      expect(card).not.toBeNull();
+      expect(trigger.getBoundingClientRect().right).toBeLessThanOrEqual(
+        card!.getBoundingClientRect().right + 0.5,
+      );
+      expect(trigger.getBoundingClientRect().right).toBeLessThanOrEqual(rootRect.right + 0.5);
+    }
+
+    expect(bashTrigger.getBoundingClientRect().right).toBeLessThanOrEqual(
+      removeBashButton.getBoundingClientRect().left + 0.5,
+    );
+    expect(newRuleTrigger.getBoundingClientRect().right).toBeLessThanOrEqual(
+      addRuleButton.getBoundingClientRect().left + 0.5,
+    );
+
+    await screen.rerender(
+      <BotInspectorPanel threadRef={THREAD_REF} environmentId={ENV_ID} section="memories" />,
+    );
+    await screen.getByRole("button", { name: "新建" }).click();
+
+    const categoryTrigger = screen.getByRole("combobox", { name: "记忆分类" }).element();
+    const titleInput = screen.getByRole("textbox", { name: "记忆标题" }).element();
+    expect(categoryTrigger.textContent?.trim()).toBe("用户");
+    expect(categoryTrigger.getBoundingClientRect().right).toBeLessThanOrEqual(
+      titleInput.getBoundingClientRect().left + 0.5,
+    );
   });
 });

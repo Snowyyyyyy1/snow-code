@@ -92,8 +92,8 @@ function MemoryForm({
               }
             }}
           >
-            <SelectTrigger size="sm" aria-label={gt`Memory category`}>
-              <SelectValue />
+            <SelectTrigger size="sm" className="min-w-0" aria-label={gt`Memory category`}>
+              <SelectValue>{messages(MEMORY_TYPE_LABELS[draft.type])}</SelectValue>
             </SelectTrigger>
             <SelectPopup>
               {BOT_MEMORY_TYPES.map((type) => (

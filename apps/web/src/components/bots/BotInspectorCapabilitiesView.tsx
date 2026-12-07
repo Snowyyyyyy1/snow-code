@@ -7,7 +7,7 @@ import type {
   BotToolPermission,
   EnvironmentId,
 } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { PlusIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 
@@ -27,6 +27,17 @@ import {
   formatAllowlistItems,
   parseAllowlistItems,
 } from "./botInspector.logic";
+
+const CAPABILITY_MODE_LABELS: Record<BotCapabilityMode, string> = {
+  inherit: msg("Inherit"),
+  allowlist: msg("Allowlist"),
+};
+
+const TOOL_PERMISSION_LABELS: Record<BotToolPermission, string> = {
+  allow: msg("Allow"),
+  ask: msg("Ask"),
+  deny: msg("Deny"),
+};
 
 function CapabilitySection({
   title,
@@ -48,6 +59,7 @@ function CapabilitySection({
   readonly onAllowItemsChange: (next: ReadonlyArray<string>) => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const [text, setText] = useState(formatAllowlistItems(allowItems));
 
   const toggleSuggestion = (name: string) => {
@@ -76,15 +88,13 @@ function CapabilitySection({
               }
             }}
           >
-            <SelectTrigger size="sm" aria-label={title}>
-              <SelectValue />
+            <SelectTrigger size="sm" className="min-w-0" aria-label={title}>
+              <SelectValue>{messages(CAPABILITY_MODE_LABELS[mode])}</SelectValue>
             </SelectTrigger>
             <SelectPopup>
-              <SelectItem value="inherit">
-                <T>Inherit</T>
-              </SelectItem>
+              <SelectItem value="inherit">{messages(CAPABILITY_MODE_LABELS.inherit)}</SelectItem>
               <SelectItem value="allowlist">
-                <T>Allowlist</T>
+                {messages(CAPABILITY_MODE_LABELS.allowlist)}
               </SelectItem>
             </SelectPopup>
           </Select>
@@ -141,6 +151,7 @@ export function BotInspectorCapabilitiesView({
   readonly bot: Bot;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const canWrite = useAtomValue(serverEnvironment.updateBot.permissionAtom(environmentId));
   const updateBot = useAtomCommand(serverEnvironment.updateBot);
   const settings = useEnvironmentSettings(environmentId);
@@ -285,19 +296,19 @@ export function BotInspectorCapabilitiesView({
                       });
                     }}
                   >
-                    <SelectTrigger size="sm" aria-label={gt`Permission for ${{ toolName }}`}>
-                      <SelectValue />
+                    <SelectTrigger
+                      size="sm"
+                      className="min-w-0"
+                      aria-label={gt`Permission for ${{ toolName }}`}
+                    >
+                      <SelectValue>{messages(TOOL_PERMISSION_LABELS[permission])}</SelectValue>
                     </SelectTrigger>
                     <SelectPopup>
                       <SelectItem value="allow">
-                        <T>Allow</T>
+                        {messages(TOOL_PERMISSION_LABELS.allow)}
                       </SelectItem>
-                      <SelectItem value="ask">
-                        <T>Ask</T>
-                      </SelectItem>
-                      <SelectItem value="deny">
-                        <T>Deny</T>
-                      </SelectItem>
+                      <SelectItem value="ask">{messages(TOOL_PERMISSION_LABELS.ask)}</SelectItem>
+                      <SelectItem value="deny">{messages(TOOL_PERMISSION_LABELS.deny)}</SelectItem>
                     </SelectPopup>
                   </Select>
                 </div>
@@ -347,19 +358,13 @@ export function BotInspectorCapabilitiesView({
                   }
                 }}
               >
-                <SelectTrigger size="sm" aria-label={gt`New tool permission`}>
-                  <SelectValue />
+                <SelectTrigger size="sm" className="min-w-0" aria-label={gt`New tool permission`}>
+                  <SelectValue>{messages(TOOL_PERMISSION_LABELS[newToolPermission])}</SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
-                  <SelectItem value="allow">
-                    <T>Allow</T>
-                  </SelectItem>
-                  <SelectItem value="ask">
-                    <T>Ask</T>
-                  </SelectItem>
-                  <SelectItem value="deny">
-                    <T>Deny</T>
-                  </SelectItem>
+                  <SelectItem value="allow">{messages(TOOL_PERMISSION_LABELS.allow)}</SelectItem>
+                  <SelectItem value="ask">{messages(TOOL_PERMISSION_LABELS.ask)}</SelectItem>
+                  <SelectItem value="deny">{messages(TOOL_PERMISSION_LABELS.deny)}</SelectItem>
                 </SelectPopup>
               </Select>
             </div>
