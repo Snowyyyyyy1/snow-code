@@ -9355,6 +9355,13 @@
   "5d1159544b797ec8": "Esta copia es de solo lectura.",
   "bb0edfb857a9e1ed": "Mantenerlo en este equipo",
   "73feb72195466179": "Se ejecuta en este equipo",
+  "c474f1c106017c6b": [
+    "Se ejecuta en ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "5cebb6204570335c": "Mover a otro equipo…",
   "e0a73015f1450505": "Sus recuerdos, habilidades, archivos del espacio de trabajo (hasta 50 MiB), conversación principal y tareas programadas se trasladan con él. Sus otros hilos se quedan aquí, en solo lectura. Los permisos de herramientas y el token de Telegram también se quedan: configúralos de nuevo allí. Esta copia pasa a ser de solo lectura.",
   "087f84b997bdd9d5": "Esperar y luego trasladar",
@@ -10988,6 +10995,7 @@
   "2a61b633ec5035a5": "Aún no hay agentes",
   "04d6a4d2ca010de1": "Mensajes pendientes de envío",
   "ac5d49f80442fba6": ["No enviado: ", ["reason"]],
+  "d9fb5f81e4193e31": "No enviado",
   "913a53464de2bdb7": "Cancelar el envío de este mensaje",
   "30219b2ec77ebd34": "Pendiente de envío",
   "54eaafb9b0e0a582": "Cancelar envío",
@@ -12930,7 +12938,6 @@
   "d498e8e9a32fe62b": "No se pudo acceder al servidor.",
   "0f6d03b1323bca27": "Algo salió mal. Vuelve a intentarlo.",
   "7227c80299491e90": "Enviado",
-  "d9fb5f81e4193e31": "No enviado",
   "480022a9b9a61408": "Este enlace terminó o no es válido",
   "514428a5026a2e75": "Pide un enlace nuevo al propietario. Cada enlace funciona en un navegador.",
   "df5572b5037fcc00": "Este enlace terminó",

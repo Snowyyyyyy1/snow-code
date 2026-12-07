@@ -11962,7 +11962,7 @@
   "36b67972144524cb": "Link one in Settings",
   "73ac4b92628edb4c": "Its memories, skills, workspace files (up to 50 MiB), main conversation and scheduled tasks move with it. Its other threads stay here, read-only. Tool permissions and the Telegram token stay too: set them again there. This copy becomes read-only.",
   "66e4b3e778f6dc5b": ["Move to ", ["machine"]],
-  "6ca16adf4998a961": "Runs on this computer",
+  "9d8661ea115638b2": ["Runs on ", ["machine"]],
   "2a01c50e23d40d98": "Move to another computer…",
   "83b8e9a58e55df51": "User",
   "d98c2982d01863ec": "Feedback",

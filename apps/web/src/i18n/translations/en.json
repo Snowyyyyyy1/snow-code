@@ -9214,6 +9214,13 @@
   "5d1159544b797ec8": "This copy is read-only.",
   "bb0edfb857a9e1ed": "Keep it on this computer",
   "73feb72195466179": "Runs on this computer",
+  "c474f1c106017c6b": [
+    "Runs on ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "5cebb6204570335c": "Move to another computer…",
   "e0a73015f1450505": "Its memories, skills, workspace files (up to 50 MiB), main conversation and scheduled tasks move with it. Its other threads stay here, read-only. Tool permissions and the Telegram token stay too: set them again there. This copy becomes read-only.",
   "087f84b997bdd9d5": "Wait, then move",
@@ -10833,6 +10840,7 @@
   "2a61b633ec5035a5": "No agents yet",
   "04d6a4d2ca010de1": "Messages waiting to send",
   "ac5d49f80442fba6": ["Not sent: ", ["reason"]],
+  "d9fb5f81e4193e31": "Not sent",
   "913a53464de2bdb7": "Cancel sending this message",
   "30219b2ec77ebd34": "Waiting to send",
   "54eaafb9b0e0a582": "Cancel sending",
@@ -12740,7 +12748,6 @@
   "d498e8e9a32fe62b": "Could not reach the server.",
   "0f6d03b1323bca27": "Something went wrong. Try again.",
   "7227c80299491e90": "Sent",
-  "d9fb5f81e4193e31": "Not sent",
   "480022a9b9a61408": "This link has ended or is not valid",
   "514428a5026a2e75": "Ask the owner for a new link. Each link works in one browser.",
   "df5572b5037fcc00": "This link has ended",

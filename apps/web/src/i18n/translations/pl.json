@@ -10304,6 +10304,13 @@
   "5d1159544b797ec8": "Ta kopia jest tylko do odczytu.",
   "bb0edfb857a9e1ed": "Zachowaj na tym komputerze",
   "73feb72195466179": "Działa na tym komputerze",
+  "c474f1c106017c6b": [
+    "Działa na ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "5cebb6204570335c": "Przenieś na inny komputer…",
   "e0a73015f1450505": "Jego pamięć, umiejętności, pliki przestrzeni roboczej (do 50 MiB), główna rozmowa i zaplanowane zadania przenoszą się razem z nim. Pozostałe wątki zostają tutaj, tylko do odczytu. Uprawnienia narzędzi i token Telegrama też zostają: ustaw je tam ponownie. Ta kopia stanie się tylko do odczytu.",
   "087f84b997bdd9d5": "Poczekaj, a potem przenieś",
@@ -11983,6 +11990,7 @@
   "2a61b633ec5035a5": "Nie ma jeszcze agentów",
   "04d6a4d2ca010de1": "Wiadomości oczekujące na wysłanie",
   "ac5d49f80442fba6": ["Nie wysłano: ", ["reason"]],
+  "d9fb5f81e4193e31": "Nie wysłano",
   "913a53464de2bdb7": "Anuluj wysyłanie tej wiadomości",
   "30219b2ec77ebd34": "Oczekuje na wysłanie",
   "54eaafb9b0e0a582": "Anuluj wysyłanie",
@@ -14008,7 +14016,6 @@
   "d498e8e9a32fe62b": "Nie udało się połączyć z serwerem.",
   "0f6d03b1323bca27": "Coś poszło nie tak. Spróbuj ponownie.",
   "7227c80299491e90": "Wysłano",
-  "d9fb5f81e4193e31": "Nie wysłano",
   "480022a9b9a61408": "Ten link wygasł lub jest nieprawidłowy",
   "514428a5026a2e75": "Poproś właściciela o nowy link. Każdy link działa w jednej przeglądarce.",
   "df5572b5037fcc00": "Ten link wygasł",

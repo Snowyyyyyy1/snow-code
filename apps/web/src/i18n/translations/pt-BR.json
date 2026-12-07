@@ -9395,6 +9395,13 @@
   "5d1159544b797ec8": "Esta cópia é somente leitura.",
   "bb0edfb857a9e1ed": "Manter neste computador",
   "73feb72195466179": "Roda neste computador",
+  "c474f1c106017c6b": [
+    "Roda em ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "5cebb6204570335c": "Mover para outro computador…",
   "e0a73015f1450505": "Suas memórias, habilidades, arquivos do espaço de trabalho (até 50 MiB), conversa principal e tarefas agendadas são movidas com ele. Suas outras threads permanecem aqui, somente leitura. As permissões de ferramentas e o token do Telegram também ficam: configure-os novamente lá. Esta cópia se torna somente leitura.",
   "087f84b997bdd9d5": "Esperar e depois mover",
@@ -11028,6 +11035,7 @@
   "2a61b633ec5035a5": "Nenhum agente ainda",
   "04d6a4d2ca010de1": "Mensagens aguardando envio",
   "ac5d49f80442fba6": ["Não enviada: ", ["reason"]],
+  "d9fb5f81e4193e31": "Não enviada",
   "913a53464de2bdb7": "Cancelar o envio desta mensagem",
   "30219b2ec77ebd34": "Aguardando envio",
   "54eaafb9b0e0a582": "Cancelar envio",
@@ -12972,7 +12980,6 @@
   "d498e8e9a32fe62b": "Não foi possível acessar o servidor.",
   "0f6d03b1323bca27": "Algo deu errado. Tente novamente.",
   "7227c80299491e90": "Enviada",
-  "d9fb5f81e4193e31": "Não enviada",
   "480022a9b9a61408": "Este link expirou ou não é válido",
   "514428a5026a2e75": "Peça um novo link ao proprietário. Cada link funciona em um navegador.",
   "df5572b5037fcc00": "Este link expirou",

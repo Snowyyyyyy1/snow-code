@@ -17,6 +17,7 @@ import { ListRowLayout } from "../../components/ui/ListRowLayout";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useSavedEnvironmentLabels } from "../../state/use-remote-environment-registry";
 import { failureMessage } from "./botCommandFailure";
 import { SettingsSection } from "./components/SettingsSection";
 
@@ -35,6 +36,8 @@ export function SettingsBotHomeSection(props: {
   const { environmentId, bot } = props;
   const canWrite = useAtomValue(serverEnvironment.moveBot.permissionAtom(environmentId));
   const linked = useLinkedEnvironments(environmentId);
+  // A phone is not a computer, so "this computer" would mislead: name the one that runs the bot.
+  const machine = useSavedEnvironmentLabels().get(environmentId) ?? environmentId;
   const moveBot = useAtomCommand(serverEnvironment.moveBot, { reportFailure: false });
   const keepHere = useAtomCommand(serverEnvironment.keepBotHere, { reportFailure: false });
   const [pending, setPending] = useState(false);
@@ -187,7 +190,7 @@ export function SettingsBotHomeSection(props: {
 
   return (
     <SettingsSection title={title}>
-      <ListRowLayout icon="desktopcomputer" label={gt`Runs on this computer`} />
+      <ListRowLayout icon="desktopcomputer" label={gt`Runs on ${{ machine }}`} />
       <View className="border-t border-border-subtle">
         <ListActionRow
           icon="arrow.right.circle"

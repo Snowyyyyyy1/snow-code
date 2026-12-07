@@ -12210,7 +12210,7 @@
   "36b67972144524cb": "Associez-en une dans les Paramètres",
   "73ac4b92628edb4c": "Ses souvenirs, skills, fichiers de l'espace de travail (jusqu'à 50 MiB), conversation principale et tâches planifiées le suivent. Ses autres fils restent ici, en lecture seule. Les autorisations d'outils et le jeton Telegram restent aussi : configurez-les à nouveau là-bas. Cette copie devient en lecture seule.",
   "66e4b3e778f6dc5b": ["Déplacer vers ", ["machine"]],
-  "6ca16adf4998a961": "S'exécute sur cet ordinateur",
+  "9d8661ea115638b2": ["S’exécute sur ", ["machine"]],
   "2a01c50e23d40d98": "Déplacer vers un autre ordinateur…",
   "83b8e9a58e55df51": "Utilisateur",
   "d98c2982d01863ec": "Retours",

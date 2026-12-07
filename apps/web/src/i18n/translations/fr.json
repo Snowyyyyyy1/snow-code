@@ -9421,6 +9421,13 @@
   "5d1159544b797ec8": "Cette copie est en lecture seule.",
   "bb0edfb857a9e1ed": "Le garder sur cet ordinateur",
   "73feb72195466179": "S’exécute sur cet ordinateur",
+  "c474f1c106017c6b": [
+    "S’exécute sur ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "5cebb6204570335c": "Déplacer vers un autre ordinateur…",
   "e0a73015f1450505": "Ses souvenirs, compétences, fichiers d’espace de travail (jusqu’à 50 MiB), conversation principale et tâches planifiées le suivent. Ses autres fils restent ici, en lecture seule. Les autorisations d’outils et le jeton Telegram restent aussi : configurez-les de nouveau là-bas. Cette copie passe en lecture seule.",
   "087f84b997bdd9d5": "Attendre, puis déplacer",
@@ -11069,6 +11076,7 @@
   "2a61b633ec5035a5": "Pas encore d’agent",
   "04d6a4d2ca010de1": "Messages en attente d’envoi",
   "ac5d49f80442fba6": ["Non envoyé : ", ["reason"]],
+  "d9fb5f81e4193e31": "Non envoyé",
   "913a53464de2bdb7": "Annuler l’envoi de ce message",
   "30219b2ec77ebd34": "En attente d’envoi",
   "54eaafb9b0e0a582": "Annuler l’envoi",
@@ -13014,7 +13022,6 @@
   "d498e8e9a32fe62b": "Impossible de joindre le serveur.",
   "0f6d03b1323bca27": "Une erreur s’est produite. Réessayez.",
   "7227c80299491e90": "Envoyé",
-  "d9fb5f81e4193e31": "Non envoyé",
   "480022a9b9a61408": "Ce lien a expiré ou n’est pas valide",
   "514428a5026a2e75": "Demandez un nouveau lien au propriétaire. Chaque lien fonctionne dans un seul navigateur.",
   "df5572b5037fcc00": "Ce lien a expiré",

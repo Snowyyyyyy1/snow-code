@@ -9445,6 +9445,13 @@
   "5d1159544b797ec8": "Diese Kopie ist schreibgeschützt.",
   "bb0edfb857a9e1ed": "Auf diesem Computer behalten",
   "73feb72195466179": "Läuft auf diesem Computer",
+  "c474f1c106017c6b": [
+    "Läuft auf ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "5cebb6204570335c": "Auf anderen Computer verschieben…",
   "e0a73015f1450505": "Seine Erinnerungen, Fähigkeiten, Arbeitsbereichsdateien (bis 50 MiB), Hauptunterhaltung und geplanten Aufgaben ziehen mit um. Seine übrigen Threads bleiben hier und sind schreibgeschützt. Werkzeugberechtigungen und der Telegram-Token bleiben ebenfalls hier: Richte sie dort erneut ein. Diese Kopie wird schreibgeschützt.",
   "087f84b997bdd9d5": "Warten und dann verschieben",
@@ -11123,6 +11130,7 @@
   "2a61b633ec5035a5": "Noch keine Agenten",
   "04d6a4d2ca010de1": "Nachrichten, die auf das Senden warten",
   "ac5d49f80442fba6": ["Nicht gesendet: ", ["reason"]],
+  "d9fb5f81e4193e31": "Nicht gesendet",
   "913a53464de2bdb7": "Senden dieser Nachricht abbrechen",
   "30219b2ec77ebd34": "Wartet auf das Senden",
   "54eaafb9b0e0a582": "Senden abbrechen",
@@ -13065,7 +13073,6 @@
   "d498e8e9a32fe62b": "Der Server ist nicht erreichbar.",
   "0f6d03b1323bca27": "Etwas ist schiefgelaufen. Versuche es erneut.",
   "7227c80299491e90": "Gesendet",
-  "d9fb5f81e4193e31": "Nicht gesendet",
   "480022a9b9a61408": "Dieser Link ist abgelaufen oder ungültig",
   "514428a5026a2e75": "Bitte den Besitzer um einen neuen Link. Jeder Link funktioniert in einem Browser.",
   "df5572b5037fcc00": "Dieser Link ist abgelaufen",

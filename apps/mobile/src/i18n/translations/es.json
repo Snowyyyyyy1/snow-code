@@ -12156,7 +12156,7 @@
   "36b67972144524cb": "Vincula una en Ajustes",
   "73ac4b92628edb4c": "Sus recuerdos, skills, archivos del espacio de trabajo (hasta 50 MiB), la conversación principal y las tareas programadas se trasladan con él. Sus otros hilos se quedan aquí, solo de lectura. Los permisos de herramientas y el token de Telegram también se quedan: configúralos de nuevo allí. Esta copia pasa a ser de solo lectura.",
   "66e4b3e778f6dc5b": ["Mover a ", ["machine"]],
-  "6ca16adf4998a961": "Se ejecuta en este equipo",
+  "9d8661ea115638b2": ["Se ejecuta en ", ["machine"]],
   "2a01c50e23d40d98": "Mover a otro equipo…",
   "83b8e9a58e55df51": "Usuario",
   "d98c2982d01863ec": "Comentarios",

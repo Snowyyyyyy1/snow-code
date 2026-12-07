@@ -12,7 +12,7 @@ import { ArrowUpRightIcon, MonitorUpIcon } from "lucide-react";
 import { useState } from "react";
 
 import { requestConfirmDialog } from "~/confirmDialog";
-import { useEnvironmentMachines } from "~/state/environments";
+import { useEnvironmentMachines, useEnvironments } from "~/state/environments";
 import { useLinkedEnvironments } from "~/state/peerLinks";
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -49,6 +49,10 @@ export function BotHomeSection({
   const canWrite = useAtomValue(serverEnvironment.moveBot.permissionAtom(environmentId));
   const keepHere = useAtomCommand(serverEnvironment.keepBotHere, { reportFailure: false });
   const [moving, setMoving] = useState(false);
+  // Name the computer: the panel may show a bot of a remote environment.
+  const machine = useEnvironments().environments.find(
+    (environment) => environment.environmentId === environmentId,
+  )?.label;
   const home = bot.home;
 
   if (home?.state === "moved") {
@@ -128,7 +132,13 @@ export function BotHomeSection({
       <div className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-card/40 px-3 py-2 text-xs">
         <span className="flex min-w-0 items-center gap-2 text-muted-foreground">
           <MonitorUpIcon className="size-3.5 shrink-0" />
-          <T>Runs on this computer</T>
+          {machine === undefined ? (
+            <T>Runs on this computer</T>
+          ) : (
+            <T>
+              Runs on <Var>{machine}</Var>
+            </T>
+          )}
         </span>
         <Button
           size="xs"

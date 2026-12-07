@@ -9310,6 +9310,13 @@
   "5d1159544b797ec8": "Den här kopian är skrivskyddad.",
   "bb0edfb857a9e1ed": "Behåll på den här datorn",
   "73feb72195466179": "Körs på den här datorn",
+  "c474f1c106017c6b": [
+    "Körs på ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "5cebb6204570335c": "Flytta till en annan dator…",
   "e0a73015f1450505": "Dess minnen, färdigheter, arbetsytefiler (upp till 50 MiB), huvudkonversation och schemalagda uppgifter flyttas med den. Dess övriga trådar stannar här, skrivskyddade. Verktygsbehörigheter och Telegram-token stannar också: ställ in dem igen där. Den här kopian blir skrivskyddad.",
   "087f84b997bdd9d5": "Vänta och flytta sedan",
@@ -10952,6 +10959,7 @@
   "2a61b633ec5035a5": "Inga agenter än",
   "04d6a4d2ca010de1": "Meddelanden som väntar på att skickas",
   "ac5d49f80442fba6": ["Inte skickat: ", ["reason"]],
+  "d9fb5f81e4193e31": "Inte skickat",
   "913a53464de2bdb7": "Avbryt sändningen av det här meddelandet",
   "30219b2ec77ebd34": "Väntar på att skickas",
   "54eaafb9b0e0a582": "Avbryt sändning",
@@ -12883,7 +12891,6 @@
   "d498e8e9a32fe62b": "Kunde inte nå servern.",
   "0f6d03b1323bca27": "Något gick fel. Försök igen.",
   "7227c80299491e90": "Skickat",
-  "d9fb5f81e4193e31": "Inte skickat",
   "480022a9b9a61408": "Den här länken har upphört eller är ogiltig",
   "514428a5026a2e75": "Be ägaren om en ny länk. Varje länk fungerar i en webbläsare.",
   "df5572b5037fcc00": "Den här länken har upphört",
