@@ -9540,7 +9540,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   );
 
   it.effect(
-    "holds a moving bot's thread: no new turn, and its queue starts once the move is withdrawn",
+    "holds a bot's thread while it moves or has moved: no new turn, and its queue starts once the bot runs here again",
     () =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -9558,6 +9558,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           interactionMode: "default",
           branch: null,
           worktreePath: process.cwd(),
+        });
+        // A thread the user gave a bot, as a bot's task threads are.
+        yield* orchestrator.dispatch({
+          type: "thread.bot.set",
+          commandId: CommandId.make(`${threadId}:bot`),
+          threadId,
+          botId: BotId.make("5f0c9a52-7f8e-4c1a-9b6d-1e2f3a4b5c6d"),
         });
         const send = (key: string, dispatchMode: "start_immediately" | "queue_after_active") =>
           orchestrator.dispatch({
@@ -9622,7 +9629,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 
         yield* orchestrator.dispatch({
           type: "thread.handoff.update",
-          commandId: CommandId.make(`${threadId}:bot-move-withdrawn`),
+          commandId: CommandId.make(`${threadId}:bot-back`),
           threadId,
           expected: "departing",
           handoff: null,

@@ -40,6 +40,8 @@ interface FakeHost {
     {
       handoff: OrchestrationV2ThreadHandoff | undefined;
       readonly messages: ReadonlyArray<OrchestratorMcpImportedMessage>;
+      /** The bot whose `bot:` tag the thread carries. */
+      readonly botId?: BotId;
     }
   >;
   readonly tasks: Map<string, ScheduledTask>;
@@ -100,26 +102,33 @@ const fakeHost = (): { host: FakeHost; service: BotMove.BotMoveHost["Service"] }
     conversation: (threadId) => Effect.sync(() => host.threads.get(threadId)?.messages ?? []),
     markThreads: (input) =>
       Effect.sync(() => {
-        const thread = host.threads.get(input.mainThreadId);
-        if (thread === undefined) return;
         const { home } = input;
-        if (input.state === "moved") {
-          thread.handoff = {
-            state: "departed",
-            handoffId: home.moveId,
-            environmentId: home.environmentId,
-            label: home.label,
-            threadId: input.destinationThreadId,
-          };
-        } else if (input.state === "moving") {
-          thread.handoff = {
-            state: "departing",
-            handoffId: home.moveId,
-            environmentId: home.environmentId,
-            label: home.label,
-          };
-        } else if (thread.handoff?.handoffId === home.moveId) {
-          thread.handoff = undefined;
+        for (const [threadId, thread] of host.threads) {
+          if (threadId !== input.mainThreadId && thread.botId !== input.botId) continue;
+          if (input.state === "moved" && threadId === input.mainThreadId) {
+            thread.handoff = {
+              state: "departed",
+              handoffId: home.moveId,
+              environmentId: home.environmentId,
+              label: home.label,
+              threadId: input.destinationThreadId,
+            };
+          } else if (thread.handoff?.state !== "departed") {
+            thread.handoff = {
+              state: "departing",
+              handoffId: home.moveId,
+              environmentId: home.environmentId,
+              label: home.label,
+            };
+          }
+        }
+      }),
+    releaseThreads: (botId) =>
+      Effect.sync(() => {
+        for (const thread of host.threads.values()) {
+          if (thread.botId === botId && thread.handoff?.state === "departing") {
+            thread.handoff = undefined;
+          }
         }
       }),
     tasks: (botId) =>
@@ -294,7 +303,11 @@ const seedBot = (env: Env) =>
       const path = yield* Path.Path;
       const created = yield* bots.create({ displayName: "Lumi", persona: "Direct." });
       const mainThreadId = ThreadId.make(`thread:main:${created.id}`);
-      env.host.threads.set(mainThreadId, { handoff: undefined, messages: MAIN_MESSAGES });
+      env.host.threads.set(mainThreadId, {
+        handoff: undefined,
+        messages: MAIN_MESSAGES,
+        botId: created.id,
+      });
       const bot = yield* bots.update({
         id: created.id,
         mainThreadId,
@@ -418,6 +431,8 @@ describe("BotMove", () => {
         const path = yield* Path.Path;
         const bot = yield* seedBot(a);
         const sourceThread = bot.mainThreadId!;
+        const taskThread = ThreadId.make(`thread:task:${bot.id}`);
+        a.host.threads.set(taskThread, { handoff: undefined, messages: [], botId: bot.id });
 
         const moved = yield* move(a, { id: bot.id, environmentId: b.id });
         assert.equal(moved.home?.state, "moved");
@@ -463,6 +478,13 @@ describe("BotMove", () => {
           label: "mini",
           threadId: destinationThread,
         });
+        // Its other threads stay here, held: no new turn, and their queues wait.
+        assert.deepEqual(a.host.threads.get(taskThread)?.handoff, {
+          state: "departing",
+          handoffId: moved.home!.moveId,
+          environmentId: b.id,
+          label: "mini",
+        });
         assert.isTrue([...a.host.tasks.values()].every((entry) => !entry.enabled));
         yield* assertRefusesWrites(a, moved);
 
@@ -483,6 +505,9 @@ describe("BotMove", () => {
         assert.isTrue(yield* runsHere(a, bot.id));
         const home = (yield* getBot(a, bot.id))!;
         assert.isUndefined(home.home);
+        // Back here, its held threads take turns again; the copy it left stays read-only.
+        assert.isUndefined(a.host.threads.get(taskThread)?.handoff);
+        assert.equal(a.host.threads.get(sourceThread)?.handoff?.state, "departed");
         // Its permissions here are this computer's, as they were.
         assert.deepEqual(home.toolPermissions, { shell: "allow" });
         const homeMemories = yield* a.run(

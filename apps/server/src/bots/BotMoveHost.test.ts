@@ -72,17 +72,21 @@ const runningShell = (id: string, ...tags: ReadonlyArray<string>): Orchestration
 const hostWith = (threads: ReadonlyArray<OrchestrationV2ThreadShell>) => {
   const interrupted: Array<ThreadId> = [];
   const handoffs = new Map<ThreadId, OrchestrationV2ThreadHandoff>();
+  const withHandoff = (shell: OrchestrationV2ThreadShell): OrchestrationV2ThreadShell => {
+    const handoff = handoffs.get(shell.id);
+    return handoff === undefined ? shell : { ...shell, handoff };
+  };
   const layer = BotMoveHostLive.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getShellSnapshot: () =>
-            Effect.succeed({
+            Effect.sync(() => ({
               schemaVersion: 2,
               snapshotSequence: 1,
-              threads,
+              threads: threads.map(withHandoff),
               archivedThreads: [],
-            }),
+            })),
         }),
         Layer.mock(ThreadManagement.ThreadManagementService)({
           interruptThread: (input) =>
@@ -93,8 +97,7 @@ const hostWith = (threads: ReadonlyArray<OrchestrationV2ThreadShell>) => {
           getThreadShell: (threadId) =>
             Effect.sync(() => {
               const shell = threads.find((candidate) => candidate.id === threadId);
-              const handoff = handoffs.get(threadId);
-              return shell === undefined ? null : { ...shell, ...(handoff && { handoff }) };
+              return shell === undefined ? null : withHandoff(shell);
             }),
           dispatch: (command) =>
             Effect.sync(() => {
@@ -137,37 +140,51 @@ describe("BotMoveHost", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("holds every thread of a moving bot, group chats too, and frees them all after", () => {
-    const main = runningShell("thread:main", botThreadTag(BOT));
-    const group = runningShell("thread:group", botThreadTag(BOT), botGroupThreadTag(GROUP));
-    const project = runningShell("thread:project");
-    const { handoffs, layer } = hostWith([main, group, project]);
-    const home: BotHomeElsewhere = {
-      state: "moving",
-      moveId: "bot-move-0f3c2a1e-5b7d-4c9e-8a6f-2d4b1c3e5f70",
-      environmentId: EnvironmentId.make("env-mini"),
-      label: "Mini",
-      since: NOW_ISO,
-    };
-    return Effect.gen(function* () {
-      const host = yield* BotMoveHost;
-      const mark = { botId: BOT, mainThreadId: main.id, home };
-      yield* host.markThreads({ ...mark, state: "moving" });
-      assert.equal(handoffs.get(main.id)?.state, "departing");
-      assert.equal(handoffs.get(group.id)?.state, "departing");
-      assert.isFalse(handoffs.has(project.id));
+  it.effect(
+    "holds every thread of a moving bot until it is back, and its main thread points there",
+    () => {
+      const main = runningShell("thread:main", botThreadTag(BOT));
+      const group = runningShell("thread:group", botThreadTag(BOT), botGroupThreadTag(GROUP));
+      const task = runningShell("thread:task", botThreadTag(BOT));
+      const project = runningShell("thread:project");
+      const { handoffs, layer } = hostWith([main, group, task, project]);
+      const home: BotHomeElsewhere = {
+        state: "moving",
+        moveId: "bot-move-0f3c2a1e-5b7d-4c9e-8a6f-2d4b1c3e5f70",
+        environmentId: EnvironmentId.make("env-mini"),
+        label: "Mini",
+        since: NOW_ISO,
+      };
+      return Effect.gen(function* () {
+        const host = yield* BotMoveHost;
+        const mark = { botId: BOT, mainThreadId: main.id, home };
+        yield* host.markThreads({ ...mark, state: "moving" });
+        for (const thread of [main, group, task]) {
+          assert.equal(handoffs.get(thread.id)?.state, "departing", thread.id);
+        }
+        assert.isFalse(handoffs.has(project.id));
 
-      yield* host.markThreads({ ...mark, state: null });
-      assert.equal(handoffs.size, 0);
+        // Withdrawn: every thread takes turns again.
+        yield* host.releaseThreads(BOT);
+        assert.equal(handoffs.size, 0);
 
-      yield* host.markThreads({ ...mark, state: "moving" });
-      yield* host.markThreads({
-        ...mark,
-        state: "moved",
-        destinationThreadId: ThreadId.make("thread:there"),
-      });
-      assert.equal(handoffs.get(main.id)?.state, "departed");
-      assert.isFalse(handoffs.has(group.id));
-    }).pipe(Effect.provide(layer));
-  });
+        yield* host.markThreads({ ...mark, state: "moving" });
+        yield* host.markThreads({
+          ...mark,
+          state: "moved",
+          destinationThreadId: ThreadId.make("thread:there"),
+        });
+        assert.equal(handoffs.get(main.id)?.state, "departed");
+        // A departing thread has no continuation there, so no client follows it anywhere.
+        assert.equal(handoffs.get(group.id)?.state, "departing");
+        assert.equal(handoffs.get(task.id)?.state, "departing");
+
+        // Back here: the held threads run again; the copy its main thread left stays read-only.
+        yield* host.releaseThreads(BOT);
+        assert.isFalse(handoffs.has(task.id));
+        assert.isFalse(handoffs.has(group.id));
+        assert.equal(handoffs.get(main.id)?.state, "departed");
+      }).pipe(Effect.provide(layer));
+    },
+  );
 });

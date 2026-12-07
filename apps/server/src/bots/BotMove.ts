@@ -113,8 +113,8 @@ export class BotMoveHost extends Context.Service<
       threadId: ThreadId,
     ) => Effect.Effect<ReadonlyArray<OrchestratorMcpImportedMessage>, BotError>;
     /**
-     * The bot's threads' side of the move: `moving` holds their queues and takes no turns, `moved`
-     * points the main thread at its continuation there and frees the rest, `null` frees them all.
+     * The bot's threads' side of the move: each takes no turns and holds its queue, and `moved`
+     * points the main thread at its continuation there. The rest stay held until the bot is back.
      */
     readonly markThreads: (
       input: {
@@ -122,10 +122,12 @@ export class BotMoveHost extends Context.Service<
         readonly mainThreadId: ThreadId;
         readonly home: BotHomeElsewhere;
       } & (
-        | { readonly state: "moving" | null }
+        | { readonly state: "moving" }
         | { readonly state: "moved"; readonly destinationThreadId: ThreadId }
       ),
     ) => Effect.Effect<void, BotError>;
+    /** The bot runs here: its threads a move held take turns again, queued ones first. */
+    readonly releaseThreads: (botId: BotId) => Effect.Effect<void, BotError>;
     readonly tasks: (botId: BotId) => Effect.Effect<ReadonlyArray<ScheduledTask>>;
     readonly pauseTasks: (tasks: ReadonlyArray<ScheduledTask>) => Effect.Effect<void>;
     /** The bot's main thread here, from the conversation it brought. Retries return the same. */
@@ -231,16 +233,20 @@ const make = Effect.gen(function* () {
 
   const clearMove = Effect.fn("BotMove.clearMove")(function* (bot: Bot) {
     if (bot.home?.state !== "moving") return bot;
-    if (bot.mainThreadId !== null) {
-      yield* host.markThreads({
-        botId: bot.id,
-        mainThreadId: bot.mainThreadId,
-        home: bot.home,
-        state: null,
-      });
-    }
+    yield* host.releaseThreads(bot.id);
     return yield* store.setHome(bot.id, null);
   });
+
+  // Back here, the threads it left held when it moved away run again; the arrival stands anyway.
+  const releaseHeld = (botId: BotId) =>
+    host.releaseThreads(botId).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("a returning bot's threads stayed held", {
+          botId,
+          reason: error.message,
+        }),
+      ),
+    );
 
   /** Sends a moving bot. A first send's refusal runs it here again; anything else leaves it moving. */
   const depart = Effect.fn("BotMove.depart")(function* (botId: BotId) {
@@ -518,6 +524,7 @@ const make = Effect.gen(function* () {
                 arrivedAt: at,
               }).pipe(Effect.ignore);
             }
+            yield* releaseHeld(botId);
             return { botId, mainThreadId: existing.mainThreadId, notices: [] };
           }
           if (existing !== undefined && existing.home?.state !== "moved") {
@@ -614,6 +621,7 @@ const make = Effect.gen(function* () {
             })),
           );
           yield* writeArrival(yield* now);
+          yield* releaseHeld(botId);
           yield* sweepMoves();
           return { botId, mainThreadId, notices };
         }),

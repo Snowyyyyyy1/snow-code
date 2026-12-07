@@ -1,9 +1,9 @@
 import {
   BotError,
-  type BotHomeElsewhere,
   type BotId,
   botThreadTag,
   CommandId,
+  isBotMoveId,
   isRuntimeModeAbove,
   type OrchestrationV2ThreadHandoff,
   type OrchestrationV2ThreadShell,
@@ -84,67 +84,84 @@ export const layer = Layer.effect(
         Effect.mapError(failed("The bot's main conversation could not be read.")),
       );
 
-    const markThread = Effect.fn("BotMoveHost.markThread")(function* (
+    const setHandoff = (
       threadId: ThreadId,
-      home: BotHomeElsewhere,
+      step: string,
+      current: OrchestrationV2ThreadHandoff | undefined,
       wanted: OrchestrationV2ThreadHandoff | null,
-    ) {
-      const shell = yield* threads
-        .getThreadShell(threadId)
-        .pipe(Effect.mapError(failed("The bot's threads could not be read.")));
-      if (shell === null) return;
-      const current = shell.handoff;
-      // Retries find the step done; a move other than this one is not this one's to clear.
-      if (wanted === null ? current?.handoffId !== home.moveId : current?.state === wanted.state) {
-        return;
-      }
-      yield* threads
+    ) =>
+      threads
         .dispatch({
           type: "thread.handoff.update",
-          commandId: CommandId.make(
-            `command:bot-move:${threadId}:${home.moveId}:${wanted?.state ?? "clear"}`,
-          ),
+          commandId: CommandId.make(`command:bot-move:${threadId}:${step}`),
           threadId,
           expected: current?.state ?? null,
           handoff: wanted,
         })
         .pipe(Effect.mapError(failed("The bot's threads could not be marked.")));
-    });
+
+    const readBotShells = (botId: BotId) =>
+      botShells(botId).pipe(Effect.mapError(failed("The bot's threads could not be read.")));
 
     const markThreads: BotMoveHost["Service"]["markThreads"] = Effect.fn("BotMoveHost.markThreads")(
       function* (input) {
         const { home, mainThreadId } = input;
-        const others = (yield* botShells(input.botId).pipe(
-          Effect.mapError(failed("The bot's threads could not be read.")),
-        ))
-          .map((shell) => shell.id)
-          .filter((threadId) => threadId !== mainThreadId);
         const holding: OrchestrationV2ThreadHandoff = {
           state: "departing",
           handoffId: home.moveId,
           environmentId: home.environmentId,
           label: home.label,
         };
-        const main: OrchestrationV2ThreadHandoff | null =
-          input.state === "moving"
-            ? holding
-            : input.state === "moved"
-              ? {
-                  state: "departed",
-                  handoffId: home.moveId,
-                  environmentId: home.environmentId,
-                  label: home.label,
-                  threadId: input.destinationThreadId,
-                }
-              : null;
-        yield* markThread(mainThreadId, home, main);
+        const wantedFor = (threadId: ThreadId): OrchestrationV2ThreadHandoff =>
+          input.state === "moved" && threadId === mainThreadId
+            ? {
+                state: "departed",
+                handoffId: home.moveId,
+                environmentId: home.environmentId,
+                label: home.label,
+                threadId: input.destinationThreadId,
+              }
+            : holding;
+        const shells = yield* readBotShells(input.botId);
+        const ids = [
+          mainThreadId,
+          ...shells.map((shell) => shell.id).filter((id) => id !== mainThreadId),
+        ];
         yield* Effect.forEach(
-          others,
-          (threadId) => markThread(threadId, home, input.state === "moving" ? holding : null),
+          ids,
+          Effect.fnUntraced(function* (threadId) {
+            const shell = yield* threads
+              .getThreadShell(threadId)
+              .pipe(Effect.mapError(failed("The bot's threads could not be read.")));
+            const current = shell?.handoff;
+            const wanted = wantedFor(threadId);
+            // Retries find the step done; a copy an earlier move left behind stays as it is.
+            if (
+              shell === null ||
+              current?.state === wanted.state ||
+              current?.state === "departed"
+            ) {
+              return;
+            }
+            yield* setHandoff(threadId, `${home.moveId}:${wanted.state}`, current, wanted);
+          }),
           { discard: true },
         );
       },
     );
+
+    const releaseThreads: BotMoveHost["Service"]["releaseThreads"] = Effect.fn(
+      "BotMoveHost.releaseThreads",
+    )(function* (botId) {
+      const held = (yield* readBotShells(botId)).filter(
+        (shell) => shell.handoff?.state === "departing" && isBotMoveId(shell.handoff.handoffId),
+      );
+      yield* Effect.forEach(
+        held,
+        (shell) => setHandoff(shell.id, `${shell.handoff?.handoffId}:clear`, shell.handoff, null),
+        { discard: true },
+      );
+    });
 
     const tasks: BotMoveHost["Service"]["tasks"] = (botId) =>
       scheduledTasks.list().pipe(
@@ -286,6 +303,7 @@ export const layer = Layer.effect(
       stopTurns,
       conversation,
       markThreads,
+      releaseThreads,
       tasks,
       pauseTasks,
       importMainThread,
