@@ -887,6 +887,147 @@ describe("BotService", () => {
     }),
   );
 
+  it.effect(
+    "maintenance migrates legacy MCP-launched bot threads to bot-dispatched and leaves special threads alone",
+    () =>
+      withService(({ commands }) =>
+        Effect.gen(function* () {
+          const service = yield* BotService.BotService;
+          const sql = yield* SqlClient.SqlClient;
+          const bot = yield* service.create({ displayName: "Scout" });
+          const mainId = bot.mainThreadId!;
+          const at = "2026-12-01T00:00:00.000Z";
+
+          const insertCase = (input: {
+            readonly id: string;
+            readonly tags: ReadonlyArray<string>;
+            readonly creationSource: string;
+            readonly parentThreadId?: string;
+            readonly firstMessage?: {
+              readonly id: string;
+              readonly senderThreadId?: string;
+              readonly scheduledTaskId?: string;
+            };
+          }) =>
+            Effect.gen(function* () {
+              yield* sql`
+                INSERT INTO orchestration_v2_projection_threads (
+                  thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+                  created_at, updated_at, archived_at, deleted_at, payload_json
+                ) VALUES (
+                  ${input.id}, 'project:any', ${input.id}, 'codex', 'auto', 'default',
+                  ${at}, ${at}, NULL, NULL,
+                  ${JSON.stringify({
+                    tags: input.tags,
+                    creationSource: input.creationSource,
+                    ...(input.parentThreadId === undefined
+                      ? {}
+                      : { lineage: { parentThreadId: input.parentThreadId } }),
+                  })}
+                )
+              `;
+              if (input.firstMessage !== undefined) {
+                yield* sql`
+                  INSERT INTO orchestration_v2_projection_messages (
+                    message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json
+                  ) VALUES (
+                    ${input.firstMessage.id}, ${input.id}, NULL, NULL, 'user', 0, ${at}, ${at},
+                    ${JSON.stringify({
+                      createdBy: "agent",
+                      ...(input.firstMessage.senderThreadId === undefined
+                        ? {}
+                        : { senderThreadId: input.firstMessage.senderThreadId }),
+                      ...(input.firstMessage.scheduledTaskId === undefined
+                        ? {}
+                        : { scheduledTaskId: input.firstMessage.scheduledTaskId }),
+                    })}
+                  )
+                `;
+              }
+            });
+
+          // Should migrate: legacy project thread launched from bot main thread via MCP
+          yield* insertCase({
+            id: "thread:legacy-dispatched",
+            tags: [botThreadTag(bot.id)],
+            creationSource: "mcp",
+            firstMessage: { id: "mcp:launch:1", senderThreadId: mainId },
+          });
+          // Must NOT migrate: bot_consult thread (bot-relay: message id)
+          yield* insertCase({
+            id: "thread:consult",
+            tags: [botThreadTag(bot.id)],
+            creationSource: "mcp",
+            firstMessage: { id: "bot-relay:nonce-1", senderThreadId: mainId },
+          });
+          // Must NOT migrate: scheduled task thread
+          yield* insertCase({
+            id: "thread:scheduled",
+            tags: [botThreadTag(bot.id)],
+            creationSource: "mcp",
+            firstMessage: {
+              id: "msg:sched-1",
+              senderThreadId: mainId,
+              scheduledTaskId: "scheduled-task:1",
+            },
+          });
+          // Must NOT migrate: group chat or group member thread
+          yield* insertCase({
+            id: "thread:group-member",
+            tags: [botThreadTag(bot.id)],
+            creationSource: "server",
+            firstMessage: { id: "bot-group:g1" },
+          });
+          // Must NOT migrate: subagent thread
+          yield* insertCase({
+            id: "thread:subagent",
+            tags: [botThreadTag(bot.id)],
+            creationSource: "mcp",
+            parentThreadId: mainId,
+            firstMessage: { id: "msg:sub-1", senderThreadId: mainId },
+          });
+          // Must NOT migrate: user-created thread manually tagged with bot
+          yield* insertCase({
+            id: "thread:manual-user",
+            tags: [botThreadTag(bot.id)],
+            creationSource: "web",
+            firstMessage: { id: "msg:user-1" },
+          });
+
+          yield* service.maintain;
+
+          const dispatched = (yield* Ref.get(commands)).filter(
+            (command) => command.type === "thread.tag.set" || command.type === "thread.bot.set",
+          );
+          assert.deepEqual(
+            dispatched.map((command) =>
+              command.type === "thread.tag.set"
+                ? {
+                    type: command.type,
+                    threadId: command.threadId,
+                    tag: command.tag,
+                    tagged: command.tagged,
+                  }
+                : { type: command.type, threadId: command.threadId, botId: command.botId },
+            ),
+            [
+              {
+                type: "thread.tag.set",
+                threadId: ThreadId.make("thread:legacy-dispatched"),
+                tag: botDispatchedTag(bot.id),
+                tagged: true,
+              },
+              {
+                type: "thread.bot.set",
+                threadId: ThreadId.make("thread:legacy-dispatched"),
+                botId: null,
+              },
+            ],
+          );
+        }),
+      ),
+  );
+
   it.effect("maintenance logs and continues when recreating a missing main thread fails", () =>
     withService(
       ({ launches }) =>

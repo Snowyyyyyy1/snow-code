@@ -1,4 +1,3 @@
-import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import {
@@ -66,6 +65,34 @@ export function botOwnerIdFromThreadTags(
 export function dispatchedThreadTags(tags: ReadonlyArray<string> | undefined): Array<string> {
   const botId = botOwnerIdFromThreadTags(tags);
   return botId === undefined ? [] : [botDispatchedTag(botId)];
+}
+
+const BOT_MEMORY_TIDY_TASK_ID_PREFIX = "scheduled-task:bot-memory-tidy:";
+const BOT_MEMORY_REVIEW_TASK_ID_PREFIX = "scheduled-task:bot-memory-review:";
+
+export const botMemoryTidyTaskId = (botId: BotId): string =>
+  `${BOT_MEMORY_TIDY_TASK_ID_PREFIX}${botId}`;
+
+export const botMemoryReviewTaskId = (botId: BotId): string =>
+  `${BOT_MEMORY_REVIEW_TASK_ID_PREFIX}${botId}`;
+
+export type BotMemoryMaintenanceTaskKind = "tidy" | "review";
+
+export function botMemoryMaintenanceTaskKind(task: {
+  readonly id: string;
+  readonly botId?: BotId | undefined;
+}): BotMemoryMaintenanceTaskKind | null {
+  if (task.botId === undefined) return null;
+  if (task.id === botMemoryTidyTaskId(task.botId)) return "tidy";
+  if (task.id === botMemoryReviewTaskId(task.botId)) return "review";
+  return null;
+}
+
+export function isBotMemoryMaintenanceTask(task: {
+  readonly id: string;
+  readonly botId?: BotId | undefined;
+}): boolean {
+  return botMemoryMaintenanceTaskKind(task) !== null;
 }
 
 // The server clamps new threads to this mode and refuses user commands that go above it.
@@ -154,15 +181,6 @@ export const BotChannels = Schema.Struct({
 });
 export type BotChannels = typeof BotChannels.Type;
 
-/**
- * Where the bot's main thread does work. `threads`: anything that needs tools runs in a thread it
- * opens. `mixed`: quick lookups stay in the main thread, longer work goes to a thread. `here`: all
- * work stays in the main thread.
- */
-const BOT_WORK_STYLES = ["threads", "mixed", "here"] as const;
-export const BotWorkStyle = Schema.Literals(BOT_WORK_STYLES);
-export type BotWorkStyle = typeof BotWorkStyle.Type;
-
 export const Bot = Schema.Struct({
   id: BotId,
   displayName: BotDisplayName,
@@ -174,8 +192,6 @@ export const Bot = Schema.Struct({
   /** At most one bot is primary. */
   primary: Schema.Boolean,
   private: Schema.Boolean,
-  // Bots saved before work styles existed decode to the default.
-  workStyle: BotWorkStyle.pipe(Schema.withDecodingDefault(Effect.succeed("threads" as const))),
   mainThreadId: Schema.NullOr(ThreadId),
   capabilities: BotCapabilities,
   toolPermissions: BotToolPermissions,
@@ -203,7 +219,6 @@ const BotEditableFields = {
   modelChain: Schema.optionalKey(Schema.Array(ModelSelection)),
   primary: Schema.optionalKey(Schema.Boolean),
   private: Schema.optionalKey(Schema.Boolean),
-  workStyle: Schema.optionalKey(BotWorkStyle),
   capabilities: Schema.optionalKey(BotCapabilities),
   toolPermissions: Schema.optionalKey(BotToolPermissions),
   channels: Schema.optionalKey(BotChannels),

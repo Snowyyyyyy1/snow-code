@@ -12,7 +12,7 @@ import * as BotStore from "./BotStore.ts";
 import {
   BOT_RECALL_RULES,
   BOT_WORKING_RULES,
-  botWorkStyleRules,
+  botMainThreadRules,
   buildBotIdentity,
   resolveBotIdentity,
 } from "./identity.ts";
@@ -26,7 +26,6 @@ const bot: Bot = {
   modelChain: [],
   primary: false,
   private: false,
-  workStyle: "threads",
   mainThreadId: null,
   capabilities: {
     skills: "inherit",
@@ -104,12 +103,12 @@ describe("buildBotIdentity", () => {
   });
 });
 
-describe("bot work style", () => {
+describe("bot main thread rules", () => {
   const mainThreadId = ThreadId.make("main-thread");
   const main: Bot = { ...bot, mainThreadId };
 
   it("goes only into the bot's main thread, so threads it opens do the work themselves", () => {
-    const rules = botWorkStyleRules("threads", mainThreadId);
+    const rules = botMainThreadRules(mainThreadId);
     assert.include(
       buildBotIdentity(main, { threadId: mainThreadId }),
       `<work_style>\n${rules}\n</work_style>`,
@@ -119,33 +118,21 @@ describe("bot work style", () => {
     assert.notInclude(buildBotIdentity(bot, { threadId: mainThreadId }), "<work_style>");
   });
 
-  it("hands work off in threads and mixed, asking for a report back to the main thread", () => {
-    for (const style of ["threads", "mixed"] as const) {
-      const rules = botWorkStyleRules(style, mainThreadId);
-      assert.include(rules, "t3_thread_launch");
-      assert.include(rules, "workspaceRoot");
-      assert.include(rules, "t3_project_list");
-      assert.include(rules, "projectId");
-      assert.include(rules, "t3_project_create");
-      assert.include(rules, "scratch: true");
-      assert.include(rules, "environmentId");
-      assert.include(rules, "modelSelection");
-      assert.include(rules, "orchestrator_capabilities");
-      assert.include(rules, "report back to this thread (main-thread)");
-      assert.include(rules, 't3_thread_send using mode: "queue"');
-      assert.notInclude(rules, "delegate_task");
-    }
-    assert.include(botWorkStyleRules("threads", mainThreadId), "do not do the work here");
-    assert.include(botWorkStyleRules("mixed", mainThreadId), "Do quick work here");
-    assert.notInclude(botWorkStyleRules("here", mainThreadId), "t3_thread_launch");
-    assert.notInclude(botWorkStyleRules("here", mainThreadId), 'mode: "queue"');
-  });
-
-  it("changes the main thread's identity when the style changes", () => {
-    assert.notEqual(
-      buildBotIdentity({ ...main, workStyle: "here" }, { threadId: mainThreadId }),
-      buildBotIdentity(main, { threadId: mainThreadId }),
-    );
+  it("directs all real work to t3_thread_launch and asks for a queued report back", () => {
+    const rules = botMainThreadRules(mainThreadId);
+    assert.include(rules, "Only chat, plan, check your memories (memory_*), and call recall here");
+    assert.include(rules, "always open a separate thread with t3_thread_launch");
+    assert.include(rules, "workspaceRoot");
+    assert.include(rules, "t3_project_list");
+    assert.include(rules, "projectId");
+    assert.include(rules, "t3_project_create");
+    assert.include(rules, "scratch: true");
+    assert.include(rules, "environmentId");
+    assert.include(rules, "modelSelection");
+    assert.include(rules, "orchestrator_capabilities");
+    assert.include(rules, "report back to this thread (main-thread)");
+    assert.include(rules, 't3_thread_send using mode: "queue"');
+    assert.notInclude(rules, "delegate_task");
   });
 });
 
@@ -196,17 +183,16 @@ describe("resolveBotIdentity", () => {
       ),
   );
 
-  it.effect("gives the bot's main thread its work style", () =>
+  it.effect("gives the bot's main thread the unified handoff rules", () =>
     withStore((store) =>
       Effect.gen(function* () {
-        const created = yield* store.create({ displayName: "Pip", workStyle: "mixed" });
-        const main = yield* store.update({ id: created.id, mainThreadId: threadId });
+        const created = yield* store.create({ displayName: "Pip" });
+        yield* store.update({ id: created.id, mainThreadId: threadId });
         const identity = yield* resolveBotIdentity(store, undefined, {
           id: threadId,
           tags: [`bot:${created.id}`],
         });
-        assert.include(identity?.text ?? "", botWorkStyleRules("mixed", threadId));
-        assert.equal(main.workStyle, "mixed");
+        assert.include(identity?.text ?? "", botMainThreadRules(threadId));
       }),
     ),
   );

@@ -1,12 +1,88 @@
-import type {
-  Bot,
-  BotMemoryEntry,
-  BotToolPermission,
-  ScheduledTaskSchedule,
+import {
+  BOT_MEMORY_TYPES,
+  type Bot,
+  type BotMemoryEntry,
+  type BotMemoryType,
+  type BotToolPermission,
+  type ScheduledTaskSchedule,
 } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
+
+export const BOT_MEMORY_INDEX_MAX_BYTES = 8 * 1024;
+
+const utf8Encoder = new TextEncoder();
+
+export function utf8ByteLength(text: string): number {
+  return utf8Encoder.encode(text).byteLength;
+}
+
+/** Rough token estimate: CJK characters count ~1 token each, other text ~4 chars/token. */
+export function estimateTokenCount(text: string): number {
+  if (text.length === 0) return 0;
+  let cjk = 0;
+  let other = 0;
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (
+      (code >= 0x4e00 && code <= 0x9fff) ||
+      (code >= 0x3400 && code <= 0x4dbf) ||
+      (code >= 0x3000 && code <= 0x30ff) ||
+      (code >= 0xff00 && code <= 0xffef)
+    ) {
+      cjk += 1;
+    } else {
+      other += 1;
+    }
+  }
+  return cjk + Math.ceil(other / 4);
+}
+
+export function formatByteSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const kb = bytes / 1024;
+  return `${kb >= 10 ? kb.toFixed(0) : kb.toFixed(1)} KB`;
+}
+
+const memoryTypeOrder = (type: BotMemoryType) => BOT_MEMORY_TYPES.indexOf(type);
+const escapeIndexText = (text: string) => text.replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+
+/** Mirrors `BotMemoryStore`'s `MEMORY.md` index format so byte and token estimates stay faithful. */
+export function renderBotMemoryIndex(entries: ReadonlyArray<BotMemoryEntry>): string {
+  return entries
+    .toSorted(
+      (left, right) =>
+        memoryTypeOrder(left.type) - memoryTypeOrder(right.type) ||
+        left.slug.localeCompare(right.slug),
+    )
+    .map(
+      (entry) =>
+        `- [${entry.type}/${entry.slug}] ${escapeIndexText(entry.name)}: ${escapeIndexText(entry.description)}\n`,
+    )
+    .join("");
+}
+
+export interface BotPromptFootprint {
+  readonly identityBytes: number;
+  readonly identityTokens: number;
+  readonly memoryIndexBytes: number;
+  readonly memoryIndexTokens: number;
+}
+
+export function botPromptFootprint(
+  bot: Pick<Bot, "persona" | "rules">,
+  entries: ReadonlyArray<BotMemoryEntry>,
+): BotPromptFootprint {
+  const identityText = [bot.persona.trim(), bot.rules.trim()].filter(Boolean).join("\n\n");
+  const memoryIndex = renderBotMemoryIndex(entries);
+  return {
+    identityBytes: utf8ByteLength(identityText),
+    identityTokens: estimateTokenCount(identityText),
+    memoryIndexBytes: utf8ByteLength(memoryIndex),
+    memoryIndexTokens: estimateTokenCount(memoryIndex),
+  };
+}
 
 export function botMemoryEntryKey(entry: Pick<BotMemoryEntry, "type" | "slug">): string {
   return `${entry.type}/${entry.slug}`;

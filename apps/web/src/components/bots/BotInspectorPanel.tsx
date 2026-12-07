@@ -1,6 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
-import type { Bot, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import {
+  isBotMemoryMaintenanceTask,
+  type Bot,
+  type EnvironmentId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import {
@@ -31,7 +36,12 @@ import { BotInspectorCapabilitiesView } from "./BotInspectorCapabilitiesView";
 import { BotInspectorIdentityView } from "./BotInspectorIdentityView";
 import { BotInspectorMemoriesView } from "./BotInspectorMemoriesView";
 import { BotInspectorRoutinesView } from "./BotInspectorRoutinesView";
-import { botCapabilitiesCustomCount } from "./botInspector.logic";
+import {
+  BOT_MEMORY_INDEX_MAX_BYTES,
+  botCapabilitiesCustomCount,
+  botPromptFootprint,
+  formatByteSize,
+} from "./botInspector.logic";
 
 function InspectorGroup({
   title,
@@ -162,17 +172,6 @@ function BotInspectorChannelsView({
   );
 }
 
-function workStyleLabel(workStyle: Bot["workStyle"], gt: ReturnType<typeof useGT>): string {
-  switch (workStyle) {
-    case "threads":
-      return gt`New threads`;
-    case "mixed":
-      return gt`Mixed`;
-    case "here":
-      return gt`Stay in chat`;
-  }
-}
-
 export function BotInspectorPanel({
   threadRef,
   environmentId,
@@ -208,9 +207,12 @@ export function BotInspectorPanel({
 
   const memoryEntries = memoriesQuery.data?.entries ?? [];
   const pinnedMemoryCount = memoryEntries.filter((entry) => entry.pinned === true).length;
-  const botRoutines = (tasksQuery.data?.tasks ?? []).filter((task) => task.botId === bot.id);
+  const botRoutines = (tasksQuery.data?.tasks ?? []).filter(
+    (task) => task.botId === bot.id && !isBotMemoryMaintenanceTask(task),
+  );
   const customCapabilitiesCount = botCapabilitiesCustomCount(bot);
   const hasChannels = bot.channels?.telegram !== undefined;
+  const footprint = botPromptFootprint(bot, memoryEntries);
 
   const subpageTitle =
     section === "identity"
@@ -240,7 +242,7 @@ export function BotInspectorPanel({
             <div className="min-w-0">
               <p className="truncate text-xs font-semibold text-foreground">{bot.displayName}</p>
               <p className="truncate text-2xs text-muted-foreground">
-                {workStyleLabel(bot.workStyle, gt)}
+                {bot.modelChain.length > 0 ? bot.modelChain[0]!.model : gt`Workspace default model`}
                 {bot.private ? ` · ${gt`Private`}` : ""}
               </p>
             </div>
@@ -262,7 +264,7 @@ export function BotInspectorPanel({
         )}
         <Link
           to="/settings/bots"
-          search={{ machine: environmentId, botId: bot.id }}
+          search={{ machine: environmentId }}
           aria-label={gt`Open full bot settings`}
           className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-2xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
         >
@@ -279,9 +281,7 @@ export function BotInspectorPanel({
                 icon={<SlidersHorizontalIcon className="size-3.5" />}
                 title={gt`Identity, Persona & Model`}
                 subtitle={
-                  bot.modelChain.length > 0
-                    ? `${workStyleLabel(bot.workStyle, gt)} · ${bot.modelChain[0]!.model}`
-                    : `${workStyleLabel(bot.workStyle, gt)} · ${gt`Workspace default model`}`
+                  bot.modelChain.length > 0 ? bot.modelChain[0]!.model : gt`Workspace default model`
                 }
                 meta={
                   bot.private ? (
@@ -356,6 +356,41 @@ export function BotInspectorPanel({
                 />
               ) : null}
             </InspectorGroup>
+
+            <section className="space-y-1.5" data-testid="bot-inspector-footprint">
+              <h3 className="px-1 text-2xs font-medium uppercase tracking-wider text-muted-foreground">
+                <T>Prompt footprint</T>
+              </h3>
+              <div className="space-y-1.5 rounded-lg border border-border/70 bg-card/40 px-3 py-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">
+                    <T>Identity text</T>
+                  </span>
+                  <span className="font-mono text-2xs tabular-nums text-foreground">
+                    <T>
+                      <Var>{formatByteSize(footprint.identityBytes)}</Var> · ≈{" "}
+                      <Var>{footprint.identityTokens}</Var> tokens (est.)
+                    </T>
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">
+                    <T>MEMORY.md index</T>
+                  </span>
+                  <span className="font-mono text-2xs tabular-nums text-foreground">
+                    {memoriesQuery.data === undefined ? (
+                      "…"
+                    ) : (
+                      <T>
+                        <Var>{formatByteSize(footprint.memoryIndexBytes)}</Var> /{" "}
+                        <Var>{formatByteSize(BOT_MEMORY_INDEX_MAX_BYTES)}</Var> · ≈{" "}
+                        <Var>{footprint.memoryIndexTokens}</Var> tokens (est.)
+                      </T>
+                    )}
+                  </span>
+                </div>
+              </div>
+            </section>
           </div>
         ) : section === "identity" ? (
           <BotInspectorIdentityView

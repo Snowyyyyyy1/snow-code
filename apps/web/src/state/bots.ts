@@ -18,7 +18,6 @@ import {
   botOwnerIdFromThreadTags,
   type EnvironmentId,
   type ScopedThreadRef,
-  type ThreadId,
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
@@ -102,56 +101,10 @@ const threadBotActivityAtomFamily = Atom.family((key: string) => {
 });
 
 const IDLE_BOT_ACTIVITY_ATOM = Atom.make<BotActivity>("idle");
-const EMPTY_BOT_DISPATCHED_THREADS: ReadonlyArray<EnvironmentThreadShell> = [];
-const EMPTY_BOT_DISPATCHED_THREADS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>>(
-  EMPTY_BOT_DISPATCHED_THREADS,
-);
 
 /** What the bot in an open thread is doing, refined by its active run's items. */
 export function useThreadBotActivity(threadRef: ScopedThreadRef | null): BotActivity {
   return useAtomValue(
     threadRef === null ? IDLE_BOT_ACTIVITY_ATOM : threadBotActivityAtomFamily(threadKey(threadRef)),
-  );
-}
-
-const botDispatchedThreadsAtomFamily = Atom.family((key: string) => {
-  const [environmentId, botId, mainThreadId] = JSON.parse(key) as [
-    EnvironmentId,
-    BotId,
-    ThreadId | null,
-  ];
-  return Atom.make((get): ReadonlyArray<EnvironmentThreadShell> => {
-    const dispatched: Array<EnvironmentThreadShell> = [];
-    for (const ref of get(environmentThreadShells.threadRefsAtom)) {
-      if (ref.environmentId !== environmentId) continue;
-      if (mainThreadId !== null && ref.threadId === mainThreadId) continue;
-      const shell = get(environmentThreadShells.quietThreadShellAtom(ref));
-      if (shell === null || shell.archivedAt !== null) continue;
-      if (botOwnerIdFromThreadTags(shell.source.tags) !== botId) continue;
-      dispatched.push(shell);
-    }
-    return dispatched.toSorted((left, right) => {
-      const leftActive =
-        threadRuntimeIsActive(left.runtime) || left.hasPendingApprovals || left.hasPendingUserInput;
-      const rightActive =
-        threadRuntimeIsActive(right.runtime) ||
-        right.hasPendingApprovals ||
-        right.hasPendingUserInput;
-      if (leftActive !== rightActive) return leftActive ? -1 : 1;
-      return Date.parse(right.updatedAt) - Date.parse(left.updatedAt);
-    });
-  }).pipe(Atom.withLabel(`web-bot-dispatched-threads:${key}`));
-});
-
-/** Non-archived threads owned or dispatched by this bot, excluding its main thread, active ones first. */
-export function useBotDispatchedThreads(
-  environmentId: EnvironmentId | null,
-  botId: BotId | null,
-  mainThreadId: ThreadId | null,
-): ReadonlyArray<EnvironmentThreadShell> {
-  return useAtomValue(
-    environmentId === null || botId === null
-      ? EMPTY_BOT_DISPATCHED_THREADS_ATOM
-      : botDispatchedThreadsAtomFamily(JSON.stringify([environmentId, botId, mainThreadId])),
   );
 }

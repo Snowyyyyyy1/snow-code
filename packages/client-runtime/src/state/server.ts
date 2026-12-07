@@ -2647,6 +2647,18 @@ export function createServerEnvironmentAtoms<R, E>(
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),
+    getBotTelegramToken: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:telegram-token-get",
+      tag: WS_METHODS.botsTelegramTokenGet,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    setBotTelegramToken: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bots:telegram-token-set",
+      tag: WS_METHODS.botsTelegramTokenSet,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
     answerWorkflowQuestion: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:workflows:answer",
       tag: WS_METHODS.workflowsAnswer,

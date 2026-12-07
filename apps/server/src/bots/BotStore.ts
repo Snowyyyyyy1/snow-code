@@ -94,9 +94,23 @@ const sameBotMap = (left: ReadonlyMap<BotId, Bot>, right: ReadonlyMap<BotId, Bot
 };
 
 type BotReadResult =
-  | { readonly kind: "ok"; readonly bot: Bot }
+  | { readonly kind: "ok"; readonly bot: Bot; readonly hadDeprecatedFields: boolean }
   | { readonly kind: "missing" }
   | { readonly kind: "invalid" };
+
+const hasDeprecatedBotField = (raw: string): boolean => {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      !Array.isArray(parsed) &&
+      Object.hasOwn(parsed, "workStyle")
+    );
+  } catch {
+    return false;
+  }
+};
 
 interface PublishedBots {
   readonly seq: number;
@@ -172,8 +186,40 @@ const make = Effect.gen(function* () {
       });
       return { kind: "invalid" };
     }
-    return { kind: "ok", bot: decoded.value };
+    return {
+      kind: "ok",
+      bot: decoded.value,
+      hadDeprecatedFields: hasDeprecatedBotField(raw.value),
+    };
   });
+
+  const writeBotFile = Effect.fnUntraced(function* (bot: Bot) {
+    const contents = yield* encodeBotJson(bot).pipe(
+      Effect.mapError(
+        (cause) => new BotError({ message: "The bot is not valid.", botId: bot.id, cause }),
+      ),
+    );
+    yield* writeFileStringAtomically({
+      filePath: path.join(botDir(bot.id), BOT_FILE),
+      contents: `${contents}\n`,
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fs),
+      Effect.provideService(Path.Path, path),
+      Effect.mapError(
+        (cause) => new BotError({ message: "The bot could not be saved.", botId: bot.id, cause }),
+      ),
+    );
+  });
+
+  const rewriteNormalizedBot = (bot: Bot) =>
+    writeBotFile(bot).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("could not strip deprecated fields from bot file", {
+          botId: bot.id,
+          cause,
+        }),
+      ),
+    );
 
   yield* fs.makeDirectory(botsDir, { recursive: true }).pipe(Effect.ignoreCause({ log: true }));
   const entries = yield* fs
@@ -184,6 +230,9 @@ const make = Effect.gen(function* () {
     if (!isBotId(entry)) continue;
     const result = yield* readBot(entry);
     if (result.kind === "ok") {
+      if (result.hadDeprecatedFields) {
+        yield* rewriteNormalizedBot(result.bot);
+      }
       loaded.set(result.bot.id, result.bot);
     } else if (result.kind === "missing") {
       yield* Effect.logWarning("ignoring bot directory without a bot file", {
@@ -224,6 +273,9 @@ const make = Effect.gen(function* () {
         if (!isBotId(entry)) continue;
         const result = yield* readBot(entry);
         if (result.kind === "ok") {
+          if (result.hadDeprecatedFields) {
+            yield* rewriteNormalizedBot(result.bot);
+          }
           next.set(result.bot.id, result.bot);
         } else if (result.kind === "invalid") {
           // Keep the last valid bot on partial or malformed writes so an in-progress save never drops it.
@@ -273,21 +325,7 @@ const make = Effect.gen(function* () {
 
   /** Writes the file first, so the cache never holds a bot the disk does not. */
   const persist = Effect.fnUntraced(function* (bot: Bot) {
-    const contents = yield* encodeBotJson(bot).pipe(
-      Effect.mapError(
-        (cause) => new BotError({ message: "The bot is not valid.", botId: bot.id, cause }),
-      ),
-    );
-    yield* writeFileStringAtomically({
-      filePath: path.join(botDir(bot.id), BOT_FILE),
-      contents: `${contents}\n`,
-    }).pipe(
-      Effect.provideService(FileSystem.FileSystem, fs),
-      Effect.provideService(Path.Path, path),
-      Effect.mapError(
-        (cause) => new BotError({ message: "The bot could not be saved.", botId: bot.id, cause }),
-      ),
-    );
+    yield* writeBotFile(bot);
     yield* Ref.update(cache, (current) => new Map(current).set(bot.id, bot));
   });
 
@@ -386,7 +424,6 @@ const make = Effect.gen(function* () {
       modelChain: input.modelChain ?? [],
       primary: input.primary ?? false,
       private: input.private ?? false,
-      workStyle: input.workStyle ?? "threads",
       mainThreadId: null,
       capabilities: input.capabilities ?? DEFAULT_CAPABILITIES,
       toolPermissions: input.toolPermissions ?? {},

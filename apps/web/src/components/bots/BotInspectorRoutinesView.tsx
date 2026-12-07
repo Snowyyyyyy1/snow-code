@@ -1,7 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
-import type { Bot, EnvironmentId, ScheduledTask, ScopedThreadRef } from "@t3tools/contracts";
+import {
+  isBotMemoryMaintenanceTask,
+  type Bot,
+  type EnvironmentId,
+  type ScheduledTask,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import { ExternalLinkIcon, PlayIcon } from "lucide-react";
@@ -139,7 +145,9 @@ export function BotInspectorRoutinesView({
   const runNow = useAtomCommand(serverEnvironment.runScheduledTaskNow);
   const [runningTaskId, setRunningTaskId] = useState<string | null>(null);
 
-  const botTasks = (tasksQuery.data?.tasks ?? []).filter((task) => task.botId === bot.id);
+  const botTasks = (tasksQuery.data?.tasks ?? []).filter(
+    (task) => task.botId === bot.id && !isBotMemoryMaintenanceTask(task),
+  );
 
   const handleToggle = async (task: ScheduledTask, enabled: boolean) => {
     const outcome = await setEnabled({

@@ -5519,28 +5519,24 @@ describe("OrchestratorMcpService private bots", () => {
 });
 
 describe("bot main thread delegate_task guard", () => {
-  const threadsBot = BotId.make("11111111-1111-4111-8111-111111111111");
-  const mixedBot = BotId.make("22222222-2222-4222-8222-222222222222");
-  const hereBot = BotId.make("33333333-3333-4333-8333-333333333333");
-  const threadsMain = ThreadId.make("thread:main-threads");
-  const mixedMain = ThreadId.make("thread:main-mixed");
-  const hereMain = ThreadId.make("thread:main-here");
+  const primaryBot = BotId.make("11111111-1111-4111-8111-111111111111");
+  const secondBot = BotId.make("22222222-2222-4222-8222-222222222222");
+  const primaryMain = ThreadId.make("thread:main-primary");
+  const secondMain = ThreadId.make("thread:main-second");
   const botChild = ThreadId.make("thread:bot-child");
 
   const bots = new Map<BotId, Bot>([
-    [threadsBot, { id: threadsBot, workStyle: "threads", mainThreadId: threadsMain } as Bot],
-    [mixedBot, { id: mixedBot, workStyle: "mixed", mainThreadId: mixedMain } as Bot],
-    [hereBot, { id: hereBot, workStyle: "here", mainThreadId: hereMain } as Bot],
+    [primaryBot, { id: primaryBot, mainThreadId: primaryMain } as Bot],
+    [secondBot, { id: secondBot, mainThreadId: secondMain } as Bot],
   ]);
   const botShell = (id: ThreadId, botId: BotId) => ({
     ...liveThreadShell(id),
     tags: [botThreadTag(botId)],
   });
   const shells = new Map<ThreadId, OrchestrationV2ThreadShell>([
-    [threadsMain, botShell(threadsMain, threadsBot)],
-    [mixedMain, botShell(mixedMain, mixedBot)],
-    [hereMain, botShell(hereMain, hereBot)],
-    [botChild, botShell(botChild, threadsBot)],
+    [primaryMain, botShell(primaryMain, primaryBot)],
+    [secondMain, botShell(secondMain, secondBot)],
+    [botChild, botShell(botChild, primaryBot)],
   ]);
   const service = OrchestratorMcpService.layer.pipe(
     Layer.provide(
@@ -5590,32 +5586,28 @@ describe("bot main thread delegate_task guard", () => {
     client: undefined,
   });
 
-  it.effect(
-    "rejects delegate_task on threads/mixed bot main threads and allows here/child threads",
-    () =>
-      Effect.gen(function* () {
-        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
-        for (const mainId of [threadsMain, mixedMain]) {
-          const error = yield* mcp
-            .delegateTask(scopeFor(mainId), { task: "Inspect the repo" })
-            .pipe(Effect.flip);
-          assert.equal(error.code, "invalid_request");
-          assert.include(error.message, "t3_thread_launch");
-        }
-        // `here` main threads and bot child threads pass the guard (and only fail later because no run is active).
-        for (const allowedId of [hereMain, botChild]) {
-          const error = yield* mcp
-            .delegateTask(scopeFor(allowedId), { task: "Inspect the repo" })
-            .pipe(Effect.flip);
-          assert.equal(error.code, "parent_not_active");
-        }
-      }).pipe(Effect.provide(service)),
+  it.effect("rejects delegate_task on any bot main thread and allows bot child threads", () =>
+    Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      for (const mainId of [primaryMain, secondMain]) {
+        const error = yield* mcp
+          .delegateTask(scopeFor(mainId), { task: "Inspect the repo" })
+          .pipe(Effect.flip);
+        assert.equal(error.code, "invalid_request");
+        assert.include(error.message, "t3_thread_launch");
+      }
+      // Bot child threads pass the guard (and only fail later because no run is active).
+      const error = yield* mcp
+        .delegateTask(scopeFor(botChild), { task: "Inspect the repo" })
+        .pipe(Effect.flip);
+      assert.equal(error.code, "parent_not_active");
+    }).pipe(Effect.provide(service)),
   );
 
   it.effect("rejects create_threads on any bot main thread and allows bot child threads", () =>
     Effect.gen(function* () {
       const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
-      for (const mainId of [threadsMain, mixedMain, hereMain]) {
+      for (const mainId of [primaryMain, secondMain]) {
         const error = yield* mcp
           .createThreads(scopeFor(mainId), { threads: [{ title: "Worker" }] })
           .pipe(Effect.flip);

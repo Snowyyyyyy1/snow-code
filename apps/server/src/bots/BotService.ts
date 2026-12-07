@@ -586,6 +586,105 @@ export const layer = Layer.effect(
       },
     );
 
+    // Older versions gave project threads launched from a bot's main thread `bot:<id>` instead
+    // of `bot-dispatched:<id>`. Move only those MCP-launched top-level threads over, leaving
+    // the main thread, group chats, scheduled runs, consults and subagents alone.
+    const migrateLegacyDispatchedThreads = Effect.fn("BotService.migrateLegacyDispatchedThreads")(
+      function* (bot: Bot) {
+        if (bot.mainThreadId === null) return;
+        const rows = yield* sql<{
+          readonly threadId: string;
+          readonly hasDispatchedTag: number;
+          readonly firstMessageId: string | null;
+          readonly firstSenderThreadId: string | null;
+          readonly firstScheduledTaskId: string | null;
+        }>`
+          SELECT
+            threads.thread_id AS "threadId",
+            EXISTS (
+              SELECT 1 FROM json_each(threads.payload_json, '$.tags') AS dt
+              WHERE dt.value = ${botDispatchedTag(bot.id)}
+            ) AS "hasDispatchedTag",
+            (
+              SELECT messages.message_id
+              FROM orchestration_v2_projection_messages AS messages
+              WHERE messages.thread_id = threads.thread_id
+              ORDER BY messages.created_at, messages.message_id
+              LIMIT 1
+            ) AS "firstMessageId",
+            (
+              SELECT json_extract(messages.payload_json, '$.senderThreadId')
+              FROM orchestration_v2_projection_messages AS messages
+              WHERE messages.thread_id = threads.thread_id
+              ORDER BY messages.created_at, messages.message_id
+              LIMIT 1
+            ) AS "firstSenderThreadId",
+            (
+              SELECT json_extract(messages.payload_json, '$.scheduledTaskId')
+              FROM orchestration_v2_projection_messages AS messages
+              WHERE messages.thread_id = threads.thread_id
+              ORDER BY messages.created_at, messages.message_id
+              LIMIT 1
+            ) AS "firstScheduledTaskId"
+          FROM orchestration_v2_projection_threads AS threads
+          WHERE threads.deleted_at IS NULL
+            AND threads.thread_id != ${bot.mainThreadId}
+            AND json_extract(threads.payload_json, '$.creationSource') = 'mcp'
+            AND json_extract(threads.payload_json, '$.lineage.parentThreadId') IS NULL
+            AND json_extract(threads.payload_json, '$.delegatedFrom') IS NULL
+            AND EXISTS (
+              SELECT 1 FROM json_each(threads.payload_json, '$.tags') AS tag
+              WHERE tag.value = ${botThreadTag(bot.id)}
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM json_each(threads.payload_json, '$.tags') AS g
+              WHERE g.value LIKE 'bot-group:%'
+            )
+          ORDER BY threads.thread_id
+        `.pipe(NodeSqliteClient.readOnly);
+        const legacy = rows.filter(
+          (row) =>
+            row.firstSenderThreadId === bot.mainThreadId &&
+            row.firstScheduledTaskId === null &&
+            row.firstMessageId !== null &&
+            !row.firstMessageId.startsWith("bot-relay:") &&
+            !row.firstMessageId.startsWith("bot-group:"),
+        );
+        yield* Effect.forEach(
+          legacy,
+          ({ threadId: rawThreadId, hasDispatchedTag }) => {
+            const threadId = ThreadId.make(rawThreadId);
+            return Effect.gen(function* () {
+              if (hasDispatchedTag === 0) {
+                yield* threads.dispatch({
+                  type: "thread.tag.set",
+                  commandId: CommandId.make(`bot-migrate-dispatched-add:${bot.id}:${threadId}`),
+                  threadId,
+                  tag: botDispatchedTag(bot.id),
+                  tagged: true,
+                });
+              }
+              yield* threads.dispatch({
+                type: "thread.bot.set",
+                commandId: CommandId.make(`bot-migrate-dispatched-clear:${bot.id}:${threadId}`),
+                threadId,
+                botId: null,
+              });
+            }).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("could not migrate legacy dispatched bot thread", {
+                  botId: bot.id,
+                  threadId,
+                  cause,
+                }),
+              ),
+            );
+          },
+          { discard: true },
+        );
+      },
+    );
+
     const maintain: BotService["Service"]["maintain"] = Effect.gen(function* () {
       const bots = yield* botStore.list;
       if (bots.length === 0) return;
@@ -607,6 +706,16 @@ export const layer = Layer.effect(
                   upgradeSystemTasks(current, tasks).pipe(
                     Effect.catchCause((cause) =>
                       Effect.logWarning("could not upgrade a bot's server-made tasks", {
+                        botId: current.id,
+                        cause,
+                      }),
+                    ),
+                  ),
+                ),
+                Effect.andThen(
+                  migrateLegacyDispatchedThreads(current).pipe(
+                    Effect.catchCause((cause) =>
+                      Effect.logWarning("could not migrate a bot's legacy dispatched threads", {
                         botId: current.id,
                         cause,
                       }),

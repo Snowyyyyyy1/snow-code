@@ -35,7 +35,6 @@ const RIGHT_PANEL_KINDS = [
   "linked-thread",
   "workflow-run",
   "bot-inspector",
-  "bot-threads",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
@@ -137,10 +136,6 @@ export type RightPanelSurface =
       id: "bot-inspector";
       kind: "bot-inspector";
       section?: BotInspectorSection;
-    }
-  | {
-      id: "bot-threads";
-      kind: "bot-threads";
     };
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
@@ -373,8 +368,6 @@ const singletonSurface = (
       return { id: "device", kind };
     case "bot-inspector":
       return { id: "bot-inspector", kind };
-    case "bot-threads":
-      return { id: "bot-threads", kind };
   }
 };
 

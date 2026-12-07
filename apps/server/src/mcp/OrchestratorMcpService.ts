@@ -3127,7 +3127,7 @@ const make = Effect.gen(function* () {
         readonly tags?: ReadonlyArray<string> | undefined;
       }) {
         const bot = yield* callerBotMainThread(botStore, thread);
-        if (bot !== null && bot.workStyle !== "here") {
+        if (bot !== null) {
           return yield* failure(
             "invalid_request",
             "delegate_task is not available on a bot's main thread. Use t3_thread_launch instead (check orchestrator_capabilities and pass modelSelection for another provider or model).",

@@ -4,21 +4,23 @@ import {
   BOT_AVATAR_IMAGE_MAX_BYTES,
   type Bot,
   BotId,
-  type BotMemoryEntry,
   DEFAULT_UNIFIED_SETTINGS,
   EnvironmentId,
   type ServerProvider,
+  ThreadId,
 } from "@t3tools/contracts";
-import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";
-import { updateClientSettings } from "../../hooks/useSettings";
 import { BotsSettings } from "./BotsSettings";
 
 const environmentId = EnvironmentId.make("laptop");
+const scoutMainThreadId = ThreadId.make("thread-scout-main");
 
 const scout: Bot = {
   id: BotId.make("00000000-0000-4000-8000-000000000001"),
@@ -29,8 +31,7 @@ const scout: Bot = {
   modelChain: [],
   primary: false,
   private: false,
-  workStyle: "threads",
-  mainThreadId: null,
+  mainThreadId: scoutMainThreadId,
   capabilities: {
     skills: "inherit",
     mcp: "inherit",
@@ -46,12 +47,12 @@ const scout: Bot = {
 
 const state = vi.hoisted(() => ({
   bots: [] as Bot[],
-  memories: [] as BotMemoryEntry[],
+  tokenSet: false,
   create: vi.fn(),
   update: vi.fn(),
   remove: vi.fn(),
-  writeMemory: vi.fn(),
-  deleteMemory: vi.fn(),
+  getTelegramToken: vi.fn(),
+  setTelegramToken: vi.fn(),
   createGroup: vi.fn(),
   importNowledge: vi.fn(),
   upload: vi.fn(),
@@ -59,23 +60,22 @@ const state = vi.hoisted(() => ({
 
 function setup() {
   state.bots = [scout];
-  state.memories = [];
+  state.tokenSet = false;
   state.create.mockReset();
   state.update.mockReset().mockReturnValue(Effect.succeed({ bot: scout }));
   state.remove.mockReset().mockReturnValue(Effect.succeed({ id: scout.id }));
-  state.writeMemory
+  state.getTelegramToken
     .mockReset()
-    .mockImplementation((_registry, { input }) => Effect.succeed({ entry: input.entry }));
-  state.deleteMemory.mockReset();
+    .mockImplementation(() => Effect.succeed({ id: scout.id, tokenSet: state.tokenSet }));
+  state.setTelegramToken
+    .mockReset()
+    .mockReturnValue(Effect.succeed({ id: scout.id, tokenSet: true }));
   state.createGroup.mockReset();
   state.importNowledge.mockReset();
   state.upload.mockReset().mockResolvedValue({ attachmentId: "pending-1" });
 }
 
-// Stand-ins the mocked query below answers by name.
 const BOTS = { query: "bots" };
-const MEMORIES = { query: "memories" };
-const TASKS = { query: "tasks" };
 const GROUPS = { query: "groups" };
 const allowed = Atom.make(true);
 const providers = Atom.make<ReadonlyArray<ServerProvider>>([]);
@@ -103,17 +103,18 @@ vi.mock(import("../../state/server"), async (original) => {
     serverEnvironment: {
       ...actual.serverEnvironment,
       botsLive: (() => BOTS) as never,
-      botMemories: (() => MEMORIES) as never,
-      scheduledTasksLive: (() => TASKS) as never,
       botGroups: (() => GROUPS) as never,
       providersValueAtom: (() => providers) as never,
       createBot: command(actual.serverEnvironment.createBot, state.create) as never,
       updateBot: command(actual.serverEnvironment.updateBot, state.update) as never,
       deleteBot: command(actual.serverEnvironment.deleteBot, state.remove) as never,
-      writeBotMemory: command(actual.serverEnvironment.writeBotMemory, state.writeMemory) as never,
-      deleteBotMemory: command(
-        actual.serverEnvironment.deleteBotMemory,
-        state.deleteMemory,
+      getBotTelegramToken: command(
+        actual.serverEnvironment.getBotTelegramToken,
+        state.getTelegramToken,
+      ) as never,
+      setBotTelegramToken: command(
+        actual.serverEnvironment.setBotTelegramToken,
+        state.setTelegramToken,
       ) as never,
       createBotGroup: command(actual.serverEnvironment.createBotGroup, state.createGroup) as never,
       importNowledgeBot: command(
@@ -126,16 +127,7 @@ vi.mock(import("../../state/server"), async (original) => {
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
   useEnvironmentQuery: ((request: unknown) => ({
-    data:
-      request === BOTS
-        ? { bots: state.bots }
-        : request === MEMORIES
-          ? { entries: state.memories }
-          : request === TASKS
-            ? { tasks: [] }
-            : request === GROUPS
-              ? { groups: [] }
-              : null,
+    data: request === BOTS ? { bots: state.bots } : request === GROUPS ? { groups: [] } : null,
     error: null,
     isPending: false,
     refresh: vi.fn(),
@@ -151,17 +143,30 @@ vi.mock(import("../../hooks/useSettings"), async (original) => ({
 }));
 
 describe("BotsSettings", () => {
-  it("creates a bot and opens its editor", async () => {
+  it("creates a bot with optional role and opens its chat inspector", async () => {
     setup();
-    const owl: Bot = { ...scout, id: BotId.make("00000000-0000-4000-8000-000000000002") };
+    const owlMainId = ThreadId.make("thread-owl-main");
+    const owl: Bot = {
+      ...scout,
+      id: BotId.make("00000000-0000-4000-8000-000000000002"),
+      mainThreadId: owlMainId,
+    };
     state.create.mockImplementation((_registry, { input }) => {
-      const created = { ...owl, displayName: input.displayName };
+      const created = {
+        ...owl,
+        displayName: input.displayName,
+        persona: input.persona ?? "",
+      };
       state.bots = [...state.bots, created];
       return Effect.succeed({ bot: created });
     });
     await using screen = await render(<BotsSettings />);
     await userEvent.click(screen.getByRole("button", { name: "New bot" }));
     await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "Owl");
+    await userEvent.fill(
+      page.getByRole("textbox", { name: "Short role (optional)" }),
+      "Night owl.",
+    );
     await userEvent.click(page.getByRole("button", { name: "Create bot" }));
     await vi.waitFor(() =>
       expect(state.create).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
@@ -169,78 +174,35 @@ describe("BotsSettings", () => {
         input: {
           displayName: "Owl",
           avatar: { kind: "emoji", emoji: "🤖", color: "#6366f1" },
+          persona: "Night owl.",
         },
       }),
     );
-    await expect.element(page.getByRole("heading", { name: "Edit Owl" })).toBeVisible();
+    expect(
+      selectActiveRightPanelSurface(
+        useRightPanelStore.getState().byThreadKey,
+        scopeThreadRef(environmentId, owlMainId),
+      ),
+    ).toEqual({ id: "bot-inspector", kind: "bot-inspector", section: "identity" });
   });
 
-  it("sizes the bot from a slider kept on this device, and resets it", async () => {
+  it("opens a bot's inspector from the list without rendering a standalone size block", async () => {
     setup();
-    onTestFinished(() => updateClientSettings({ threadBotSize: 56 }));
+    const scoutRef = scopeThreadRef(environmentId, scoutMainThreadId);
+    useRightPanelStore.getState().removeThread(scoutRef);
     await using screen = await render(<BotsSettings />);
-    const preview = screen.getByTestId("bot-size-preview").element() as HTMLElement;
-    const face = () => preview.firstElementChild!.getBoundingClientRect().width;
-    const slider = page.getByRole("slider", { name: "Bot size" });
-    await expect.element(slider).toHaveValue("56");
-    expect(face()).toBe(56);
+    await expect.element(screen.getByTestId("bot-size-preview")).not.toBeInTheDocument();
 
-    (slider.element() as HTMLInputElement).focus();
-    await userEvent.keyboard("{End}");
-    await expect.poll(face).toBe(80);
-    await userEvent.keyboard("{Home}");
-    await expect.poll(face).toBe(32);
-    expect(preview.getBoundingClientRect().height).toBe(80);
-
-    await userEvent.click(page.getByRole("button", { name: "Reset bot size to default" }));
-    await expect.poll(face).toBe(56);
-    await expect.element(slider).toHaveValue("56");
+    await userEvent.click(screen.getByRole("button", { name: "Open inspector" }));
+    expect(
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, scoutRef),
+    ).toEqual({ id: "bot-inspector", kind: "bot-inspector", section: "overview" });
   });
 
-  it("saves only the fields the editor changed", async () => {
+  it("refuses an oversized picture in the create dialog", async () => {
     setup();
     await using screen = await render(<BotsSettings />);
-    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
-    await userEvent.fill(page.getByRole("textbox", { name: "Persona" }), "Patient and precise.");
-    await userEvent.click(page.getByRole("switch", { name: "Primary bot" }));
-    await userEvent.click(page.getByRole("button", { name: "Save bot" }));
-    await vi.waitFor(() =>
-      expect(state.update).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
-        environmentId,
-        input: { id: scout.id, persona: "Patient and precise.", primary: true },
-      }),
-    );
-  });
-
-  it("keeps an uploaded picture while switching avatar kinds, and saves it", async () => {
-    setup();
-    await using screen = await render(<BotsSettings />);
-    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
-    await userEvent.click(page.getByRole("button", { name: "Picture" }));
-    await userEvent.upload(
-      page.getByLabelText("Picture file"),
-      new File(["png"], "owl.png", { type: "image/png" }),
-    );
-    await expect.element(page.getByRole("button", { name: "Remove picture" })).toBeVisible();
-    expect(state.upload).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ environmentId, mimeType: "image/png" }),
-    );
-    await userEvent.click(page.getByRole("button", { name: "Emoji" }));
-    await expect.element(page.getByRole("textbox", { name: "Emoji" })).toHaveValue("🦉");
-    await userEvent.click(page.getByRole("button", { name: "Picture" }));
-    await userEvent.click(page.getByRole("button", { name: "Save bot" }));
-    await vi.waitFor(() =>
-      expect(state.update).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
-        environmentId,
-        input: { id: scout.id, avatar: { kind: "image", assetId: "pending-1" } },
-      }),
-    );
-  });
-
-  it("refuses a picture over the size limit, and removing a picture returns to the emoji", async () => {
-    setup();
-    await using screen = await render(<BotsSettings />);
-    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+    await userEvent.click(screen.getByRole("button", { name: "New bot" }));
     await userEvent.click(page.getByRole("button", { name: "Picture" }));
     const file = page.getByLabelText("Picture file");
     await userEvent.upload(
@@ -251,55 +213,38 @@ describe("BotsSettings", () => {
       .element(page.getByRole("alert"))
       .toHaveTextContent("Pick a picture of 2 MB or less.");
     expect(state.upload).not.toHaveBeenCalled();
-    await userEvent.upload(file, new File(["png"], "owl.png", { type: "image/png" }));
-    await userEvent.click(page.getByRole("button", { name: "Remove picture" }));
-    await expect.element(page.getByRole("textbox", { name: "Emoji" })).toHaveValue("🦉");
-    await userEvent.click(page.getByRole("button", { name: "Save bot" }));
-    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
-    expect(state.update).not.toHaveBeenCalled();
   });
 
-  it("shows a character's letter and offers no characters in a build without a renderer", async () => {
-    setup();
-    state.bots = [{ ...scout, avatar: { kind: "character", shape: "owl", color: "moss" } }];
-    await using screen = await render(<BotsSettings />);
-    await expect.element(screen.getByText("S", { exact: true }).first()).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
-    await expect.element(page.getByRole("button", { name: "Emoji" })).toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Character" })).not.toBeInTheDocument();
-  });
-
-  it("makes a bot private from its editor", async () => {
+  it("configures a bot's Telegram channel and token", async () => {
     setup();
     await using screen = await render(<BotsSettings />);
-    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
-    const privateSwitch = page.getByRole("switch", { name: "Private" });
-    await expect.element(privateSwitch).not.toBeChecked();
-    await userEvent.click(privateSwitch);
-    await userEvent.click(page.getByRole("button", { name: "Save bot" }));
-    await vi.waitFor(() =>
+    await userEvent.click(screen.getByRole("button", { name: "Actions for Scout" }));
+    await userEvent.click(page.getByRole("menuitem", { name: "Telegram channel" }));
+    await userEvent.click(page.getByRole("switch", { name: "Enable Telegram relay" }));
+    await userEvent.fill(
+      page.getByRole("textbox", { name: "Allowed owner user IDs" }),
+      "12345, 67890",
+    );
+    await userEvent.fill(page.getByLabelText("Bot token"), "123456:ABC-DEF");
+    await userEvent.click(page.getByRole("button", { name: "Save channel" }));
+    await vi.waitFor(() => {
+      expect(state.setTelegramToken).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+        environmentId,
+        input: { id: scout.id, token: "123456:ABC-DEF" },
+      });
       expect(state.update).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
         environmentId,
-        input: { id: scout.id, private: true },
-      }),
-    );
-  });
-
-  it("changes where the bot works, starting from opening a thread for any work", async () => {
-    setup();
-    await using screen = await render(<BotsSettings />);
-    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
-    await expect
-      .element(page.getByRole("radio", { name: "Open a thread for any work" }))
-      .toBeChecked();
-    await userEvent.click(page.getByText("Quick work here, longer work in a thread"));
-    await userEvent.click(page.getByRole("button", { name: "Save bot" }));
-    await vi.waitFor(() =>
-      expect(state.update).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
-        environmentId,
-        input: { id: scout.id, workStyle: "mixed" },
-      }),
-    );
+        input: {
+          id: scout.id,
+          channels: {
+            telegram: {
+              enabled: true,
+              ownerUserIds: [12345, 67890],
+            },
+          },
+        },
+      });
+    });
   });
 
   it("deletes a bot only after a confirm that says its threads stay", async () => {
@@ -325,33 +270,6 @@ describe("BotsSettings", () => {
       expect(state.remove).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
         environmentId,
         input: { id: scout.id },
-      }),
-    );
-  });
-
-  it("adds a memory entry with a slug taken from its name", async () => {
-    setup();
-    await using screen = await render(<BotsSettings />);
-    await userEvent.click(screen.getByRole("button", { name: "Actions for Scout" }));
-    await userEvent.click(page.getByRole("menuitem", { name: "Memory" }));
-    await expect.element(page.getByText("No memories yet.", { exact: false })).toBeVisible();
-    await userEvent.click(page.getByRole("button", { name: "Add memory" }));
-    await userEvent.fill(page.getByRole("textbox", { name: "Name" }), "Prefers pnpm");
-    await userEvent.fill(page.getByRole("textbox", { name: "Description" }), "Use pnpm, never npm");
-    await userEvent.click(page.getByRole("button", { name: "Save memory" }));
-    await vi.waitFor(() =>
-      expect(state.writeMemory).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
-        environmentId,
-        input: {
-          botId: scout.id,
-          entry: {
-            type: "user",
-            slug: "prefers-pnpm",
-            name: "Prefers pnpm",
-            description: "Use pnpm, never npm",
-            body: "",
-          },
-        },
       }),
     );
   });
@@ -406,7 +324,7 @@ describe("BotsSettings", () => {
       .element(dialog.getByRole("heading", { name: "Import Nowledge Mem export" }))
       .toBeVisible();
     await userEvent.fill(dialog.getByRole("textbox", { name: "Export file" }), " /srv/mem.json ");
-    await userEvent.click(dialog.getByRole("button", { name: "Import" }));
+    await userEvent.click(page.getByRole("button", { name: "Import" }));
     await vi.waitFor(() =>
       expect(state.importNowledge).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
         environmentId,

@@ -3,10 +3,14 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   botCapabilitiesCustomCount,
+  botPromptFootprint,
   describeBotSchedule,
+  estimateTokenCount,
   filterBotMemories,
+  formatByteSize,
   groupBotMemories,
   parseAllowlistItems,
+  renderBotMemoryIndex,
 } from "./botInspector.logic";
 
 const SAMPLE_MEMORIES: ReadonlyArray<BotMemoryEntry> = [
@@ -55,7 +59,6 @@ describe("botInspector.logic", () => {
       modelChain: [],
       primary: true,
       private: false,
-      workStyle: "threads",
       mainThreadId: null,
       capabilities: {
         skills: "allowlist",
@@ -77,5 +80,24 @@ describe("botInspector.logic", () => {
     expect(describeBotSchedule({ type: "interval", everyMs: 1_800_000 })).toBe("Every 30m");
     expect(describeBotSchedule({ type: "fixed_time", timeOfDay: "08:00" })).toBe("Daily at 08:00");
     expect(describeBotSchedule({ type: "webhook", signature: null })).toBe("Webhook");
+  });
+
+  it("estimates prompt footprint for identity text and MEMORY.md index", () => {
+    expect(formatByteSize(512)).toBe("512 B");
+    expect(formatByteSize(2048)).toBe("2.0 KB");
+    expect(estimateTokenCount("")).toBe(0);
+    expect(estimateTokenCount("hello world")).toBe(3);
+    expect(estimateTokenCount("中文")).toBe(2);
+
+    const index = renderBotMemoryIndex(SAMPLE_MEMORIES);
+    expect(index).toContain("- [user/name-rule] Always call Snowyy: Preferred display name\n");
+    const footprint = botPromptFootprint(
+      { persona: "Concise helper", rules: "永远叫 Snowyy" },
+      SAMPLE_MEMORIES,
+    );
+    expect(footprint.identityBytes).toBeGreaterThan(0);
+    expect(footprint.identityTokens).toBeGreaterThan(0);
+    expect(footprint.memoryIndexBytes).toBe(new TextEncoder().encode(index).byteLength);
+    expect(footprint.memoryIndexTokens).toBeGreaterThan(0);
   });
 });

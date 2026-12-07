@@ -1,9 +1,4 @@
-import {
-  type Bot,
-  type BotWorkStyle,
-  botIdFromThreadTags,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { type Bot, botIdFromThreadTags, type ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import type * as BotMemoryStore from "./BotMemoryStore.ts";
@@ -39,21 +34,11 @@ const handOffRules = (mainThreadId: ThreadId) =>
   ].join("\n");
 
 /** Only the main thread gets this: other threads acting as the bot do the work directly. */
-export function botWorkStyleRules(workStyle: BotWorkStyle, mainThreadId: ThreadId): string {
-  switch (workStyle) {
-    case "threads":
-      return [
-        "This is your main thread with the user. Talk, plan and answer from what you know or recall here, but do not do the work here: anything that needs other tools, such as reading or changing files, running commands, browsing or research, runs in a separate thread you open. Work here only when the user says to do it here.",
-        handOffRules(mainThreadId),
-      ].join("\n");
-    case "mixed":
-      return [
-        "This is your main thread with the user. Do quick work here: a short answer, or a few read-only lookups. Open a separate thread for longer work: changing a repository, builds and tests, broad research, or a discussion that turns into doing it. Work here anyway when the user says to.",
-        handOffRules(mainThreadId),
-      ].join("\n");
-    case "here":
-      return "This is your main thread with the user. Do the work here. Open a separate thread only when the user asks for one.";
-  }
+export function botMainThreadRules(mainThreadId: ThreadId): string {
+  return [
+    "This is your main thread with the user. Only chat, plan, check your memories (memory_*), and call recall here. For any real work (reading or changing files, running commands, inspecting code, researching, modifying repositories, or building and testing), always open a separate thread with t3_thread_launch. Do work here only when the user explicitly asks to do it here.",
+    handOffRules(mainThreadId),
+  ].join("\n");
 }
 
 const section = (tag: string, body: string | undefined) => {
@@ -76,9 +61,7 @@ export function buildBotIdentity(bot: Bot, slots: BotIdentitySlots = {}): string
     ...section("memory_index", slots.memoryIndex),
     ...section("recall_rules", BOT_RECALL_RULES),
     ...section("working_rules", BOT_WORKING_RULES),
-    ...(mainThreadId === null
-      ? []
-      : section("work_style", botWorkStyleRules(bot.workStyle, mainThreadId))),
+    ...(mainThreadId === null ? [] : section("work_style", botMainThreadRules(mainThreadId))),
     "</snow_bot_identity>",
   ].join("\n\n");
 }

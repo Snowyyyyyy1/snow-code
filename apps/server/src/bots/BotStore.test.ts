@@ -177,7 +177,7 @@ describe("BotStore", () => {
     ),
   );
 
-  it.effect("reads a bot saved before work styles as handing work to threads", () =>
+  it.effect("ignores deprecated workStyle on disk and strips it atomically on startup", () =>
     withTempDir((baseDir) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -186,18 +186,21 @@ describe("BotStore", () => {
           baseDir,
           Effect.gen(function* () {
             const bots = yield* BotStore.BotStore;
-            return yield* bots.create({ displayName: "Old", workStyle: "here" });
+            return yield* bots.create({ displayName: "Old" });
           }),
         );
         const file = path.join(baseDir, "userdata", "bots", saved.id, "bot.json");
-        const { workStyle: _dropped, ...older } = JSON.parse(yield* fs.readFileString(file));
-        yield* fs.writeFileString(file, JSON.stringify(older));
+        const parsed = JSON.parse(yield* fs.readFileString(file));
+        yield* fs.writeFileString(file, JSON.stringify({ ...parsed, workStyle: "mixed" }));
 
         yield* withStore(
           baseDir,
           Effect.gen(function* () {
             const bots = yield* BotStore.BotStore;
-            assert.equal((yield* bots.get(saved.id)).workStyle, "threads");
+            const loaded = yield* bots.get(saved.id);
+            assert.equal(loaded.displayName, "Old");
+            const rewritten = JSON.parse(yield* fs.readFileString(file));
+            assert.isFalse(Object.hasOwn(rewritten, "workStyle"));
           }),
         );
       }),
@@ -628,7 +631,6 @@ describe("BotStore", () => {
                   modelChain: [],
                   primary: false,
                   private: false,
-                  workStyle: "threads",
                   mainThreadId: null,
                   capabilities: {
                     skills: "inherit",
