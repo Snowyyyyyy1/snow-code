@@ -206,3 +206,134 @@ export function flattenTodoTree(
   visit(null, 0);
   return rows;
 }
+
+/**
+ * Zero-width sentinel wrapping inline `@thread` mention tokens inside `Todo.text` so position
+ * persists without a schema migration while remaining unambiguous against normal user text.
+ */
+const TODO_INLINE_MENTION_SENTINEL = "\u2063";
+const TODO_INLINE_MENTION_PATTERN = /\u2063@thread:([^\u2063\s]+)\u2063/g;
+
+export type TodoInlineSegment =
+  | { readonly type: "text"; readonly text: string }
+  | { readonly type: "mention"; readonly threadId: ThreadId; readonly legacy: boolean };
+
+export function encodeInlineTodoMention(threadId: ThreadId): string {
+  return `${TODO_INLINE_MENTION_SENTINEL}@thread:${encodeURIComponent(threadId)}${TODO_INLINE_MENTION_SENTINEL}`;
+}
+
+function decodeInlineThreadId(encoded: string): ThreadId | null {
+  try {
+    const decoded = decodeURIComponent(encoded).trim();
+    return decoded === "" ? null : ThreadId.make(decoded);
+  } catch {
+    return null;
+  }
+}
+
+export function extractInlineTodoMentionIds(text: string): ReadonlyArray<ThreadId> {
+  if (!text.includes(TODO_INLINE_MENTION_SENTINEL)) return [];
+  const ids: ThreadId[] = [];
+  const seen = new Set<ThreadId>();
+  for (const match of text.matchAll(TODO_INLINE_MENTION_PATTERN)) {
+    const id = decodeInlineThreadId(match[1] ?? "");
+    if (id !== null && !seen.has(id)) {
+      seen.add(id);
+      ids.push(id);
+    }
+  }
+  return ids;
+}
+
+/**
+ * Parses `Todo.text` into ordered text and inline mention segments, appending any legacy
+ * `mentionThreadIds` that do not appear as inline tokens so older records keep rendering at the end.
+ */
+export function parseTodoInlineSegments(
+  text: string,
+  mentionThreadIds: ReadonlyArray<ThreadId> = [],
+): ReadonlyArray<TodoInlineSegment> {
+  const segments: TodoInlineSegment[] = [];
+  const inlineIds = new Set<ThreadId>();
+  if (!text.includes(TODO_INLINE_MENTION_SENTINEL)) {
+    if (text !== "") segments.push({ type: "text", text });
+  } else {
+    let cursor = 0;
+    for (const match of text.matchAll(TODO_INLINE_MENTION_PATTERN)) {
+      const start = match.index;
+      const id = decodeInlineThreadId(match[1] ?? "");
+      if (id === null) continue;
+      if (start > cursor) {
+        segments.push({ type: "text", text: text.slice(cursor, start) });
+      }
+      inlineIds.add(id);
+      segments.push({ type: "mention", threadId: id, legacy: false });
+      cursor = start + match[0].length;
+    }
+    if (cursor < text.length) {
+      segments.push({ type: "text", text: text.slice(cursor) });
+    }
+  }
+  for (const threadId of mentionThreadIds) {
+    if (!inlineIds.has(threadId)) {
+      segments.push({ type: "mention", threadId, legacy: true });
+    }
+  }
+  return segments;
+}
+
+/**
+ * Keeps `mentionThreadIds` aligned with inline tokens in `nextText` while preserving legacy
+ * mentions that existed in `previousMentionThreadIds` without an inline token in `previousText`.
+ */
+export function syncTodoMentionThreadIds(
+  nextText: string,
+  previousText: string,
+  previousMentionThreadIds: ReadonlyArray<ThreadId>,
+): ReadonlyArray<ThreadId> {
+  const previousInline = new Set(extractInlineTodoMentionIds(previousText));
+  const legacyIds = previousMentionThreadIds.filter((id) => !previousInline.has(id));
+  const nextInline = extractInlineTodoMentionIds(nextText);
+  return [...new Set([...nextInline, ...legacyIds])];
+}
+
+export function removeInlineTodoMention(text: string, threadId: ThreadId): string {
+  if (!text.includes(TODO_INLINE_MENTION_SENTINEL)) return text;
+  return text.replace(TODO_INLINE_MENTION_PATTERN, (full, encoded: string) =>
+    decodeInlineThreadId(encoded) === threadId ? "" : full,
+  );
+}
+
+/**
+ * Renders `Todo.text` as clean human-readable text with zero raw mention tokens. When
+ * `resolveMentionTitle` returns a title, each inline mention becomes `@<title>`; otherwise it is
+ * removed cleanly without leaving awkward doubled spaces.
+ */
+export function stripTodoInlineMentions(
+  text: string,
+  resolveMentionTitle?: (threadId: ThreadId) => string | null,
+): string {
+  if (!text.includes(TODO_INLINE_MENTION_SENTINEL)) return text;
+  let result = "";
+  let cursor = 0;
+  for (const match of text.matchAll(TODO_INLINE_MENTION_PATTERN)) {
+    const start = match.index;
+    const id = decodeInlineThreadId(match[1] ?? "");
+    if (id === null) continue;
+    const before = text.slice(cursor, start);
+    const title = resolveMentionTitle?.(id)?.trim() ?? "";
+    if (title !== "") {
+      result += `${before}@${title}`;
+    } else {
+      const nextChar = text[start + match[0].length];
+      if (before.endsWith(" ") && nextChar === " ") {
+        result += before.slice(0, -1);
+      } else {
+        result += before;
+      }
+    }
+    cursor = start + match[0].length;
+  }
+  result += text.slice(cursor);
+  return result.trim() === "" ? "" : result.trim();
+}

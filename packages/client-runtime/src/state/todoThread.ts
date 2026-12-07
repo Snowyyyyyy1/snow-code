@@ -1,4 +1,10 @@
-import { flattenTodoTree, type Todo, type TodoId } from "@t3tools/contracts";
+import {
+  flattenTodoTree,
+  stripTodoInlineMentions,
+  type ThreadId,
+  type Todo,
+  type TodoId,
+} from "@t3tools/contracts";
 
 import type { EnvironmentThreadShell } from "./models.ts";
 import { isThreadWorking } from "./threadInbox.ts";
@@ -45,8 +51,12 @@ export function todoThreadState(
 export function renderTodoPrompt(
   todos: ReadonlyArray<Todo>,
   id: TodoId,
-  options: { readonly includeAncestors: boolean },
+  options: {
+    readonly includeAncestors: boolean;
+    readonly resolveMentionTitle?: (threadId: ThreadId) => string | null;
+  },
 ): string {
+  const textOf = (todo: Todo) => stripTodoInlineMentions(todo.text, options.resolveMentionTitle);
   const byId = new Map(todos.map((todo) => [todo.id, todo]));
   const root = byId.get(id);
   if (root === undefined) return "";
@@ -74,14 +84,14 @@ export function renderTodoPrompt(
     .filter((row) => row.todo.id !== id)
     .map(
       (row) =>
-        `${"  ".repeat(row.depth - 1)}- [${row.todo.completedAt === null ? " " : "x"}] ${row.todo.text}`,
+        `${"  ".repeat(row.depth - 1)}- [${row.todo.completedAt === null ? " " : "x"}] ${textOf(row.todo)}`,
     );
 
   return [
     options.includeAncestors && ancestors.length > 0
-      ? ancestors.map((todo) => todo.text).join(" › ")
+      ? ancestors.map((todo) => textOf(todo)).join(" › ")
       : null,
-    root.text,
+    textOf(root),
     root.notes?.trim() || null,
     checklist.length > 0 ? checklist.join("\n") : null,
   ]

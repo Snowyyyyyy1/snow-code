@@ -4,10 +4,19 @@ import { describe, expect, it } from "vite-plus/test";
 import type { ComposerThreadCandidate } from "../composerThreadItems.ts";
 import {
   addTodoMention,
+  encodeInlineTodoMention,
   findTodoMentionQuery,
+  insertInlineTodoMention,
   matchTodoMentionThreads,
+  parseTodoInlineSegments,
+  removeInlineMentionAtEditorEdge,
   removeTodoMention,
   removeTodoMentionQuery,
+  stripTodoInlineMentions,
+  syncTodoMentionThreadIds,
+  todoEditorLength,
+  todoEditorOffsetToRawOffset,
+  todoRawOffsetToEditorOffset,
 } from "./todoMention.ts";
 
 describe("findTodoMentionQuery", () => {
@@ -77,5 +86,47 @@ describe("matchTodoMentionThreads", () => {
       now: Date.parse("2026-10-02T00:00:00.000Z"),
     });
     expect(matches.map((item) => item.thread.threadId)).toEqual([ThreadId.make("plan")]);
+  });
+});
+
+describe("inline mention tokens", () => {
+  const t1 = ThreadId.make("thread:project:1:a");
+  const t2 = ThreadId.make("thread-b");
+
+  it("inserts mid-sentence mentions, maps editor/raw offsets, and deletes atomically at chip edges", () => {
+    const query = findTodoMentionQuery("先看 @re，再改", 6)!;
+    const inserted = insertInlineTodoMention("先看 @re，再改", query, t1);
+    expect(inserted.text).toBe(`先看 ${encodeInlineTodoMention(t1)}，再改`);
+    expect(parseTodoInlineSegments(inserted.text, [t1, t2])).toEqual([
+      { type: "text", text: "先看 " },
+      { type: "mention", threadId: t1, legacy: false },
+      { type: "text", text: "，再改" },
+      { type: "mention", threadId: t2, legacy: true },
+    ]);
+
+    // Visual length: 3 ("先看 ") + 1 (chip) + 3 ("，再改") = 7.
+    expect(todoEditorLength(inserted.text)).toBe(7);
+    expect(todoRawOffsetToEditorOffset(inserted.text, inserted.caret)).toBe(4);
+    expect(todoEditorOffsetToRawOffset(inserted.text, 4)).toBe(inserted.caret);
+    expect(todoEditorOffsetToRawOffset(inserted.text, 3)).toBe(3);
+
+    const backRemoved = removeInlineMentionAtEditorEdge(inserted.text, 4, "backward");
+    expect(backRemoved).toEqual({ text: "先看 ，再改", caret: 3, removedThreadId: t1 });
+    const fwdRemoved = removeInlineMentionAtEditorEdge(inserted.text, 3, "forward");
+    expect(fwdRemoved).toEqual({ text: "先看 ，再改", caret: 3, removedThreadId: t1 });
+  });
+
+  it("syncs mentionThreadIds while preserving legacy mentions and renders clean plain text", () => {
+    const token1 = encodeInlineTodoMention(t1);
+    const token2 = encodeInlineTodoMention(t2);
+    const legacy = ThreadId.make("legacy-thread");
+    const prevText = `Check ${token1} and ${token2}`;
+    const nextText = `Check ${token2}`;
+
+    expect(syncTodoMentionThreadIds(nextText, prevText, [t1, t2, legacy])).toEqual([t2, legacy]);
+    expect(stripTodoInlineMentions(prevText)).toBe("Check and");
+    expect(
+      stripTodoInlineMentions(prevText, (id) => (id === t1 ? "Release" : id === t2 ? "Bug" : null)),
+    ).toBe("Check @Release and @Bug");
   });
 });

@@ -1,3 +1,4 @@
+import { stripTodoInlineMentions } from "@t3tools/client-runtime/state/todoMention";
 import type { OutlineCommand, OutlineRow } from "@t3tools/client-runtime/state/todoOutline";
 import type { ProjectId } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
@@ -96,7 +97,7 @@ export function TodoKeyboardToolbar(
           onPress={() => props.onHistory("redo")}
         />
         <Menu
-          title={props.row.todo.text}
+          title={stripTodoInlineMentions(props.row.todo.text)}
           actions={actions}
           onPressAction={({ nativeEvent }) =>
             runTodoMenuAction(nativeEvent.event, props.projects, props)

@@ -5,7 +5,11 @@
 import type { ScopedTodo } from "./todos.ts";
 import {
   type EnvironmentId,
+  extractInlineTodoMentionIds,
   type IsoDate,
+  stripTodoInlineMentions,
+  syncTodoMentionThreadIds,
+  type ThreadId,
   type Todo,
   type TodoId,
   type TodoUpsertInput,
@@ -200,11 +204,17 @@ export function planPaste(
   const after = context.text.slice(context.caret);
   const changes: OutlineChange[] = [];
   const takesFirstState = before.trim() === "" && first.isTodo;
+  const firstText = before + first.text + (rest.length === 0 ? after : "");
+  const firstMentions = syncTodoMentionThreadIds(firstText, todo.text, todo.mentionThreadIds);
+  const firstMentionsChanged =
+    firstMentions.length !== todo.mentionThreadIds.length ||
+    firstMentions.some((id, idx) => id !== todo.mentionThreadIds[idx]);
   changes.push({
     environmentId,
     upsert: {
       id: todo.id,
-      text: before + first.text + (rest.length === 0 ? after : ""),
+      text: firstText,
+      ...(firstMentionsChanged ? { mentionThreadIds: firstMentions } : {}),
       ...(takesFirstState ? { isTodo: true, completed: first.completed } : {}),
     },
   });
@@ -239,6 +249,7 @@ export function planPaste(
     parents[depth] = { id, lastKey: null };
     const isLast = at === rest.length - 1;
     const text = line.text + (isLast ? after : "");
+    const lineMentions = extractInlineTodoMentionIds(text);
     changes.push({
       environmentId,
       upsert: {
@@ -246,6 +257,7 @@ export function planPaste(
         parentId,
         ...withOrderKey(orderKey),
         text,
+        ...(lineMentions.length > 0 ? { mentionThreadIds: lineMentions } : {}),
         projectId: todo.projectId,
         day: context.day,
         isTodo: line.isTodo,
@@ -263,19 +275,25 @@ export function planPaste(
   };
 }
 
-function markdownLine(todo: Todo, depth: number): string {
+function markdownLine(
+  todo: Todo,
+  depth: number,
+  resolveMentionTitle?: (threadId: ThreadId) => string | null,
+): string {
   const box = todo.isTodo ? (todo.completedAt === null ? "[ ] " : "[x] ") : "";
-  return `${"  ".repeat(depth)}- ${box}${todo.text}`;
+  const text = stripTodoInlineMentions(todo.text, resolveMentionTitle);
+  return `${"  ".repeat(depth)}- ${box}${text}`;
 }
 
 /** The lines under `roots`, children included even when folded, as a Markdown list. */
 export function outlineMarkdown(
   todos: ReadonlyArray<ScopedTodo>,
   roots: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly todo: Todo }>,
+  options?: { readonly resolveMentionTitle?: (threadId: ThreadId) => string | null },
 ): string {
   const lines: string[] = [];
   const visit = (environmentId: EnvironmentId, todo: Todo, depth: number) => {
-    lines.push(markdownLine(todo, depth));
+    lines.push(markdownLine(todo, depth, options?.resolveMentionTitle));
     for (const child of realSiblings(todos, environmentId, todo.id, todo.day)) {
       visit(environmentId, child, depth + 1);
     }

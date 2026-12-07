@@ -1,6 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ThreadId, TodoId, type TodosUpdate } from "@t3tools/contracts";
+import { encodeInlineTodoMention, ThreadId, TodoId, type TodosUpdate } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -307,6 +307,29 @@ it.effect("keeps each line's mentions through a restart and drops a deleted thre
     assert.deepStrictEqual(after.get(c), [second]);
     assert.deepStrictEqual(after.get(d), [second]);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("syncs inline mention tokens into mentionThreadIds while keeping legacy mentions", () =>
+  Effect.gen(function* () {
+    const todos = yield* TodoService.TodoService;
+    const inlineId = ThreadId.make("thread-inline");
+    const legacyId = ThreadId.make("thread-legacy");
+    const item = TodoId.make("inline-sync");
+
+    const created = yield* todos.upsert({
+      id: item,
+      text: `Check ${encodeInlineTodoMention(inlineId)}`,
+      day,
+      mentionThreadIds: [legacyId],
+    });
+    assert.deepStrictEqual(created.mentionThreadIds, [inlineId, legacyId]);
+
+    const trimmed = yield* todos.upsert({
+      id: item,
+      text: "Check plain",
+    });
+    assert.deepStrictEqual(trimmed.mentionThreadIds, [legacyId]);
+  }).pipe(Effect.provide(layerMemory)),
 );
 
 it.effect("gives a list written before mentions an empty mention list", () =>

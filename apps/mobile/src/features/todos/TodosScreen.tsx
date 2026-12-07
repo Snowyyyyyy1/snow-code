@@ -35,7 +35,12 @@ import {
   type OutlineHistory,
   type OutlineHistoryMode,
 } from "@t3tools/client-runtime/state/todoOutlineEdit";
-import { addTodoMention, removeTodoMention } from "@t3tools/client-runtime/state/todoMention";
+import {
+  addTodoMention,
+  removeInlineTodoMention,
+  removeTodoMention,
+  stripTodoInlineMentions,
+} from "@t3tools/client-runtime/state/todoMention";
 import { shiftDay } from "@t3tools/client-runtime/state/todoReminders";
 import { renderTodoPrompt } from "@t3tools/client-runtime/state/todoThread";
 import {
@@ -376,7 +381,18 @@ export function TodosScreen() {
   const endEditing = (row: OutlineRow, text: string) => {
     setActiveKey((current) => (current === row.key ? null : current));
     if (text !== row.todo.text) {
-      commit([{ environmentId: row.environmentId, upsert: { id: row.todo.id, text } }]);
+      commit([
+        {
+          environmentId: row.environmentId,
+          upsert: {
+            id: row.todo.id,
+            text,
+            ...(row.todo.mentionThreadIds.length > 0
+              ? { mentionThreadIds: row.todo.mentionThreadIds }
+              : {}),
+          },
+        },
+      ]);
     }
   };
 
@@ -592,7 +608,8 @@ export function TodosScreen() {
             </Pressable>
             {zoomChain.map((todo, at) => {
               const current = at === zoomChain.length - 1;
-              const label = todo.text === "" ? gt`Untitled` : todo.text;
+              const plain = stripTodoInlineMentions(todo.text);
+              const label = plain === "" ? gt`Untitled` : plain;
               return (
                 <View key={todo.id} className="max-w-full flex-row items-center gap-x-1">
                   <Text className="text-sm text-foreground-muted">›</Text>
@@ -645,7 +662,7 @@ export function TodosScreen() {
             {leftovers.map((leftover) => (
               <View key={leftover.key} className="min-h-10 flex-row items-center gap-2">
                 <Text className="flex-1 text-base text-foreground" numberOfLines={1}>
-                  {leftover.todo.text === "" ? gt`Untitled` : leftover.todo.text}
+                  {stripTodoInlineMentions(leftover.todo.text) || gt`Untitled`}
                 </Text>
                 <Text className="text-xs tabular-nums text-foreground-muted">
                   {formatDay(leftover.day, today)}
@@ -705,7 +722,7 @@ export function TodosScreen() {
                     : focusRequest.caret === "start"
                       ? 0
                       : focusRequest.caret === "end"
-                        ? row.todo.text.length
+                        ? stripTodoInlineMentions(row.todo.text).length
                         : focusRequest.caret
                 }
                 onFocused={(input) => {
@@ -732,17 +749,19 @@ export function TodosScreen() {
                   ]);
                   setFocusRequest({ key: row.key, caret: input.caret });
                 }}
-                onMentionRemove={(threadId) =>
+                onMentionRemove={(threadId) => {
+                  const nextText = removeInlineTodoMention(row.todo.text, threadId);
                   commit([
                     {
                       environmentId: row.environmentId,
                       upsert: {
                         id: row.todo.id,
+                        ...(nextText === row.todo.text ? {} : { text: nextText }),
                         mentionThreadIds: removeTodoMention(row.todo.mentionThreadIds, threadId),
                       },
                     },
-                  ])
-                }
+                  ]);
+                }}
                 onOpenMention={(threadId) =>
                   selectDetail({
                     name: "Thread",

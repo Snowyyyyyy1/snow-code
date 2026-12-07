@@ -6,9 +6,11 @@ import {
   type OutlineRow,
 } from "@t3tools/client-runtime/state/todoOutline";
 import { parsePastedLines, type PastedLine } from "@t3tools/client-runtime/state/todoOutlineEdit";
+import { findTodoLinks } from "@t3tools/client-runtime/state/todoLinks";
 import {
   findTodoMentionQuery,
   removeTodoMentionQuery,
+  stripTodoInlineMentions,
   type TodoMentionQuery,
 } from "@t3tools/client-runtime/state/todoMention";
 import {
@@ -29,6 +31,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
 import { cn } from "../../lib/cn";
+import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { useQuietThreadShell } from "../../state/entities";
 import { TodoDragHandle } from "./TodoDragHandle";
 import { TodoMentionChip, TodoMentionPicker } from "./TodoMention";
@@ -253,14 +256,16 @@ export function TodoRow(
   const gt = useGT();
   const { row, focusCaret } = props;
   const { todo } = row;
+  const visibleTodoText = stripTodoInlineMentions(todo.text);
   const completed = todo.completedAt !== null;
   const [draft, setDraft] = useState<string | null>(null);
   const [seenEpoch, setSeenEpoch] = useState(props.draftEpoch);
   if (seenEpoch !== props.draftEpoch) {
     setSeenEpoch(props.draftEpoch);
-    if (draft !== null) setDraft(todo.text);
+    if (draft !== null) setDraft(visibleTodoText);
   }
-  const text = draft ?? todo.text;
+  const text = draft ?? visibleTodoText;
+  const links = findTodoLinks(text);
   const caret = useRef(0);
   // The text as the field last reported it; a selection change reads it to find an open `@query`.
   const latestText = useRef(text);
@@ -395,15 +400,15 @@ export function TodoRow(
         placeholder={draft === null ? undefined : gt`Write something`}
         onFocus={() => {
           skipBlurSave.current = false;
-          latestText.current = todo.text;
-          setDraft(todo.text);
-          props.onFocused({ text: todo.text, caret: caret.current });
+          latestText.current = visibleTodoText;
+          setDraft(visibleTodoText);
+          props.onFocused({ text: visibleTodoText, caret: caret.current });
         }}
         onBlur={() => {
           setDraft(null);
           setMention(null);
           if (skipBlurSave.current) skipBlurSave.current = false;
-          else props.onBlurred(text);
+          else props.onBlurred(text === visibleTodoText ? todo.text : text);
         }}
         onChangeText={(next) => {
           latestText.current = next;
@@ -421,7 +426,7 @@ export function TodoRow(
             const lines = parsePastedLines(next.slice(start, next.length - tail));
             if (lines !== null) {
               skipBlurSave.current = true;
-              setDraft(todo.text);
+              setDraft(visibleTodoText);
               props.onPaste(
                 { text: text.slice(0, start) + text.slice(text.length - tail), caret: start },
                 lines,
@@ -502,6 +507,26 @@ export function TodoRow(
   const line = (
     <View>
       {lineRow}
+      {links.length === 0 ? null : (
+        <View
+          className="flex-row flex-wrap gap-1.5 pb-1 pe-4"
+          style={{ paddingStart: 36 + row.depth * INDENT_PER_LEVEL }}
+        >
+          {links.map((link) => (
+            <Pressable
+              key={`${link.start}-${link.href}`}
+              accessibilityRole="link"
+              accessibilityLabel={link.display}
+              onPress={() => void tryOpenWebLink(link.href, "external-link")}
+              className="max-w-full rounded bg-subtle px-2 py-0.5"
+            >
+              <Text className="text-xs text-primary-text underline" numberOfLines={1}>
+                {link.display}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
       {mention === null ? null : (
         <TodoMentionPicker
           environmentId={row.environmentId}
@@ -519,7 +544,7 @@ export function TodoRow(
       <Pressable
         accessibilityRole="checkbox"
         accessibilityState={{ checked: props.selected }}
-        accessibilityLabel={todo.text === "" ? gt`Untitled` : todo.text}
+        accessibilityLabel={visibleTodoText === "" ? gt`Untitled` : visibleTodoText}
         onPress={props.onToggleSelected}
       >
         {line}
@@ -551,7 +576,7 @@ export function TodoRow(
         >
           <Menu
             shouldOpenOnLongPress
-            title={todo.text}
+            title={visibleTodoText}
             actions={actions}
             onPressAction={({ nativeEvent }) =>
               runTodoMenuAction(nativeEvent.event, props.projects, props)
@@ -562,7 +587,7 @@ export function TodoRow(
         </ReanimatedSwipeable>
       </View>
       <TodoDragHandle
-        title={todo.text === "" ? gt`Untitled` : todo.text}
+        title={visibleTodoText === "" ? gt`Untitled` : visibleTodoText}
         onStart={props.onDragStart}
         onMove={(translationX, translationY) => {
           dragY.set(translationY);

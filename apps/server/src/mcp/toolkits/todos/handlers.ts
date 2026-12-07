@@ -1,6 +1,7 @@
 import {
   flattenTodoTree,
   OrchestratorMcpFailure,
+  stripTodoInlineMentions,
   type Todo,
   type TodoError,
   TodoId,
@@ -19,7 +20,7 @@ const toMcpTodo = (todo: Todo, depth: number): McpTodo => ({
   todoId: todo.id,
   parentId: todo.parentId,
   depth,
-  text: todo.text,
+  text: stripTodoInlineMentions(todo.text),
   notes: todo.notes,
   projectId: todo.projectId,
   day: todo.day,
