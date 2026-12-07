@@ -20,7 +20,9 @@ import {
   readWorkspaceConfig,
   createBuildConfig,
   DESKTOP_FILE_EXCLUSIONS,
+  hasMacPasskeySigningConfiguration,
   packWindowsServerAsar,
+  renderMacBaseEntitlements,
   renderMacPasskeyEntitlements,
   resolveMacFileExclusions,
   resolveMacWebAuthnEntitlements,
@@ -854,6 +856,54 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         ),
       ),
     ),
+  );
+
+  it("renders non-restricted macOS base entitlements without requiring a provisioning profile", () => {
+    assert.isFalse(hasMacPasskeySigningConfiguration({}));
+    assert.isTrue(hasMacPasskeySigningConfiguration({ T3CODE_APPLE_TEAM_ID: "GJ3V8G8R79" }));
+    assert.isTrue(
+      hasMacPasskeySigningConfiguration({
+        T3CODE_MACOS_PROVISIONING_PROFILE: "/tmp/snowcode.provisionprofile",
+      }),
+    );
+
+    const entitlements = renderMacBaseEntitlements();
+    assert.match(entitlements, /<key>com\.apple\.security\.cs\.allow-jit<\/key>\s*<true\/>/u);
+    assert.match(
+      entitlements,
+      /<key>com\.apple\.security\.cs\.allow-unsigned-executable-memory<\/key>\s*<true\/>/u,
+    );
+    assert.match(
+      entitlements,
+      /<key>com\.apple\.security\.cs\.disable-library-validation<\/key>\s*<true\/>/u,
+    );
+    assert.match(
+      entitlements,
+      /<key>com\.apple\.security\.automation\.apple-events<\/key>\s*<true\/>/u,
+    );
+    assert.match(entitlements, /<key>com\.apple\.security\.device\.camera<\/key>\s*<true\/>/u);
+    assert.match(entitlements, /<key>com\.apple\.security\.device\.audio-input<\/key>\s*<true\/>/u);
+    assert.notInclude(entitlements, "com.apple.application-identifier");
+    assert.notInclude(entitlements, "com.apple.developer.team-identifier");
+    assert.notInclude(entitlements, "com.apple.developer.associated-domains");
+    assert.notInclude(entitlements, "keychain-access-groups");
+    assert.notInclude(entitlements, "com.apple.developer.web-browser.public-key-credential");
+  });
+
+  it.effect(
+    "configures signed macOS builds with base entitlements and no provisioning profile",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* createBuildConfig("mac", "dir", "0.3.0", true, false, undefined, {
+          entitlementsPath: "/tmp/entitlements.mac.plist",
+          entitlementsInheritPath: "/tmp/entitlements.mac.inherit.plist",
+        });
+        const mac = config.mac as Record<string, unknown>;
+        assert.equal(mac.entitlements, "/tmp/entitlements.mac.plist");
+        assert.equal(mac.entitlementsInherit, "/tmp/entitlements.mac.inherit.plist");
+        assert.notProperty(mac, "provisioningProfile");
+        assert.match(mac.sign as string, /scripts[\\/]sign-macos\.ts$/);
+      }),
   );
 
   it("derives macOS passkey signing configuration from the Clerk publishable key", () => {
