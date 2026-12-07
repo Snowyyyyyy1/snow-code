@@ -3,6 +3,7 @@ import type {
   ProjectionRecordFilter,
 } from "../orchestration-v2/ProjectionStore.ts";
 import {
+  type Bot,
   botIdFromThreadTags,
   CommandId,
   type EnvironmentId,
@@ -293,16 +294,48 @@ const resolveThreadId = (context: Caller, threadId: ThreadId | undefined) =>
           }),
         );
 
+/** Returns the bot when the caller is that bot's main thread. */
+export const callerBotMainThread = Effect.fn("mcp.callerBotMainThread")(function* (
+  botStore: BotStore.BotStore["Service"],
+  caller: Pick<OrchestrationV2ThreadShell, "id" | "tags"> | undefined,
+) {
+  const botId = botIdFromThreadTags(caller?.tags);
+  if (caller === undefined || botId === undefined) return null;
+  const bot = (yield* botStore.list).find((candidate) => candidate.id === botId);
+  return bot?.mainThreadId === caller.id ? bot : null;
+});
+
+/** A bot's main thread lives in Scratch and must not silently lend that folder to launched threads. */
+export const assertBotMainThreadTarget = Effect.fn("mcp.assertBotMainThreadTarget")(function* (
+  botStore: BotStore.BotStore["Service"],
+  caller: Pick<OrchestrationV2ThreadShell, "id" | "tags"> | undefined,
+  input: {
+    readonly projectId?: ProjectId | undefined;
+    readonly scratch?: boolean | undefined;
+  },
+  resolvedBot?: Bot | null,
+) {
+  if (input.projectId !== undefined || input.scratch === true) return;
+  const bot =
+    resolvedBot === undefined ? yield* callerBotMainThread(botStore, caller) : resolvedBot;
+  if (bot === null) return;
+  return yield* new OrchestratorMcpFailure({
+    code: "invalid_request",
+    message:
+      "A bot's main thread does not lend its folder. Pass projectId (match the folder to workspaceRoot in t3_project_list), environmentId for another machine, or scratch:true for work with no project. For a folder that is not registered, ask the user before registering it with t3_project_create.",
+  });
+});
+
 /** A bot's main thread opens a new thread only while fewer than the cap it opened are running. */
 export const assertBotLaunchCapacity = Effect.fn("mcp.assertBotLaunchCapacity")(function* (
   botStore: BotStore.BotStore["Service"],
   threads: ThreadManagement.ThreadManagementService["Service"],
   caller: Pick<OrchestrationV2ThreadShell, "id" | "tags"> | undefined,
+  resolvedBot?: Bot | null,
 ) {
-  const botId = botIdFromThreadTags(caller?.tags);
-  if (caller === undefined || botId === undefined) return;
-  const bot = (yield* botStore.list).find((candidate) => candidate.id === botId);
-  if (bot?.mainThreadId !== caller.id) return;
+  const bot =
+    resolvedBot === undefined ? yield* callerBotMainThread(botStore, caller) : resolvedBot;
+  if (caller === undefined || bot === null) return;
   const running = yield* threads
     .countActiveThreadsStartedBy(caller.id)
     .pipe(Effect.mapError(unavailable));

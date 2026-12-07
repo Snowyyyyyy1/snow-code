@@ -68,8 +68,11 @@ const clientLaunchHarness = (input: {
   readonly bots?: ReadonlyArray<Pick<Bot, "id" | "mainThreadId">>;
   /** Threads the caller opened that are running work. */
   readonly runningOpenedThreads?: number;
+  readonly scratchProjectId?: ProjectId;
+  readonly onPeerForward?: PeerForwarding.PeerForwarding["Service"]["call"];
 }) => {
   const projectId = ProjectId.make("project:client-target");
+  const scratchProjectId = input.scratchProjectId ?? ProjectId.make("project:scratch");
   const modelSelection = {
     instanceId: ProviderInstanceId.make("claudeAgent"),
     model: "claude-opus",
@@ -198,14 +201,23 @@ const clientLaunchHarness = (input: {
                 workspaceRoot: input.workspaceRoot ?? "/projects/client-target",
                 defaultModelSelection: projectDefaults.model,
               } as unknown as ProjectRecord)
-            : Option.none(),
+            : id === scratchProjectId
+              ? Option.some({
+                  id,
+                  workspaceRoot: "/projects/scratch",
+                  defaultModelSelection: null,
+                } as unknown as ProjectRecord)
+              : Option.none(),
         ),
       workspaceScanDirectory: Effect.succeed,
     }),
-    Layer.mock(PeerForwarding.PeerForwarding)({}),
+    Layer.mock(PeerForwarding.PeerForwarding)(
+      input.onPeerForward === undefined ? {} : { call: input.onPeerForward },
+    ),
     Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
       namedProjectsRoot: "/projects",
-      isScratchProject: () => Effect.succeed(false),
+      ensureScratchProject: Effect.succeed({ projectId: scratchProjectId }),
+      isScratchProject: (id) => Effect.succeed(id === scratchProjectId),
     }),
     DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer)),
   ).pipe(
@@ -218,7 +230,13 @@ const clientLaunchHarness = (input: {
     ),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
-  return { projectId, modelSelection, projectDefaults, dependencies: layerDependencies };
+  return {
+    projectId,
+    scratchProjectId,
+    modelSelection,
+    projectDefaults,
+    dependencies: layerDependencies,
+  };
 };
 
 it.effect(
@@ -533,6 +551,210 @@ it.effect.each([
     }
     expect(launched).toHaveLength(refused ? 0 : 1);
   }),
+);
+
+it.effect(
+  "a bot main thread must name projectId, scratch:true, or a remote environmentId when launching",
+  () =>
+    Effect.gen(function* () {
+      const botId = "6f1c2a52-4c4e-4d8e-9a43-1b2f9d1c0a01" as BotId;
+      const mainThreadId = ThreadId.make("thread:bot-main");
+      const childThreadId = ThreadId.make("thread:bot-child");
+      const scratchProjectId = ProjectId.make("project:scratch");
+      const callerShell = (id: ThreadId, projectId: ProjectId) =>
+        ({
+          id,
+          projectId,
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            model: "claude-opus",
+          },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          tags: [`bot:${botId}`],
+          providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+          activeRunId: "run:bot",
+          archivedAt: null,
+          deletedAt: null,
+        }) as unknown as OrchestrationV2ThreadShell;
+
+      // 1. Bot main thread omitting projectId and scratch -> invalid_request; retry with same clientRequestId matches.
+      {
+        const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+        const { dependencies } = clientLaunchHarness({
+          runtimeModeCeiling: "full-access",
+          launched,
+          scratchProjectId,
+          bots: [{ id: botId, mainThreadId }],
+          callerThread: callerShell(mainThreadId, scratchProjectId),
+        });
+        const toolkit = yield* ProjectToolkit.pipe(
+          Effect.provide(
+            McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+              Layer.provide(dependencies),
+            ),
+          ),
+        );
+        for (const attempt of [
+          { title: "Fix", clientRequestId: "missing-target" },
+          { title: "Fix", clientRequestId: "missing-target" },
+          { title: "Fix", scratch: false },
+        ]) {
+          const result = (yield* toolkit
+            .handle("t3_thread_launch", attempt)
+            .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies))).at(-1)?.result;
+          expect(result).toMatchObject({
+            code: "invalid_request",
+            message:
+              "A bot's main thread does not lend its folder. Pass projectId (match the folder to workspaceRoot in t3_project_list), environmentId for another machine, or scratch:true for work with no project. For a folder that is not registered, ask the user before registering it with t3_project_create.",
+          });
+        }
+        expect(launched).toHaveLength(0);
+      }
+
+      // 2. Bot main thread passing scratch:true succeeds in scratch, and clientRequestId retry replays consistently.
+      {
+        const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+        const { dependencies } = clientLaunchHarness({
+          runtimeModeCeiling: "full-access",
+          launched,
+          scratchProjectId,
+          bots: [{ id: botId, mainThreadId }],
+          callerThread: callerShell(mainThreadId, scratchProjectId),
+        });
+        const toolkit = yield* ProjectToolkit.pipe(
+          Effect.provide(
+            McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+              Layer.provide(dependencies),
+            ),
+          ),
+        );
+        const first = (yield* toolkit
+          .handle("t3_thread_launch", {
+            title: "Quick chore",
+            scratch: true,
+            clientRequestId: "scratch-retry",
+          })
+          .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies))).at(-1)?.result;
+        const retry = (yield* toolkit
+          .handle("t3_thread_launch", {
+            title: "Quick chore",
+            scratch: true,
+            clientRequestId: "scratch-retry",
+          })
+          .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies))).at(-1)?.result;
+        expect(first).toMatchObject({ projectId: scratchProjectId });
+        expect(retry).toEqual(first);
+        expect(launched.map((item) => item.projectId)).toEqual([
+          scratchProjectId,
+          scratchProjectId,
+        ]);
+        expect(launched[0]?.threadId).toBe(launched[1]?.threadId);
+      }
+
+      // 3. Bot main thread passing projectId succeeds in that project, and clientRequestId retry replays consistently.
+      {
+        const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+        const { projectId, dependencies } = clientLaunchHarness({
+          runtimeModeCeiling: "full-access",
+          launched,
+          scratchProjectId,
+          bots: [{ id: botId, mainThreadId }],
+          callerThread: callerShell(mainThreadId, scratchProjectId),
+        });
+        const toolkit = yield* ProjectToolkit.pipe(
+          Effect.provide(
+            McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+              Layer.provide(dependencies),
+            ),
+          ),
+        );
+        const first = (yield* toolkit
+          .handle("t3_thread_launch", {
+            title: "Fix repo",
+            projectId,
+            clientRequestId: "project-retry",
+          })
+          .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies))).at(-1)?.result;
+        const retry = (yield* toolkit
+          .handle("t3_thread_launch", {
+            title: "Fix repo",
+            projectId,
+            clientRequestId: "project-retry",
+          })
+          .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies))).at(-1)?.result;
+        expect(first).toMatchObject({ projectId });
+        expect(retry).toEqual(first);
+        expect(launched[0]?.threadId).toBe(launched[1]?.threadId);
+      }
+
+      // 4. Bot main thread forwarding to a linked environment is not blocked locally.
+      {
+        const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+        const forwarded: Array<EnvironmentId> = [];
+        const remoteEnv = EnvironmentId.make("environment:remote-box");
+        const remoteProjectId = ProjectId.make("project:remote");
+        const { modelSelection, dependencies } = clientLaunchHarness({
+          runtimeModeCeiling: "full-access",
+          launched,
+          scratchProjectId,
+          bots: [{ id: botId, mainThreadId }],
+          callerThread: callerShell(mainThreadId, scratchProjectId),
+          onPeerForward: (_scope, _tool, environmentId) => {
+            forwarded.push(environmentId);
+            return Effect.succeed({
+              threadId: ThreadId.make("thread:remote"),
+              projectId: remoteProjectId,
+              modelSelection,
+              runId: null,
+              status: null,
+            } as never);
+          },
+        });
+        const toolkit = yield* ProjectToolkit.pipe(
+          Effect.provide(
+            McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+              Layer.provide(dependencies),
+            ),
+          ),
+        );
+        const result = (yield* toolkit
+          .handle("t3_thread_launch", {
+            title: "Remote fix",
+            environmentId: remoteEnv,
+            projectId: remoteProjectId,
+          })
+          .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies))).at(-1)?.result;
+        expect(forwarded).toEqual([remoteEnv]);
+        expect(result).toMatchObject({ projectId: remoteProjectId });
+        expect(launched).toHaveLength(0);
+      }
+
+      // 5. Bot child thread (bot tag, not mainThreadId) omitting projectId still inherits its project.
+      {
+        const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+        const { projectId, dependencies } = clientLaunchHarness({
+          runtimeModeCeiling: "full-access",
+          launched,
+          scratchProjectId,
+          bots: [{ id: botId, mainThreadId }],
+          callerThread: callerShell(childThreadId, ProjectId.make("project:client-target")),
+        });
+        const toolkit = yield* ProjectToolkit.pipe(
+          Effect.provide(
+            McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+              Layer.provide(dependencies),
+            ),
+          ),
+        );
+        const result = (yield* toolkit
+          .handle("t3_thread_launch", { title: "Child follow-up" })
+          .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies))).at(-1)?.result;
+        expect(result).toMatchObject({ projectId });
+        expect(launched).toHaveLength(1);
+        expect(launched[0]?.projectId).toBe(projectId);
+      }
+    }),
 );
 
 it.effect("a launch with a model its provider does not advertise creates no thread", () =>
