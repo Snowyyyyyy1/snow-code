@@ -98,9 +98,9 @@ const fakeHost = (): { host: FakeHost; service: BotMove.BotMoveHost["Service"] }
         host.busy.delete(botId);
       }),
     conversation: (threadId) => Effect.sync(() => host.threads.get(threadId)?.messages ?? []),
-    markMainThread: (input) =>
+    markThreads: (input) =>
       Effect.sync(() => {
-        const thread = host.threads.get(input.threadId);
+        const thread = host.threads.get(input.mainThreadId);
         if (thread === undefined) return;
         const { home } = input;
         if (input.state === "moved") {

@@ -113,11 +113,15 @@ export class BotMoveHost extends Context.Service<
       threadId: ThreadId,
     ) => Effect.Effect<ReadonlyArray<OrchestratorMcpImportedMessage>, BotError>;
     /**
-     * The main thread's side of the move: `moving` takes no turns, `moved` points at its
-     * continuation there, `null` makes it an ordinary thread again.
+     * The bot's threads' side of the move: `moving` holds their queues and takes no turns, `moved`
+     * points the main thread at its continuation there and frees the rest, `null` frees them all.
      */
-    readonly markMainThread: (
-      input: { readonly threadId: ThreadId; readonly home: BotHomeElsewhere } & (
+    readonly markThreads: (
+      input: {
+        readonly botId: BotId;
+        readonly mainThreadId: ThreadId;
+        readonly home: BotHomeElsewhere;
+      } & (
         | { readonly state: "moving" | null }
         | { readonly state: "moved"; readonly destinationThreadId: ThreadId }
       ),
@@ -228,7 +232,12 @@ const make = Effect.gen(function* () {
   const clearMove = Effect.fn("BotMove.clearMove")(function* (bot: Bot) {
     if (bot.home?.state !== "moving") return bot;
     if (bot.mainThreadId !== null) {
-      yield* host.markMainThread({ threadId: bot.mainThreadId, home: bot.home, state: null });
+      yield* host.markThreads({
+        botId: bot.id,
+        mainThreadId: bot.mainThreadId,
+        home: bot.home,
+        state: null,
+      });
     }
     return yield* store.setHome(bot.id, null);
   });
@@ -310,8 +319,9 @@ const make = Effect.gen(function* () {
     } = home;
     const record: BotHomeElsewhere = { ...moved, state: "moved", since: yield* now };
     yield* host
-      .markMainThread({
-        threadId: mainThreadId,
+      .markThreads({
+        botId,
+        mainThreadId,
         home: record,
         state: "moved",
         destinationThreadId: sent.success.mainThreadId,
@@ -342,7 +352,7 @@ const make = Effect.gen(function* () {
         `${bot.displayName} is still replying. Wait for it to finish, or stop it, then move it.`,
         bot.id,
       );
-    // Stopping waits until the main thread takes no turns: a queued message would start next.
+    // Stopping waits until the bot's threads take no turns: a queued message would start next.
     const ready =
       input.whenBusy === "stop"
         ? true
@@ -362,8 +372,8 @@ const make = Effect.gen(function* () {
         // From here no write to the bot lands: what is packed next is all there is.
         const moving = yield* store.setHome(bot.id, home);
         yield* host
-          .markMainThread({ threadId: mainThreadId, home, state: "moving" })
-          .pipe(Effect.tapError(() => store.setHome(moving.id, null).pipe(Effect.ignore)));
+          .markThreads({ botId: bot.id, mainThreadId, home, state: "moving" })
+          .pipe(Effect.tapError(() => clearMove(moving).pipe(Effect.ignore)));
         if (input.whenBusy === "stop") yield* host.stopTurns(bot.id);
         const settled =
           input.whenBusy === "stop" ? yield* idleWithin(bot.id, STOP_WAIT) : yield* idle(bot.id);

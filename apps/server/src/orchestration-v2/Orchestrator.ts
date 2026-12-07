@@ -31,6 +31,7 @@ import {
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   botGroupIdFromThreadTags,
+  isBotMoveId,
   type ChatAttachment,
   CommandId,
   type GuestMessageId,
@@ -11303,8 +11304,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
       }
       const next = command.handoff?.state ?? null;
+      // A bot's move holds its threads' queues here and stops their turns itself.
       if (
         next === "departing" &&
+        !isBotMoveId(command.handoff?.handoffId ?? "") &&
         projection.runs.some((run) => isActiveRun(run) || run.status === "queued")
       ) {
         return yield* reject("A thread moves only while no turn runs or waits on it.");
@@ -18180,7 +18183,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       (command.type === "message.dispatch" && command.steerFollowUpOfRunId !== undefined) ||
       (command.type === "thread.handoff.update" &&
-        command.expected === "pending" &&
+        (command.expected === "pending" || command.expected === "departing") &&
         (command.handoff === null || command.handoff.state === "failed"))
     ) {
       yield* mapDispatchError(command)(

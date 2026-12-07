@@ -9539,6 +9539,99 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect(
+    "holds a moving bot's thread: no new turn, and its queue starts once the move is withdrawn",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = ThreadId.make("runtime-layer-bot-move-hold");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:create`),
+          threadId,
+          projectId: ProjectId.make(`${threadId}:project`),
+          title: "Bot group chat",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+        const send = (key: string, dispatchMode: "start_immediately" | "queue_after_active") =>
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`${threadId}:message:${key}`),
+            threadId,
+            messageId: MessageId.make(`${threadId}:message:${key}`),
+            text: key,
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: dispatchMode },
+          });
+        yield* send("active", "start_immediately");
+        yield* send("queued", "queue_after_active");
+        const before = yield* orchestrator.getThreadProjection(threadId);
+        const activeRun = before.runs[0]!;
+        const queuedRun = before.runs[1]!;
+        const handoff = (handoffId: string) => ({
+          state: "departing" as const,
+          handoffId,
+          environmentId: EnvironmentId.make("box"),
+          label: "Box",
+        });
+
+        // Only a bot's move may hold a thread whose turn still runs.
+        const threadMove = yield* orchestrator
+          .dispatch({
+            type: "thread.handoff.update",
+            commandId: CommandId.make(`${threadId}:thread-move`),
+            threadId,
+            expected: null,
+            handoff: handoff("thread-move"),
+          })
+          .pipe(Effect.result);
+        assert.equal(threadMove._tag, "Failure");
+        const moveId = "bot-move-6b1d2c3e-4f5a-4b6c-8d7e-9f0a1b2c3d4e";
+        yield* orchestrator.dispatch({
+          type: "thread.handoff.update",
+          commandId: CommandId.make(`${threadId}:bot-move`),
+          threadId,
+          expected: null,
+          handoff: handoff(moveId),
+        });
+
+        const refused = yield* send("new", "start_immediately").pipe(
+          Effect.match({ onFailure: (error) => error, onSuccess: () => ({}) }),
+        );
+        assert.include(refused, { _tag: "OrchestratorThreadMovedError" });
+        yield* orchestrator.dispatch({
+          type: "run.interrupt",
+          commandId: CommandId.make(`${threadId}:interrupt`),
+          threadId,
+          runId: activeRun.id,
+        });
+        yield* orchestrator.resumeQueuedRuns;
+        const held = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(held.runs.find((run) => run.id === activeRun.id)?.status, "interrupted");
+        assert.equal(held.runs.find((run) => run.id === queuedRun.id)?.status, "queued");
+        assert.lengthOf(held.runs, 2);
+
+        yield* orchestrator.dispatch({
+          type: "thread.handoff.update",
+          commandId: CommandId.make(`${threadId}:bot-move-withdrawn`),
+          threadId,
+          expected: "departing",
+          handoff: null,
+        });
+        const resumed = yield* orchestrator.getThreadProjection(threadId);
+        assert.notEqual(resumed.runs.find((run) => run.id === queuedRun.id)?.status, "queued");
+      }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
   it.effect("places held queued messages after a continuation that started first", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
