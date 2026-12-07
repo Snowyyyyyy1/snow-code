@@ -151,7 +151,7 @@ import {
   taskPrompt,
 } from "./delegatedTaskModes.ts";
 import {
-  assertBotLaunchCapacity,
+  callerBotMainThread,
   assertTargetWithinLimits,
   isLiveCallerShell,
   readableDelegatedTaskId,
@@ -3126,12 +3126,8 @@ const make = Effect.gen(function* () {
         readonly id: ThreadId;
         readonly tags?: ReadonlyArray<string> | undefined;
       }) {
-        const botId = botIdFromThreadTags(thread.tags);
-        if (botId === undefined) return;
-        const bot = (yield* botStore.list.pipe(Effect.orElseSucceed(() => []))).find(
-          (candidate) => candidate.id === botId,
-        );
-        if (bot !== undefined && bot.mainThreadId === thread.id && bot.workStyle !== "here") {
+        const bot = yield* callerBotMainThread(botStore, thread);
+        if (bot !== null && bot.workStyle !== "here") {
           return yield* failure(
             "invalid_request",
             "delegate_task is not available on a bot's main thread. Use t3_thread_launch instead (check orchestrator_capabilities and pass modelSelection for another provider or model).",
@@ -3581,6 +3577,12 @@ const make = Effect.gen(function* () {
     createThreads: Effect.fn("OrchestratorMcpService.createThreads")(
       function* (callerScope, input) {
         const { scope, parent } = yield* loadThreadCaller(callerScope, "create_threads");
+        if ((yield* callerBotMainThread(botStore, parent.thread)) !== null) {
+          return yield* failure(
+            "invalid_request",
+            "create_threads is not available on a bot's main thread because it does not lend its folder. Use t3_thread_launch instead and pass projectId (from t3_project_list), environmentId for another machine, or scratch:true for work with no project.",
+          );
+        }
         const parentRun = ThreadManagementService.latestActiveRun(parent);
         if (
           parentRun === undefined ||
@@ -3617,9 +3619,6 @@ const make = Effect.gen(function* () {
                     .getThreadShell(threadId)
                     .pipe(Effect.mapError(threadManagementFailure))
                 : null;
-              if (!isRetryOfAcceptedCreation) {
-                yield* assertBotLaunchCapacity(botStore, threadManagement, parent.thread);
-              }
               const target = yield* resolveTargetRechecking({
                 parent,
                 target:

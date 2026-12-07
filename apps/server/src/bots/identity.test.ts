@@ -123,6 +123,12 @@ describe("bot work style", () => {
     for (const style of ["threads", "mixed"] as const) {
       const rules = botWorkStyleRules(style, mainThreadId);
       assert.include(rules, "t3_thread_launch");
+      assert.include(rules, "workspaceRoot");
+      assert.include(rules, "t3_project_list");
+      assert.include(rules, "projectId");
+      assert.include(rules, "t3_project_create");
+      assert.include(rules, "scratch: true");
+      assert.include(rules, "environmentId");
       assert.include(rules, "modelSelection");
       assert.include(rules, "orchestrator_capabilities");
       assert.include(rules, "report back to this thread (main-thread)");

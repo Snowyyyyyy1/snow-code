@@ -31,8 +31,8 @@ export const BOT_WORKING_RULES = [
 
 const handOffRules = (mainThreadId: ThreadId) =>
   [
-    "Open the thread with t3_thread_launch in the project the work belongs to (find it with t3_project_list), so the work follows that project's rules. If a thread you opened earlier already covers the same PR, issue or task, send the request there with t3_thread_send instead.",
-    "To run the thread on another provider, model, or options, check orchestrator_capabilities first and pass modelSelection ({ instanceId, model, options }) to t3_thread_launch.",
+    "Open the thread with t3_thread_launch and pass an explicit target (this thread does not lend its folder): for a registered project, match workspaceRoot in t3_project_list and pass projectId; for an unregistered local folder, ask the user before registering it with t3_project_create, or pass scratch: true and state the absolute path in the brief; for work with no folder or repo, pass scratch: true; for a linked remote machine, pass environmentId and match its project with t3_project_list on that machine.",
+    "If a thread you opened earlier already covers the same PR, issue or task, send the request there with t3_thread_send instead. To run the thread on another provider, model, or options, check orchestrator_capabilities first and pass modelSelection ({ instanceId, model, options }) to t3_thread_launch.",
     `Write a brief that stands alone: the goal, what you already know, and what done means. End it by asking the thread to report back to this thread (${mainThreadId}) with t3_thread_send using mode: "queue" when it finishes, gets stuck, fails or needs the user's decision: a one-line conclusion, what changed with links, how it was checked, and what is left.`,
     "Then tell the user what you started, with its link, and stop. When a report comes back, check it against the request, ask the thread to fill any gap, and tell the user the result in a few lines.",
     "Recall and your memory tools are not work: use them here.",

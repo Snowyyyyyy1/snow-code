@@ -54,6 +54,8 @@ import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import {
   assertBotLaunchCapacity,
+  assertBotMainThreadTarget,
+  callerBotMainThread,
   newCommandId,
   readCaller,
   resolveProjectId,
@@ -285,6 +287,9 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             message:
               "scratch:true picks its own project and folder; omit projectId and workspaceStrategy.",
           });
+        const botStore = yield* BotStore.BotStore;
+        const callerMainThreadBot = yield* callerBotMainThread(botStore, caller);
+        yield* assertBotMainThreadTarget(botStore, caller, input, callerMainThreadBot);
         const projectId =
           input.scratch === true
             ? (yield* ManagedProjectFolders.ManagedProjectFolders.pipe(
@@ -484,7 +489,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
               )
             : runtimeMode;
         if (!replaying) {
-          yield* assertBotLaunchCapacity(yield* BotStore.BotStore, context.threads, caller);
+          yield* assertBotLaunchCapacity(botStore, context.threads, caller, callerMainThreadBot);
           const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
           startedRuntimeMode = yield* resolveRuntimeMode(startedRuntimeMode, input.runtimeMode, {
             modelSelection,
