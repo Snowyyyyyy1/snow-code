@@ -31,6 +31,7 @@ import {
   E2EE_REQ_NONCE_BYTES,
   E2eeDirection,
   E2eeError,
+  type E2eeHandshakeSuite,
   concatBytes,
   fromBase64Url,
   utf8ToBytes,
@@ -52,6 +53,7 @@ export interface PeerE2eeKey {
   readonly deviceKeyId: Uint8Array;
   readonly deviceKeyIdB64u: string;
   readonly deviceKey: Uint8Array;
+  readonly suite?: E2eeHandshakeSuite;
 }
 
 const E2EE_PLAINTEXT_BYPASS_PATHS = new Set([
@@ -531,6 +533,7 @@ export const performPeerE2eeHandshake = Effect.fn("PeerTransport.performPeerE2ee
       deviceKeyId: derived.deviceKeyId,
       deviceKeyIdB64u: derived.deviceKeyIdB64u,
       deviceKey: derived.deviceKey,
+      suite: derived.suite,
     };
   },
 );

@@ -460,6 +460,8 @@ describe("E2EE Phase 1 end-to-end integration", () => {
                 state: clientHs.state,
                 response: serverHsResponse,
               });
+              expect(serverHsResponse.version).toBe("v2-pq");
+              expect(derived.suite).toBe("v2-pq");
 
               // Re-using consumed pairingToken fails with 401.
               const reusedRes = await httpRequest({

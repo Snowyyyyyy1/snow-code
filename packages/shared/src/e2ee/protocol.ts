@@ -1,6 +1,23 @@
 // @effect-diagnostics globalDate:off extendsNativeError:off -- pure cross-runtime E2EE protocol module shared with non-Effect clients.
 export const E2EE_VERSION = 1 as const;
 
+export const E2EE_HANDSHAKE_SUITES = ["v1", "v2-pq"] as const;
+export type E2eeHandshakeSuite = (typeof E2EE_HANDSHAKE_SUITES)[number];
+export const E2EE_DEFAULT_HANDSHAKE_SUITE: E2eeHandshakeSuite = "v2-pq";
+
+export const E2EE_CIPHER_SUITES: Readonly<Record<E2eeHandshakeSuite, string>> = {
+  v1: "X25519+PSK / AES-256-GCM",
+  "v2-pq": "X25519+ML-KEM-768+PSK / AES-256-GCM",
+};
+
+export const formatE2eeCipherSuite = (suite: E2eeHandshakeSuite): string =>
+  E2EE_CIPHER_SUITES[suite];
+
+export const E2EE_MLKEM768_PUBLIC_KEY_BYTES = 1184;
+export const E2EE_MLKEM768_SECRET_KEY_BYTES = 2400;
+export const E2EE_MLKEM768_CIPHERTEXT_BYTES = 1088;
+export const E2EE_MLKEM768_SHARED_SECRET_BYTES = 32;
+
 export const E2EE_HTTP_TUNNEL_PATH = "/_e2ee/v1/http";
 export const E2EE_HANDSHAKE_PATH = "/_e2ee/v1/handshake";
 export const E2EE_HTTP_CONTENT_TYPE = "application/vnd.snow.e2ee-v1";

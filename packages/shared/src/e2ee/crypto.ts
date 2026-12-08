@@ -2,9 +2,13 @@ import { x25519 } from "@noble/curves/ed25519";
 import { hkdf } from "@noble/hashes/hkdf";
 import { hmac } from "@noble/hashes/hmac";
 import { sha256 as nobleSha256 } from "@noble/hashes/sha2";
+import { ml_kem768 } from "@noble/post-quantum/ml-kem";
 
 import {
   E2EE_AES_KEY_BYTES,
+  E2EE_MLKEM768_CIPHERTEXT_BYTES,
+  E2EE_MLKEM768_PUBLIC_KEY_BYTES,
+  E2EE_MLKEM768_SECRET_KEY_BYTES,
   E2EE_NONCE_BYTES,
   E2EE_TAG_BYTES,
   E2eeError,
@@ -140,6 +144,59 @@ export const x25519SharedSecret = (privateKey: Uint8Array, publicKey: Uint8Array
     throw new E2eeError("auth_failed", "Invalid X25519 low-order public key.");
   }
   return shared;
+};
+
+export interface MlKem768KeyPair {
+  readonly publicKey: Uint8Array;
+  readonly secretKey: Uint8Array;
+}
+
+export interface MlKem768Encapsulation {
+  readonly cipherText: Uint8Array;
+  readonly sharedSecret: Uint8Array;
+}
+
+export const generateMlKem768KeyPair = (): MlKem768KeyPair => {
+  const seed = randomBytes(64);
+  try {
+    return ml_kem768.keygen(seed);
+  } finally {
+    seed.fill(0);
+  }
+};
+
+export const mlKem768Encapsulate = (publicKey: Uint8Array): MlKem768Encapsulation => {
+  if (publicKey.byteLength !== E2EE_MLKEM768_PUBLIC_KEY_BYTES) {
+    throw new E2eeError(
+      "invalid_format",
+      `ML-KEM-768 public key must be ${E2EE_MLKEM768_PUBLIC_KEY_BYTES} bytes.`,
+    );
+  }
+  const msg = randomBytes(32);
+  try {
+    return ml_kem768.encapsulate(publicKey, msg);
+  } catch (cause) {
+    if (cause instanceof E2eeError) throw cause;
+    throw new E2eeError("invalid_format", "Invalid ML-KEM-768 public key.", { cause });
+  } finally {
+    msg.fill(0);
+  }
+};
+
+export const mlKem768Decapsulate = (cipherText: Uint8Array, secretKey: Uint8Array): Uint8Array => {
+  if (cipherText.byteLength !== E2EE_MLKEM768_CIPHERTEXT_BYTES) {
+    throw new E2eeError(
+      "invalid_format",
+      `ML-KEM-768 ciphertext must be ${E2EE_MLKEM768_CIPHERTEXT_BYTES} bytes.`,
+    );
+  }
+  if (secretKey.byteLength !== E2EE_MLKEM768_SECRET_KEY_BYTES) {
+    throw new E2eeError(
+      "invalid_format",
+      `ML-KEM-768 secret key must be ${E2EE_MLKEM768_SECRET_KEY_BYTES} bytes.`,
+    );
+  }
+  return ml_kem768.decapsulate(cipherText, secretKey);
 };
 
 export const buildWsNonce = (direction: E2eeDirection, seq: bigint): Uint8Array => {

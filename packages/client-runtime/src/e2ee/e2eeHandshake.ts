@@ -3,7 +3,12 @@ import {
   finishClientHandshake,
   type E2eeHandshakeResponse,
 } from "@t3tools/shared/e2ee/handshake";
-import { E2EE_HANDSHAKE_PATH, E2eeError, fromBase64Url } from "@t3tools/shared/e2ee/protocol";
+import {
+  E2EE_HANDSHAKE_PATH,
+  E2eeError,
+  type E2eeHandshakeSuite,
+  fromBase64Url,
+} from "@t3tools/shared/e2ee/protocol";
 
 import type { E2eeClientKey } from "./e2eeKeyStore.ts";
 
@@ -12,6 +17,8 @@ export interface PerformClientE2eeHandshakeInput {
   readonly pairingToken: string;
   readonly pairingSecret: Uint8Array | string;
   readonly environmentId: string;
+  readonly suite?: E2eeHandshakeSuite;
+  readonly requirePostQuantum?: boolean;
   readonly fetchFn?: typeof globalThis.fetch;
 }
 
@@ -28,6 +35,7 @@ export const performClientE2eeHandshake = async (
     pairingToken: input.pairingToken,
     pairingSecret: secretBytes,
     environmentId: input.environmentId,
+    ...(input.suite !== undefined ? { suite: input.suite } : {}),
   });
 
   const endpoint = new URL(E2EE_HANDSHAKE_PATH, input.httpBaseUrl).toString();
@@ -65,6 +73,9 @@ export const performClientE2eeHandshake = async (
   const derived = finishClientHandshake({
     state,
     response: parsed as E2eeHandshakeResponse,
+    ...(input.requirePostQuantum !== undefined
+      ? { requirePostQuantum: input.requirePostQuantum }
+      : {}),
   });
 
   return {
@@ -72,5 +83,6 @@ export const performClientE2eeHandshake = async (
     deviceKeyId: derived.deviceKeyId,
     deviceKeyIdB64u: derived.deviceKeyIdB64u,
     deviceKey: derived.deviceKey,
+    suite: derived.suite,
   };
 };

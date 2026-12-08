@@ -36,12 +36,16 @@ import {
   type E2eeHttpResponseHeader,
 } from "./httpTunnel.ts";
 import {
+  E2EE_CIPHER_SUITES,
   E2EE_HTTP_MAX_CHUNK_PLAINTEXT_BYTES,
+  E2EE_MLKEM768_CIPHERTEXT_BYTES,
+  E2EE_MLKEM768_PUBLIC_KEY_BYTES,
   E2eeDirection,
   E2eeError,
   ReplayWindow,
   bytesToUtf8,
   concatBytes,
+  fromBase64Url,
   toBase64Url,
   utf8ToBytes,
 } from "./protocol.ts";
@@ -65,7 +69,212 @@ describe("e2ee protocol core", () => {
 
     expect(clientDerived.deviceKeyIdB64u).toBe(serverDerived.deviceKeyIdB64u);
     expect(clientDerived.deviceKey).toEqual(serverDerived.deviceKey);
+    expect(clientDerived.suite).toBe("v2-pq");
+    expect(serverDerived.suite).toBe("v2-pq");
+    expect(clientDerived.cipherSuite).toBe(E2EE_CIPHER_SUITES["v2-pq"]);
+    expect(request.version).toBe("v2-pq");
+    expect(fromBase64Url(request.clientKemPub!).byteLength).toBe(E2EE_MLKEM768_PUBLIC_KEY_BYTES);
+    expect(response.version).toBe("v2-pq");
+    expect(fromBase64Url(response.kemCiphertext!).byteLength).toBe(E2EE_MLKEM768_CIPHERTEXT_BYTES);
     expect(state.pairingSecret.every((byte) => byte === 0)).toBe(true);
+    expect(state.clientEphemeralPriv.every((byte) => byte === 0)).toBe(true);
+    expect(state.clientKemPriv!.every((byte) => byte === 0)).toBe(true);
+  });
+
+  it("rejects tampered ML-KEM-768 public key, KEM ciphertext, and partial v2-pq requests", () => {
+    const pairingSecret = generatePairingSecret();
+    const environmentId = "env-mac-mini";
+
+    const { request, state } = createClientHandshake({
+      pairingToken: "tok-pq-tamper",
+      pairingSecret,
+      environmentId,
+    });
+
+    // Attacker flips a byte in clientKemPub -> clientProofV2 fails.
+    const badKemPub = fromBase64Url(request.clientKemPub!);
+    badKemPub[0] = (badKemPub[0] ?? 0) ^ 0x01;
+    expect(() =>
+      respondServerHandshake({
+        request: { ...request, clientKemPub: toBase64Url(badKemPub) },
+        pairingSecret,
+        environmentId,
+      }),
+    ).toThrow(E2eeError);
+
+    // Partial v2-pq request (missing clientProofV2) must fail closed, never downgrade to v1.
+    const { clientProofV2: _omitted, ...partialV2 } = request;
+    expect(() =>
+      respondServerHandshake({
+        request: partialV2,
+        pairingSecret,
+        environmentId,
+      }),
+    ).toThrow(E2eeError);
+
+    // Attacker flips a byte in server kemCiphertext -> implicit rejection + transcript mismatch fails serverProof.
+    const { response } = respondServerHandshake({
+      request,
+      pairingSecret,
+      environmentId,
+    });
+    const badKemCt = fromBase64Url(response.kemCiphertext!);
+    badKemCt[17] = (badKemCt[17] ?? 0) ^ 0x80;
+    expect(() =>
+      finishClientHandshake({
+        state,
+        response: { ...response, kemCiphertext: toBase64Url(badKemCt) },
+      }),
+    ).toThrow(E2eeError);
+
+    // Truncated kemCiphertext rejected as invalid_format.
+    expect(() =>
+      finishClientHandshake({
+        state,
+        response: { ...response, kemCiphertext: toBase64Url(randomBytes(64)) },
+      }),
+    ).toThrow(E2eeError);
+  });
+
+  it("interoperates bidirectionally with v1 clients and v1 servers while preserving PSK auth", async () => {
+    const pairingSecret = generatePairingSecret();
+    const environmentId = "env-interop";
+
+    // 1. v2-pq server <-> legacy v1 client
+    const v1Client = createClientHandshake({
+      pairingToken: "tok-v1-client",
+      pairingSecret,
+      environmentId,
+      suite: "v1",
+    });
+    expect(v1Client.request.version).toBeUndefined();
+    expect(v1Client.request.clientKemPub).toBeUndefined();
+
+    const v2ServerReply = respondServerHandshake({
+      request: v1Client.request,
+      pairingSecret,
+      environmentId,
+    });
+    expect(v2ServerReply.derived.suite).toBe("v1");
+    expect(v2ServerReply.derived.cipherSuite).toBe(E2EE_CIPHER_SUITES.v1);
+    expect(v2ServerReply.response.version).toBeUndefined();
+    expect(v2ServerReply.response.kemCiphertext).toBeUndefined();
+
+    const v1ClientDerived = finishClientHandshake({
+      state: v1Client.state,
+      response: v2ServerReply.response,
+    });
+    expect(v1ClientDerived.suite).toBe("v1");
+    expect(v1ClientDerived.deviceKey).toEqual(v2ServerReply.derived.deviceKey);
+
+    // 2. v2-pq client <-> legacy v1 server (single 1-RTT without burning pairingToken)
+    const v2Client = createClientHandshake({
+      pairingToken: "tok-v2-client",
+      pairingSecret,
+      environmentId,
+    });
+    expect(JSON.stringify(v2Client.request).length).toBeLessThan(4_096);
+
+    const v1ServerReply = respondServerHandshake({
+      request: v2Client.request,
+      pairingSecret,
+      environmentId,
+      supportedSuites: ["v1"],
+    });
+    expect(v1ServerReply.derived.suite).toBe("v1");
+    expect(v1ServerReply.response.version).toBeUndefined();
+
+    // Strict PQ-only client rejects v1 downgrade.
+    expect(() =>
+      finishClientHandshake({
+        state: v2Client.state,
+        response: v1ServerReply.response,
+        requirePostQuantum: true,
+      }),
+    ).toThrow(E2eeError);
+
+    // Default client falls back to v1+PSK cleanly and can exchange encrypted payloads.
+    const v2ClientFallback = finishClientHandshake({
+      state: v2Client.state,
+      response: v1ServerReply.response,
+    });
+    expect(v2ClientFallback.suite).toBe("v1");
+    expect(v2ClientFallback.deviceKey).toEqual(v1ServerReply.derived.deviceKey);
+
+    // Wrong PSK still rejected on v1 fallback (never plaintext downgrade).
+    const wrongPskClient = createClientHandshake({
+      pairingToken: "tok-wrong-psk",
+      pairingSecret: generatePairingSecret(),
+      environmentId,
+    });
+    expect(() =>
+      respondServerHandshake({
+        request: wrongPskClient.request,
+        pairingSecret,
+        environmentId,
+        supportedSuites: ["v1"],
+      }),
+    ).toThrow(E2eeError);
+
+    // Roundtrip large encrypted HTTP payload with v2-pq derived deviceKey.
+    const pqClient = createClientHandshake({
+      pairingToken: "tok-pq-roundtrip",
+      pairingSecret,
+      environmentId,
+    });
+    const pqServer = respondServerHandshake({
+      request: pqClient.request,
+      pairingSecret,
+      environmentId,
+    });
+    const pqDerived = finishClientHandshake({
+      state: pqClient.state,
+      response: pqServer.response,
+    });
+    expect(pqDerived.suite).toBe("v2-pq");
+
+    const reqNonce = randomBytes(16);
+    const clientHttpKeys = deriveHttpRequestKeys({
+      deviceKey: pqDerived.deviceKey,
+      deviceKeyId: pqDerived.deviceKeyId,
+      environmentId,
+      reqNonce,
+    });
+    const serverHttpKeys = deriveHttpRequestKeys({
+      deviceKey: pqServer.derived.deviceKey,
+      deviceKeyId: pqServer.derived.deviceKeyId,
+      environmentId,
+      reqNonce,
+    });
+    const bigBody = new Uint8Array(150_000);
+    for (let i = 0; i < bigBody.byteLength; i += 1) {
+      bigBody[i] = (i * 29 + 7) & 0xff;
+    }
+    const cipher = await encryptHttpMessage({
+      key: clientHttpKeys.requestKey,
+      reqNonce,
+      direction: E2eeDirection.ClientToServer,
+      header: { method: "POST", path: "/api/pq-upload", headers: {} },
+      body: bigBody,
+    });
+    const opened = await decryptHttpMessage<E2eeHttpRequestHeader>({
+      key: serverHttpKeys.requestKey,
+      reqNonce,
+      direction: E2eeDirection.ClientToServer,
+      ciphertext: cipher,
+    });
+    expect(opened.body).toEqual(bigBody);
+    const tamperedCipher = new Uint8Array(cipher);
+    tamperedCipher[tamperedCipher.byteLength - 1] =
+      (tamperedCipher[tamperedCipher.byteLength - 1] ?? 0) ^ 0x01;
+    await expect(
+      decryptHttpMessage({
+        key: serverHttpKeys.requestKey,
+        reqNonce,
+        direction: E2eeDirection.ClientToServer,
+        ciphertext: tamperedCipher,
+      }),
+    ).rejects.toMatchObject({ code: "auth_failed" });
   });
 
   it("rejects MITM tampering during handshake", () => {
