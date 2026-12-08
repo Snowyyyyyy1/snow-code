@@ -30,34 +30,63 @@ const GRAPHQL_SERVER_PATH = /^apps\/server\//;
 const GRAPHQL_LINEAR_PATH = /^packages\/issue-tracker-linear\//;
 const ELECTRON_PATH = /^apps\/desktop\//;
 
+const DEDICATED_TEST_PACKAGES = new Set([
+  "@t3tools/mobile",
+  "@t3tools/client-runtime",
+  "@t3tools/oxlint-plugin-t3code",
+]);
+
 function planSnowCi(files, packages, full) {
-  const base = decide(files, packages, full);
-  const everything = full || files === null || base.affected.length === packages.length;
   const list = files ?? [];
+  const triggersFull = list.some((file) =>
+    FULL_SUITE_TRIGGER.some((pattern) => pattern.test(file)),
+  );
+  const scoped = files === null ? null : decide(files, packages, false);
+  const inertOnly =
+    scoped !== null &&
+    list.length > 0 &&
+    scoped.affected.length === 0 &&
+    !scoped.outputs.rust &&
+    !scoped.outputs.mobile_native &&
+    !triggersFull;
 
-  const forcesFull =
-    everything ||
-    base.outputs.desktop_launch ||
-    list.some((file) => FULL_SUITE_TRIGGER.some((pattern) => pattern.test(file)));
+  const base = inertOnly ? scoped : decide(files, packages, full);
+  const everything =
+    !inertOnly && (full || files === null || base.affected.length === packages.length);
 
-  // Fast path runs one merged Linux job when a branch diff is scoped to non-infra code.
-  const fastPath = !forcesFull;
+  const forcesFull = !inertOnly && (everything || base.outputs.desktop_launch || triggersFull);
+
+  // Fast path runs one merged Linux job when a branch diff is scoped to non-infra code
+  // or when a main push only touches inert docs/metadata files.
+  const fastPath = inertOnly || !forcesFull;
 
   const hasAny = (pattern) => everything || list.some((file) => pattern.test(file));
   const affectedNames = base.affected;
   const typecheckPackages = everything ? "" : affectedNames.join(" ");
   const testMobile = everything || affectedNames.includes("@t3tools/mobile");
+  const testClientRuntime = everything || affectedNames.includes("@t3tools/client-runtime");
+  const testOxlint = everything || affectedNames.includes("@t3tools/oxlint-plugin-t3code");
   const otherTestPackages = base.outputs.test_packages
     .split(" ")
-    .filter((name) => Boolean(name) && name !== "@t3tools/mobile");
+    .filter((name) => Boolean(name) && !DEDICATED_TEST_PACKAGES.has(name));
+
+  // Keep Rust gated on actual native/relay/workflow diffs even on full main runs
+  // (failing open when files is null or empty).
+  const rust =
+    files === null || (full && list.length === 0)
+      ? base.outputs.rust
+      : Boolean(scoped?.outputs.rust || triggersFull);
 
   return {
     affected: base.affected,
     outputs: {
       ...base.outputs,
+      rust,
       test: everything ? base.outputs.test : otherTestPackages.length > 0,
       test_packages: everything ? "" : otherTestPackages.join(" "),
       test_mobile: testMobile,
+      test_client_runtime: testClientRuntime,
+      test_oxlint: testOxlint,
       fast_path: fastPath,
       i18n: hasAny(I18N_PATH),
       knip: hasAny(KNIP_PATH),

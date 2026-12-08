@@ -67,4 +67,38 @@ describe("snow-ci-plan", () => {
     assert.strictEqual(mobilePlan.outputs.test_mobile, true);
     assert.notInclude(mobilePlan.outputs.test_packages, "@t3tools/mobile");
   });
+
+  it("splits client-runtime and oxlint-plugin-t3code out of the shared Test job", () => {
+    const clientRuntimePlan = planSnowCi(["packages/client-runtime/src/bots.ts"], packages, false);
+    assert.strictEqual(clientRuntimePlan.outputs.test_client_runtime, true);
+    assert.notInclude(clientRuntimePlan.outputs.test_packages, "@t3tools/client-runtime");
+
+    const oxlintPlan = planSnowCi(
+      ["oxlint-plugin-t3code/rules/no-dom-test-environment.ts"],
+      packages,
+      false,
+    );
+    assert.strictEqual(oxlintPlan.outputs.test_oxlint, true);
+    assert.notInclude(oxlintPlan.outputs.test_packages, "@t3tools/oxlint-plugin-t3code");
+  });
+
+  it("takes fast_path for inert docs-only diffs even on full main runs and gates Rust on native/relay paths", () => {
+    const docsMain = planSnowCi(["docs/operations/snow-ci.md", "README.md"], packages, true);
+    assert.strictEqual(docsMain.outputs.fast_path, true);
+    assert.strictEqual(docsMain.outputs.rust, false);
+
+    const serverMain = planSnowCi(["apps/server/src/bots/BotService.ts"], packages, true);
+    assert.strictEqual(serverMain.outputs.fast_path, false);
+    assert.strictEqual(serverMain.outputs.rust, false);
+    assert.strictEqual(serverMain.outputs.test_client_runtime, true);
+    assert.strictEqual(serverMain.outputs.test_oxlint, true);
+
+    const rustMain = planSnowCi(["native/relay-quic/src/main.rs"], packages, true);
+    assert.strictEqual(rustMain.outputs.fast_path, false);
+    assert.strictEqual(rustMain.outputs.rust, true);
+
+    const emptyMain = planSnowCi([], packages, true);
+    assert.strictEqual(emptyMain.outputs.fast_path, false);
+    assert.strictEqual(emptyMain.outputs.rust, true);
+  });
 });

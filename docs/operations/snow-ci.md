@@ -32,8 +32,8 @@ The whole run has a 120 s wall budget. A step still running at the budget is sto
 
 The `changes` job maps the diff to jobs with `.github/scripts/snow-ci-plan.cjs` (layered on upstream's `.github/scripts/ci-changes.cjs`).
 
-- **Scoped feature/fix branches (`fast_path=true`)**: run one merged `Fast Check` job (`node scripts/snow-fast-check.ts --ci`) so the branch pays `Checkout + Setup Vite+` once instead of fanning out 14+ runners. Rust and mobile native static checks still run whenever their paths change.
-- **`main`, `sync/**`, `workflow_dispatch`, and core/infra/desktop-launch edits (`fast_path=false`)**: fail open to the full suite with fine-grained gating (`i18n:check`, GraphQL codegen, Electron, and `build-exe` run only when affected), **4 mobile test shards**, and **12 weighted server shards** balanced from real measured durations in `apps/server/src/testUtils/shardWeights.json`.
+- **Scoped feature/fix branches and inert docs-only `main` pushes (`fast_path=true`)**: run one merged `Fast Check` job (`node scripts/snow-fast-check.ts --ci`) so the branch pays `Checkout + Setup Vite+` once instead of fanning out 14+ runners. Rust and mobile native static checks still run whenever their paths change.
+- **`main` code pushes, `sync/**`, `workflow_dispatch`, and core/infra/desktop-launch edits (`fast_path=false`)**: fail open to the full JS/TS suite with fine-grained gating (`Rust` and `Mobile Native` run only when their paths change; `i18n:check`, GraphQL codegen, Electron, and `build-exe` run only when affected), **3 mobile test shards**, **2 client-runtime shards**, a dedicated **oxlint-plugin** job, and **12 weighted server shards** balanced from real measured durations in `apps/server/src/testUtils/shardWeights.json`.
 
 `Snow Check` aggregates every mode (fast-path or full) and fails if any job fails, is cancelled, or skips unexpectedly.
 

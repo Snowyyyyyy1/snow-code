@@ -22,6 +22,10 @@ env:
   # Caches are written only by pushes to main and sync/**, so feature branches
   # never evict the entries everyone else reads.
   SAVE_CACHE: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/sync/')) }}
+  # Optional external S3/R2 cache for Rust builds (sccache); when set on trusted refs, Rust skips GitHub's 10 GB cache.
+  SNOW_SCCACHE_BUCKET: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.SNOW_SCCACHE_BUCKET || '' }}
+  SNOW_SCCACHE_ENDPOINT: ${{ vars.SNOW_SCCACHE_ENDPOINT }}
+  SNOW_SCCACHE_REGION: ${{ vars.SNOW_SCCACHE_REGION }}
 
 jobs:
   # main and sync/** run every Linux job with balanced 12-way server sharding.
@@ -39,6 +43,8 @@ jobs:
       test_packages: ${{ steps.detect.outputs.test_packages }}
       test_web: ${{ steps.detect.outputs.test_web }}
       test_mobile: ${{ steps.detect.outputs.test_mobile }}
+      test_client_runtime: ${{ steps.detect.outputs.test_client_runtime }}
+      test_oxlint: ${{ steps.detect.outputs.test_oxlint }}
       test_server: ${{ steps.detect.outputs.test_server }}
       rust: ${{ steps.detect.outputs.rust }}
       release_smoke: ${{ steps.detect.outputs.release_smoke }}
@@ -74,6 +80,7 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           REF: ${{ github.ref }}
+          BEFORE: ${{ github.event.before }}
         run: |
           set -uo pipefail
 
@@ -91,6 +98,13 @@ jobs:
           if [[ "$EVENT_NAME" == pull_request ]]; then
             # The PR merge commit's first parent is the base branch.
             base=HEAD^1
+          elif [[ "$EVENT_NAME" == push && "$REF" == refs/heads/main ]]; then
+            if [[ -n "${BEFORE:-}" && "$BEFORE" != "0000000000000000000000000000000000000000" ]] && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+              base="$BEFORE"
+            else
+              echo "No previous main commit (${BEFORE:-empty}): every job."
+              decide
+            fi
           else
             base=$(git merge-base origin/main HEAD) || { echo "No merge base with main: every job."; decide; }
           fi
@@ -476,7 +490,7 @@ jobs:
           TEST_PACKAGES: ${{ needs.changes.outputs.test_packages }}
         run: |
           set -o pipefail
-          filters=(--filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web' --filter '!@t3tools/mobile')
+          filters=(--filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web' --filter '!@t3tools/mobile' --filter '!@t3tools/client-runtime' --filter '!@t3tools/oxlint-plugin-t3code')
           if [[ -n "$TEST_PACKAGES" ]]; then
             filters=()
             for package in $TEST_PACKAGES; do filters+=(--filter "$package"); done
@@ -513,6 +527,7 @@ jobs:
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
         with:
+          install-args: --filter=@t3tools/web...
           save-pnpm-store: "false"
 
       - name: Resolve Playwright version
@@ -541,7 +556,8 @@ jobs:
       - name: Test
         run: vp run --filter @t3tools/web test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
-  # @t3tools/mobile has ~280 test files (~300s unsharded); 4 shards bring it under ~2 minutes.
+  # @t3tools/mobile has ~290 test files; shard 1 is dominated by reactCompilerCoverage (~65s),
+  # while shards 2-3 finish in ~45-55s each. 3 shards avoid an extra idle runner cold-start.
   test_mobile:
     name: Test Mobile ${{ matrix.shard }}
     needs: changes
@@ -551,7 +567,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3]
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -565,10 +581,69 @@ jobs:
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
         with:
+          install-args: --filter=@t3tools/mobile...
           save-pnpm-store: "false"
 
       - name: Test
         run: vp run --filter @t3tools/mobile test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+
+  # @t3tools/client-runtime has ~212 test files (~183s inside the shared Test job);
+  # 2 shards bring it under ~90s and remove the main critical-path bottleneck.
+  test_client_runtime:
+    name: Test Client Runtime ${{ matrix.shard }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.fast_path != 'true' && needs.changes.outputs.test_client_runtime != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/client-runtime...
+          save-pnpm-store: "false"
+
+      - name: Test
+        run: vp run --filter @t3tools/client-runtime test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+
+  # @t3tools/oxlint-plugin-t3code runs 32 rule suites (~128s under contention in Test);
+  # giving it its own runner keeps the shared Test job under ~3 minutes.
+  test_oxlint:
+    name: Test Oxlint Plugin
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.fast_path != 'true' && needs.changes.outputs.test_oxlint != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/oxlint-plugin-t3code... --filter=@t3tools/monorepo
+          save-pnpm-store: "false"
+
+      - name: Test
+        run: vp run --filter @t3tools/oxlint-plugin-t3code test
 
   # apps/server runs one test file at a time (`fileParallelism: false`); 12 weighted
   # shards spread files over free runners evenly using measured durations.
@@ -620,13 +695,15 @@ jobs:
             node apps/server/node_modules/playwright-core/cli.js install-deps chromium
           fi
 
+      # Keyed by lockfile only and saved by shard 1 so 12 shards do not write ~720 MB
+      # per commit and evict release/Rust caches from GitHub's 10 GB cache quota.
       - name: Restore Vitest module cache
         id: vitest_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: node_modules/.vitest-cache
-          key: vitest-modules-server-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
-          restore-keys: vitest-modules-server-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
+          key: vitest-modules-server-v2-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: vitest-modules-server-v2-${{ runner.os }}-
 
       # Each server test file is its own cached task: an unchanged file replays.
       - name: Restore Vite+ task cache
@@ -645,7 +722,7 @@ jobs:
           --verify-hits 1 apps/server
 
       - name: Save Vitest module cache
-        if: env.SAVE_CACHE == 'true' && steps.vitest_cache.outputs.cache-hit != 'true'
+        if: env.SAVE_CACHE == 'true' && matrix.shard == 1 && steps.vitest_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: node_modules/.vitest-cache
@@ -664,6 +741,9 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.SNOW_SCCACHE_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.SNOW_SCCACHE_SECRET_ACCESS_KEY }}
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -681,6 +761,7 @@ jobs:
           components: rustfmt, clippy
 
       - name: Cache Rust builds
+        if: env.SNOW_SCCACHE_BUCKET == ''
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: |
@@ -690,6 +771,23 @@ jobs:
             native/iroh-direct
             native/relay-quic
           save-if: ${{ env.SAVE_CACHE == 'true' }}
+
+      - name: Configure external sccache (S3/R2)
+        if: env.SNOW_SCCACHE_BUCKET != ''
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.SNOW_SCCACHE_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SNOW_SCCACHE_SECRET_ACCESS_KEY }}
+        run: |
+          if [[ -n "${AWS_ACCESS_KEY_ID:-}" && -n "${AWS_SECRET_ACCESS_KEY:-}" ]] && command -v sccache >/dev/null 2>&1; then
+            {
+              echo "RUSTC_WRAPPER=sccache"
+              echo "SCCACHE_BUCKET=$SNOW_SCCACHE_BUCKET"
+              [ -n "$SNOW_SCCACHE_ENDPOINT" ] && echo "SCCACHE_ENDPOINT=$SNOW_SCCACHE_ENDPOINT"
+              [ -n "$SNOW_SCCACHE_REGION" ] && echo "SCCACHE_REGION=$SNOW_SCCACHE_REGION"
+            } >> "$GITHUB_ENV"
+          else
+            echo "::warning::SNOW_SCCACHE_BUCKET is set but sccache or credentials are unavailable; falling back to local Rust build."
+          fi
 
       - name: Check Rust formatting
         run: |
@@ -733,6 +831,7 @@ jobs:
         uses: ./.github/actions/setup-ci-deps
         with:
           install-args: --filter=@t3tools/vps-relay...
+          save-pnpm-store: "false"
 
       - name: Test the relay over real QUIC
         run: |
@@ -743,7 +842,7 @@ jobs:
       # installs what it makes, so a recipe that would break at release breaks here first.
       - name: Build the static relay QUIC binary
         run: |
-          sudo apt-get update && sudo apt-get install -y musl-tools
+          sudo apt-get update -o Acquire::Languages=none && sudo apt-get install -y --no-install-recommends musl-tools
           native/relay-quic/scripts/build-static.sh "$RUNNER_TEMP/relay-quic-static"
 
   mobile_native:
@@ -794,6 +893,8 @@ jobs:
         test,
         test_web,
         test_mobile,
+        test_client_runtime,
+        test_oxlint,
         test_server,
         rust,
         mobile_native,
@@ -810,7 +911,7 @@ jobs:
             .changes.outputs as $gates
             | ($gates.fast_path == "true") as $fast
             | {build: ["build", "desktop_launch"]} as $renamed
-            | ["lint", "typecheck", "build", "test", "test_web", "test_mobile", "test_server"] as $full_only
+            | ["lint", "typecheck", "build", "test", "test_web", "test_mobile", "test_client_runtime", "test_oxlint", "test_server"] as $full_only
             | all(to_entries[];
                 .key as $k
                 | if $k == "changes" then .value.result == "success"
