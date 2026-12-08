@@ -14,12 +14,12 @@ import { memo, useSyncExternalStore } from "react";
 import { Image, Text, View } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
+import { e2eeFetch } from "../connection/e2eeFetch.ts";
 import { projectFaviconUrlAtom } from "../state/assets.ts";
 import { Icon } from "./Icon.tsx";
 import { appAtomRegistry } from "../state/registry.ts";
 import { projectChipColors, useTheme } from "./theme.ts";
 import { rasterizeSvg } from "./uikit.ts";
-import { platformFetch } from "../platform/globals.ts";
 
 const IDLE_TTL_MS = 60 * 60_000;
 // Enough for a 48 pt icon at 3x; the loader scales it down to each view.
@@ -36,7 +36,7 @@ class FaviconLoadError extends Schema.TaggedError<FaviconLoadError>()("FaviconLo
 
 /** UIImage cannot decode SVG, so SVG favicons are recolored for the scheme and rasterized. */
 async function loadFavicon(url: string, scheme: FaviconColorScheme, signal: AbortSignal) {
-  const response = await platformFetch(url, { signal });
+  const response = await e2eeFetch(url, { signal });
   if (!response.ok) throw new Error(`Favicon request failed with ${response.status}`);
   if (!(response.headers.get("content-type") ?? "").includes("svg")) {
     return response.arrayBuffer();

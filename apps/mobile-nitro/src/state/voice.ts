@@ -39,6 +39,7 @@ import {
   writeVoiceGrant,
 } from "../features/voice/voiceGrantStorage.ts";
 import { m } from "../i18n/messages.ts";
+import { e2eeFetch, isE2eeOrigin } from "../connection/e2eeFetch.ts";
 import { platformFetch } from "../platform/globals.ts";
 import { randomUUID } from "../platform/native.ts";
 import { environmentPresentations } from "./environments.ts";
@@ -147,6 +148,11 @@ export function runSpeech<A, E>(
                 code: "cancelled",
                 message: m(msg("Your transcription choice changed.")),
               });
+            }
+            const rawUrl =
+              typeof url === "string" ? url : url instanceof URL ? url.toString() : url.url;
+            if (isE2eeOrigin(rawUrl)) {
+              return e2eeFetch(url, options);
             }
             return platformFetch(url, { ...options, redirect: "error" });
           }),

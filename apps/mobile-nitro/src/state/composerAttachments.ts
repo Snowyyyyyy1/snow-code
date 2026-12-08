@@ -33,6 +33,7 @@ import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
+import { e2eeFetch, isE2eeOrigin } from "../connection/e2eeFetch.ts";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { type MessageResolver, m as mNow } from "../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../platform/native.ts";
@@ -153,16 +154,30 @@ async function transfer(
   armStallCheck();
   let status: number;
   try {
-    status = await t3Platform().uploadCacheFile(
-      id,
-      url,
-      attachment.path,
-      attachment.kind === "image" ? imageMimeType(attachment) : attachment.mimeType,
-      (progress) => {
-        armStallCheck();
-        onProgress(progress);
-      },
-    );
+    const mimeType = attachment.kind === "image" ? imageMimeType(attachment) : attachment.mimeType;
+    if (isE2eeOrigin(url)) {
+      const bytes = new Uint8Array(await t3Platform().readCacheFileBytes(attachment.path));
+      const response = await e2eeFetch(url, {
+        method: "POST",
+        headers: { "Content-Type": mimeType },
+        body: bytes,
+        signal,
+      });
+      status = response.status;
+      armStallCheck();
+      onProgress(1);
+    } else {
+      status = await t3Platform().uploadCacheFile(
+        id,
+        url,
+        attachment.path,
+        mimeType,
+        (progress) => {
+          armStallCheck();
+          onProgress(progress);
+        },
+      );
+    }
   } catch (cause) {
     if (!signal.aborted) {
       onTransportFailure();

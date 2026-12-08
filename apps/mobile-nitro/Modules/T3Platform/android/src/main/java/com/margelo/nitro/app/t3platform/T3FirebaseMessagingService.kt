@@ -23,9 +23,10 @@ class T3FirebaseMessagingService : FirebaseMessagingService() {
       T3AgentNotifications.receive(this, message.data)
       return
     }
-    val bodyJson = extractBodyJson(message.data)
+    val bodyJson = T3AndroidNotificationBridge.extractBodyJson(message.data)
     val deepLink = bodyJson?.optString("deepLink")?.takeIf { it.isNotEmpty() }
       ?: message.data["deepLink"]?.takeIf { it.isNotEmpty() }
+      ?: message.data["deep_link"]?.takeIf { it.isNotEmpty() }
 
     if (HybridT3Platform.isDeepLinkForegroundSuppressed(deepLink)) {
       return
@@ -39,36 +40,36 @@ class T3FirebaseMessagingService : FirebaseMessagingService() {
       ?: message.data["subtitle"]
       ?: ""
 
-    showNotification(title, text, bodyJson?.toString())
+    showNotification(title, text, bodyJson)
   }
 
-  private fun extractBodyJson(data: Map<String, String>): JSONObject? {
-    data["body"]?.takeIf { it.isNotBlank() }?.let { raw ->
-      runCatching { return JSONObject(raw) }
-    }
-    val environmentId = data["environmentId"]
-    val threadId = data["threadId"]
-    val deepLink = data["deepLink"]
-    if (environmentId == null && threadId == null && deepLink == null) return null
-    return JSONObject().apply {
-      if (!environmentId.isNullOrEmpty()) put("environmentId", environmentId)
-      if (!threadId.isNullOrEmpty()) put("threadId", threadId)
-      if (!deepLink.isNullOrEmpty()) put("deepLink", deepLink)
-    }
-  }
-
-  private fun showNotification(title: String, text: String, bodyJson: String?) {
+  private fun showNotification(title: String, text: String, bodyJson: JSONObject?) {
     ensureChannel()
+    val bodyString = bodyJson?.toString()
     val launchIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
-      flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-      if (!bodyJson.isNullOrEmpty()) {
-        putExtra(HybridT3Platform.EXTRA_NOTIFICATION_BODY, bodyJson)
+      addFlags(
+        Intent.FLAG_ACTIVITY_NEW_TASK or
+          Intent.FLAG_ACTIVITY_SINGLE_TOP or
+          Intent.FLAG_ACTIVITY_CLEAR_TOP,
+      )
+      if (!bodyString.isNullOrEmpty()) {
+        putExtra(HybridT3Platform.EXTRA_NOTIFICATION_BODY, bodyString)
+      }
+      bodyJson?.optString("environmentId")?.takeIf { it.isNotEmpty() }?.let {
+        putExtra("environmentId", it)
+      }
+      bodyJson?.optString("threadId")?.takeIf { it.isNotEmpty() }?.let {
+        putExtra("threadId", it)
+      }
+      bodyJson?.optString("deepLink")?.takeIf { it.isNotEmpty() }?.let {
+        putExtra("deepLink", it)
       }
     }
+    val requestCode = bodyString?.hashCode() ?: System.currentTimeMillis().toInt()
     val pendingIntent = launchIntent?.let {
       PendingIntent.getActivity(
         this,
-        (bodyJson?.hashCode() ?: System.currentTimeMillis().toInt()),
+        requestCode,
         it,
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
       )
@@ -83,10 +84,7 @@ class T3FirebaseMessagingService : FirebaseMessagingService() {
     if (pendingIntent != null) builder.setContentIntent(pendingIntent)
 
     runCatching {
-      NotificationManagerCompat.from(this).notify(
-        (bodyJson?.hashCode() ?: System.currentTimeMillis().toInt()),
-        builder.build(),
-      )
+      NotificationManagerCompat.from(this).notify(requestCode, builder.build())
     }
   }
 

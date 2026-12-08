@@ -194,4 +194,39 @@ describe("notificationLinkFromBody", () => {
       notificationLinkFromBody('{"deepLink":"/settings","environmentId":"e","threadId":"t"}'),
     ).toEqual({ kind: "thread", environmentId: "e", threadId: "t" });
   });
+
+  it("parses Android FCM flat, snake_case, alert_path, and nested notification bodies", () => {
+    expect(notificationLinkFromBody('{"environmentId":"env-a","threadId":"thread-1"}')).toEqual({
+      kind: "thread",
+      environmentId: "env-a",
+      threadId: "thread-1",
+    });
+    expect(
+      notificationLinkFromBody(
+        '{"body":"Build finished","environment_id":"env-a","thread_id":"t-2"}',
+      ),
+    ).toEqual({
+      kind: "thread",
+      environmentId: "env-a",
+      threadId: "t-2",
+    });
+    expect(notificationLinkFromBody('{"alert_path":"/threads/env-a/thread-3"}')).toEqual({
+      kind: "thread",
+      environmentId: "env-a",
+      threadId: "thread-3",
+    });
+    expect(
+      notificationLinkFromBody(
+        JSON.stringify({
+          data: JSON.stringify({ deep_link: "snowcode://threads/env-b/thread-4" }),
+        }),
+      ),
+    ).toEqual({
+      kind: "thread",
+      environmentId: "env-b",
+      threadId: "thread-4",
+    });
+    expect(notificationLinkFromBody('{"deepLink":"/threads/env/t?prompt=evil"}')).toBeNull();
+    expect(notificationLinkFromBody("plain notification text")).toBeNull();
+  });
 });

@@ -8,10 +8,11 @@ import {
   type HtmlRenderTheme,
 } from "@t3tools/shared/htmlRender";
 import { msg } from "gt-i18n";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
+import { e2eeFetch, isE2eeOrigin } from "../../connection/e2eeFetch.ts";
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { refreshAssetUrl, useAssetUrlState } from "../../state/assets.ts";
@@ -80,9 +81,37 @@ function HtmlRenderFrame(props: {
   const [generation, setGeneration] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [overflow, setOverflow] = useState(NO_OVERFLOW);
+  const isE2ee = isE2eeOrigin(props.uri);
+  const [e2eeHtml, setE2eeHtml] = useState<{
+    readonly uri: string;
+    readonly html: string;
+  } | null>(null);
   const crashes = useRef(0);
   const post = useRef<PostToPage | null>(null);
   const shownTheme = useRef<HtmlRenderTheme | null>(null);
+  const handleLoadError = useEffectEvent(() => props.onLoadError?.());
+  useEffect(() => {
+    if (!isE2ee) return;
+    const controller = new AbortController();
+    void (async () => {
+      const response = await e2eeFetch(props.uri, { signal: controller.signal });
+      if (!response.ok) throw new Error(`HTML render fetch failed (${response.status}).`);
+      const html = await response.text();
+      if (!controller.signal.aborted) {
+        setE2eeHtml({ uri: props.uri, html });
+      }
+    })().catch(() => {
+      if (!controller.signal.aborted) handleLoadError();
+    });
+    return () => controller.abort();
+  }, [isE2ee, props.uri]);
+  const baseURL = props.uri + htmlRenderThemeFragment(initialTheme);
+  const resolvedHtml = isE2ee && e2eeHtml?.uri === props.uri ? e2eeHtml.html : null;
+  const source = isE2ee
+    ? resolvedHtml === null
+      ? null
+      : { html: resolvedHtml, baseURL }
+    : { url: baseURL };
   useEffect(() => {
     if (shownTheme.current === null || shownTheme.current === theme) return;
     shownTheme.current = theme;
@@ -108,32 +137,35 @@ function HtmlRenderFrame(props: {
       }
       style={props.nested ? undefined : { background: theme.variables["--background"] }}
     >
-      <WebView
-        key={generation}
-        source={{ url: props.uri + htmlRenderThemeFragment(initialTheme) }}
-        layout={{ flex: 1 }}
-        opensLinksExternally
-        nested={props.nested}
-        scrollEnabled={!props.nested || overflow.x || overflow.y}
-        {...(props.nested ? { injectedScript: OVERFLOW_SCRIPT } : {})}
-        onAttach={(send) => {
-          post.current = send;
-          return () => {
-            if (post.current === send) post.current = null;
-          };
-        }}
-        onLoadEnd={() => {
-          setLoaded(true);
-          shownTheme.current = theme;
-          if (theme !== initialTheme) post.current?.(htmlRenderThemeMessage(theme));
-        }}
-        onLoadError={() => props.onLoadError?.()}
-        onTerminate={restart}
-        onMessage={(data) => {
-          const next = props.nested ? readOverflowMessage(data) : null;
-          if (next !== null) setOverflow(next);
-        }}
-      />
+      {source !== null ? (
+        <WebView
+          key={generation}
+          source={source}
+          {...(isE2ee ? { allowedURLs: ["about:blank", "about:srcdoc", baseURL] } : {})}
+          layout={{ flex: 1 }}
+          opensLinksExternally
+          nested={props.nested}
+          scrollEnabled={!props.nested || overflow.x || overflow.y}
+          {...(props.nested ? { injectedScript: OVERFLOW_SCRIPT } : {})}
+          onAttach={(send) => {
+            post.current = send;
+            return () => {
+              if (post.current === send) post.current = null;
+            };
+          }}
+          onLoadEnd={() => {
+            setLoaded(true);
+            shownTheme.current = theme;
+            if (isE2ee || theme !== initialTheme) post.current?.(htmlRenderThemeMessage(theme));
+          }}
+          onLoadError={() => props.onLoadError?.()}
+          onTerminate={restart}
+          onMessage={(data) => {
+            const next = props.nested ? readOverflowMessage(data) : null;
+            if (next !== null) setOverflow(next);
+          }}
+        />
+      ) : null}
       {loaded ? null : (
         <View
           layout={{

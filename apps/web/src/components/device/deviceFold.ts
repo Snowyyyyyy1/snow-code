@@ -3,6 +3,7 @@ import { withDeviceHubQuery } from "@t3tools/client-runtime/state/deviceHubAcces
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 
+import { e2eeFetch } from "~/lib/e2eeFetch";
 import { m } from "~/i18n/messages";
 
 export type AndroidFoldPosture = "closed" | "opened";
@@ -51,7 +52,7 @@ const foldRequest = async (
     `${access.httpBase}/vendor/serve-emu/api/fold?${new URLSearchParams({ device: deviceId })}`,
     access,
   );
-  const response = await fetch(url, {
+  const response = await e2eeFetch(url, {
     method: posture ? "POST" : "GET",
     cache: "no-store",
     credentials: access.credentials ? "include" : "same-origin",

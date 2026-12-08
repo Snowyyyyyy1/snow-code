@@ -113,6 +113,7 @@ const clerkRelyingParty = optionalEnv("T3CODE_MOBILE_CLERK_RELYING_PARTY");
 // Copied thread links on this host open the app; its /.well-known must list the app's identifiers.
 const appLinkHost = optionalEnv("T3CODE_MOBILE_APP_LINK_HOST");
 const otaUrl = optionalEnv("T3CODE_MOBILE_OTA_URL");
+const nativeUpdateUrl = optionalEnv("T3CODE_MOBILE_NATIVE_UPDATE_URL");
 const otaChannel =
   optionalEnv("T3CODE_MOBILE_OTA_CHANNEL") ?? (APP_VARIANT === "production" ? "prod" : APP_VARIANT);
 const otaCodeSigningCertificate = optionalEnv("T3CODE_MOBILE_OTA_CODE_SIGNING_CERTIFICATE");
@@ -510,6 +511,8 @@ const config: ExpoConfig = {
   extra: {
     appVariant: APP_VARIANT,
     iosPersonalTeamBuild: isIosPersonalTeamBuild,
+    otaUrl: otaUrl ?? null,
+    nativeUpdateUrl: nativeUpdateUrl ?? null,
     relay: {
       url: repoEnv.T3CODE_RELAY_URL ?? null,
     },

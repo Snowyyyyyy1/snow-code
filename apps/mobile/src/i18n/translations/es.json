@@ -4216,6 +4216,21 @@
   "53aa3165c34a2082": "Copiar comando",
   "6e01e12de3f3f856": "Esta máquina no puede iniciar hilos sin un proyecto.",
   "94a98eaedcb11fe4": "El servidor no pudo prepararlo.",
+  "3f33a47ae5d9fc6b": ["Actualización obligatoria (", ["version"], ")"],
+  "e47ec53d43df9d87": ["Nueva versión disponible (", ["version"], ")"],
+  "5d579647036a896b": [
+    "La versión instalada (",
+    ["version"],
+    ") es inferior a la mínima compatible. Instala el último paquete de la app para seguir recibiendo actualizaciones."
+  ],
+  "fdf10a480c1e5e2f": "El binario instalado tiene un entorno nativo anterior y ya no puede recibir actualizaciones OTA. Instala el paquete más reciente.",
+  "a7f2f2f8a961b5b1": [
+    "Hay una compilación nativa más reciente (",
+    ["version"],
+    ") lista para instalar."
+  ],
+  "97dcca36e3cc3021": "Descargar actualización",
+  "e821adbeb7085e2f": "Más tarde",
   "00820760aab71c06": "Restablecimiento aplicado. Tus ventanas se han vaciado.",
   "4a026afae5f2ff86": "Ahora mismo no hay nada que restablecer.",
   "31f9b9adac633168": "No quedan créditos de restablecimiento.",
@@ -13711,7 +13726,6 @@
   "2c04f3c4fc32a199": "No se pudo guardar el estado pendiente.",
   "e73066565ec617af": "Descargada, pero no se pudo reiniciar la app.",
   "33ceaf55cd028504": "Se ha descargado una versión nueva que se instala automáticamente la próxima vez que salgas de la app. ¿Instalarla ahora?",
-  "e821adbeb7085e2f": "Más tarde",
   "f6b7dae49b652100": "Instalar ahora",
   "6753deea17e91bf5": "Uso compartido de ChatGPT",
   "6548d89073d94bb4": [

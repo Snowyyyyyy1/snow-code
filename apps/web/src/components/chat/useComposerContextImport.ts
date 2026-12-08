@@ -69,6 +69,7 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import { countPreparingComposerImages } from "./preparingComposerImages";
 import type { QueuedAttachmentContextBinding } from "./composerContextUndo";
 import { matchRestorableQueuedAttachment } from "./queuedMessageEdit";
+import { e2eeFetch } from "~/lib/e2eeFetch";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "~/state/threads";
 
@@ -78,7 +79,7 @@ const isUnreachable = Schema.is(
 
 async function downloadAttachmentBlob(url: string): Promise<Blob | null> {
   try {
-    const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
+    const response = await e2eeFetch(url, { signal: AbortSignal.timeout(60_000) });
     return response.ok ? await response.blob() : null;
   } catch {
     return null;

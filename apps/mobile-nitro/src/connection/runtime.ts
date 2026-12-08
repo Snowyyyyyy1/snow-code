@@ -1,4 +1,5 @@
 import { Connection } from "@t3tools/client-runtime/connection";
+import { E2eeClientKeyStore, makeE2eeClientKeyStore } from "@t3tools/client-runtime/e2ee/key-store";
 import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
 import { PullRequestDiffLoader } from "@t3tools/client-runtime/state/pull-requests";
 import { ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
@@ -12,11 +13,13 @@ import { Platform } from "nitro-ui-core";
 
 import { RELAY_URL } from "../cloud/config.ts";
 import * as Crypto from "../platform/crypto.ts";
+import { nitroE2eeAead } from "../platform/e2eeCrypto.ts";
 import { platformFetch } from "../platform/globals.ts";
 import { t3Platform } from "../platform/native.ts";
 import { markStartupPhase, startupTraceIsActive } from "../platform/startupTrace.ts";
 import * as NitroWebSocket from "../platform/webSocket.ts";
 import * as BackgroundActivity from "./backgroundActivity.ts";
+import { attachE2eeKeyStore } from "./e2eeFetch.ts";
 import * as ConnectionPlatform from "./platform.ts";
 import * as Relay from "./relay.ts";
 import * as ConnectionStorage from "./storage.ts";
@@ -137,9 +140,27 @@ const traceStartupFetch: typeof platformFetch = (input, init) => {
   );
 };
 
+const e2eeKeyStore = makeE2eeClientKeyStore(
+  {
+    getItem: (key) => t3Platform().getSecureItem(key) ?? null,
+    setItem: (key, value) => t3Platform().setSecureItem(key, value),
+    removeItem: (key) => t3Platform().removeSecureItem(key),
+  },
+  nitroE2eeAead,
+);
+attachE2eeKeyStore(e2eeKeyStore, platformFetch);
+const layerE2eeKeyStore = Layer.succeed(E2eeClientKeyStore, e2eeKeyStore);
+
 const layerHost = Layer.mergeAll(
   NitroWebSocket.layer,
-  layerRemoteHttpClient(traceStartupFetch),
+  layerE2eeKeyStore,
+  layerRemoteHttpClient(traceStartupFetch, {
+    e2ee: {
+      resolveKey: e2eeKeyStore.resolveByOrigin,
+      isOriginBound: e2eeKeyStore.isOriginBound,
+      aead: e2eeKeyStore.aead,
+    },
+  }),
   Crypto.layer,
   ConnectionStorage.layer,
   ConnectionPlatform.layer,

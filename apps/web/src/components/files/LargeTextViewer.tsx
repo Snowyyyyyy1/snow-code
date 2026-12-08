@@ -1,6 +1,7 @@
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useEffect, useImperativeHandle, useRef, useState, type RefObject } from "react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { e2eeFetch } from "~/lib/e2eeFetch";
 import { toastManager } from "~/components/ui/toast";
 import { m } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -239,7 +240,7 @@ export default function LargeTextViewer(props: {
         prefix.abort();
         startWorker();
       }, PREFIX_WAIT_MS);
-      void fetch(src, {
+      void e2eeFetch(src, {
         headers: { Range: `bytes=0-${FIRST_SCREEN_BYTES - 1}` },
         cache: "no-store",
         signal: prefix.signal,

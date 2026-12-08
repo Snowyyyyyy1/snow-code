@@ -33,6 +33,7 @@ import { createPortal } from "react-dom";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 
+import { e2eeFetch } from "~/lib/e2eeFetch";
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import ChatMarkdown from "~/components/ChatMarkdown";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
@@ -295,7 +296,7 @@ export function AttachmentFilePreview(props: {
       }
       const response = file
         ? { ok: true, body: file.stream() }
-        : await fetch(url, {
+        : await e2eeFetch(url, {
             signal: controller.signal,
             ...(props.sizeBytes > 0
               ? { headers: { Range: `bytes=0-${FILE_TEXT_PREVIEW_MAX_BYTES}` } }
@@ -326,7 +327,7 @@ export function AttachmentFilePreview(props: {
     if (props.file) return props.file;
     const target = await prepareDownload();
     if (!target) throw new Error(gt`Reconnect to the environment and try again.`);
-    const response = await fetch(target);
+    const response = await e2eeFetch(target);
     if (!response.ok) throw new Error(gt`The file could not be loaded. Try again.`);
     return response.blob();
   };

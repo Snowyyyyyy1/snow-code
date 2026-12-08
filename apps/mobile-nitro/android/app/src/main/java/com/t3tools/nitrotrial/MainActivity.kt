@@ -9,7 +9,6 @@ import com.margelo.nitro.app.t3platform.HybridT3Platform
 import com.margelo.nitro.app.t3uikit.HybridT3UIKit
 import com.margelo.nitro.navigation.AndroidNavigationChrome
 import com.margelo.nitroui.runtime.NitroActivity
-import org.json.JSONObject
 
 class MainActivity : NitroActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -64,6 +63,10 @@ class MainActivity : NitroActivity() {
       clearNavigationIntent()
       return
     }
+    if (HybridT3Platform.handleNotificationIntent(intent)) {
+      clearNavigationIntent()
+      return
+    }
     var consumed = false
     val url = intent.dataString
     if (url != null) {
@@ -80,35 +83,17 @@ class MainActivity : NitroActivity() {
         url.startsWith("t3code://") ||
         url.startsWith("t3code-dev://") ||
         url.startsWith("t3code-preview://") ||
+        url.startsWith("snowcode://") ||
+        url.startsWith("snowcode-dev://") ||
+        url.startsWith("snowcode-preview://") ||
         url.startsWith("https://app.t3.codes")
       ) {
         HybridT3Platform.handleOpenURL(url)
         consumed = true
       }
     }
-    extractNotificationBody(intent)?.let { bodyJson ->
-      HybridT3Platform.handleNotificationResponse(bodyJson)
-      consumed = true
-    }
     if (consumed) {
       clearNavigationIntent()
     }
-  }
-
-  private fun extractNotificationBody(intent: Intent): String? {
-    val explicit = intent.getStringExtra(HybridT3Platform.EXTRA_NOTIFICATION_BODY)
-    if (!explicit.isNullOrBlank()) return explicit
-    val extras = intent.extras ?: return null
-    val rawBody = extras.getString("body")
-    if (!rawBody.isNullOrBlank()) return rawBody
-    val envId = extras.getString("environmentId")
-    val threadId = extras.getString("threadId")
-    val deepLink = extras.getString("deepLink")
-    if (envId.isNullOrBlank() && threadId.isNullOrBlank() && deepLink.isNullOrBlank()) return null
-    return JSONObject().apply {
-      if (!envId.isNullOrBlank()) put("environmentId", envId)
-      if (!threadId.isNullOrBlank()) put("threadId", threadId)
-      if (!deepLink.isNullOrBlank()) put("deepLink", deepLink)
-    }.toString()
   }
 }

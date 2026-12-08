@@ -4206,6 +4206,21 @@
   "53aa3165c34a2082": "Copiar comando",
   "6e01e12de3f3f856": "Esta máquina não pode iniciar threads sem projeto.",
   "94a98eaedcb11fe4": "O servidor não conseguiu prepará-la.",
+  "3f33a47ae5d9fc6b": ["Atualização obrigatória (", ["version"], ")"],
+  "e47ec53d43df9d87": ["Nova versão disponível (", ["version"], ")"],
+  "5d579647036a896b": [
+    "A versão instalada (",
+    ["version"],
+    ") está abaixo da mínima suportada. Instale o pacote mais recente do app para continuar recebendo atualizações."
+  ],
+  "fdf10a480c1e5e2f": "O binário instalado usa um runtime nativo mais antigo e não pode mais receber atualizações OTA. Instale o pacote mais recente.",
+  "a7f2f2f8a961b5b1": [
+    "Uma compilação nativa mais recente (",
+    ["version"],
+    ") está pronta para instalar."
+  ],
+  "97dcca36e3cc3021": "Baixar atualização",
+  "e821adbeb7085e2f": "Depois",
   "00820760aab71c06": "Redefinição aplicada. Suas janelas foram zeradas.",
   "4a026afae5f2ff86": "Nada para redefinir no momento.",
   "31f9b9adac633168": "Nenhum crédito de redefinição restante.",
@@ -13700,7 +13715,6 @@
   "2c04f3c4fc32a199": "Não foi possível salvar o estado pendente.",
   "e73066565ec617af": "Baixado, mas não foi possível reiniciar o app.",
   "33ceaf55cd028504": "Uma nova versão foi baixada e será instalada automaticamente na próxima vez que você sair do app. Instalar agora?",
-  "e821adbeb7085e2f": "Depois",
   "f6b7dae49b652100": "Instalar agora",
   "6753deea17e91bf5": "Uso compartilhado do ChatGPT",
   "6548d89073d94bb4": [

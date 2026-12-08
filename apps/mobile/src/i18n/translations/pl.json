@@ -4356,6 +4356,17 @@
   "53aa3165c34a2082": "Kopiuj polecenie",
   "6e01e12de3f3f856": "Ta maszyna nie może uruchamiać wątków bez projektu.",
   "94a98eaedcb11fe4": "Serwer nie mógł tego przygotować.",
+  "3f33a47ae5d9fc6b": ["Wymagana aktualizacja (", ["version"], ")"],
+  "e47ec53d43df9d87": ["Dostępna nowa wersja aplikacji (", ["version"], ")"],
+  "5d579647036a896b": [
+    "Zainstalowana wersja (",
+    ["version"],
+    ") jest starsza niż minimalna obsługiwana wersja. Zainstaluj najnowszy pakiet aplikacji, aby nadal otrzymywać aktualizacje."
+  ],
+  "fdf10a480c1e5e2f": "Zainstalowana aplikacja korzysta ze starszego natywnego środowiska uruchomieniowego i nie może już odbierać aktualizacji OTA. Zainstaluj najnowszy pakiet.",
+  "a7f2f2f8a961b5b1": ["Nowsza natywna kompilacja (", ["version"], ") jest gotowa do instalacji."],
+  "97dcca36e3cc3021": "Pobierz aktualizację",
+  "e821adbeb7085e2f": "Później",
   "00820760aab71c06": "Zastosowano reset. Twoje okna zostały wyczyszczone.",
   "4a026afae5f2ff86": "Nie ma teraz czego resetować.",
   "31f9b9adac633168": "Brak kredytów resetu.",
@@ -14791,7 +14802,6 @@
   "2c04f3c4fc32a199": "Nie udało się zapisać stanu oczekujących.",
   "e73066565ec617af": "Pobrano, ale nie udało się ponownie uruchomić aplikacji.",
   "33ceaf55cd028504": "Nowa wersja została pobrana i zainstaluje się automatycznie przy następnym wyjściu z aplikacji. Zainstalować ją teraz?",
-  "e821adbeb7085e2f": "Później",
   "f6b7dae49b652100": "Zainstaluj teraz",
   "6753deea17e91bf5": "Udostępnione użycie ChatGPT",
   "6548d89073d94bb4": [
