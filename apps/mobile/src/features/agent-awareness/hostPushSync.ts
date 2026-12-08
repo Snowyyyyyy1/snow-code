@@ -133,6 +133,26 @@ export function makeHostPushSync(deps: {
 
 export type HostLiveActivityPlan = "register" | "disable" | "idle";
 
+export interface DeduplicatableLiveActivity {
+  readonly end: (dismissalPolicy?: "immediate") => Promise<void>;
+}
+
+/**
+ * Keeps only the newest Live Activity instance and immediately ends any older duplicates left
+ * behind by earlier push-to-start deliveries while the phone was locked.
+ */
+export function selectAndDeduplicateLiveActivities<T extends DeduplicatableLiveActivity>(
+  activities: ReadonlyArray<T>,
+): T | null {
+  if (activities.length === 0) return null;
+  if (activities.length > 1) {
+    for (const extra of activities.slice(0, -1)) {
+      void extra.end("immediate").catch(() => undefined);
+    }
+  }
+  return activities[activities.length - 1] ?? null;
+}
+
 export interface HostLiveActivityContext {
   readonly platform: string;
   readonly supportsPush: boolean;

@@ -6,6 +6,7 @@ import {
   hostPushPlan,
   makeHostLiveActivitySync,
   makeHostPushSync,
+  selectAndDeduplicateLiveActivities,
   type HostLiveActivityContext,
   type HostPushContext,
 } from "./hostPushSync";
@@ -190,5 +191,26 @@ describe("makeHostLiveActivitySync", () => {
     expect(calls).toHaveLength(6);
     expect(calls[4]?.input.enabled).toBe(false);
     expect(sync.statuses().size).toBe(0);
+  });
+});
+
+describe("selectAndDeduplicateLiveActivities", () => {
+  it("keeps the newest Live Activity and immediately ends all older duplicates", () => {
+    const ended: Array<string> = [];
+    const makeActivity = (id: string) => ({
+      id,
+      end: (policy?: "immediate") => {
+        ended.push(`${id}:${policy ?? "default"}`);
+        return Promise.resolve();
+      },
+    });
+    const kept = selectAndDeduplicateLiveActivities([
+      makeActivity("act-1"),
+      makeActivity("act-2"),
+      makeActivity("act-3"),
+    ]);
+    expect(kept?.id).toBe("act-3");
+    expect(ended).toEqual(["act-1:immediate", "act-2:immediate"]);
+    expect(selectAndDeduplicateLiveActivities([])).toBeNull();
   });
 });

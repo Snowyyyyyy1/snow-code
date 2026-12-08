@@ -393,4 +393,81 @@ describe("push gateway live activities", () => {
     expect(parsed.deviceGroupsFile).toBe("/var/lib/push-gateway/device-groups.json");
     expect(parsed.liveActivityDevicesFile).toBe("/var/lib/push-gateway/live-activity-devices.json");
   });
+
+  it("sends push-to-start only once while locked without updateToken, and rearms after explicit clear or 30m idle", async () => {
+    const gateway = await startGateway(() => ({ status: 200, reason: null }));
+    await gateway.postPath(PUSH_GATEWAY_LIVE_ACTIVITY_DEVICES_PATH, MBP_TOKEN, {
+      deviceId: "iphone-locked",
+      bundleId: "moe.snw.snowcode",
+      apsEnvironment: "production",
+      enabled: true,
+      pushToStartToken: PUSH_TO_START_TOKEN,
+    });
+
+    // First active state dispatches exactly one `start`.
+    await gateway.postPath(PUSH_GATEWAY_LIVE_ACTIVITY_STATE_PATH, MBP_TOKEN, {
+      environmentId: "env-mbp",
+      threadId: "thread-1",
+      state: threadState({ phase: "running" }),
+    });
+    expect(gateway.sent).toHaveLength(1);
+    expect(parseLiveActivityProps(gateway.sent[0]?.request).event).toBe("start");
+
+    // 5 minutes later with multiple state updates and a brief idle gap: still only 1 `start`.
+    gateway.advanceSeconds(300);
+    await gateway.postPath(PUSH_GATEWAY_LIVE_ACTIVITY_STATE_PATH, MBP_TOKEN, {
+      environmentId: "env-mbp",
+      threadId: "thread-1",
+      state: threadState({ phase: "waiting_for_approval" }),
+    });
+    await gateway.postPath(PUSH_GATEWAY_LIVE_ACTIVITY_STATE_PATH, MBP_TOKEN, {
+      environmentId: "env-mbp",
+      threadId: "thread-1",
+      state: null,
+    });
+    gateway.advanceSeconds(60);
+    await gateway.postPath(PUSH_GATEWAY_LIVE_ACTIVITY_STATE_PATH, MBP_TOKEN, {
+      environmentId: "env-mbp",
+      threadId: "thread-2",
+      state: threadState({ threadId: "thread-2", phase: "running" }),
+    });
+    expect(gateway.sent).toHaveLength(1);
+
+    // Explicit clear from foreground app (`activityId: null, updateToken: null`) rearms `start`.
+    await gateway.postPath(PUSH_GATEWAY_LIVE_ACTIVITY_STATE_PATH, MBP_TOKEN, {
+      environmentId: "env-mbp",
+      threadId: "thread-2",
+      state: null,
+    });
+    await gateway.postPath(PUSH_GATEWAY_LIVE_ACTIVITY_DEVICES_PATH, MBP_TOKEN, {
+      deviceId: "iphone-locked",
+      bundleId: "moe.snw.snowcode",
+      apsEnvironment: "production",
+      enabled: true,
+      activityId: null,
+      updateToken: null,
+    });
+    await gateway.postPath(PUSH_GATEWAY_LIVE_ACTIVITY_STATE_PATH, MBP_TOKEN, {
+      environmentId: "env-mbp",
+      threadId: "thread-3",
+      state: threadState({ threadId: "thread-3", phase: "running" }),
+    });
+    expect(gateway.sent).toHaveLength(2);
+    expect(parseLiveActivityProps(gateway.sent[1]?.request).event).toBe("start");
+
+    // Going completely idle for > 30 minutes also rearms `start` for a brand-new session.
+    await gateway.postPath(PUSH_GATEWAY_LIVE_ACTIVITY_STATE_PATH, MBP_TOKEN, {
+      environmentId: "env-mbp",
+      threadId: "thread-3",
+      state: null,
+    });
+    gateway.advanceSeconds(31 * 60);
+    await gateway.postPath(PUSH_GATEWAY_LIVE_ACTIVITY_STATE_PATH, MBP_TOKEN, {
+      environmentId: "env-mbp",
+      threadId: "thread-4",
+      state: threadState({ threadId: "thread-4", phase: "running" }),
+    });
+    expect(gateway.sent).toHaveLength(3);
+    expect(parseLiveActivityProps(gateway.sent[2]?.request).event).toBe("start");
+  });
 });

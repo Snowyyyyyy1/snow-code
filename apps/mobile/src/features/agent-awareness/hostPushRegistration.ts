@@ -19,6 +19,7 @@ import { supportsAgentAwarenessPush } from "./capabilities";
 import {
   makeHostLiveActivitySync,
   makeHostPushSync,
+  selectAndDeduplicateLiveActivities,
   type HostLiveActivityContext,
   type HostPushContext,
   type HostPushStatus,
@@ -113,7 +114,7 @@ async function readActiveLiveActivityTokens(): Promise<{
   } catch {
     return { activityId: null, updateToken: null };
   }
-  const active = activities[0];
+  const active = selectAndDeduplicateLiveActivities(activities);
   if (!active) return { activityId: null, updateToken: null };
   const activityId = active.getId();
   if (!observedActivityIds.has(activityId)) {
@@ -172,8 +173,8 @@ async function readLiveActivityContext(): Promise<HostLiveActivityContext> {
           apsEnvironment: resolveApsEnvironment(Constants.expoConfig?.extra?.appVariant),
           enabled: !cloudLinked && enabled,
           ...(latestPushToStartToken ? { pushToStartToken: latestPushToStartToken } : {}),
-          ...(active.activityId ? { activityId: active.activityId } : {}),
-          ...(active.updateToken ? { updateToken: active.updateToken } : {}),
+          activityId: active.activityId,
+          updateToken: active.updateToken,
         }
       : null,
   };

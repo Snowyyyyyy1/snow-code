@@ -21,7 +21,8 @@ import type { GatewayHost } from "./config.ts";
 export const DEFAULT_RUNNING_STATE_TTL_MS = 10 * 60 * 1_000;
 export const DEFAULT_WAITING_STATE_TTL_MS = 30 * 60 * 1_000;
 export const DEFAULT_TERMINAL_STATE_TTL_MS = 5 * 60 * 1_000;
-const START_COOLDOWN_MS = 2 * 60 * 1_000;
+// Only allow a fresh push-to-start without an updateToken after 30m of full-group idle (past 10m stale-date).
+const START_REARM_AFTER_IDLE_MS = 30 * 60 * 1_000;
 const MAX_ACTIVITY_ROWS = 5;
 const MAX_SUMMARY_TEXT_LENGTH = 120;
 const MAX_STATUS_TEXT_LENGTH = 40;
@@ -261,6 +262,7 @@ export function createLiveActivityHub(options: LiveActivityHubOptions) {
   // group -> hostName -> threadKey -> StoredThreadState
   const groupHosts = new Map<string, Map<string, Map<string, StoredThreadState>>>();
   const startDispatchedAt = new Map<string, number>();
+  const idleSinceByDevice = new Map<string, number>();
   const lastDeliveredSignature = new Map<string, string>();
 
   const pruneGroup = (group: string, currentMs: number): boolean => {
@@ -330,9 +332,11 @@ export function createLiveActivityHub(options: LiveActivityHubOptions) {
         if (tokenKind === "update" && latest.updateToken === token) {
           options.devices.upsert({ ...latest, activityId: null, updateToken: null });
           startDispatchedAt.delete(device.deviceId);
+          idleSinceByDevice.delete(device.deviceId);
         } else if (tokenKind === "pushToStart" && latest.pushToStartToken === token) {
           options.devices.upsert({ ...latest, pushToStartToken: null });
           startDispatchedAt.delete(device.deviceId);
+          idleSinceByDevice.delete(device.deviceId);
         }
       }
     }
@@ -350,6 +354,7 @@ export function createLiveActivityHub(options: LiveActivityHubOptions) {
     if (isActive) {
       const signature = JSON.stringify(aggregate);
       if (device.updateToken) {
+        idleSinceByDevice.delete(device.deviceId);
         if (
           lastDeliveredSignature.get(device.deviceId) ===
           `update:${device.updateToken}:${signature}`
@@ -370,9 +375,14 @@ export function createLiveActivityHub(options: LiveActivityHubOptions) {
         return ok;
       }
       if (device.pushToStartToken) {
-        const lastStart = startDispatchedAt.get(device.deviceId);
-        if (lastStart !== undefined && currentMs - lastStart < START_COOLDOWN_MS) {
-          return false;
+        if (startDispatchedAt.has(device.deviceId)) {
+          const idleSince = idleSinceByDevice.get(device.deviceId);
+          if (idleSince === undefined || currentMs - idleSince < START_REARM_AFTER_IDLE_MS) {
+            idleSinceByDevice.delete(device.deviceId);
+            return false;
+          }
+          startDispatchedAt.delete(device.deviceId);
+          idleSinceByDevice.delete(device.deviceId);
         }
         const ok = await sendToDevice(
           device,
@@ -384,6 +394,7 @@ export function createLiveActivityHub(options: LiveActivityHubOptions) {
         );
         if (ok) {
           startDispatchedAt.set(device.deviceId, currentMs);
+          idleSinceByDevice.delete(device.deviceId);
           lastDeliveredSignature.set(
             device.deviceId,
             `start:${device.pushToStartToken}:${signature}`,
@@ -395,11 +406,15 @@ export function createLiveActivityHub(options: LiveActivityHubOptions) {
     }
 
     // All hosts in the group are idle.
-    startDispatchedAt.delete(device.deviceId);
     if (!device.updateToken) {
+      if (startDispatchedAt.has(device.deviceId) && !idleSinceByDevice.has(device.deviceId)) {
+        idleSinceByDevice.set(device.deviceId, currentMs);
+      }
       lastDeliveredSignature.delete(device.deviceId);
       return false;
     }
+    startDispatchedAt.delete(device.deviceId);
+    idleSinceByDevice.delete(device.deviceId);
     const ok = await sendToDevice(
       device,
       "end",
@@ -462,6 +477,7 @@ export function createLiveActivityHub(options: LiveActivityHubOptions) {
       }
       options.devices.delete(request.deviceId);
       startDispatchedAt.delete(request.deviceId);
+      idleSinceByDevice.delete(request.deviceId);
       lastDeliveredSignature.delete(request.deviceId);
       return { ok: true };
     }
@@ -494,8 +510,10 @@ export function createLiveActivityHub(options: LiveActivityHubOptions) {
 
     const updateTokenChanged =
       nextUpdateToken !== null && nextUpdateToken !== (existing?.updateToken ?? null);
-    if (updateTokenChanged) {
+    const activityExplicitlyCleared = request.activityId === null || request.updateToken === null;
+    if (updateTokenChanged || activityExplicitlyCleared) {
       startDispatchedAt.delete(request.deviceId);
+      idleSinceByDevice.delete(request.deviceId);
       lastDeliveredSignature.delete(request.deviceId);
     }
 
