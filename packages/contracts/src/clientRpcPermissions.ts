@@ -97,6 +97,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // A client that can read threads may ask to hear when they need attention.
   [WS_METHODS.directPushRegisterDevice]: AuthOrchestrationReadScope,
   [WS_METHODS.directPushUnregisterDevice]: AuthOrchestrationReadScope,
+  [WS_METHODS.directPushRegisterLiveActivity]: AuthOrchestrationReadScope,
   // A bot's persona and rules are settings that every thread bound to it runs under.
   [WS_METHODS.botsCreate]: AuthSettingsWriteScope,
   [WS_METHODS.botsUpdate]: AuthSettingsWriteScope,

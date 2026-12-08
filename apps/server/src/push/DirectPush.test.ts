@@ -280,4 +280,58 @@ describe("DirectPush", () => {
       assert.deepEqual(harness.storedDevices(), []);
     }).pipe(Effect.provide(harness.layer));
   });
+
+  it.effect(
+    "forwards Live Activity tokens, reports real-time thread states, and heartbeats active threads",
+    () => {
+      const harness = makeHarness({ respond: delivered });
+      const pushToStartToken = "11".repeat(40);
+      const updateToken = "22".repeat(40);
+      return Effect.gen(function* () {
+        const push = yield* DirectPush.DirectPush;
+        assert.deepEqual(
+          yield* push.registerLiveActivity({
+            deviceId: "iphone-la",
+            bundleId: "moe.snw.snowcode",
+            apsEnvironment: "production",
+            enabled: true,
+            pushToStartToken,
+            activityId: "act-1",
+            updateToken,
+          }),
+          { delivery: "ready" },
+        );
+        assert.isTrue(yield* push.isActive);
+        assert.equal(harness.sent[0]?.url, "https://push.example/v1/live-activities/devices");
+
+        yield* push.publish(THREAD_ID, state("running"));
+        assert.equal(harness.sent[1]?.url, "https://push.example/v1/live-activities/state");
+
+        // Identical state is deduplicated.
+        yield* push.publish(THREAD_ID, state("running"));
+        assert.equal(harness.sent.length, 2);
+
+        // Heartbeat refreshes active non-terminal threads at the gateway.
+        yield* push.heartbeat;
+        assert.equal(harness.sent.length, 3);
+        assert.equal(harness.sent[2]?.url, "https://push.example/v1/live-activities/state");
+
+        // Completing clears it from active heartbeat set and reports terminal state.
+        yield* push.publish(THREAD_ID, state("completed"));
+        assert.equal(harness.sent.length, 4);
+        yield* push.heartbeat;
+        assert.equal(harness.sent.length, 4);
+
+        // Disabling Live Activity removes local state and notifies gateway.
+        yield* push.registerLiveActivity({
+          deviceId: "iphone-la",
+          bundleId: "moe.snw.snowcode",
+          apsEnvironment: "production",
+          enabled: false,
+        });
+        assert.isFalse(yield* push.isActive);
+        assert.equal(harness.sent[4]?.url, "https://push.example/v1/live-activities/devices");
+      }).pipe(Effect.provide(harness.layer));
+    },
+  );
 });

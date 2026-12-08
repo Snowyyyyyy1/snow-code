@@ -524,6 +524,7 @@ import {
   DirectPushError,
   DirectPushRegisterDeviceInput,
   DirectPushRegisterDeviceResult,
+  DirectPushRegisterLiveActivityInput,
   DirectPushUnregisterDeviceInput,
 } from "./directPush.ts";
 import {
@@ -760,6 +761,7 @@ export const WS_METHODS = {
   todosRestore: "todos.restore",
   directPushRegisterDevice: "directPush.registerDevice",
   directPushUnregisterDevice: "directPush.unregisterDevice",
+  directPushRegisterLiveActivity: "directPush.registerLiveActivity",
   botsList: "bots.list",
   botsSubscribe: "bots.subscribe",
   botsGet: "bots.get",
@@ -2759,6 +2761,12 @@ const WsDirectPushUnregisterDeviceRpc = Rpc.make(WS_METHODS.directPushUnregister
   error: Schema.Union([DirectPushError, EnvironmentAuthorizationError]),
 });
 
+const WsDirectPushRegisterLiveActivityRpc = Rpc.make(WS_METHODS.directPushRegisterLiveActivity, {
+  payload: DirectPushRegisterLiveActivityInput,
+  success: DirectPushRegisterDeviceResult,
+  error: Schema.Union([DirectPushError, EnvironmentAuthorizationError]),
+});
+
 const WsGuestShareCreateRpc = Rpc.make(WS_METHODS.guestShareCreate, {
   payload: GuestShareCreateInput,
   success: GuestShareCreateResult,
@@ -3038,6 +3046,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsTodosRestoreRpc,
   WsDirectPushRegisterDeviceRpc,
   WsDirectPushUnregisterDeviceRpc,
+  WsDirectPushRegisterLiveActivityRpc,
   WsBotsListRpc,
   WsBotsSubscribeRpc,
   WsBotsGetRpc,

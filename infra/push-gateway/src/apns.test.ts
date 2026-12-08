@@ -7,8 +7,10 @@ import {
   APNS_PROVIDER_TOKEN_TTL_SECONDS,
   classifyApnsResponse,
   makeApnsAlertRequest,
+  makeApnsLiveActivityRequest,
   makeApnsProviderTokenCache,
   signApnsProviderToken,
+  type LiveActivityAggregateState,
 } from "./apns.ts";
 
 const { privateKey, publicKey } = NodeCrypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
@@ -98,5 +100,138 @@ describe("APNs response classification", () => {
       "refresh-token",
     );
     expect(classifyApnsResponse({ status: 429, reason: "TooManyRequests" })).toBe("failed");
+  });
+});
+
+const sampleAggregate = (
+  overrides: Partial<LiveActivityAggregateState> = {},
+): LiveActivityAggregateState => ({
+  title: "Snow Code",
+  subtitle: "Agent work in progress",
+  activeCount: 1,
+  updatedAt: "2026-12-08T00:00:00.000Z",
+  activities: [
+    {
+      environmentId: "env-mbp",
+      threadId: "thread-1",
+      projectTitle: "Snow Code",
+      threadTitle: "Fix Live Activity",
+      modelTitle: "claude-opus",
+      phase: "running",
+      status: "Working",
+      updatedAt: "2026-12-08T00:00:00.000Z",
+      deepLink: "/threads/env-mbp/thread-1",
+    },
+  ],
+  ...overrides,
+});
+
+describe("APNs Live Activity request", () => {
+  it("builds start, update, and end payloads matching expo-widgets LiveActivityAttributes", () => {
+    const token = "cd".repeat(40);
+    const start = makeApnsLiveActivityRequest({
+      token,
+      bundleId: "moe.snw.snowcode",
+      providerToken: "provider-token",
+      event: "start",
+      nowEpochSeconds: 1_800_000_000,
+      state: sampleAggregate(),
+    });
+    expect(start.path).toBe(`/3/device/${token}`);
+    expect(start.headers).toEqual({
+      authorization: "bearer provider-token",
+      "apns-push-type": "liveactivity",
+      "apns-priority": "10",
+      "apns-topic": "moe.snw.snowcode.push-type.liveactivity",
+      "content-type": "application/json",
+    });
+    const startBody = JSON.parse(start.body) as { aps: Record<string, unknown> };
+    expect(startBody.aps.event).toBe("start");
+    expect(startBody.aps["attributes-type"]).toBe("LiveActivityAttributes");
+    expect(startBody.aps.attributes).toEqual({});
+    expect(startBody.aps["stale-date"]).toBe(1_800_000_600);
+    expect(startBody.aps["content-state"]).toEqual({
+      name: "AgentActivity",
+      props: JSON.stringify(sampleAggregate()),
+    });
+
+    const routineUpdate = makeApnsLiveActivityRequest({
+      token,
+      bundleId: "moe.snw.snowcode",
+      providerToken: "provider-token",
+      event: "update",
+      nowEpochSeconds: 1_800_000_010,
+      state: sampleAggregate(),
+    });
+    expect(routineUpdate.headers["apns-priority"]).toBe("5");
+
+    const urgentUpdate = makeApnsLiveActivityRequest({
+      token,
+      bundleId: "moe.snw.snowcode",
+      providerToken: "provider-token",
+      event: "update",
+      nowEpochSeconds: 1_800_000_020,
+      state: sampleAggregate({
+        activities: [
+          {
+            ...sampleAggregate().activities[0]!,
+            phase: "waiting_for_approval",
+            status: "Approval",
+          },
+        ],
+      }),
+    });
+    expect(urgentUpdate.headers["apns-priority"]).toBe("10");
+
+    const endWithState = makeApnsLiveActivityRequest({
+      token,
+      bundleId: "moe.snw.snowcode",
+      providerToken: "provider-token",
+      event: "end",
+      nowEpochSeconds: 1_800_000_030,
+      state: sampleAggregate({ activeCount: 0, subtitle: "Agent work completed" }),
+    });
+    const endBody = JSON.parse(endWithState.body) as { aps: Record<string, unknown> };
+    expect(endBody.aps.event).toBe("end");
+    expect(endBody.aps["dismissal-date"]).toBe(1_800_000_330);
+    expect(endBody.aps["content-state"]).toBeDefined();
+
+    const contentlessEnd = makeApnsLiveActivityRequest({
+      token,
+      bundleId: "moe.snw.snowcode",
+      providerToken: "provider-token",
+      event: "end",
+      nowEpochSeconds: 1_800_000_040,
+      state: null,
+    });
+    const contentlessBody = JSON.parse(contentlessEnd.body) as { aps: Record<string, unknown> };
+    expect(contentlessBody.aps["dismissal-date"]).toBe(1_800_000_055);
+    expect(contentlessBody.aps["content-state"]).toBeUndefined();
+  });
+
+  it("fits oversized multibyte Live Activity payloads within the 4 KB APNs limit", () => {
+    const longRow = (index: number) => ({
+      environmentId: `env-${index}`,
+      threadId: `thread-${index}`,
+      projectTitle: "项目标题".repeat(80),
+      threadTitle: "超长线程标题测试".repeat(80),
+      modelTitle: "claude-opus-ultra-long".repeat(20),
+      phase: "running" as const,
+      status: "Working",
+      updatedAt: "2026-12-08T00:00:00.000Z",
+      deepLink: `/threads/env-${index}/thread-${index}`,
+    });
+    const request = makeApnsLiveActivityRequest({
+      token: "ef".repeat(40),
+      bundleId: "moe.snw.snowcode",
+      providerToken: "provider-token",
+      event: "update",
+      nowEpochSeconds: 1_800_000_000,
+      state: sampleAggregate({
+        activeCount: 5,
+        activities: [0, 1, 2, 3, 4].map(longRow),
+      }),
+    });
+    expect(Buffer.byteLength(request.body, "utf8")).toBeLessThanOrEqual(4_096);
   });
 });

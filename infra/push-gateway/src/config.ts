@@ -26,6 +26,8 @@ export const PushGatewayConfigFile = Schema.Struct({
   bundleIds: Schema.Array(Schema.NonEmptyString).check(Schema.isMinLength(1)),
   /** Which trust group owns each phone. Omitted means `device-groups.json` beside the config file. */
   deviceGroupsFile: Schema.optionalKey(Schema.NonEmptyString),
+  /** Live Activity device tokens per trust group. Omitted means `live-activity-devices.json` beside the config file. */
+  liveActivityDevicesFile: Schema.optionalKey(Schema.NonEmptyString),
   /** Each host belongs to one trust group; hosts of one group share that group's phones. */
   hosts: Schema.Array(Schema.Struct({ name: Label, group: Label, tokenSha256: Sha256Hex })),
 });
@@ -44,6 +46,7 @@ export interface GatewayConfig {
   readonly apnsKey: ApnsAuthKey;
   readonly bundleIds: ReadonlySet<string>;
   readonly deviceGroupsFile: string;
+  readonly liveActivityDevicesFile: string;
   readonly hosts: ReadonlyArray<GatewayHost>;
 }
 
@@ -76,6 +79,7 @@ export function parseGatewayConfig(
     },
     bundleIds: new Set(file.bundleIds),
     deviceGroupsFile: resolve(file.deviceGroupsFile ?? "device-groups.json"),
+    liveActivityDevicesFile: resolve(file.liveActivityDevicesFile ?? "live-activity-devices.json"),
     hosts: file.hosts.map((host) => ({
       name: host.name,
       group: host.group,

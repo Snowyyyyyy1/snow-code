@@ -9,8 +9,8 @@ import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 export const DirectPushApsEnvironment = Schema.Literals(["sandbox", "production"]);
 export type DirectPushApsEnvironment = typeof DirectPushApsEnvironment.Type;
 
-/** An APNs device token is 32 or more bytes, sent as hex. */
-export const DirectPushDeviceToken = Schema.String.check(Schema.isPattern(/^[0-9a-fA-F]{64,200}$/));
+/** An APNs device or Live Activity token is 32+ bytes, sent as hex (Live Activity tokens can exceed 100 bytes). */
+export const DirectPushDeviceToken = Schema.String.check(Schema.isPattern(/^[0-9a-fA-F]{64,512}$/));
 
 export const DirectPushRegisterDeviceInput = Schema.Struct({
   deviceId: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
@@ -21,6 +21,17 @@ export const DirectPushRegisterDeviceInput = Schema.Struct({
   apsEnvironment: DirectPushApsEnvironment,
 });
 export type DirectPushRegisterDeviceInput = typeof DirectPushRegisterDeviceInput.Type;
+
+export const DirectPushRegisterLiveActivityInput = Schema.Struct({
+  deviceId: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+  bundleId: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  apsEnvironment: DirectPushApsEnvironment,
+  enabled: Schema.Boolean,
+  pushToStartToken: Schema.optional(Schema.NullOr(DirectPushDeviceToken)),
+  activityId: Schema.optional(Schema.NullOr(TrimmedNonEmptyString.check(Schema.isMaxLength(128)))),
+  updateToken: Schema.optional(Schema.NullOr(DirectPushDeviceToken)),
+});
+export type DirectPushRegisterLiveActivityInput = typeof DirectPushRegisterLiveActivityInput.Type;
 
 /** `missing-credentials`: the host keeps the device but has no APNs Auth Key to send with. */
 export const DirectPushRegisterDeviceResult = Schema.Struct({

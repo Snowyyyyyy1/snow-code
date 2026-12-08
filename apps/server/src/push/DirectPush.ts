@@ -3,11 +3,15 @@ import {
   DirectPushApsEnvironment,
   DirectPushError,
   PUSH_GATEWAY_ALERTS_PATH,
+  PUSH_GATEWAY_LIVE_ACTIVITY_DEVICES_PATH,
+  PUSH_GATEWAY_LIVE_ACTIVITY_STATE_PATH,
   PushGatewayAlertResult,
   type DirectPushRegisterDeviceInput,
   type DirectPushRegisterDeviceResult,
+  type DirectPushRegisterLiveActivityInput,
   type DirectPushUnregisterDeviceInput,
   type PushGatewayAlert,
+  type PushGatewayLiveActivityThreadState,
   type ThreadId,
 } from "@t3tools/contracts";
 import type { RelayAgentActivityState } from "@t3tools/contracts/relay";
@@ -35,6 +39,7 @@ import { directPushAlertFor } from "./directPushAlerts.ts";
 export const PUSH_GATEWAY_URL_SECRET = "push-gateway-url";
 export const PUSH_GATEWAY_TOKEN_SECRET = "push-gateway-token";
 const DEVICES_SECRET = "direct-push-devices";
+const LIVE_ACTIVITY_DEVICES_SECRET = "direct-push-live-activities";
 
 // A gateway configured while the server runs is picked up on the next registration, or after this long.
 const CREDENTIALS_RECHECK_MS = 60_000;
@@ -45,6 +50,8 @@ const GATEWAY_CONNECT_RETRIES = 2;
 
 interface PushGateway {
   readonly alertsUrl: string;
+  readonly liveActivityDevicesUrl: string;
+  readonly liveActivityStateUrl: string;
   readonly token: string;
 }
 
@@ -69,9 +76,50 @@ const StoredDevicesJson = Schema.fromJsonString(Schema.Array(StoredDevice));
 const decodeStoredDevices = Schema.decodeUnknownOption(StoredDevicesJson);
 const encodeStoredDevices = Schema.encodeSync(StoredDevicesJson);
 
+const StoredLiveActivityDevice = Schema.Struct({
+  deviceId: Schema.String,
+  bundleId: Schema.String,
+  apsEnvironment: DirectPushApsEnvironment,
+  pushToStartToken: Schema.NullOr(Schema.String),
+  activityId: Schema.NullOr(Schema.String),
+  updateToken: Schema.NullOr(Schema.String),
+});
+type StoredLiveActivityDevice = typeof StoredLiveActivityDevice.Type;
+const StoredLiveActivityDevicesJson = Schema.fromJsonString(Schema.Array(StoredLiveActivityDevice));
+const decodeStoredLiveActivityDevices = Schema.decodeUnknownOption(StoredLiveActivityDevicesJson);
+const encodeStoredLiveActivityDevices = Schema.encodeSync(StoredLiveActivityDevicesJson);
+
+function toGatewayThreadState(state: RelayAgentActivityState): PushGatewayLiveActivityThreadState {
+  return {
+    environmentId: state.environmentId,
+    threadId: state.threadId,
+    projectTitle: state.projectTitle,
+    threadTitle: state.threadTitle,
+    modelTitle: state.modelTitle,
+    phase: state.phase,
+    headline: state.headline,
+    updatedAt: state.updatedAt,
+    deepLink: state.deepLink,
+  };
+}
+
+function liveActivityStateSignature(state: RelayAgentActivityState | null): string {
+  if (state === null) return "null";
+  return JSON.stringify({
+    environmentId: state.environmentId,
+    projectTitle: state.projectTitle,
+    threadTitle: state.threadTitle,
+    modelTitle: state.modelTitle,
+    phase: state.phase,
+    headline: state.headline,
+    deepLink: state.deepLink,
+  });
+}
+
 /**
  * The host-side sender for phones without a T3 account. AgentAwarenessRelay hands it every thread
- * state it publishes; this service turns phase changes into APNs alerts for the registered phones.
+ * state it publishes; this service turns phase changes into APNs alerts and Live Activity updates
+ * for registered phones via the configured push gateway.
  */
 export class DirectPush extends Context.Service<
   DirectPush,
@@ -82,12 +130,17 @@ export class DirectPush extends Context.Service<
     readonly unregisterDevice: (
       input: DirectPushUnregisterDeviceInput,
     ) => Effect.Effect<void, DirectPushError>;
-    /** Whether a publish could reach a phone: a device is registered and the gateway is configured. */
+    readonly registerLiveActivity: (
+      input: DirectPushRegisterLiveActivityInput,
+    ) => Effect.Effect<DirectPushRegisterDeviceResult, DirectPushError>;
+    /** Whether a publish could reach a phone: a device or Live Activity is registered and the gateway is configured. */
     readonly isActive: Effect.Effect<boolean>;
     readonly publish: (
       threadId: ThreadId,
       state: RelayAgentActivityState | null,
     ) => Effect.Effect<void>;
+    /** Refreshes active threads at the gateway so long-running work stays within its host TTL. */
+    readonly heartbeat: Effect.Effect<void>;
   }
 >()("t3/push/DirectPush") {}
 
@@ -98,8 +151,12 @@ const make = Effect.gen(function* () {
   const bots = yield* BotStore.BotStore;
   const registryLock = yield* Semaphore.make(1);
   const lastPhaseByThread = new Map<ThreadId, RelayAgentActivityState["phase"] | null>();
+  const lastLiveActivitySigByThread = new Map<ThreadId, string>();
+  const environmentIdByThread = new Map<ThreadId, string>();
+  const activeLiveActivityThreads = new Map<ThreadId, RelayAgentActivityState>();
 
   let devices: ReadonlyArray<StoredDevice> | null = null;
+  let liveActivityDevices: ReadonlyArray<StoredLiveActivityDevice> | null = null;
   let gateway: PushGateway | null = null;
   let gatewayCheckedAt = Number.NEGATIVE_INFINITY;
 
@@ -124,7 +181,15 @@ const make = Effect.gen(function* () {
     const alertsUrl = URL.canParse(PUSH_GATEWAY_ALERTS_PATH, origin)
       ? new URL(PUSH_GATEWAY_ALERTS_PATH, origin).href
       : null;
-    gateway = alertsUrl !== null && token ? { alertsUrl, token } : null;
+    gateway =
+      alertsUrl !== null && token
+        ? {
+            alertsUrl,
+            liveActivityDevicesUrl: new URL(PUSH_GATEWAY_LIVE_ACTIVITY_DEVICES_PATH, origin).href,
+            liveActivityStateUrl: new URL(PUSH_GATEWAY_LIVE_ACTIVITY_STATE_PATH, origin).href,
+            token,
+          }
+        : null;
     return gateway;
   });
 
@@ -168,6 +233,83 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  const loadLiveActivityDevices = Effect.gen(function* () {
+    if (liveActivityDevices !== null) return liveActivityDevices;
+    const stored = yield* secrets.get(LIVE_ACTIVITY_DEVICES_SECRET).pipe(
+      Effect.map((bytes) =>
+        Option.isSome(bytes)
+          ? Option.getOrElse(
+              decodeStoredLiveActivityDevices(new TextDecoder().decode(bytes.value)),
+              () => [] as ReadonlyArray<StoredLiveActivityDevice>,
+            )
+          : [],
+      ),
+      Effect.mapError((cause) => new DirectPushError({ reason: "persistence", cause })),
+    );
+    liveActivityDevices = stored;
+    return stored;
+  });
+
+  const saveLiveActivityDevices = (next: ReadonlyArray<StoredLiveActivityDevice>) =>
+    (next.length === 0
+      ? secrets.remove(LIVE_ACTIVITY_DEVICES_SECRET)
+      : secrets.set(
+          LIVE_ACTIVITY_DEVICES_SECRET,
+          new TextEncoder().encode(encodeStoredLiveActivityDevices(next)),
+        )
+    ).pipe(
+      Effect.mapError((cause) => new DirectPushError({ reason: "persistence", cause })),
+      Effect.tap(() =>
+        Effect.sync(() => {
+          liveActivityDevices = next;
+        }),
+      ),
+    );
+
+  const updateLiveActivityDevices = (
+    change: (
+      current: ReadonlyArray<StoredLiveActivityDevice>,
+    ) => ReadonlyArray<StoredLiveActivityDevice>,
+  ) =>
+    registryLock.withPermit(
+      Effect.gen(function* () {
+        const current = yield* loadLiveActivityDevices;
+        yield* saveLiveActivityDevices(change(current));
+      }),
+    );
+
+  const postGatewayJson = Effect.fnUntraced(
+    function* (url: string, token: string, payload: unknown) {
+      const response = yield* httpClient
+        .execute(
+          HttpClientRequest.post(url).pipe(
+            HttpClientRequest.bearerToken(token),
+            HttpClientRequest.bodyJsonUnsafe(payload),
+          ),
+        )
+        .pipe(
+          Effect.retry({ schedule: GATEWAY_CONNECT_RETRY, times: GATEWAY_CONNECT_RETRIES }),
+          Effect.mapError(
+            (cause) =>
+              new PushGatewayRequestError({
+                detail: "The push gateway could not be reached.",
+                cause,
+              }),
+          ),
+        );
+      if (response.status < 200 || response.status >= 300) {
+        return yield* new PushGatewayRequestError({
+          detail: `The push gateway answered ${response.status}.`,
+        });
+      }
+    },
+    Effect.timeoutOrElse({
+      duration: GATEWAY_REQUEST_TIMEOUT,
+      orElse: () =>
+        Effect.fail(new PushGatewayRequestError({ detail: "The push gateway did not answer." })),
+    }),
+  );
+
   const registerDevice: DirectPush["Service"]["registerDevice"] = Effect.fn(
     "DirectPush.registerDevice",
   )(function* (input) {
@@ -195,9 +337,59 @@ const make = Effect.gen(function* () {
     yield* updateDevices((current) => current.filter((entry) => entry.deviceId !== input.deviceId));
   });
 
+  const registerLiveActivity: DirectPush["Service"]["registerLiveActivity"] = Effect.fn(
+    "DirectPush.registerLiveActivity",
+  )(function* (input) {
+    yield* updateLiveActivityDevices((current) => {
+      const existing = current.find((entry) => entry.deviceId === input.deviceId);
+      const others = current.filter((entry) => entry.deviceId !== input.deviceId);
+      if (!input.enabled) return others;
+      const pushToStartToken =
+        input.pushToStartToken === undefined
+          ? (existing?.pushToStartToken ?? null)
+          : input.pushToStartToken === null
+            ? null
+            : input.pushToStartToken.toLowerCase();
+      const activityId =
+        input.activityId === undefined ? (existing?.activityId ?? null) : input.activityId;
+      const updateToken =
+        input.updateToken === undefined
+          ? (existing?.updateToken ?? null)
+          : input.updateToken === null
+            ? null
+            : input.updateToken.toLowerCase();
+      return [
+        ...others,
+        {
+          deviceId: input.deviceId,
+          bundleId: input.bundleId,
+          apsEnvironment: input.apsEnvironment,
+          pushToStartToken,
+          activityId,
+          updateToken,
+        },
+      ];
+    });
+    const configured = yield* loadGateway(true);
+    if (configured !== null) {
+      yield* postGatewayJson(configured.liveActivityDevicesUrl, configured.token, input).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("direct push live activity registration failed", {
+            deviceId: input.deviceId,
+            error: error.message,
+          }),
+        ),
+      );
+    }
+    return { delivery: configured === null ? "missing-credentials" : "ready" } as const;
+  });
+
   const isActive: DirectPush["Service"]["isActive"] = Effect.gen(function* () {
-    const registered = yield* loadDevices.pipe(Effect.orElseSucceed(() => []));
-    if (registered.length === 0) return false;
+    const [registered, liveActivities] = yield* Effect.all([
+      loadDevices.pipe(Effect.orElseSucceed(() => [])),
+      loadLiveActivityDevices.pipe(Effect.orElseSucceed(() => [])),
+    ]);
+    if (registered.length === 0 && liveActivities.length === 0) return false;
     return (yield* loadGateway(false)) !== null;
   });
 
@@ -317,8 +509,86 @@ const make = Effect.gen(function* () {
     return directPushAlertFor({ ...alertInput, botName, replyText });
   });
 
+  const reportLiveActivityState = Effect.fnUntraced(function* (
+    target: PushGateway,
+    threadId: ThreadId,
+    state: RelayAgentActivityState | null,
+  ) {
+    const signature = liveActivityStateSignature(state);
+    if (lastLiveActivitySigByThread.get(threadId) === signature) return;
+    if (state !== null) {
+      environmentIdByThread.set(threadId, state.environmentId);
+      if (state.phase === "completed" || state.phase === "failed") {
+        activeLiveActivityThreads.delete(threadId);
+      } else {
+        activeLiveActivityThreads.set(threadId, state);
+      }
+      lastLiveActivitySigByThread.set(threadId, signature);
+      yield* postGatewayJson(target.liveActivityStateUrl, target.token, {
+        environmentId: state.environmentId,
+        threadId,
+        state: toGatewayThreadState(state),
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("direct push live activity state report failed", {
+            threadId,
+            error: error.message,
+          }),
+        ),
+      );
+      return;
+    }
+    activeLiveActivityThreads.delete(threadId);
+    const environmentId = environmentIdByThread.get(threadId);
+    if (environmentId === undefined) return;
+    environmentIdByThread.delete(threadId);
+    lastLiveActivitySigByThread.set(threadId, signature);
+    yield* postGatewayJson(target.liveActivityStateUrl, target.token, {
+      environmentId,
+      threadId,
+      state: null,
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("direct push live activity state clear failed", {
+          threadId,
+          error: error.message,
+        }),
+      ),
+    );
+  });
+
+  const heartbeat: DirectPush["Service"]["heartbeat"] = Effect.gen(function* () {
+    if (activeLiveActivityThreads.size === 0) return;
+    const target = yield* loadGateway(false);
+    const liveActivities = yield* loadLiveActivityDevices.pipe(Effect.orElseSucceed(() => []));
+    if (target === null || liveActivities.length === 0) return;
+    yield* Effect.forEach(
+      [...activeLiveActivityThreads.entries()],
+      ([threadId, state]) =>
+        postGatewayJson(target.liveActivityStateUrl, target.token, {
+          environmentId: state.environmentId,
+          threadId,
+          state: toGatewayThreadState(state),
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("direct push live activity heartbeat failed", {
+              threadId,
+              error: error.message,
+            }),
+          ),
+        ),
+      { concurrency: 4, discard: true },
+    );
+  }).pipe(Effect.withSpan("DirectPush.heartbeat"));
+
   const publish: DirectPush["Service"]["publish"] = Effect.fn("DirectPush.publish")(
     function* (threadId, state) {
+      const target = yield* loadGateway(false);
+      const liveActivities = yield* loadLiveActivityDevices.pipe(Effect.orElseSucceed(() => []));
+      if (target !== null && liveActivities.length > 0) {
+        yield* reportLiveActivityState(target, threadId, state);
+      }
+
       const previousPhase = lastPhaseByThread.has(threadId)
         ? (lastPhaseByThread.get(threadId) ?? null)
         : undefined;
@@ -332,7 +602,6 @@ const make = Effect.gen(function* () {
       };
       // Cheap check first: only a real phase change reads the thread and the bot.
       if (directPushAlertFor(alertInput) === null) return;
-      const target = yield* loadGateway(false);
       const registered = yield* loadDevices.pipe(Effect.orElseSucceed(() => []));
       if (target === null || registered.length === 0) return;
       const alert = yield* enrichAlert(threadId, alertInput);
@@ -355,7 +624,14 @@ const make = Effect.gen(function* () {
     },
   );
 
-  return DirectPush.of({ registerDevice, unregisterDevice, isActive, publish });
+  return DirectPush.of({
+    registerDevice,
+    unregisterDevice,
+    registerLiveActivity,
+    isActive,
+    publish,
+    heartbeat,
+  });
 });
 
 export const layer = Layer.effect(DirectPush, make);

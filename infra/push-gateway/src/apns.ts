@@ -1,7 +1,11 @@
 // @effect-diagnostics nodeBuiltinImport:off - APNs provider tokens need ES256 with raw (P1363) signatures.
 import * as NodeCrypto from "node:crypto";
 
-import type { DirectPushApsEnvironment, PushGatewayAlert } from "@t3tools/contracts";
+import type {
+  DirectPushApsEnvironment,
+  PushGatewayAlert,
+  PushGatewayLiveActivityPhase,
+} from "@t3tools/contracts";
 
 /** The owner's APNs Auth Key (.p8) and the ids Apple issued with it. */
 export interface ApnsAuthKey {
@@ -65,11 +69,44 @@ export function apnsOrigin(environment: DirectPushApsEnvironment): string {
 
 export type ApnsAlert = PushGatewayAlert;
 
-export interface ApnsAlertRequest {
+export interface ApnsRequest {
   readonly path: string;
   readonly headers: Readonly<Record<string, string>>;
   readonly body: string;
 }
+
+export type ApnsAlertRequest = ApnsRequest;
+
+export interface LiveActivityAggregateRow {
+  readonly environmentId: string;
+  readonly threadId: string;
+  readonly projectTitle: string;
+  readonly threadTitle: string;
+  readonly modelTitle: string;
+  readonly phase: PushGatewayLiveActivityPhase;
+  readonly status: string;
+  readonly updatedAt: string;
+  readonly deepLink: string;
+}
+
+export interface LiveActivityAggregateState {
+  readonly title: string;
+  readonly subtitle: string;
+  readonly activeCount: number;
+  readonly updatedAt: string;
+  readonly activities: ReadonlyArray<LiveActivityAggregateRow>;
+}
+
+export type ApnsLiveActivityEvent = "start" | "update" | "end";
+
+const LIVE_ACTIVITY_NAME = "AgentActivity";
+const LIVE_ACTIVITY_ATTRIBUTES_TYPE = "LiveActivityAttributes";
+const LIVE_ACTIVITY_STALE_AFTER_SECONDS = 10 * 60;
+const LIVE_ACTIVITY_DISMISS_AFTER_SECONDS = 5 * 60;
+const LIVE_ACTIVITY_CONTENTLESS_DISMISS_AFTER_SECONDS = 15;
+const MAX_LIVE_ACTIVITY_PAYLOAD_BYTES = 4_096;
+const MAX_SUMMARY_TEXT_LENGTH = 120;
+const MIN_FITTED_TEXT_LENGTH = 8;
 
 // APNs caps an alert payload at 4 KB; titles and bodies are cut well below it.
 const MAX_TITLE_LENGTH = 120;
@@ -77,7 +114,134 @@ const MAX_BODY_LENGTH = 600;
 
 function truncate(text: string, maxLength: number): string {
   const trimmed = text.trim();
-  return trimmed.length <= maxLength ? trimmed : `${trimmed.slice(0, maxLength - 1).trimEnd()}…`;
+  if (trimmed.length <= maxLength) return trimmed;
+  return `${trimmed
+    .slice(0, maxLength - 1)
+    .replace(/[\uD800-\uDBFF]$/, "")
+    .trimEnd()}…`;
+}
+
+function contentState(state: LiveActivityAggregateState) {
+  return {
+    name: LIVE_ACTIVITY_NAME,
+    props: JSON.stringify(state),
+  };
+}
+
+function buildLiveActivityPayload(input: {
+  readonly event: ApnsLiveActivityEvent;
+  readonly nowEpochSeconds: number;
+  readonly state: LiveActivityAggregateState | null;
+}) {
+  const timestamp = input.nowEpochSeconds;
+  if (input.event === "end") {
+    return {
+      aps: {
+        timestamp,
+        event: "end",
+        ...(input.state ? { "content-state": contentState(input.state) } : {}),
+        "dismissal-date":
+          timestamp +
+          (input.state
+            ? LIVE_ACTIVITY_DISMISS_AFTER_SECONDS
+            : LIVE_ACTIVITY_CONTENTLESS_DISMISS_AFTER_SECONDS),
+      },
+    };
+  }
+  if (input.event === "start") {
+    return {
+      aps: {
+        timestamp,
+        event: "start",
+        "attributes-type": LIVE_ACTIVITY_ATTRIBUTES_TYPE,
+        attributes: {},
+        ...(input.state ? { "content-state": contentState(input.state) } : {}),
+        "stale-date": timestamp + LIVE_ACTIVITY_STALE_AFTER_SECONDS,
+      },
+    };
+  }
+  return {
+    aps: {
+      timestamp,
+      event: "update",
+      ...(input.state ? { "content-state": contentState(input.state) } : {}),
+      "stale-date": timestamp + LIVE_ACTIVITY_STALE_AFTER_SECONDS,
+    },
+  };
+}
+
+function isUrgentLiveActivityState(state: LiveActivityAggregateState | null): boolean {
+  if (state === null) return false;
+  return state.activities.some(
+    (row) =>
+      row.phase === "waiting_for_approval" ||
+      row.phase === "waiting_for_input" ||
+      row.phase === "failed",
+  );
+}
+
+/**
+ * Builds an APNs `liveactivity` request matching `expo-widgets`'s Swift `LiveActivityAttributes`
+ * (`content-state: { name: "AgentActivity", props: JSON }`). Shrinks titles/rows to stay under 4 KB.
+ */
+export function makeApnsLiveActivityRequest(input: {
+  readonly token: string;
+  readonly bundleId: string;
+  readonly providerToken: string;
+  readonly event: ApnsLiveActivityEvent;
+  readonly nowEpochSeconds: number;
+  readonly state: LiveActivityAggregateState | null;
+}): ApnsRequest {
+  let body = JSON.stringify(
+    buildLiveActivityPayload({
+      event: input.event,
+      nowEpochSeconds: input.nowEpochSeconds,
+      state: input.state,
+    }),
+  );
+  if (input.state !== null) {
+    const state = input.state;
+    let rowCount = state.activities.length;
+    let maxTextLength = MAX_SUMMARY_TEXT_LENGTH;
+    while (
+      Buffer.byteLength(body, "utf8") > MAX_LIVE_ACTIVITY_PAYLOAD_BYTES &&
+      (rowCount > 0 || maxTextLength > MIN_FITTED_TEXT_LENGTH)
+    ) {
+      if (maxTextLength > MIN_FITTED_TEXT_LENGTH) {
+        maxTextLength = Math.max(MIN_FITTED_TEXT_LENGTH, Math.floor(maxTextLength * 0.8));
+      } else {
+        rowCount -= 1;
+        maxTextLength = MAX_SUMMARY_TEXT_LENGTH;
+      }
+      body = JSON.stringify(
+        buildLiveActivityPayload({
+          event: input.event,
+          nowEpochSeconds: input.nowEpochSeconds,
+          state: {
+            ...state,
+            activities: state.activities.slice(0, rowCount).map((row) => ({
+              ...row,
+              projectTitle: truncate(row.projectTitle, maxTextLength),
+              threadTitle: truncate(row.threadTitle, maxTextLength),
+              modelTitle: truncate(row.modelTitle, maxTextLength),
+            })),
+          },
+        }),
+      );
+    }
+  }
+  const priority = input.event !== "update" || isUrgentLiveActivityState(input.state) ? "10" : "5";
+  return {
+    path: `/3/device/${input.token}`,
+    headers: {
+      authorization: `bearer ${input.providerToken}`,
+      "apns-push-type": "liveactivity",
+      "apns-priority": priority,
+      "apns-topic": `${input.bundleId}.push-type.liveactivity`,
+      "content-type": "application/json",
+    },
+    body,
+  };
 }
 
 /**

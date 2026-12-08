@@ -1,10 +1,13 @@
-// @effect-diagnostics globalDate:off - a standalone Node entry point that writes JSON log lines.
+// @effect-diagnostics globalDate:off globalTimers:off - a standalone Node entry point that writes JSON log lines and sweeps expired state.
 // @effect-diagnostics nodeBuiltinImport:off - the gateway is a plain Node program.
 import * as NodeHttp from "node:http";
 
 import { createApnsClient } from "./apnsClient.ts";
 import { generateHostToken, loadGatewayConfig, sha256 } from "./config.ts";
 import { createGatewayHandler, fileDeviceGroups, type GatewayLogEvent } from "./gateway.ts";
+import { fileLiveActivityDeviceStore } from "./liveActivity.ts";
+
+const LIVE_ACTIVITY_SWEEP_INTERVAL_MS = 60_000;
 
 const USAGE = `Usage:
   push-gateway <config.json>                run the gateway
@@ -30,16 +33,22 @@ if (command === "token" && rest.length === 2) {
 } else if (command && command !== "token" && rest.length === 0) {
   const config = loadGatewayConfig(command);
   const apns = createApnsClient();
-  const server = NodeHttp.createServer(
-    createGatewayHandler({
-      apnsKey: config.apnsKey,
-      bundleIds: config.bundleIds,
-      hosts: config.hosts,
-      deviceGroups: fileDeviceGroups(config.deviceGroupsFile),
-      apns,
-      log: writeLog,
-    }),
-  );
+  const handler = createGatewayHandler({
+    apnsKey: config.apnsKey,
+    bundleIds: config.bundleIds,
+    hosts: config.hosts,
+    deviceGroups: fileDeviceGroups(config.deviceGroupsFile),
+    liveActivityDevices: fileLiveActivityDeviceStore(config.liveActivityDevicesFile),
+    apns,
+    log: writeLog,
+  });
+  const server = NodeHttp.createServer(handler);
+  const sweepTimer = setInterval(() => {
+    handler.sweepExpired().catch((error: unknown) => {
+      writeLog({ ev: "live-activity-sweep-error", error: String(error) });
+    });
+  }, LIVE_ACTIVITY_SWEEP_INTERVAL_MS);
+  sweepTimer.unref();
   server.listen(config.listen.port, config.listen.host, () =>
     writeLog({
       ev: "listening",
@@ -50,6 +59,7 @@ if (command === "token" && rest.length === 2) {
   );
   for (const signal of ["SIGTERM", "SIGINT"] as const) {
     process.once(signal, () => {
+      clearInterval(sweepTimer);
       apns.close();
       server.close(() => process.exit(0));
     });

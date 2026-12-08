@@ -8,9 +8,13 @@ import { Linking, Platform } from "react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { settleAsyncResult } from "@t3tools/client-runtime/state/runtime";
+import { supportsAgentAwarenessPush } from "../agent-awareness/capabilities";
 import {
+  getHostLiveActivityStatuses,
   getHostPushStatuses,
+  refreshHostLiveActivityRegistration,
   refreshHostPushRegistration,
+  subscribeHostLiveActivityStatuses,
   subscribeHostPushStatuses,
 } from "../agent-awareness/hostPushRegistration";
 import type { HostPushStatus } from "../agent-awareness/hostPushSync";
@@ -29,6 +33,30 @@ const saveHostPushEnabled = (hostPushEnabled: boolean) =>
   runtime
     .runPromise(saveMobilePreferences.run(appAtomRegistry, { hostPushEnabled }))
     .catch(() => undefined);
+
+const saveLiveActivitiesEnabled = (liveActivitiesEnabled: boolean) =>
+  runtime
+    .runPromise(saveMobilePreferences.run(appAtomRegistry, { liveActivitiesEnabled }))
+    .catch(() => undefined);
+
+export function mergeHostPushStatuses(
+  alertStatuses: ReadonlyMap<EnvironmentId, HostPushStatus>,
+  liveActivityStatuses: ReadonlyMap<EnvironmentId, HostPushStatus>,
+): ReadonlyMap<EnvironmentId, HostPushStatus> {
+  const merged = new Map<EnvironmentId, HostPushStatus>();
+  for (const environmentId of new Set([...alertStatuses.keys(), ...liveActivityStatuses.keys()])) {
+    const a = alertStatuses.get(environmentId);
+    const b = liveActivityStatuses.get(environmentId);
+    if (a === "registered" || b === "registered") {
+      merged.set(environmentId, "registered");
+    } else if (a === "missing-credentials" || b === "missing-credentials") {
+      merged.set(environmentId, "missing-credentials");
+    } else if (a === "unavailable" || b === "unavailable") {
+      merged.set(environmentId, "unavailable");
+    }
+  }
+  return merged;
+}
 
 const NO_STATUSES: ReadonlyMap<EnvironmentId, HostPushStatus> = new Map();
 
@@ -75,9 +103,22 @@ export function SettingsHostPushSection() {
     getHostPushStatuses,
     () => NO_STATUSES,
   );
+  const liveActivityStatuses = useSyncExternalStore(
+    subscribeHostLiveActivityStatuses,
+    getHostLiveActivityStatuses,
+    () => NO_STATUSES,
+  );
   const enabled = AsyncResult.isSuccess(preferencesResult)
     ? preferencesResult.value.hostPushEnabled !== false
     : true;
+  const liveActivitiesEnabled = AsyncResult.isSuccess(preferencesResult)
+    ? preferencesResult.value.liveActivitiesEnabled !== false
+    : true;
+  const pushSupported = supportsAgentAwarenessPush();
+  const mergedStatuses = mergeHostPushStatuses(
+    enabled && permissionGranted === true ? statuses : NO_STATUSES,
+    pushSupported && liveActivitiesEnabled ? liveActivityStatuses : NO_STATUSES,
+  );
 
   if (Platform.OS !== "ios") return null;
 
@@ -118,8 +159,18 @@ export function SettingsHostPushSection() {
           void saveHostPushEnabled(false);
         }}
       />
-      {enabled && permissionGranted === true
-        ? [...statuses].map(([environmentId, status]) => (
+      <SettingsSwitchRow
+        icon="bolt.circle"
+        label={gt`Live Activity Updates`}
+        subtitle={gt`Show active agents from your paired hosts on the Lock Screen and Dynamic Island.`}
+        disabled={!pushSupported}
+        value={pushSupported && liveActivitiesEnabled}
+        onValueChange={(next) => {
+          void saveLiveActivitiesEnabled(next).then(() => refreshHostLiveActivityRegistration());
+        }}
+      />
+      {mergedStatuses.size > 0
+        ? [...mergedStatuses].map(([environmentId, status]) => (
             <HostPushStatusRow key={environmentId} environmentId={environmentId} status={status} />
           ))
         : null}

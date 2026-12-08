@@ -11,7 +11,62 @@ import { DirectPushApsEnvironment, DirectPushDeviceToken } from "./directPush.ts
  * Hosts authenticate with `Authorization: Bearer <host token>`.
  */
 export const PUSH_GATEWAY_ALERTS_PATH = "/v1/alerts";
+export const PUSH_GATEWAY_LIVE_ACTIVITY_DEVICES_PATH = "/v1/live-activities/devices";
+export const PUSH_GATEWAY_LIVE_ACTIVITY_STATE_PATH = "/v1/live-activities/state";
 export const PUSH_GATEWAY_HEALTH_PATH = "/healthz";
+
+export const PushGatewayLiveActivityPhase = Schema.Literals([
+  "starting",
+  "running",
+  "waiting_for_approval",
+  "waiting_for_input",
+  "completed",
+  "failed",
+  "stale",
+]);
+export type PushGatewayLiveActivityPhase = typeof PushGatewayLiveActivityPhase.Type;
+
+export const PushGatewayLiveActivityDeviceRequest = Schema.Struct({
+  deviceId: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+  bundleId: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  apsEnvironment: DirectPushApsEnvironment,
+  enabled: Schema.Boolean,
+  pushToStartToken: Schema.optional(Schema.NullOr(DirectPushDeviceToken)),
+  activityId: Schema.optional(Schema.NullOr(TrimmedNonEmptyString.check(Schema.isMaxLength(128)))),
+  updateToken: Schema.optional(Schema.NullOr(DirectPushDeviceToken)),
+});
+export type PushGatewayLiveActivityDeviceRequest = typeof PushGatewayLiveActivityDeviceRequest.Type;
+
+export const PushGatewayLiveActivityDeviceResult = Schema.Struct({
+  ok: Schema.Boolean,
+});
+export type PushGatewayLiveActivityDeviceResult = typeof PushGatewayLiveActivityDeviceResult.Type;
+
+export const PushGatewayLiveActivityThreadState = Schema.Struct({
+  environmentId: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  threadId: TrimmedNonEmptyString.check(Schema.isMaxLength(500)),
+  projectTitle: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  threadTitle: TrimmedNonEmptyString.check(Schema.isMaxLength(500)),
+  modelTitle: Schema.String.check(Schema.isMaxLength(200)),
+  phase: PushGatewayLiveActivityPhase,
+  headline: Schema.String.check(Schema.isMaxLength(200)),
+  updatedAt: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+  deepLink: TrimmedNonEmptyString.check(Schema.isMaxLength(2_000)),
+});
+export type PushGatewayLiveActivityThreadState = typeof PushGatewayLiveActivityThreadState.Type;
+
+export const PushGatewayLiveActivityStateRequest = Schema.Struct({
+  environmentId: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+  threadId: TrimmedNonEmptyString.check(Schema.isMaxLength(500)),
+  state: Schema.NullOr(PushGatewayLiveActivityThreadState),
+});
+export type PushGatewayLiveActivityStateRequest = typeof PushGatewayLiveActivityStateRequest.Type;
+
+export const PushGatewayLiveActivityStateResult = Schema.Struct({
+  activeCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  delivered: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+});
+export type PushGatewayLiveActivityStateResult = typeof PushGatewayLiveActivityStateResult.Type;
 
 export const PushGatewayAlert = Schema.Struct({
   title: Schema.String.check(Schema.isMaxLength(1_000)),

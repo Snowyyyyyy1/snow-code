@@ -3110,6 +3110,8 @@ export const layerWsRpc = (
         [WS_METHODS.todosRestore]: (input) => todos.restore(input),
         [WS_METHODS.directPushRegisterDevice]: (input) => directPush.registerDevice(input),
         [WS_METHODS.directPushUnregisterDevice]: (input) => directPush.unregisterDevice(input),
+        [WS_METHODS.directPushRegisterLiveActivity]: (input) =>
+          directPush.registerLiveActivity(input),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
         [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),

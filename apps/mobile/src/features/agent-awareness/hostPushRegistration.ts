@@ -10,10 +10,23 @@ import { loadOrCreateAgentAwarenessDeviceId, loadPreferences } from "../../persi
 import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
-import { makeHostPushSync, type HostPushContext, type HostPushStatus } from "./hostPushSync";
+import {
+  addAgentLiveActivityPushToStartTokenListener,
+  dismissEndedAgentLiveActivities,
+  getAgentLiveActivities,
+} from "./agentLiveActivity";
+import { supportsAgentAwarenessPush } from "./capabilities";
+import {
+  makeHostLiveActivitySync,
+  makeHostPushSync,
+  type HostLiveActivityContext,
+  type HostPushContext,
+  type HostPushStatus,
+} from "./hostPushSync";
 import { resolveApsEnvironment } from "./registrationPayload";
 import {
   isAgentAwarenessCloudLinked,
+  setDirectLiveActivityHooks,
   subscribeAgentAwarenessRegistrationStatus,
 } from "./remoteRegistration";
 
@@ -25,6 +38,11 @@ const registerHostPushDevice = createEnvironmentRpcCommand(connectionAtomRuntime
 const unregisterHostPushDevice = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "agent-awareness:host-push:unregister",
   tag: WS_METHODS.directPushUnregisterDevice,
+});
+
+const registerHostLiveActivity = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "agent-awareness:host-live-activity:register",
+  tag: WS_METHODS.directPushRegisterLiveActivity,
 });
 
 async function readIosPushToken(): Promise<string | null> {
@@ -75,6 +93,91 @@ async function readContext(): Promise<HostPushContext> {
 }
 
 const statusListeners = new Set<() => void>();
+const liveActivityStatusListeners = new Set<() => void>();
+let latestPushToStartToken: string | null = null;
+const observedActivityIds = new Set<string>();
+const observedUpdateTokens = new Map<string, string>();
+
+async function readActiveLiveActivityTokens(): Promise<{
+  readonly activityId: string | null;
+  readonly updateToken: string | null;
+}> {
+  try {
+    dismissEndedAgentLiveActivities();
+  } catch {
+    // Older binaries without dismissEnded can still read active instances.
+  }
+  let activities: ReturnType<typeof getAgentLiveActivities>;
+  try {
+    activities = getAgentLiveActivities();
+  } catch {
+    return { activityId: null, updateToken: null };
+  }
+  const active = activities[0];
+  if (!active) return { activityId: null, updateToken: null };
+  const activityId = active.getId();
+  if (!observedActivityIds.has(activityId)) {
+    observedActivityIds.add(activityId);
+    active.addPushTokenListener((event) => {
+      const token = event.pushToken?.trim();
+      if (!token) return;
+      observedUpdateTokens.set(event.activityId, token);
+      void refreshHostLiveActivityRegistration();
+    });
+  }
+  const token = await active.getPushToken().catch(() => null);
+  const trimmed = token?.trim() || observedUpdateTokens.get(activityId) || null;
+  if (trimmed) observedUpdateTokens.set(activityId, trimmed);
+  return { activityId, updateToken: trimmed };
+}
+
+function endDirectLocalLiveActivities(): void {
+  try {
+    dismissEndedAgentLiveActivities();
+    for (const activity of getAgentLiveActivities()) {
+      void activity.end("immediate").catch(() => undefined);
+    }
+  } catch {
+    // Best-effort cleanup when Live Activities are turned off.
+  }
+}
+
+async function readLiveActivityContext(): Promise<HostLiveActivityContext> {
+  const [preferences, deviceId] = await Promise.all([
+    loadPreferences().catch(() => null),
+    loadOrCreateAgentAwarenessDeviceId(),
+  ]);
+  const cloudLinked = isAgentAwarenessCloudLinked();
+  const enabled = preferences?.liveActivitiesEnabled !== false;
+  const supportsPush = supportsAgentAwarenessPush();
+  const bundleId = Constants.expoConfig?.ios?.bundleIdentifier?.trim();
+  const environmentIds = appAtomRegistry.get(connectedEnvironmentIdsAtom);
+  if (Platform.OS === "ios" && !cloudLinked && !enabled) {
+    endDirectLocalLiveActivities();
+  }
+  const active =
+    Platform.OS === "ios" && supportsPush && !cloudLinked && enabled
+      ? await readActiveLiveActivityTokens()
+      : { activityId: null, updateToken: null };
+  return {
+    platform: Platform.OS,
+    supportsPush,
+    cloudLinked,
+    enabled,
+    environmentIds,
+    payload: bundleId
+      ? {
+          deviceId,
+          bundleId,
+          apsEnvironment: resolveApsEnvironment(Constants.expoConfig?.extra?.appVariant),
+          enabled: !cloudLinked && enabled,
+          ...(latestPushToStartToken ? { pushToStartToken: latestPushToStartToken } : {}),
+          ...(active.activityId ? { activityId: active.activityId } : {}),
+          ...(active.updateToken ? { updateToken: active.updateToken } : {}),
+        }
+      : null,
+  };
+}
 
 const hostPush = makeHostPushSync({
   readContext,
@@ -89,9 +192,24 @@ const hostPush = makeHostPushSync({
   },
 });
 
+const hostLiveActivity = makeHostLiveActivitySync({
+  readContext: readLiveActivityContext,
+  register: (environmentId, input) =>
+    runtime.runPromise(registerHostLiveActivity.run(appAtomRegistry, { environmentId, input })),
+  onStatusChange: () => {
+    for (const listener of liveActivityStatusListeners) listener();
+  },
+});
+
 export function refreshHostPushRegistration(): Promise<void> {
   return hostPush.sync().catch((error: unknown) => {
     if (__DEV__) console.warn("[agent-awareness] host push registration failed", error);
+  });
+}
+
+export function refreshHostLiveActivityRegistration(): Promise<void> {
+  return hostLiveActivity.sync().catch((error: unknown) => {
+    if (__DEV__) console.warn("[agent-awareness] host live activity registration failed", error);
   });
 }
 
@@ -106,20 +224,45 @@ export function subscribeHostPushStatuses(listener: () => void): () => void {
   };
 }
 
+export function getHostLiveActivityStatuses(): ReadonlyMap<EnvironmentId, HostPushStatus> {
+  return hostLiveActivity.statuses();
+}
+
+export function subscribeHostLiveActivityStatuses(listener: () => void): () => void {
+  liveActivityStatusListeners.add(listener);
+  return () => {
+    liveActivityStatusListeners.delete(listener);
+  };
+}
+
 /** Registers on launch, on each host (re)connect, token rotation, foreground and account change. */
 export function installHostPushRegistration(): () => void {
   if (Platform.OS !== "ios") return () => {};
-  const refresh = () => void refreshHostPushRegistration();
+  const refresh = () => {
+    void refreshHostPushRegistration();
+    void refreshHostLiveActivityRegistration();
+  };
+  setDirectLiveActivityHooks({
+    isHostReady: (environmentId) => hostLiveActivity.statuses().get(environmentId) === "registered",
+    onActivityArmed: () => {
+      void refreshHostLiveActivityRegistration();
+    },
+  });
   const subscriptions = [
     appAtomRegistry.subscribe(connectedEnvironmentIdsAtom, refresh, { immediate: true }),
     appAtomRegistry.subscribe(mobilePreferencesAtom, refresh),
     subscribeAgentAwarenessRegistrationStatus(refresh),
+    addAgentLiveActivityPushToStartTokenListener((token) => {
+      latestPushToStartToken = token;
+      void refreshHostLiveActivityRegistration();
+    }),
   ];
   const tokenSubscription = Notifications.addPushTokenListener(refresh);
   const appStateSubscription = AppState.addEventListener("change", (state) => {
     if (state === "active") refresh();
   });
   return () => {
+    setDirectLiveActivityHooks(null);
     for (const unsubscribe of subscriptions) unsubscribe();
     tokenSubscription.remove();
     appStateSubscription.remove();

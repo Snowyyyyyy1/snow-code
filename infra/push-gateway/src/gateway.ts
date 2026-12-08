@@ -6,7 +6,11 @@ import * as NodeHttp from "node:http";
 import {
   PUSH_GATEWAY_ALERTS_PATH,
   PUSH_GATEWAY_HEALTH_PATH,
+  PUSH_GATEWAY_LIVE_ACTIVITY_DEVICES_PATH,
+  PUSH_GATEWAY_LIVE_ACTIVITY_STATE_PATH,
   PushGatewayAlertRequest,
+  PushGatewayLiveActivityDeviceRequest,
+  PushGatewayLiveActivityStateRequest,
   type DirectPushApsEnvironment,
   type PushGatewayAlertResult,
 } from "@t3tools/contracts";
@@ -20,16 +24,29 @@ import {
   otherApsEnvironment,
   type ApnsAuthKey,
   type ApnsOutcome,
+  type ApnsRequest,
   type ApnsResponse,
 } from "./apns.ts";
 import type { ApnsClient } from "./apnsClient.ts";
 import { sha256, type GatewayHost } from "./config.ts";
+import {
+  createLiveActivityHub,
+  memoryLiveActivityDeviceStore,
+  type LiveActivityDeviceStore,
+  type LiveActivityTtlConfig,
+} from "./liveActivity.ts";
 
-// One alert is a few hundred bytes; anything far past that is not a Snow Code host.
+// One alert or activity update is a few hundred bytes; anything far past that is not a Snow Code host.
 const MAX_BODY_BYTES = 16 * 1024;
 
 const decodeAlertRequest = Schema.decodeUnknownOption(
   Schema.fromJsonString(PushGatewayAlertRequest),
+);
+const decodeLiveActivityDeviceRequest = Schema.decodeUnknownOption(
+  Schema.fromJsonString(PushGatewayLiveActivityDeviceRequest),
+);
+const decodeLiveActivityStateRequest = Schema.decodeUnknownOption(
+  Schema.fromJsonString(PushGatewayLiveActivityStateRequest),
 );
 
 export type GatewayLogEvent = { readonly ev: string } & Record<string, unknown>;
@@ -79,10 +96,19 @@ export interface GatewayOptions {
   readonly bundleIds: ReadonlySet<string>;
   readonly hosts: ReadonlyArray<GatewayHost>;
   readonly deviceGroups: DeviceGroups;
+  readonly liveActivityDevices?: LiveActivityDeviceStore;
+  readonly liveActivityTtl?: LiveActivityTtlConfig;
   readonly apns: Pick<ApnsClient, "send">;
   readonly log: (event: GatewayLogEvent) => void;
   readonly nowSeconds?: () => number;
 }
+
+export type GatewayRequestHandler = ((
+  request: NodeHttp.IncomingMessage,
+  response: NodeHttp.ServerResponse,
+) => void) & {
+  readonly sweepExpired: () => Promise<void>;
+};
 
 /** The host whose token this is, compared in constant time against every configured digest. */
 function authenticate(
@@ -125,38 +151,36 @@ function sendJson(response: NodeHttp.ServerResponse, status: number, body: unkno
 /** Logs never carry a whole device token: the prefix is enough to tell phones apart. */
 const tokenTag = (deviceToken: string) => `${deviceToken.slice(0, 8)}…`;
 
-export function createGatewayHandler(options: GatewayOptions) {
+export function createGatewayHandler(options: GatewayOptions): GatewayRequestHandler {
   const providerTokens = makeApnsProviderTokenCache();
   const nowSeconds = options.nowSeconds ?? (() => Math.floor(Date.now() / 1_000));
 
-  const attempt = async (
-    request: PushGatewayAlertRequest,
+  const attemptApns = async (
     apsEnvironment: DirectPushApsEnvironment,
+    buildRequest: (providerToken: string) => ApnsRequest,
   ): Promise<{ outcome: ApnsOutcome; response: ApnsResponse }> => {
     const response = await options.apns.send(
       apnsOrigin(apsEnvironment),
-      makeApnsAlertRequest({
-        deviceToken: request.deviceToken,
-        bundleId: request.bundleId,
-        providerToken: providerTokens.get(options.apnsKey, nowSeconds()),
-        alert: request.alert,
-      }),
+      buildRequest(providerTokens.get(options.apnsKey, nowSeconds())),
     );
     return { outcome: classifyApnsResponse(response), response };
   };
 
   /** Retries once with a fresh provider token, then once in the other APNs environment. */
-  const deliver = async (request: PushGatewayAlertRequest): Promise<PushGatewayAlertResult> => {
-    let apsEnvironment = request.apsEnvironment;
-    let result = await attempt(request, apsEnvironment);
+  const deliverApns = async (
+    initialEnvironment: DirectPushApsEnvironment,
+    buildRequest: (providerToken: string) => ApnsRequest,
+  ): Promise<PushGatewayAlertResult> => {
+    let apsEnvironment = initialEnvironment;
+    let result = await attemptApns(apsEnvironment, buildRequest);
     if (result.outcome === "refresh-token") {
       providerTokens.invalidate();
-      result = await attempt(request, apsEnvironment);
+      result = await attemptApns(apsEnvironment, buildRequest);
     }
     if (result.outcome === "wrong-environment") {
       // A development-signed build gets sandbox tokens whatever its app variant says.
       apsEnvironment = otherApsEnvironment(apsEnvironment);
-      result = await attempt(request, apsEnvironment);
+      result = await attemptApns(apsEnvironment, buildRequest);
     }
     const reason =
       result.response.reason ??
@@ -171,6 +195,62 @@ export function createGatewayHandler(options: GatewayOptions) {
       case "failed":
         return { outcome: "failed", apsEnvironment, reason };
     }
+  };
+
+  const deliver = (request: PushGatewayAlertRequest): Promise<PushGatewayAlertResult> =>
+    deliverApns(request.apsEnvironment, (providerToken) =>
+      makeApnsAlertRequest({
+        deviceToken: request.deviceToken,
+        bundleId: request.bundleId,
+        providerToken,
+        alert: request.alert,
+      }),
+    );
+
+  const liveActivityHub = createLiveActivityHub({
+    devices: options.liveActivityDevices ?? memoryLiveActivityDeviceStore(),
+    deliverApns,
+    nowSeconds,
+    log: options.log,
+    ...(options.liveActivityTtl ? { ttl: options.liveActivityTtl } : {}),
+  });
+
+  const handleLiveActivityDevice = async (
+    host: GatewayHost,
+    request: NodeHttp.IncomingMessage,
+    response: NodeHttp.ServerResponse,
+  ) => {
+    const body = await readBody(request);
+    if (body === null) return sendJson(response, 413, { error: "too-large" });
+    const decoded = decodeLiveActivityDeviceRequest(body);
+    if (decoded._tag === "None") return sendJson(response, 400, { error: "bad-request" });
+    const device = decoded.value;
+    if (!options.bundleIds.has(device.bundleId)) {
+      return sendJson(response, 403, { error: "unknown-bundle-id" });
+    }
+    const result = await liveActivityHub.registerDevice(host, device);
+    if (!result.ok) {
+      options.log({
+        ev: "live-activity-device-refused",
+        host: host.name,
+        deviceId: device.deviceId,
+      });
+      return sendJson(response, 403, { error: result.error });
+    }
+    return sendJson(response, 200, { ok: true });
+  };
+
+  const handleLiveActivityState = async (
+    host: GatewayHost,
+    request: NodeHttp.IncomingMessage,
+    response: NodeHttp.ServerResponse,
+  ) => {
+    const body = await readBody(request);
+    if (body === null) return sendJson(response, 413, { error: "too-large" });
+    const decoded = decodeLiveActivityStateRequest(body);
+    if (decoded._tag === "None") return sendJson(response, 400, { error: "bad-request" });
+    const result = await liveActivityHub.reportThreadState(host, decoded.value);
+    return sendJson(response, 200, result);
   };
 
   const handleAlert = async (
@@ -213,18 +293,27 @@ export function createGatewayHandler(options: GatewayOptions) {
     return sendJson(response, 200, result);
   };
 
-  return (request: NodeHttp.IncomingMessage, response: NodeHttp.ServerResponse): void => {
+  const handler = (request: NodeHttp.IncomingMessage, response: NodeHttp.ServerResponse): void => {
     const path = (request.url ?? "").split("?")[0];
     if (request.method === "GET" && path === PUSH_GATEWAY_HEALTH_PATH) {
       return sendJson(response, 200, { ok: true });
     }
-    if (path !== PUSH_GATEWAY_ALERTS_PATH) return sendJson(response, 404, { error: "not-found" });
+    const route =
+      path === PUSH_GATEWAY_ALERTS_PATH
+        ? handleAlert
+        : path === PUSH_GATEWAY_LIVE_ACTIVITY_DEVICES_PATH
+          ? handleLiveActivityDevice
+          : path === PUSH_GATEWAY_LIVE_ACTIVITY_STATE_PATH
+            ? handleLiveActivityState
+            : null;
+    if (route === null) return sendJson(response, 404, { error: "not-found" });
     if (request.method !== "POST") return sendJson(response, 405, { error: "method-not-allowed" });
     const host = authenticate(options.hosts, request.headers.authorization);
     if (host === null) return sendJson(response, 401, { error: "unauthorized" });
-    handleAlert(host, request, response).catch((error: unknown) => {
+    route(host, request, response).catch((error: unknown) => {
       options.log({ ev: "handler-error", host: host.name, error: String(error) });
       if (!response.headersSent) sendJson(response, 500, { error: "internal" });
     });
   };
+  return Object.assign(handler, { sweepExpired: liveActivityHub.sweepExpired });
 }
