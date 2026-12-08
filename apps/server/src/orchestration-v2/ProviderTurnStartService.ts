@@ -87,6 +87,7 @@ import {
   makeProviderFailure,
 } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
+import { RunResilienceSignals } from "./RunResilienceService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import {
@@ -436,6 +437,9 @@ export const layer: Layer.Layer<
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
     const worktreeRestore = yield* ThreadWorktreeRestore;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
+    const resilienceSignals = Option.getOrUndefined(
+      yield* Effect.serviceOption(RunResilienceSignals),
+    );
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -651,13 +655,30 @@ export const layer: Layer.Layer<
             } satisfies OrchestrationV2DomainEvent;
           }),
         );
-        yield* eventSink.writeIfRunCurrent({
+        const writeResult = yield* eventSink.writeIfRunCurrent({
           threadId: run.threadId,
           runId,
           activeAttemptId: attempt.id,
           expectedStatus: "starting",
           events,
         });
+        if (
+          writeResult.committed &&
+          status === "failed" &&
+          input.item.type === "error" &&
+          resilienceSignals !== undefined
+        ) {
+          yield* resilienceSignals.reportRunTerminal({
+            threadId: run.threadId,
+            runId,
+            status: "failed",
+            modelSelection: run.modelSelection,
+            failure: input.item.failure,
+            watchdogTimedOut: false,
+            userInterrupted: false,
+            hasPartialOutputOrToolCalls: false,
+          });
+        }
       },
     );
 
@@ -2941,6 +2962,12 @@ export const layer: Layer.Layer<
             }),
           ),
         loadUnsettledWork: runControls.loadUnsettledWork,
+        onForceCloseSession: () =>
+          providerSessions.release({
+            providerSessionId,
+            reason: "runtime_error",
+            detail: "Zero-progress watchdog timed out.",
+          }),
         message: {
           messageId: message.id,
           text: userText,

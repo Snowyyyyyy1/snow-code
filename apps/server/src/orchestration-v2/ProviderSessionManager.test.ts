@@ -760,6 +760,7 @@ function layerTest(input: {
   readonly portDiscoveryLayer?: Layer.Layer<PortScanner.PortDiscovery>;
   readonly driver?: ProviderDriverKind;
   readonly botStoreLayer?: Layer.Layer<BotStore.BotStore>;
+  readonly maxWarm?: number;
 }) {
   const layerConfiguredEventSink =
     input.flakyReleaseWrites !== undefined
@@ -864,6 +865,7 @@ function layerTest(input: {
     ProviderSessionManager.layerWithOptions({
       ...(input.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: input.idleTimeoutMs }),
       ...(input.maxIdlePinMs === undefined ? {} : { maxIdlePinMs: input.maxIdlePinMs }),
+      ...(input.maxWarm === undefined ? {} : { maxWarm: input.maxWarm }),
     }).pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -5691,5 +5693,124 @@ it.effect(
         yield* TestClock.adjust("1 minute");
         assert.isFalse(yield* manager.isLive(sessionId));
       }).pipe(Effect.provide(layerTest({ state: botState, botStoreLayer })), Effect.scoped);
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 prewarm reuses session on real open, deduplicates concurrent calls, and enforces maxWarm",
+  () =>
+    Effect.gen(function* () {
+      // 1. Prewarm hit + concurrent idempotency + zero-overhead takeover on open.
+      const state = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const threadId = ThreadId.make("thread:prewarm-concurrent");
+        const baseEvent = yield* makeThreadCreatedEvent({
+          idAllocator,
+          threadId,
+          now: yield* DateTime.now,
+        });
+        yield* eventSink.write({
+          events: [
+            {
+              ...baseEvent,
+              payload: {
+                ...baseEvent.payload,
+                worktreePath: null,
+              },
+            },
+          ],
+        });
+
+        const results = yield* Effect.all(
+          [manager.prewarm!(threadId), manager.prewarm!(threadId), manager.prewarm!(threadId)],
+          { concurrency: "unbounded" },
+        );
+        const statuses = results.map((result) => result.status).toSorted();
+        assert.deepEqual(statuses, ["already_warm", "already_warm", "warmed"]);
+        assert.equal((yield* Ref.get(state)).openCount, 1);
+
+        const warmedId = yield* manager.prewarmedSessionId!(threadId, modelSelection.instanceId);
+        assert.isTrue(Option.isSome(warmedId));
+        if (Option.isNone(warmedId)) return;
+
+        let openTiming:
+          | { readonly reused: boolean; readonly mcpMs: number; readonly spawnMs: number }
+          | undefined;
+        yield* manager.open({
+          threadId,
+          providerSessionId: warmedId.value,
+          modelSelection,
+          runtimePolicy: { ...runtimePolicy, cwd: null },
+          onOpenTiming: (timing) => {
+            openTiming = timing;
+          },
+        });
+        assert.equal((yield* Ref.get(state)).openCount, 1);
+        assert.deepEqual(openTiming, { reused: true, mcpMs: 0, spawnMs: 0 });
+      }).pipe(
+        Effect.provide(layerTest({ state, capabilities: ExclusiveCapabilities, maxWarm: 2 })),
+        Effect.scoped,
+      );
+
+      // 2. maxWarm evicts oldest idle prewarmed session while protecting promoted sessions.
+      const capState = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const t1 = ThreadId.make("thread:prewarm-cap-1");
+        const t2 = ThreadId.make("thread:prewarm-cap-2");
+        const t3 = ThreadId.make("thread:prewarm-cap-3");
+        const now = yield* DateTime.now;
+        for (const id of [t1, t2, t3]) {
+          const event = yield* makeThreadCreatedEvent({ idAllocator, threadId: id, now });
+          yield* eventSink.write({
+            events: [{ ...event, payload: { ...event.payload, worktreePath: null } }],
+          });
+        }
+
+        assert.equal((yield* manager.prewarm!(t1)).status, "warmed");
+        const s1 = yield* manager.prewarmedSessionId!(t1, modelSelection.instanceId);
+        yield* TestClock.adjust("1 second");
+        assert.equal((yield* manager.prewarm!(t2)).status, "warmed");
+        const s2 = yield* manager.prewarmedSessionId!(t2, modelSelection.instanceId);
+        assert.isTrue(Option.isSome(s1) && Option.isSome(s2));
+        if (Option.isNone(s1) || Option.isNone(s2)) return;
+
+        // Promote s1 via a real turn open; s2 remains an unpromoted prewarmed session.
+        yield* manager.open({
+          threadId: t1,
+          providerSessionId: s1.value,
+          modelSelection,
+          runtimePolicy: { ...runtimePolicy, cwd: null },
+        });
+        yield* TestClock.adjust("1 second");
+        assert.equal((yield* manager.prewarm!(t3)).status, "warmed");
+        const s3 = yield* manager.prewarmedSessionId!(t3, modelSelection.instanceId);
+        assert.isTrue(Option.isSome(s3));
+        if (Option.isNone(s3)) return;
+
+        // With maxWarm=1 left? Wait: maxWarm=2, s1 was promoted so warm pool had only s2 (1/2).
+        // Prewarm a 4th thread to exceed maxWarm=2 and evict s2 (oldest idle prewarmed), keeping s1!
+        const t4 = ThreadId.make("thread:prewarm-cap-4");
+        const event4 = yield* makeThreadCreatedEvent({ idAllocator, threadId: t4, now });
+        yield* eventSink.write({
+          events: [{ ...event4, payload: { ...event4.payload, worktreePath: null } }],
+        });
+        yield* TestClock.adjust("1 second");
+        assert.equal((yield* manager.prewarm!(t4)).status, "warmed");
+
+        assert.isTrue(yield* manager.isLive(s1.value));
+        assert.isFalse(yield* manager.isLive(s2.value));
+        assert.isTrue(yield* manager.isLive(s3.value));
+      }).pipe(
+        Effect.provide(
+          layerTest({ state: capState, capabilities: ExclusiveCapabilities, maxWarm: 2 }),
+        ),
+        Effect.scoped,
+      );
     }),
 );

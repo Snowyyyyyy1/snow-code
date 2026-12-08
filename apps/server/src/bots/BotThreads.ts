@@ -34,6 +34,53 @@ export interface ModelPick {
   readonly skipped: ReadonlyArray<SkippedModel>;
 }
 
+export function modelSelectionKey(selection: ModelSelection): string {
+  return `${selection.instanceId}::${selection.model}`;
+}
+
+/**
+ * Picks the next untried available entry in `chain` after a runtime failure.
+ * Starts after `current` when it appears in `chain` (then wraps once to check any earlier untried
+ * entries), never returning an entry in `triedKeys` or matching `current`.
+ */
+export function pickNextFromChain(
+  chain: ReadonlyArray<ModelSelection>,
+  current: ModelSelection,
+  triedKeys: ReadonlySet<string>,
+  reasonFor: (selection: ModelSelection) => string | null,
+): ModelPick | null {
+  if (chain.length === 0) return null;
+  const currentKey = modelSelectionKey(current);
+  const currentIndex = chain.findIndex((entry) => modelSelectionKey(entry) === currentKey);
+  const ordered =
+    currentIndex >= 0 ? [...chain.slice(currentIndex + 1), ...chain.slice(0, currentIndex)] : chain;
+  const skipped: Array<SkippedModel> = [];
+  const seen = new Set<string>([...triedKeys, currentKey]);
+  for (const selection of ordered) {
+    const key = modelSelectionKey(selection);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const reason = reasonFor(selection);
+    if (reason === null) return { selection, skipped };
+    skipped.push({ selection, reason });
+  }
+  return null;
+}
+
+export function runtimeModelFailoverNotice(input: {
+  readonly from: ModelSelection;
+  readonly to: ModelSelection;
+  readonly reason: string;
+  readonly skipped: ReadonlyArray<SkippedModel>;
+}): string {
+  const lines = [
+    `Switched from ${describe(input.from)} after ${input.reason}.`,
+    ...input.skipped.map(({ selection, reason }) => `Skipped ${describe(selection)}: ${reason}.`),
+    `Continuing with ${describe(input.to)}.`,
+  ];
+  return lines.join("\n");
+}
+
 /** Why `selection` cannot start a thread now, or null when it can. */
 export function modelUnavailableReason(
   selection: ModelSelection,
@@ -99,6 +146,13 @@ export class BotThreads extends Context.Service<
       readonly projectId: ProjectId;
       readonly fallback?: ModelSelection;
     }) => Effect.Effect<ModelPick>;
+    /** Picks the next untried available model in `chain` for runtime failover, or null when exhausted. */
+    readonly pickNextModel?: (input: {
+      readonly chain: ReadonlyArray<ModelSelection>;
+      readonly projectId: ProjectId;
+      readonly current: ModelSelection;
+      readonly triedKeys: ReadonlySet<string>;
+    }) => Effect.Effect<ModelPick | null>;
     /** Adds a completed system notice to the thread; `key` makes a retry update the same notice. */
     readonly postNotice: (input: {
       readonly threadId: ThreadId;
@@ -137,6 +191,21 @@ export const layer = Layer.effect(
         );
       },
     );
+
+    const pickNextModel: NonNullable<BotThreads["Service"]["pickNextModel"]> = Effect.fn(
+      "BotThreads.pickNextModel",
+    )(function* (input) {
+      if (input.chain.length === 0) return null;
+      const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
+      const snapshots = yield* providers.getProviders;
+      return pickNextFromChain(input.chain, input.current, input.triedKeys, (selection) =>
+        modelUnavailableReason(
+          selection,
+          snapshots.find((provider) => provider.instanceId === selection.instanceId),
+          resolveProjectProviderInstanceEnabled(settings, input.projectId, selection.instanceId),
+        ),
+      );
+    });
 
     const postNotice: BotThreads["Service"]["postNotice"] = Effect.fn("BotThreads.postNotice")(
       function* (input) {
@@ -177,6 +246,7 @@ export const layer = Layer.effect(
     return {
       get: (botId) => botStore.get(botId).pipe(Effect.orElseSucceed(() => null)),
       pickModel,
+      pickNextModel,
       postNotice,
     } satisfies BotThreads["Service"];
   }),

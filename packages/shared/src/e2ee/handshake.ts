@@ -15,8 +15,10 @@ import {
   E2EE_CONN_NONCE_BYTES,
   E2EE_DEFAULT_HANDSHAKE_SUITE,
   E2EE_DEVICE_KEY_ID_BYTES,
+  E2EE_HANDSHAKE_SUITES,
   E2EE_MLKEM768_CIPHERTEXT_BYTES,
   E2EE_MLKEM768_PUBLIC_KEY_BYTES,
+  E2EE_MLKEM768_SHARED_SECRET_BYTES,
   E2EE_PAIRING_SECRET_BYTES,
   E2EE_REQ_NONCE_BYTES,
   E2eeError,
@@ -283,7 +285,10 @@ export const respondServerHandshake = (input: {
     throw new E2eeError("invalid_format", "Pairing secret must be 32 bytes.");
   }
   const reqVersion = input.request.version;
-  if (reqVersion !== undefined && reqVersion !== "v1" && reqVersion !== "v2-pq") {
+  if (
+    reqVersion !== undefined &&
+    !(E2EE_HANDSHAKE_SUITES as ReadonlyArray<string>).includes(reqVersion)
+  ) {
     throw new E2eeError(
       "invalid_version",
       `Unsupported E2EE handshake version: ${String(reqVersion)}`,
@@ -461,7 +466,10 @@ export const finishClientHandshake = (input: {
   readonly requirePostQuantum?: boolean;
 }): DerivedDeviceKey => {
   const resVersion = input.response.version;
-  if (resVersion !== undefined && resVersion !== "v1" && resVersion !== "v2-pq") {
+  if (
+    resVersion !== undefined &&
+    !(E2EE_HANDSHAKE_SUITES as ReadonlyArray<string>).includes(resVersion)
+  ) {
     throw new E2eeError(
       "invalid_version",
       `Unsupported E2EE handshake response version: ${String(resVersion)}`,
@@ -497,6 +505,9 @@ export const finishClientHandshake = (input: {
 
     const x25519Secret = x25519SharedSecret(input.state.clientEphemeralPriv, serverEphemeralPub);
     const mlKemSecret = mlKem768Decapsulate(kemCiphertext, input.state.clientKemPriv);
+    if (mlKemSecret.byteLength !== E2EE_MLKEM768_SHARED_SECRET_BYTES) {
+      throw new E2eeError("invalid_format", "Invalid ML-KEM-768 shared secret length.");
+    }
     try {
       const transcriptHash = computeTranscriptHashV2({
         environmentId: input.state.environmentId,

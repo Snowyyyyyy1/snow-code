@@ -2,6 +2,7 @@ import { msg } from "gt-i18n";
 import { translatableMessage } from "../errors/translatable.ts";
 import {
   ORCHESTRATION_V2_WS_METHODS,
+  WS_METHODS,
   type EnvironmentId,
   type ThreadId,
   type OrchestrationV2ThreadLinkMetadata,
@@ -207,6 +208,10 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
     forceStopThread: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:orchestration:force-stop-thread",
       tag: ORCHESTRATION_V2_WS_METHODS.forceStopThread,
+    }),
+    prewarmThread: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:orchestration:prewarm-thread",
+      tag: WS_METHODS.threadPrewarm,
     }),
     turnItem: (target: {
       readonly environmentId: EnvironmentId;

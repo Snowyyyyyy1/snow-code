@@ -1,7 +1,14 @@
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 
-import { modelFallbackNotice, modelUnavailableReason, pickFromChain } from "./BotThreads.ts";
+import {
+  modelFallbackNotice,
+  modelSelectionKey,
+  modelUnavailableReason,
+  pickFromChain,
+  pickNextFromChain,
+  runtimeModelFailoverNotice,
+} from "./BotThreads.ts";
 
 const selection = (instanceId: string, model: string) => ({
   instanceId: ProviderInstanceId.make(instanceId),
@@ -90,5 +97,39 @@ describe("bot model chain", () => {
     assert.isNull(
       modelUnavailableReason(selection("claude", "anything"), provider({ models: [] }), true),
     );
+  });
+
+  it("picks the next untried available entry in chain order without looping", () => {
+    const first = selection("claude", "claude-opus-4-6");
+    const second = selection("codex", "gpt-5.4");
+    const third = selection("antigravity", "gemini-3-pro");
+    const tried = new Set<string>([modelSelectionKey(first)]);
+
+    const pick = pickNextFromChain([first, second, third], first, tried, (entry) =>
+      entry.instanceId === second.instanceId ? "provider disabled" : null,
+    );
+    assert.isNotNull(pick);
+    assert.deepEqual(pick!.selection, third);
+    assert.deepEqual(
+      pick!.skipped.map((item) => item.selection),
+      [second],
+    );
+    assert.equal(
+      runtimeModelFailoverNotice({
+        from: first,
+        to: third,
+        reason: "rate limiting (429)",
+        skipped: pick!.skipped,
+      }),
+      [
+        "Switched from claude-opus-4-6 (claude) after rate limiting (429).",
+        "Skipped gpt-5.4 (codex): provider disabled.",
+        "Continuing with gemini-3-pro (antigravity).",
+      ].join("\n"),
+    );
+
+    tried.add(modelSelectionKey(second));
+    tried.add(modelSelectionKey(third));
+    assert.isNull(pickNextFromChain([first, second, third], third, tried, () => null));
   });
 });

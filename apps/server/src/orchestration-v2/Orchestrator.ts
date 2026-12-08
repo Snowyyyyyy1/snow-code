@@ -1954,10 +1954,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 providerInstanceId: input.providerInstanceId,
               }),
             )
-          : idAllocator.allocate.providerSession({
-              providerInstanceId: input.providerInstanceId,
-              threadId: input.threadId,
-            }),
+          : (
+              providerSessions.prewarmedSessionId?.(input.threadId, input.providerInstanceId) ??
+              Effect.succeedNone
+            ).pipe(
+              Effect.flatMap(
+                Option.match({
+                  onSome: Effect.succeed,
+                  onNone: () =>
+                    idAllocator.allocate.providerSession({
+                      providerInstanceId: input.providerInstanceId,
+                      threadId: input.threadId,
+                    }),
+                }),
+              ),
+            ),
       ),
     );
 
