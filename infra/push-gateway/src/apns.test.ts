@@ -150,6 +150,10 @@ describe("APNs Live Activity request", () => {
     expect(startBody.aps["attributes-type"]).toBe("LiveActivityAttributes");
     expect(startBody.aps.attributes).toEqual({});
     expect(startBody.aps["stale-date"]).toBe(1_800_000_600);
+    expect(startBody.aps.alert).toEqual({
+      title: "Snow Code",
+      body: "Fix Live Activity · Snow Code",
+    });
     expect(startBody.aps["content-state"]).toEqual({
       name: "AgentActivity",
       props: JSON.stringify(sampleAggregate()),
@@ -164,6 +168,9 @@ describe("APNs Live Activity request", () => {
       state: sampleAggregate(),
     });
     expect(routineUpdate.headers["apns-priority"]).toBe("5");
+    expect(
+      (JSON.parse(routineUpdate.body) as { aps: Record<string, unknown> }).aps.alert,
+    ).toBeUndefined();
 
     const urgentUpdate = makeApnsLiveActivityRequest({
       token,
@@ -195,6 +202,7 @@ describe("APNs Live Activity request", () => {
     expect(endBody.aps.event).toBe("end");
     expect(endBody.aps["dismissal-date"]).toBe(1_800_000_330);
     expect(endBody.aps["content-state"]).toBeDefined();
+    expect(endBody.aps.alert).toBeUndefined();
 
     const contentlessEnd = makeApnsLiveActivityRequest({
       token,

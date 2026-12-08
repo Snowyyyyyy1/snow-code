@@ -128,10 +128,23 @@ function contentState(state: LiveActivityAggregateState) {
   };
 }
 
+function liveActivityStartAlert(state: LiveActivityAggregateState | null, maxTextLength: number) {
+  const first = state?.activities[0];
+  const title = truncate(state?.title || "Snow Code", maxTextLength);
+  const rawBody = first
+    ? `${first.threadTitle} · ${first.projectTitle}`
+    : state?.subtitle || "Agent work in progress";
+  return {
+    title,
+    body: truncate(rawBody, maxTextLength),
+  };
+}
+
 function buildLiveActivityPayload(input: {
   readonly event: ApnsLiveActivityEvent;
   readonly nowEpochSeconds: number;
   readonly state: LiveActivityAggregateState | null;
+  readonly maxAlertTextLength?: number;
 }) {
   const timestamp = input.nowEpochSeconds;
   if (input.event === "end") {
@@ -149,6 +162,7 @@ function buildLiveActivityPayload(input: {
     };
   }
   if (input.event === "start") {
+    // ActivityKit requires `aps.alert` on remote push-to-start; without it APNs returns 200 but iOS drops the start.
     return {
       aps: {
         timestamp,
@@ -156,6 +170,10 @@ function buildLiveActivityPayload(input: {
         "attributes-type": LIVE_ACTIVITY_ATTRIBUTES_TYPE,
         attributes: {},
         ...(input.state ? { "content-state": contentState(input.state) } : {}),
+        alert: liveActivityStartAlert(
+          input.state,
+          input.maxAlertTextLength ?? MAX_SUMMARY_TEXT_LENGTH,
+        ),
         "stale-date": timestamp + LIVE_ACTIVITY_STALE_AFTER_SECONDS,
       },
     };
@@ -217,6 +235,7 @@ export function makeApnsLiveActivityRequest(input: {
         buildLiveActivityPayload({
           event: input.event,
           nowEpochSeconds: input.nowEpochSeconds,
+          maxAlertTextLength: maxTextLength,
           state: {
             ...state,
             activities: state.activities.slice(0, rowCount).map((row) => ({
