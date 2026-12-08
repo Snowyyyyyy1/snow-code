@@ -8,6 +8,7 @@ import {
 import * as Effect from "effect/Effect";
 
 import * as MobileDatabase from "../persistence/mobile-database";
+import { isE2eeAssetUrl, resolveE2eeAssetUri } from "./e2eeAssetCache";
 
 const CACHE_KIND = "project-favicon";
 const CACHE_SCHEMA_VERSION = 1;
@@ -30,7 +31,9 @@ export async function downscaleProjectFavicon(
   image: { readonly url: string },
   signal: AbortSignal,
 ) {
-  const url = image.url;
+  const url = isE2eeAssetUrl(image.url)
+    ? await resolveE2eeAssetUri(image.url, { signal })
+    : image.url;
   const [{ Image }, { File }] = await Promise.all([
     import("expo-image"),
     import("expo-file-system"),

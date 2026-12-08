@@ -351,5 +351,31 @@ describe("client-runtime E2EE layer", () => {
           expect(decrypted.toSorted()).toEqual(payloads.toSorted());
         }),
     );
+
+    it.effect(
+      "fails closed in createE2eeFetch when an origin is bound to E2EE but K_dev is missing",
+      () =>
+        Effect.gen(function* () {
+          let baseFetchCalled = false;
+          const baseFetch: typeof globalThis.fetch = async () => {
+            baseFetchCalled = true;
+            return new Response("plaintext");
+          };
+          const wrapped = createE2eeFetch(baseFetch, {
+            resolveKey: async () => null,
+            isOriginBound: (origin) => origin === "https://bound-missing.example.test",
+          });
+
+          const err = yield* Effect.tryPromise({
+            try: () => wrapped("https://bound-missing.example.test/api/assets/test.png"),
+            catch: (cause) =>
+              cause instanceof E2eeError ? cause : new E2eeError("auth_failed", String(cause)),
+          }).pipe(Effect.flip);
+
+          expect(err).toBeInstanceOf(E2eeError);
+          expect(err.code).toBe("unknown_device");
+          expect(baseFetchCalled).toBe(false);
+        }),
+    );
   });
 });

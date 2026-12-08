@@ -8,6 +8,8 @@ import { msg, useGT } from "gt-react-native";
 import * as Dialog from "./Dialog";
 import { useContext, useEffect, useEffectEvent, useState, type ComponentType } from "react";
 
+import { assetImageCacheKey } from "../../lib/assetImageSource";
+import { isE2eeAssetUrl, resolveE2eeAssetUri } from "../../lib/e2eeAssetCache";
 import { loadLocalAttachmentPreview } from "../../lib/localAttachmentPreview";
 import {
   downloadAndShareAttachment,
@@ -70,7 +72,12 @@ async function resolvePreviewUri(
   item: FilePreviewItem,
   signal: AbortSignal,
 ): Promise<ResolvedPreviewUri | null> {
-  if ("uri" in item) return { uri: item.uri };
+  if ("uri" in item) {
+    const uri = isE2eeAssetUrl(item.uri)
+      ? await resolveE2eeAssetUri(item.uri, { signal })
+      : item.uri;
+    return { uri };
+  }
   if ("attachment" in item) {
     return loadLocalAttachmentPreview(item.attachment, signal).catch((error: unknown) => {
       throw new PreviewResolutionError({
@@ -96,7 +103,18 @@ async function resolvePreviewUri(
         fallbackMessage: remotePreviewFailureMessage(error),
       });
     });
-  return { uri: url + (item.srcFragment ?? "") };
+  const resolvedUrl = isE2eeAssetUrl(url)
+    ? await resolveE2eeAssetUri(url, {
+        cacheKey: assetImageCacheKey(item.environmentId, item.resource),
+        signal,
+      }).catch((error: unknown) => {
+        throw new PreviewResolutionError({
+          cause: error,
+          fallbackMessage: remotePreviewFailureMessage(error),
+        });
+      })
+    : url;
+  return { uri: resolvedUrl + (item.srcFragment ?? "") };
 }
 
 // Shares from the unresolved item so remote URLs refresh and draft files take their own lease.

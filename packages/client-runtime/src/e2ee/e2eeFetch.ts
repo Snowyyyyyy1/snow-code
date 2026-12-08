@@ -31,6 +31,7 @@ const PLAINTEXT_BYPASS_PATHS = new Set([
 
 export interface CreateE2eeFetchOptions {
   readonly resolveKey: (origin: string) => Promise<E2eeClientKey | null> | E2eeClientKey | null;
+  readonly isOriginBound?: (origin: string) => boolean;
   readonly aead?: E2eeAead;
 }
 
@@ -141,6 +142,12 @@ export const createE2eeFetch = (
 
     const key = await options.resolveKey(parsedUrl.origin);
     if (key === null) {
+      if (options.isOriginBound?.(parsedUrl.origin)) {
+        throw new E2eeError(
+          "unknown_device",
+          `End-to-end encryption key is missing for ${parsedUrl.origin}. Pair this device again.`,
+        );
+      }
       return baseFetch(input, init);
     }
 
@@ -271,11 +278,31 @@ export const createE2eeFetch = (
     const status = responseHeader.status;
     const bodyForResponse = status === 204 || status === 304 ? null : responseBytes.buffer;
 
-    return new Response(bodyForResponse, {
+    const outResponse = new Response(bodyForResponse, {
       status,
       ...(responseHeader.statusText !== undefined ? { statusText: responseHeader.statusText } : {}),
       headers: outHeaders,
     });
+    // React Native's whatwg-fetch Response lacks `body` (ReadableStream) and throws on `arrayBuffer()`.
+    if (bodyForResponse !== null && outResponse.body == null) {
+      Object.defineProperty(outResponse, "arrayBuffer", {
+        configurable: true,
+        value: async () => responseBytes.buffer.slice(0),
+      });
+      if (typeof ReadableStream !== "undefined") {
+        Object.defineProperty(outResponse, "body", {
+          configurable: true,
+          get: () =>
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                if (responseBytes.byteLength > 0) controller.enqueue(responseBytes);
+                controller.close();
+              },
+            }),
+        });
+      }
+    }
+    return outResponse;
   };
 
   return wrappedFetch;
