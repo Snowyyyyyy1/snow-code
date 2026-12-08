@@ -85,15 +85,28 @@ const layerWakeups = Wakeups.layer({
           Effect.gen(function* () {
             const nowMs = yield* Clock.currentTimeMillis;
             let backgroundedAtMs = AppState.currentState === "background" ? nowMs : null;
+            let inactiveAtMs = AppState.currentState === "inactive" ? nowMs : null;
             return AppState.addEventListener("change", (state) => {
               if (state === "background") {
                 backgroundedAtMs = Date.now();
+                inactiveAtMs = null;
+                return;
+              }
+              if (state === "inactive") {
+                if (backgroundedAtMs === null && inactiveAtMs === null) {
+                  inactiveAtMs = Date.now();
+                }
                 return;
               }
               if (state === "active") {
-                const wakeup = mobileApplicationActiveWakeup(backgroundedAtMs, Date.now());
+                const wakeup = mobileApplicationActiveWakeup(
+                  backgroundedAtMs,
+                  Date.now(),
+                  inactiveAtMs,
+                );
                 if (wakeup !== null) Queue.offerUnsafe(queue, wakeup);
                 backgroundedAtMs = null;
+                inactiveAtMs = null;
               }
             });
           }),

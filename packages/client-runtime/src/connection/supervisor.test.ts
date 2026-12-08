@@ -442,6 +442,65 @@ describe("EnvironmentSupervisor", () => {
   );
 
   it.effect.each([
+    "application-active-long",
+    "application-active-probe",
+    "network-changed",
+  ] as const)("wakeup %s probes while parked offline and stays connected", (wakeup) =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        networkStatus: "offline",
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      yield* awaitState(supervisor.state, (state) => state.phase === "offline");
+      yield* Effect.yieldNow;
+      expect(yield* Ref.get(harness.prepareCount)).toBe(0);
+
+      yield* harness.wake(wakeup);
+      const settled = yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      expect(settled.phase).toBe("connected");
+      expect(settled.network).toBe("offline");
+      expect(yield* Ref.get(harness.prepareCount)).toBe(1);
+      expect(yield* Ref.get(harness.releaseCount)).toBe(0);
+    }),
+  );
+
+  it.effect("wakeup while parked offline returns to offline once after a failed probe", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        networkStatus: "offline",
+        prepare: () =>
+          Effect.fail(
+            new ConnectionTransientError({
+              reason: "network",
+              detail: "Still offline.",
+            }),
+          ),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      yield* awaitState(supervisor.state, (state) => state.phase === "offline");
+      yield* Effect.yieldNow;
+      expect(yield* Ref.get(harness.prepareCount)).toBe(0);
+
+      yield* harness.wake("application-active-long");
+      const settled = yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "offline" && state.lastFailure !== null,
+      );
+      expect(settled.phase).toBe("offline");
+      expect(yield* Ref.get(harness.prepareCount)).toBe(1);
+
+      yield* TestClock.adjust("30 seconds");
+      expect(yield* Ref.get(harness.prepareCount)).toBe(1);
+    }),
+  );
+
+  it.effect.each([
     { label: "cancels connection setup", retry: false, phase: "offline", sessions: 0 },
   ])("an offline report during setup $label", ({ retry, phase, sessions }) =>
     Effect.gen(function* () {

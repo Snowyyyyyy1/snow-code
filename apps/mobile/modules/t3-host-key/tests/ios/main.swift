@@ -320,7 +320,84 @@ do {
   }
   let (afterRecovery, _) = try await get("http://127.0.0.1:\(recoveredPort)/tok/hello")
   check(afterRecovery == 200, "recovered listener serves requests: \(afterRecovery)")
+  check(!forwarder.isStartingForTesting(), "listening task clears after startup succeeds")
   blocker.cancel()
+
+  // A live listener entering `.waiting` is dropped and rebuilt on foreground without calling ensureListening().
+  forwarder.simulateListenerWaitingForTesting()
+  check(forwarder.listeningPort() == nil, "waiting listener is dropped")
+  forwarder.handleEnterForeground()
+  var foregroundRecoveredPort: UInt16?
+  for _ in 0..<40 {
+    if let port = forwarder.listeningPort() {
+      foregroundRecoveredPort = port
+      break
+    }
+    try await Task.sleep(nanoseconds: 50_000_000)
+  }
+  check(foregroundRecoveredPort != nil, "foreground rebuilds listener after .waiting")
+  if let port = foregroundRecoveredPort {
+    let (statusAfterWaiting, _) = try await get("http://127.0.0.1:\(port)/tok/hello")
+    check(statusAfterWaiting == 200, "foreground-recovered listener serves requests: \(statusAfterWaiting)")
+  }
+
+  // A network path change also rebuilds a listener that left `.ready`.
+  forwarder.simulateListenerWaitingForTesting()
+  check(forwarder.listeningPort() == nil, "waiting listener is dropped before path change")
+  forwarder.handleNetworkPathChange(NetworkPathSnapshot(interfaces: ["en0"]))
+  var pathRecoveredPort: UInt16?
+  for _ in 0..<40 {
+    if let port = forwarder.listeningPort() {
+      pathRecoveredPort = port
+      break
+    }
+    try await Task.sleep(nanoseconds: 50_000_000)
+  }
+  check(pathRecoveredPort != nil, "network path change rebuilds listener after .waiting")
+  if let port = pathRecoveredPort {
+    let (statusAfterPath, _) = try await get("http://127.0.0.1:\(port)/tok/hello")
+    check(statusAfterPath == 200, "path-recovered listener serves requests: \(statusAfterPath)")
+  }
+  forwarder.stop()
+}
+
+do {
+  // Startup `.waiting` and startup timeout both fail fast instead of hanging forever.
+  let forwarder = T3PinnedForwarder(
+    host: "127.0.0.1",
+    port: pinnedPort,
+    token: "tok",
+    listenerStartTimeout: 0.2
+  )
+  let waitingListener = try NWListener(using: .tcp)
+  let waitingStart = Date()
+  let waitingTask = Task {
+    do {
+      _ = try await forwarder.awaitListenerStart(waitingListener, start: false)
+      return false
+    } catch ForwarderError.connectFailed {
+      return true
+    } catch {
+      return false
+    }
+  }
+  try await Task.sleep(nanoseconds: 20_000_000)
+  waitingListener.stateUpdateHandler?(.waiting(.posix(.EADDRINUSE)))
+  let waitingFailedFast = await waitingTask.value
+  check(waitingFailedFast, "startup .waiting throws connectFailed")
+  check(Date().timeIntervalSince(waitingStart) < 1.0, "startup .waiting returns immediately")
+
+  let stalledListener = try NWListener(using: .tcp)
+  let timeoutStart = Date()
+  var timedOut = false
+  do {
+    _ = try await forwarder.awaitListenerStart(stalledListener, start: false)
+  } catch ForwarderError.connectFailed {
+    timedOut = true
+  }
+  let elapsed = Date().timeIntervalSince(timeoutStart)
+  check(timedOut, "startup timeout throws connectFailed")
+  check(elapsed < 1.5, "startup timeout fires promptly: \(elapsed)s")
   forwarder.stop()
 }
 

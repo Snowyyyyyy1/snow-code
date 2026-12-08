@@ -19,6 +19,7 @@ private let recoveryBaseDelaySeconds: TimeInterval = 0.25
 private let recoveryMaxDelaySeconds: TimeInterval = 10
 private let requestHeadTimeoutSeconds: TimeInterval = 10
 private let transferIdleTimeoutSeconds: TimeInterval = 30
+private let listenerStartTimeoutSeconds: TimeInterval = 3
 private let crlf: [UInt8] = [13, 10]
 
 enum ForwarderError: Error {
@@ -153,6 +154,7 @@ final class T3PinnedForwarder {
   private let transferIdleTimeout: TimeInterval
   private let viabilityGrace: TimeInterval
   private let pathProbeTimeout: TimeInterval
+  private let listenerStartTimeout: TimeInterval
 
   init(
     host: String,
@@ -161,7 +163,8 @@ final class T3PinnedForwarder {
     requestHeadTimeout: TimeInterval = requestHeadTimeoutSeconds,
     transferIdleTimeout: TimeInterval = transferIdleTimeoutSeconds,
     viabilityGrace: TimeInterval = viabilityGraceSeconds,
-    pathProbeTimeout: TimeInterval = pathProbeTimeoutSeconds
+    pathProbeTimeout: TimeInterval = pathProbeTimeoutSeconds,
+    listenerStartTimeout: TimeInterval = listenerStartTimeoutSeconds
   ) {
     self.host = host
     self.port = port
@@ -170,6 +173,7 @@ final class T3PinnedForwarder {
     self.transferIdleTimeout = transferIdleTimeout
     self.viabilityGrace = viabilityGrace
     self.pathProbeTimeout = pathProbeTimeout
+    self.listenerStartTimeout = listenerStartTimeout
   }
 
   func setPortChangedHandler(_ handler: ((UInt16) -> Void)?) {
@@ -186,23 +190,36 @@ final class T3PinnedForwarder {
   /// background: URLs handed out earlier name that port. Falls back to an ephemeral port if iOS
   /// reclaimed the old one, and notifies observers so JS refreshes its cached loopback origin.
   func ensureListening() async throws -> UInt16 {
-    let (task, timer): (Task<UInt16, Error>, DispatchSourceTimer?) = lock.withLock {
+    enum EnsureAction {
+      case ready(UInt16)
+      case starting(Task<UInt16, Error>)
+    }
+    let (action, timer, staleListener): (EnsureAction, DispatchSourceTimer?, NWListener?) = lock.withLock {
       stopped = false
       hasStarted = true
       let pendingTimer = recoveryTimer
       recoveryTimer = nil
       recoveryAttempt = 0
-      if let listening { return (listening, pendingTimer) }
+      if let listener = self.listener, listener.state == .ready, let port = self.boundPort {
+        return (.ready(port), pendingTimer, nil)
+      }
+      if let listening { return (.starting(listening), pendingTimer, nil) }
+      let stale = self.listener
+      self.listener = nil
       let task = Task { try await self.listen() }
       listening = task
-      return (task, pendingTimer)
+      return (.starting(task), pendingTimer, stale)
     }
     timer?.cancel()
-    do {
+    staleListener?.cancel()
+    switch action {
+    case .ready(let port):
+      return port
+    case .starting(let task):
+      defer {
+        lock.withLock { if self.listening == task { self.listening = nil } }
+      }
       return try await task.value
-    } catch {
-      lock.withLock { if listening == task { listening = nil } }
-      throw error
     }
   }
 
@@ -365,15 +382,31 @@ final class T3PinnedForwarder {
         self.lock.withLock { self.clients -= 1 }
       }
     }
+    return try await awaitListenerStart(listener)
+  }
+
+  func awaitListenerStart(_ listener: NWListener, start: Bool = true) async throws -> UInt16 {
+    let startTimer = DispatchSource.makeTimerSource(queue: queue)
     do {
-      return try await withCheckedThrowingContinuation { continuation in
+      let port: UInt16 = try await withCheckedThrowingContinuation { continuation in
         let started = Once()
+        startTimer.schedule(deadline: .now() + listenerStartTimeout)
+        startTimer.setEventHandler {
+          if started.claim() {
+            continuation.resume(throwing: ForwarderError.connectFailed)
+          }
+        }
+        startTimer.resume()
         listener.stateUpdateHandler = { [weak self, weak listener] state in
           switch state {
           case .ready:
-            if started.claim() { continuation.resume(returning: listener?.port?.rawValue ?? 0) }
-          case .failed, .cancelled:
             if started.claim() {
+              startTimer.cancel()
+              continuation.resume(returning: listener?.port?.rawValue ?? 0)
+            }
+          case .waiting, .failed, .cancelled:
+            if started.claim() {
+              startTimer.cancel()
               continuation.resume(throwing: ForwarderError.connectFailed)
             } else if let self, let listener {
               self.dropped(listener)
@@ -382,9 +415,14 @@ final class T3PinnedForwarder {
             break
           }
         }
-        listener.start(queue: queue)
+        if start {
+          listener.start(queue: queue)
+        }
       }
+      startTimer.cancel()
+      return port
     } catch {
+      startTimer.cancel()
       lock.withLock { if self.listener === listener { self.listener = nil } }
       listener.cancel()
       throw error
@@ -453,6 +491,17 @@ final class T3PinnedForwarder {
   func simulateListenerDropForTesting() {
     let current = lock.withLock { listener }
     current?.cancel()
+  }
+
+  /// Test hook: simulates iOS moving a live listener into `.waiting` (for example after suspension).
+  func simulateListenerWaitingForTesting() {
+    let current = lock.withLock { listener }
+    current?.stateUpdateHandler?(.waiting(.posix(.EADDRINUSE)))
+  }
+
+  /// Test hook: whether a startup task is currently in flight.
+  func isStartingForTesting() -> Bool {
+    lock.withLock { listening != nil }
   }
 
   private func admitClient() -> Bool {
