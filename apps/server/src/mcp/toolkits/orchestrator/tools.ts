@@ -17,6 +17,8 @@ import {
   OrchestratorMcpDeleteScheduledTaskResult,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpRequestSecretInput,
+  OrchestratorMcpRequestSecretInputInput,
+  OrchestratorMcpRequestSecretInputResult,
   OrchestratorMcpRequestSecretResult,
   OrchestratorMcpFailure,
   OrchestratorMcpListScheduledTasksInput,
@@ -226,6 +228,20 @@ const RequestSecretTool = Tool.make("request_secret", {
   .annotate(Tool.Meta, { "anthropic/alwaysLoad": true })
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+const RequestSecretInputTool = Tool.make("request_secret_input", {
+  description:
+    "Ask the user to type a secret on their device when a command needs it now (password, PIN, sudo). Unlike request_secret, the value is sealed on the user's device to this request's key and only ever lands in an owner-only `file`; you never see it. Read it inside commands, e.g. `sudo -S -p '' <cmd> < \"<file>\"`. Open it, don't offer it. Never from an old thread.",
+  parameters: OrchestratorMcpRequestSecretInputInput,
+  success: OrchestratorMcpRequestSecretInputResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Request secret input from the user")
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Meta, { "anthropic/alwaysLoad": true })
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
 const CreateThreadsTool = Tool.make("create_threads", {
   description:
     "Create new top-level threads in this checkout. Not delegation. One thread or its own worktree: `t3_thread_launch`. Project, branch, and worktree inherit.",
@@ -392,6 +408,7 @@ export const OrchestratorToolkit = Toolkit.make(
   ListScheduledTasksTool,
   DeleteScheduledTaskTool,
   RequestSecretTool,
+  RequestSecretInputTool,
   CreateThreadsTool,
   ThreadListTool,
   ThreadReadTool,

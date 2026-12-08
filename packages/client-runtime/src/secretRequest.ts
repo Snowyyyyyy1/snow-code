@@ -3,11 +3,15 @@ import {
   SecretReference,
   secretRequestPageUrl,
   type OrchestrationV2TurnItem,
+  type SecretInputHandoffAnswerInput,
   type SecretProviderId,
   type SecretRequestAnswerInput,
   type ServerConfig,
   type ServerSettings,
 } from "@t3tools/contracts";
+import { encryptSecretInput } from "@t3tools/shared/e2ee/secretInput";
+import { utf8ToBytes } from "@t3tools/shared/e2ee/protocol";
+import { webCryptoAead, type E2eeAead } from "@t3tools/shared/e2ee/crypto";
 import { builtInSecretProviderDefinitions } from "@t3tools/secret-provider-definitions/registry";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -278,6 +282,37 @@ export function secretRequestAnswerInput(
   }
 
   return { ...base, answer: { type: "save", values: Object.fromEntries(entries) } };
+}
+
+/**
+ * The handoff answer for a card carrying `encryption`: values sealed on this device to the
+ * card's ephemeral public key, so the wire and the server see only ciphertext. Null until
+ * every input has a value, or when the card has no `encryption` block.
+ */
+export async function secretInputHandoffAnswerInput(
+  item: Pick<
+    SecretRequestItem,
+    "id" | "threadId" | "label" | "placeholder" | "fields" | "encryption"
+  >,
+  answer:
+    | { readonly type: "decline" }
+    | { readonly type: "save"; readonly values: Readonly<Record<string, string>> },
+  aead: E2eeAead = webCryptoAead,
+): Promise<SecretInputHandoffAnswerInput | null> {
+  const base = { threadId: item.threadId, turnItemId: item.id };
+  if (answer.type === "decline") return { ...base, answer: { type: "decline" } };
+  if (item.encryption === undefined) return null;
+  const entries = secretRequestInputs(item).map(
+    (input) => [input.key, secretRequestValue(answer.values, input.key).trim()] as const,
+  );
+  if (entries.some(([, value]) => value.length === 0)) return null;
+  const sealed = await encryptSecretInput(
+    item.encryption.publicKey,
+    item.id,
+    utf8ToBytes(JSON.stringify({ values: Object.fromEntries(entries) })),
+    aead,
+  );
+  return { ...base, answer: { type: "encrypted", ...sealed } };
 }
 
 const USER_FACING_FAILURE_TAGS = new Set(["SecretRequestError", "EnvironmentAuthorizationError"]);

@@ -13,6 +13,7 @@ import {
   AgentFeedbackRequestStatus,
   AgentFeedbackTrace,
 } from "./agentFeedback.ts";
+import { SecretInputHandoffEncryption } from "./secretRequest.ts";
 import {
   GitRefName,
   CheckpointId,
@@ -1984,6 +1985,11 @@ const OrchestrationV2SecretRequestFields = {
   placeholder: Schema.optional(Schema.String),
   delivery: Schema.optional(OrchestrationV2SecretRequestDelivery),
   fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
+  /**
+   * When set, clients answer through the encrypted handoff method, not the plain one: the
+   * card's inputs seal to this ephemeral public key and the server relays only ciphertext.
+   */
+  encryption: Schema.optional(SecretInputHandoffEncryption),
   secretStatus: OrchestrationV2SecretRequestStatus,
 } as const;
 
@@ -4429,6 +4435,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     placeholder: Schema.optional(Schema.String),
     delivery: Schema.optional(OrchestrationV2SecretRequestDelivery),
     fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
+    encryption: Schema.optional(SecretInputHandoffEncryption),
     secretStatus: OrchestrationV2SecretRequestStatus,
   }),
   /** Internal so no client can mark a report sent without it being stored and sent. */

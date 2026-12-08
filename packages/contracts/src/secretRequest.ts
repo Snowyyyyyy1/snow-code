@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { ThreadId, TrimmedNonEmptyString, TurnItemId } from "./baseSchemas.ts";
+import { EnvironmentId, ThreadId, TrimmedNonEmptyString, TurnItemId } from "./baseSchemas.ts";
 import { SecretReference } from "./secretReference.ts";
 
 /** The http(s) page a secret card may open, or null for anything else. */
@@ -32,6 +32,46 @@ export const SecretRequestAnswerInput = Schema.Struct({
 });
 export type SecretRequestAnswerInput = typeof SecretRequestAnswerInput.Type;
 
+/**
+ * Per-request encryption a `secret_request` card carries when the answer must travel as
+ * ciphertext. The client encrypts to `publicKey` (X25519 + AES-GCM); only the requesting
+ * environment's in-memory private key opens it, so the wire and every relay see ciphertext.
+ */
+export const SecretInputHandoffEncryption = Schema.Struct({
+  scheme: Schema.Literal("x25519-aesgcm"),
+  /** The request's ephemeral X25519 public key, base64url. */
+  publicKey: TrimmedNonEmptyString,
+  /** The environment whose agent asked; only it holds the private key. */
+  environmentId: EnvironmentId,
+  /** Unix ms after which the private key is dropped and answers fail. */
+  expiresAt: Schema.Number,
+});
+export type SecretInputHandoffEncryption = typeof SecretInputHandoffEncryption.Type;
+
+const Base64UrlString = TrimmedNonEmptyString.check(Schema.isPattern(/^[A-Za-z0-9_-]+$/));
+
+/**
+ * Answer for a card carrying `encryption`: one JSON blob of the card's values sealed to its
+ * public key, or a decline. The plaintext never passes through this contract.
+ */
+export const SecretInputHandoffAnswerInput = Schema.Struct({
+  threadId: ThreadId,
+  turnItemId: TurnItemId,
+  answer: Schema.Union([
+    Schema.Struct({
+      type: Schema.Literal("encrypted"),
+      /** Sender's ephemeral X25519 public key, base64url. */
+      ephemeralPublicKey: Base64UrlString,
+      /** AES-GCM nonce, base64url. */
+      nonce: Base64UrlString,
+      /** Ciphertext and tag, base64url. */
+      ciphertext: Base64UrlString,
+    }),
+    Schema.Struct({ type: Schema.Literal("decline") }),
+  ]),
+});
+export type SecretInputHandoffAnswerInput = typeof SecretInputHandoffAnswerInput.Type;
+
 /** What the agent reads when its card ends without a secret. */
 export const SECRET_REQUEST_UNSAVED_NOTE = {
   declined:
@@ -59,6 +99,9 @@ const SECRET_REQUEST_FAILURE_MESSAGES = {
   consume_failed: "Could not use that secretRef. Try again.",
   not_a_file_request:
     'The user did not save this secret for shell use. Ask again with request_secret and delivery: "file".',
+  not_a_handoff: "This request does not take an encrypted answer.",
+  decrypt_failed: "Could not decrypt the answer. Try again.",
+  handoff_expired: "This request expired. The agent can ask again if it still needs the value.",
 } as const;
 
 export const SecretRequestFailureReason = Schema.Literals(

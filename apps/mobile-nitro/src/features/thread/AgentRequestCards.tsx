@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  secretInputHandoffAnswerInput,
   secretRequestAnswerInput,
   secretRequestDisplay,
   secretRequestFailureMessage,
@@ -27,7 +28,9 @@ import {
   AuthProvidersManageScope,
   type EnvironmentId,
   type OrchestrationV2ProjectedTurnItem,
+  type SecretInputHandoffAnswerInput,
   type SecretProviderId,
+  type SecretRequestAnswerInput,
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
@@ -155,8 +158,11 @@ function PendingSecretRequest(props: {
   // The server accepts a reference answer only with this scope; without it the card is typed.
   const canUseReferences = useEnvironmentScope(props.environmentId, AuthProvidersManageScope);
   // A reference answers one value, so a card with fields is always typed.
+  // A card carrying `encryption` is a secret-input handoff: values seal on this device and the
+  // answer goes to the handoff method. It has no reference answers.
+  const handoff = item.encryption !== undefined;
   const sources =
-    multiple || !canUseReferences
+    multiple || !canUseReferences || handoff
       ? NO_SOURCES
       : secretRequestSources(config, config?.settings.secretProviders ?? {}, m);
   const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
@@ -170,17 +176,46 @@ function PendingSecretRequest(props: {
   const link = secretRequestLink(item);
 
   const send = async (reply: SecretRequestReply) => {
-    const input = secretRequestAnswerInput(item, reply);
+    if (handoff && reply.type === "reference") return;
+    let input;
+    try {
+      input = handoff
+        ? await secretInputHandoffAnswerInput(
+            item,
+            reply as
+              | { type: "decline" }
+              | { type: "save"; values: Readonly<Record<string, string>> },
+          )
+        : secretRequestAnswerInput(item, reply);
+    } catch {
+      // The device could not seal the answer; nothing was sent.
+      setError(secretRequestFailureMessage(null, mNow));
+      return;
+    }
     if (input === null) return;
     setSubmitting(true);
     setError(null);
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      serverEnvironment.answerSecretRequest,
-      { environmentId: props.environmentId, input },
-      // The failure cause holds the request; keep it out of the console.
-      answerOptions,
-    );
+    const result = handoff
+      ? await runAtomCommand(
+          appAtomRegistry,
+          serverEnvironment.answerSecretInputHandoff,
+          {
+            environmentId: props.environmentId,
+            input: input as SecretInputHandoffAnswerInput,
+          },
+          // The failure cause holds the request; keep it out of the console.
+          answerOptions,
+        )
+      : await runAtomCommand(
+          appAtomRegistry,
+          serverEnvironment.answerSecretRequest,
+          {
+            environmentId: props.environmentId,
+            input: input as SecretRequestAnswerInput,
+          },
+          // The failure cause holds the request; keep it out of the console.
+          answerOptions,
+        );
     setSubmitting(false);
     if (result._tag === "Success") {
       setReference("");

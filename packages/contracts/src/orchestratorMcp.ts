@@ -1002,6 +1002,62 @@ export const OrchestratorMcpRequestSecretResult = Schema.Union([
 ]);
 export type OrchestratorMcpRequestSecretResult = typeof OrchestratorMcpRequestSecretResult.Type;
 
+export const OrchestratorMcpRequestSecretInputInput = Schema.Struct({
+  label: TrimmedNonEmptyString.annotate({
+    description: "Card title, such as 'sudo password'.",
+  }),
+  reason: TrimmedNonEmptyString.annotate({
+    description: "What the input is for; shown on the card.",
+  }),
+  url: Schema.optional(
+    TrimmedNonEmptyString.check(
+      Schema.makeFilter((value) => secretRequestPageUrl(value) !== null, {
+        expected: "an http(s) URL",
+      }),
+    ),
+  ).annotate({
+    description: "Page that helps the user find the value. Shown as a button.",
+  }),
+  placeholder: Schema.optional(TrimmedNonEmptyString),
+  fields: Schema.optional(RequestSecretFields).annotate({
+    description: "More than one value, in one card. Returns `files` by name.",
+  }),
+  /** Default 10 minutes. */
+  timeoutMs: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 1_000, maximum: 60 * 60 * 1_000 })),
+  ),
+  clientRequestId: Schema.optional(OrchestratorMcpClientRequestId).annotate({
+    description: "Retry key.",
+  }),
+});
+export type OrchestratorMcpRequestSecretInputInput =
+  typeof OrchestratorMcpRequestSecretInputInput.Type;
+
+export const OrchestratorMcpRequestSecretInputResult = Schema.Union([
+  Schema.Struct({
+    status: Schema.Literal("saved").annotate({ description: "file holds the value." }),
+    file: Schema.String.annotate({
+      description:
+        "Owner-only file with the value, decrypted only in memory. Read it inside commands, e.g. `sudo -S -p '' <cmd> < \"<file>\"`, and never print it. Deleted after 24 hours.",
+    }),
+  }),
+  Schema.Struct({
+    status: Schema.Literal("saved"),
+    files: Schema.Record(Schema.String, Schema.String).annotate({
+      description: "One file per field name, used like `file`.",
+    }),
+  }),
+  Schema.Struct({
+    status: Schema.Literals(["declined", "cancelled", "timed_out"]).annotate({
+      description:
+        "declined: user chose not to; don't ask again. cancelled: ended with the run. timed_out: no answer in time. After cancelled or timed_out, ask again with a new `clientRequestId` only if still needed.",
+    }),
+    note: Schema.optional(Schema.String).annotate({ description: "What to do next." }),
+  }),
+]);
+export type OrchestratorMcpRequestSecretInputResult =
+  typeof OrchestratorMcpRequestSecretInputResult.Type;
+
 export const OrchestratorMcpEnvironmentLinkInput = Schema.Struct({
   environmentId: Schema.optional(EnvironmentId).annotate({
     description:
