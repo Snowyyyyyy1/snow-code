@@ -1957,6 +1957,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     (next._tag === "Wakeup" && ConnectionWakeups.resetsRetryBackoff(next.reason)) ||
     (next._tag === "NetworkChanged" && next.network === "online");
 
+  const probesWhileOffline = (next: SupervisorSignal) =>
+    next._tag === "Wakeup" &&
+    (next.reason === "application-active-long" ||
+      next.reason === "application-active-probe" ||
+      next.reason === "network-changed");
+
   const waitForRetrySignal = Effect.fnUntraced(function* (delayMs: number) {
     yield* dropReplacement;
     // A focus from before this wait says nothing about it.
@@ -1983,11 +1989,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     ]);
   });
 
-  const waitForSignal = dropReplacement.pipe(
+  const waitForNextSignal = dropReplacement.pipe(
     Effect.andThen(Queue.take(signals)),
     Effect.repeat({ while: (next) => next._tag === "BetterRouteAvailable" }),
-    Effect.map(resetsRetryLadder),
   );
+
+  const waitForSignal = waitForNextSignal.pipe(Effect.map(resetsRetryLadder));
 
   const run = Effect.fnUntraced(function* () {
     let failureCount = 0;
@@ -2003,6 +2010,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       pendingRetry = Option.none();
     };
     let replacing = false;
+    let probeOffline = false;
 
     for (;;) {
       const retryRequested = yield* Ref.getAndSet(resetRetryState, false);
@@ -2024,14 +2032,18 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         continue;
       }
       // The platform's offline report can stay wrong after the network is back,
-      // so an explicit retry still tries instead of waiting for it to change.
-      const ignoreOffline = replacing || retryRequested;
+      // so an explicit retry or a wake/path signal still probes once instead of staying parked.
+      const ignoreOffline = replacing || retryRequested || probeOffline;
+      probeOffline = false;
       if (currentIntent.network === "offline" && !ignoreOffline) {
         yield* clearLease;
         yield* setState(offlineState(currentIntent, generation, failureCount + 1, latestFailure));
-        const startsOver = yield* waitForSignal;
-        if (startsOver) {
+        const nextSignal = yield* waitForNextSignal;
+        if (resetsRetryLadder(nextSignal)) {
           resetRetryLadder();
+        }
+        if (probesWhileOffline(nextSignal)) {
+          probeOffline = true;
         }
         continue;
       }
@@ -2148,6 +2160,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         reason: error.reason,
       }));
       const failedIntent = yield* Ref.get(intent);
+      if (failedIntent.network === "offline") {
+        continue;
+      }
       yield* setState({
         desired: failedIntent.desired,
         network: failedIntent.network,

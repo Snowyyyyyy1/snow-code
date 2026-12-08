@@ -44,6 +44,9 @@ function makeFakeNetworkAdapter() {
   let appStateSubscriptionsAdded = 0;
   let appStateSubscriptionsRemoved = 0;
 
+  let nextTimerId = 1;
+  const scheduledTimers = new Map<number, { readonly fn: () => void; readonly ms: number }>();
+
   const adapter: MobileNetworkAdapter = {
     getNetworkState: () => {
       readCalls += 1;
@@ -81,6 +84,14 @@ function makeFakeNetworkAdapter() {
           appStateListeners.delete(listener);
         },
       };
+    },
+    setTimeout: (fn, ms) => {
+      const id = nextTimerId++;
+      scheduledTimers.set(id, { fn, ms });
+      return id as unknown as ReturnType<typeof setTimeout>;
+    },
+    clearTimeout: (handle) => {
+      scheduledTimers.delete(handle as unknown as number);
     },
   };
 
@@ -120,6 +131,20 @@ function makeFakeNetworkAdapter() {
       for (const listener of Array.from(appStateListeners)) {
         listener(state);
       }
+    },
+    get pendingTimerCount() {
+      return scheduledTimers.size;
+    },
+    get pendingTimerDelays() {
+      return Array.from(scheduledTimers.values(), (entry) => entry.ms);
+    },
+    fireNextTimer() {
+      const next = scheduledTimers.entries().next();
+      if (next.done) return false;
+      const [id, entry] = next.value;
+      scheduledTimers.delete(id);
+      entry.fn();
+      return true;
     },
   };
 }
@@ -545,5 +570,69 @@ describe("createMobileNetworkState", () => {
       expect(fake.networkSubscriptionsRemoved).toBe(1);
       expect(fake.appStateSubscriptionsRemoved).toBe(2);
     }),
+  );
+
+  it.effect(
+    "schedules a single delayed recheck when foreground read reports offline and cancels on background or online",
+    () =>
+      Effect.gen(function* () {
+        const fake = makeFakeNetworkAdapter();
+        const mobileNetwork = createMobileNetworkState(fake.adapter);
+
+        const connectivity = yield* Connectivity.Connectivity.pipe(
+          Effect.provide(mobileNetwork.layerConnectivity),
+        );
+
+        const subscriber = yield* collectStream(connectivity.changes);
+
+        fake.emitAppState("active");
+        expect(fake.readCalls).toBe(1);
+        fake.reads[0]!.resolve({ isConnected: false, type: NONE });
+        expect(yield* Queue.take(subscriber.queue)).toBe("offline");
+        expect(fake.pendingTimerDelays).toEqual([1_500]);
+
+        expect(fake.fireNextTimer()).toBe(true);
+        expect(fake.readCalls).toBe(2);
+        fake.reads[1]!.resolve({ isConnected: true, type: WIFI });
+        expect(yield* Queue.take(subscriber.queue)).toBe("online");
+        expect(fake.pendingTimerCount).toBe(0);
+
+        // A recheck that still reports offline does not loop.
+        fake.emitAppState("background");
+        fake.emitAppState("active");
+        expect(fake.readCalls).toBe(3);
+        fake.reads[2]!.resolve({ isConnected: false, type: NONE });
+        expect(yield* Queue.take(subscriber.queue)).toBe("offline");
+        expect(fake.pendingTimerCount).toBe(1);
+
+        expect(fake.fireNextTimer()).toBe(true);
+        expect(fake.readCalls).toBe(4);
+        fake.reads[3]!.resolve({ isConnected: false, type: NONE });
+        expect(yield* Queue.take(subscriber.queue)).toBe("offline");
+        expect(fake.pendingTimerCount).toBe(0);
+
+        // Backgrounding cancels a pending offline recheck.
+        fake.emitAppState("active");
+        expect(fake.readCalls).toBe(5);
+        fake.reads[4]!.resolve({ isConnected: false, type: NONE });
+        expect(yield* Queue.take(subscriber.queue)).toBe("offline");
+        expect(fake.pendingTimerCount).toBe(1);
+
+        fake.emitAppState("background");
+        expect(fake.pendingTimerCount).toBe(0);
+
+        // Receiving a live online event cancels a pending offline recheck.
+        fake.emitAppState("active");
+        expect(fake.readCalls).toBe(6);
+        fake.reads[5]!.resolve({ isConnected: false, type: NONE });
+        expect(yield* Queue.take(subscriber.queue)).toBe("offline");
+        expect(fake.pendingTimerCount).toBe(1);
+
+        fake.emitNetworkState({ isConnected: true, type: CELLULAR });
+        expect(yield* Queue.take(subscriber.queue)).toBe("online");
+        expect(fake.pendingTimerCount).toBe(0);
+
+        yield* subscriber.close;
+      }),
   );
 });

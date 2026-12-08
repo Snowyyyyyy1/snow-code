@@ -187,8 +187,8 @@ const layerCapabilities = Layer.succeedContext(
                       msg("The host key changed. Pair this environment again with a new link."),
                     ),
                   })
-                : new ConnectionBlockedError({
-                    reason: "unsupported",
+                : new ConnectionTransientError({
+                    reason: "network",
                     hop: "device",
                     detail: mNow(msg("This app could not start host key verification.")),
                   }),

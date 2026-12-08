@@ -17,7 +17,11 @@ export interface MobileNetworkAdapter {
   readonly addAppStateListener: (
     listener: (state: AppStateStatus) => void,
   ) => RemovableSubscription;
+  readonly setTimeout?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
+  readonly clearTimeout?: (handle: ReturnType<typeof setTimeout>) => void;
 }
+
+const FOREGROUND_OFFLINE_RECHECK_DELAY_MS = 1_500;
 
 interface PendingRead {
   readonly order: number;
@@ -48,11 +52,24 @@ export function createMobileNetworkState(adapter: MobileNetworkAdapter) {
   let inFlight: PendingRead | null = null;
   let pendingForeground: PendingForegroundBroadcast | null = null;
 
+  const setTimer = adapter.setTimeout ?? ((fn, ms) => globalThis.setTimeout(fn, ms));
+  const clearTimer = adapter.clearTimeout ?? ((handle) => globalThis.clearTimeout(handle));
+  let offlineRecheckTimer: ReturnType<typeof setTimeout> | null = null;
+
   const statusListeners = new Set<(status: NetworkStatus) => void>();
   const stateListeners = new Set<(state: Network.NetworkState) => void>();
   let networkSubscription: RemovableSubscription | null = null;
   let appStateSubscription: RemovableSubscription | null = null;
   let attachingAppState = false;
+
+  const clearOfflineRecheck = () => {
+    if (offlineRecheckTimer === null) {
+      return;
+    }
+    const timer = offlineRecheckTimer;
+    offlineRecheckTimer = null;
+    clearTimer(timer);
+  };
 
   const needsAppStateSubscription = () => statusListeners.size > 0 || inFlight !== null;
 
@@ -116,6 +133,9 @@ export function createMobileNetworkState(adapter: MobileNetworkAdapter) {
         pendingForeground = null;
         clearInFlight();
         const status = networkStatusFromState(state);
+        if (status === "online") {
+          clearOfflineRecheck();
+        }
         for (const listener of Array.from(statusListeners)) {
           if (statusListeners.has(listener)) {
             listener(status);
@@ -140,6 +160,56 @@ export function createMobileNetworkState(adapter: MobileNetworkAdapter) {
     }
   };
 
+  const scheduleOfflineRecheck = () => {
+    clearOfflineRecheck();
+    offlineRecheckTimer = setTimer(() => {
+      offlineRecheckTimer = null;
+      runForegroundRead(false);
+    }, FOREGROUND_OFFLINE_RECHECK_DELAY_MS);
+  };
+
+  const runForegroundRead = (allowOfflineRecheck: boolean) => {
+    if (statusListeners.size === 0) {
+      return;
+    }
+    const read = startOrJoinRead();
+    if (pendingForeground !== null && pendingForeground.order === read.order) {
+      for (const listener of statusListeners) {
+        pendingForeground.targets.add(listener);
+      }
+      return;
+    }
+    const broadcast: PendingForegroundBroadcast = {
+      order: read.order,
+      targets: new Set(statusListeners),
+    };
+    pendingForeground = broadcast;
+    void read.promise
+      .then((state) => {
+        if (pendingForeground !== broadcast) {
+          return;
+        }
+        pendingForeground = null;
+        if (latestResolved !== null && latestResolved.order > read.order) {
+          return;
+        }
+        const status = networkStatusFromState(state);
+        for (const listener of broadcast.targets) {
+          if (statusListeners.has(listener)) {
+            listener(status);
+          }
+        }
+        if (allowOfflineRecheck && status === "offline" && statusListeners.size > 0) {
+          scheduleOfflineRecheck();
+        }
+      })
+      .catch(() => {
+        if (pendingForeground === broadcast) {
+          pendingForeground = null;
+        }
+      });
+  };
+
   const syncAppStateSubscription = () => {
     if (attachingAppState) {
       return;
@@ -152,6 +222,7 @@ export function createMobileNetworkState(adapter: MobileNetworkAdapter) {
         subscription = adapter.addAppStateListener((appState) => {
           if (appState === "background") {
             // Do not reuse a pre-background read after returning to the foreground.
+            clearOfflineRecheck();
             pendingForeground = null;
             clearInFlight();
             return;
@@ -159,39 +230,8 @@ export function createMobileNetworkState(adapter: MobileNetworkAdapter) {
           if (appState !== "active" || statusListeners.size === 0) {
             return;
           }
-          const read = startOrJoinRead();
-          if (pendingForeground !== null && pendingForeground.order === read.order) {
-            for (const listener of statusListeners) {
-              pendingForeground.targets.add(listener);
-            }
-            return;
-          }
-          const broadcast: PendingForegroundBroadcast = {
-            order: read.order,
-            targets: new Set(statusListeners),
-          };
-          pendingForeground = broadcast;
-          void read.promise
-            .then((state) => {
-              if (pendingForeground !== broadcast) {
-                return;
-              }
-              pendingForeground = null;
-              if (latestResolved !== null && latestResolved.order > read.order) {
-                return;
-              }
-              const status = networkStatusFromState(state);
-              for (const listener of broadcast.targets) {
-                if (statusListeners.has(listener)) {
-                  listener(status);
-                }
-              }
-            })
-            .catch(() => {
-              if (pendingForeground === broadcast) {
-                pendingForeground = null;
-              }
-            });
+          clearOfflineRecheck();
+          runForegroundRead(true);
         });
       } finally {
         attachingAppState = false;
@@ -204,6 +244,7 @@ export function createMobileNetworkState(adapter: MobileNetworkAdapter) {
     } else if (!needed && appStateSubscription !== null) {
       const subscription = appStateSubscription;
       appStateSubscription = null;
+      clearOfflineRecheck();
       pendingForeground = null;
       subscription.remove();
     }
@@ -216,6 +257,7 @@ export function createMobileNetworkState(adapter: MobileNetworkAdapter) {
     return () => {
       statusListeners.delete(listener);
       if (statusListeners.size === 0) {
+        clearOfflineRecheck();
         pendingForeground = null;
       }
       syncNetworkSubscription();
