@@ -11021,6 +11021,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             interactionMode: turnInput.runtimePolicy.interactionMode,
             hasT3Mcp: mcpSession !== undefined,
             hasDeviceTools: mcpSession?.capabilities?.has("device") === true,
+            hasComputerTools: mcpSession?.capabilities?.has("computer") === true,
             ...(toolExposure === undefined ? {} : { toolExposure }),
             ...(turnInput.botIdentity === undefined ? {} : { botIdentity: turnInput.botIdentity }),
           } satisfies T3AcpInstructionState;

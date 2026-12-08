@@ -15,12 +15,14 @@ import {
   type EnvironmentId,
   BROWSER_PROFILE_NAME_MAX_LENGTH,
   BROWSER_RECORDING_FRAME_RATES,
+  ComputerUseVirtualDisplayMode,
   DEFAULT_BROWSER_AUTO_SHOW_FLOATING_PREVIEW,
   DEFAULT_BROWSER_PROFILE_ID,
   DEFAULT_BROWSER_LINK_TARGET,
   DEFAULT_BROWSER_RECORDING_FRAME_RATE,
   DEFAULT_BROWSER_SEARCH_ENGINE,
   DEFAULT_BROWSER_VIEWPORT,
+  DEFAULT_COMPUTER_USE_VIRTUAL_DISPLAY_MODE,
   DEFAULT_PREVIEW_APPEARANCE,
   DEFAULT_PREVIEW_ZOOM_FACTOR,
   DEFAULT_SERVER_SETTINGS,
@@ -1715,10 +1717,162 @@ export function BrowserSettingsPanel() {
   );
 }
 
+const COMPUTER_USE_VIRTUAL_DISPLAY_LABELS: Readonly<
+  Record<ComputerUseVirtualDisplayMode, string | Msg>
+> = {
+  auto: msg("On demand"),
+  always: msg("Always"),
+  off: msg("Off"),
+};
+
+function ComputerUseIntegrationSettings() {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const m = useMessages();
+  const { scope, environment: selected } = useSettingsScope();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
+  const connected = selected?.connection.phase === "connected" && selected.serverConfig !== null;
+  const environmentId = connected ? selected.environmentId : null;
+  const canConfigure = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const driverStatus = selected?.serverConfig?.computerUse;
+  const mode = settings.computerUseVirtualDisplayMode;
+
+  const statusDescription =
+    driverStatus === undefined
+      ? gt`Connect to an environment to inspect local Cua Driver availability.`
+      : !driverStatus.available
+        ? gt`cua-driver was not detected on this host. Install CuaDriver.app or add cua-driver to PATH.`
+        : driverStatus.binaryPath !== null
+          ? driverStatus.binaryPath
+          : gt`cua-driver detected on this host.`;
+
+  return (
+    <SettingsSection id="computer-use" title={gt`Computer use`}>
+      <SettingsRow
+        serverScoped
+        settingKeys={["enableAgentComputerUse"]}
+        {...searchableSetting("agent-computer-use")}
+        description={
+          isProjectScope
+            ? gt`Allow agents in this project to drive local desktop apps via Cua Driver in background no-focus mode. Applies when the agent session next starts.`
+            : gt`Allow agents to drive local desktop apps via Cua Driver in background no-focus mode when cua-driver is installed. Projects can override it.`
+        }
+        resetAction={
+          settings.enableAgentComputerUse !== DEFAULT_SERVER_SETTINGS.enableAgentComputerUse ? (
+            <SettingResetButton
+              ariaLabel={gt`Reset agent computer use to default`}
+              onClick={() =>
+                updateSettings({
+                  enableAgentComputerUse: DEFAULT_SERVER_SETTINGS.enableAgentComputerUse,
+                })
+              }
+            />
+          ) : null
+        }
+        control={
+          <ScopedSwitch
+            settingKeys={["enableAgentComputerUse"]}
+            aria-label={gt`Agent computer use`}
+            checked={settings.enableAgentComputerUse}
+            onCheckedChange={(enabled) => updateSettings({ enableAgentComputerUse: enabled })}
+          />
+        }
+      />
+      <SettingsRow
+        serverScoped
+        settingKeys={["computerUseVirtualDisplayMode"]}
+        {...searchableSetting("computer-use-virtual-display")}
+        description={gt`Background no-focus mode runs by default without adding a display. On demand creates a virtual display only for isolated GUI tests or when asked, and removes it when done.`}
+        resetAction={
+          !isProjectScope && mode !== DEFAULT_COMPUTER_USE_VIRTUAL_DISPLAY_MODE ? (
+            <SettingResetButton
+              ariaLabel={gt`Reset virtual display mode to default`}
+              onClick={() =>
+                updateSettings({
+                  computerUseVirtualDisplayMode: DEFAULT_COMPUTER_USE_VIRTUAL_DISPLAY_MODE,
+                })
+              }
+            />
+          ) : null
+        }
+        control={
+          <Select
+            disabled={!canConfigure || isProjectScope || !settings.enableAgentComputerUse}
+            value={mode}
+            onValueChange={(value) => {
+              const next = ComputerUseVirtualDisplayMode.literals.find(
+                (literal) => literal === value,
+              );
+              if (next !== undefined) {
+                updateSettings({ computerUseVirtualDisplayMode: next });
+              }
+            }}
+          >
+            <SelectTrigger
+              size="sm"
+              className="w-full sm:w-44"
+              aria-label={gt`Virtual display mode`}
+            >
+              <SelectValue>{m(COMPUTER_USE_VIRTUAL_DISPLAY_LABELS[mode])}</SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              {ComputerUseVirtualDisplayMode.literals.map((literal) => (
+                <SelectItem hideIndicator key={literal} value={literal}>
+                  {m(COMPUTER_USE_VIRTUAL_DISPLAY_LABELS[literal])}
+                </SelectItem>
+              ))}
+            </SelectPopup>
+          </Select>
+        }
+      />
+      <SettingsRow
+        serverScoped
+        title={gt`Local Cua Driver`}
+        description={statusDescription}
+        control={
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
+            {driverStatus === undefined ? (
+              <Badge variant="outline">{gt`Unavailable`}</Badge>
+            ) : driverStatus.available ? (
+              <>
+                <Badge variant="secondary">
+                  {driverStatus.version
+                    ? gt`Installed v${{ version: driverStatus.version }}`
+                    : gt`Installed`}
+                </Badge>
+                <Badge variant={driverStatus.daemonRunning ? "secondary" : "outline"}>
+                  {driverStatus.daemonRunning ? gt`Daemon running` : gt`Daemon stopped`}
+                </Badge>
+                {driverStatus.accessibility !== null ? (
+                  <Badge variant={driverStatus.accessibility ? "secondary" : "outline"}>
+                    {driverStatus.accessibility ? gt`Accessibility granted` : gt`Accessibility off`}
+                  </Badge>
+                ) : null}
+                {driverStatus.screenRecording !== null ? (
+                  <Badge variant={driverStatus.screenRecording ? "secondary" : "outline"}>
+                    {driverStatus.screenRecording
+                      ? gt`Screen Recording granted`
+                      : gt`Screen Recording off`}
+                  </Badge>
+                ) : null}
+              </>
+            ) : (
+              <Badge variant="outline">{gt`Not installed`}</Badge>
+            )}
+          </div>
+        }
+      />
+    </SettingsSection>
+  );
+}
+
 export function DevicesSettingsPanel() {
   return (
     <SettingsPageContainer>
       <DeviceIntegrationSettings />
+      <ComputerUseIntegrationSettings />
     </SettingsPageContainer>
   );
 }

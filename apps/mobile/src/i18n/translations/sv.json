@@ -6354,6 +6354,26 @@
       }
     ]
   ],
+  "84b62d969ad8102a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Använde datorkontroller ", ["count"], " gång"],
+        "other": ["Använde datorkontroller ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "3367ba3a1439e17b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte använda datorkontroller ", ["count"], " gång"],
+        "other": ["Försökte använda datorkontroller ", ["count"], " gånger"]
+      }
+    ]
+  ],
   "44ffe89f0d8b4186": [
     [
       "count",
@@ -10291,6 +10311,8 @@
   "e302d19ce54a659b": "Öppna en enhet i enhetspanelen",
   "23556f5bd5185c9e": "Ta en skärmbild av enheten",
   "0cc9f1ce3cd262ed": "Stäng en enhet",
+  "4539a9a7c5359287": "Lista verktyg för datorstyrning",
+  "acad7825886d02b0": "Använd skrivbordsstyrning",
   "db33e42cde6e999b": "Kör en schemalagd uppgift",
   "98523561eba124b7": "Hantera köade meddelanden",
   "d2979ed0d123c217": "Hantera väntande frågor",

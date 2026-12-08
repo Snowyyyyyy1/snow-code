@@ -63,6 +63,7 @@ import {
   type McpProviderSessionTools,
 } from "@t3tools/provider-core/server/mcpSession";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as ComputerUseService from "../computer/ComputerUseService.ts";
 import { makeThreadBotTools } from "../bots/botCapabilities.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
@@ -560,18 +561,24 @@ export const layerWithOptions = (
             Effect.map((settings) => settings.promptSuggestionsEnabled),
             Effect.orElseSucceed(() => false),
           );
+      const computerUseService = yield* Effect.serviceOption(ComputerUseService.ComputerUseService);
+      const computerUseDriverAvailable = Option.isNone(computerUseService)
+        ? Effect.succeed(false)
+        : computerUseService.value.isAvailable.pipe(Effect.orElseSucceed(() => false));
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
         function* (threadId: ThreadId) {
           if (Option.isNone(serverSettings))
             return {
               browser: true,
               device: false,
+              computer: false,
               tools: EMPTY_MCP_PROVIDER_SESSION_TOOLS,
             };
           return yield* Effect.gen(function* () {
             const settings = yield* serverSettings.value.getSettings;
             const thread = yield* projectionStore.getThread(threadId);
             const { overrides, bot } = yield* threadBotTools(settings, thread);
+            const computerDriverReady = yield* computerUseDriverAvailable;
             const entries = Object.values(settings.projectSettingsOverrides);
             const browserOverridden = entries.some(
               (entry) => entry.enableAgentBrowserAccess !== undefined,
@@ -579,7 +586,10 @@ export const layerWithOptions = (
             const deviceOverridden = entries.some(
               (entry) => entry.enableAgentDeviceAccess !== undefined,
             );
-            if (browserOverridden || deviceOverridden) {
+            const computerOverridden = entries.some(
+              (entry) => entry.enableAgentComputerUse !== undefined,
+            );
+            if (browserOverridden || deviceOverridden || computerOverridden) {
               const project = Option.isSome(projectService)
                 ? yield* projectService.value.getById(thread.projectId)
                 : Option.none();
@@ -590,6 +600,8 @@ export const layerWithOptions = (
                     settings.enableDeviceSupport &&
                     !deviceOverridden &&
                     settings.enableAgentDeviceAccess,
+                  computer:
+                    computerDriverReady && !computerOverridden && settings.enableAgentComputerUse,
                   // Project tool settings are keyed by id, so they apply without the project.
                   tools: yield* withEnvironmentReferences(
                     threadId,
@@ -601,6 +613,7 @@ export const layerWithOptions = (
             return {
               browser: effective.enableAgentBrowserAccess,
               device: settings.enableDeviceSupport && effective.enableAgentDeviceAccess,
+              computer: computerDriverReady && effective.enableAgentComputerUse,
               tools: yield* withEnvironmentReferences(
                 threadId,
                 resolveAgentTools(settings, thread.projectId, overrides, bot),
@@ -628,6 +641,7 @@ export const layerWithOptions = (
                 return {
                   browser: false,
                   device: false,
+                  computer: false,
                   // A bot's deny rules must survive an unreadable settings file too.
                   tools: agentTools([], [...lastKnown, ...threadOff], lastKnownTools?.bot),
                 };
@@ -762,6 +776,7 @@ export const layerWithOptions = (
                 const {
                   browser: browserToolsAvailable,
                   device: deviceToolsAvailable,
+                  computer: computerToolsAvailable,
                   tools,
                 } = yield* agentAccessSettings(threadId);
                 const capabilities = new Set<
@@ -769,6 +784,7 @@ export const layerWithOptions = (
                 >(["orchestration", "worktree", "pull-requests", "issues"]);
                 if (browserToolsAvailable) capabilities.add("preview");
                 if (deviceToolsAvailable) capabilities.add("device");
+                if (computerToolsAvailable) capabilities.add("computer");
                 const backgroundWait = yield* registry.get(providerInstanceId).pipe(
                   Effect.flatMap((adapter) => adapter.getCapabilities()),
                   Effect.map((adapter) => adapter.tools.supportsBackgroundWait === true),
@@ -802,6 +818,7 @@ export const layerWithOptions = (
                     resolved.thread.providerInstanceId === providerInstanceId &&
                     resolved.capabilities.has("preview") === browserToolsAvailable &&
                     resolved.capabilities.has("device") === deviceToolsAvailable &&
+                    resolved.capabilities.has("computer") === computerToolsAvailable &&
                     // A failed capability read cannot tell that the live credential is wrong.
                     (Option.isNone(backgroundWait) ||
                       resolved.capabilities.has("background-wait") === backgroundWait.value) &&

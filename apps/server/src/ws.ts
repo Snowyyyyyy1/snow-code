@@ -255,6 +255,7 @@ import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtoco
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as DeviceService from "./device/DeviceService.ts";
+import * as ComputerUseService from "./computer/ComputerUseService.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import { issueAssetUrl } from "./assets/AssetAccess.ts";
@@ -2004,6 +2005,7 @@ export const layerWsRpc = (
       const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
       const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
       const deviceService = yield* DeviceService.DeviceService;
+      const computerUseService = yield* Effect.serviceOption(ComputerUseService.ComputerUseService);
       const deviceHostContext =
         yield* Effect.context<Effect.Services<ReturnType<typeof remoteSshDeviceHosts>>>();
       const orchestrationEngine = yield* Orchestrator.OrchestratorV2;
@@ -2380,6 +2382,7 @@ export const layerWsRpc = (
           lastEventLoopStall,
           vpsRelayStatus,
           irohDirectStatus,
+          computerUseStatus,
         } = yield* Effect.all(
           {
             keybindingsConfig: options.omitKeybindings
@@ -2393,6 +2396,13 @@ export const layerWsRpc = (
             lastEventLoopStall: eventLoopMonitor.latestNoticeableStall,
             vpsRelayStatus: vpsRelay.status,
             irohDirectStatus: irohDirect.status,
+            computerUseStatus: Option.isNone(computerUseService)
+              ? Effect.undefined
+              : computerUseService.value.status.pipe(
+                  Effect.timeoutOption(Duration.millis(1_500)),
+                  Effect.map(Option.getOrUndefined),
+                  Effect.orElseSucceed(() => undefined),
+                ),
           },
           { concurrency: "unbounded" },
         );
@@ -2473,6 +2483,7 @@ export const layerWsRpc = (
           ...(irohDirectStatus === undefined
             ? {}
             : { irohDirect: visibleIrohStatus(irohDirectStatus) }),
+          ...(computerUseStatus === undefined ? {} : { computerUse: computerUseStatus }),
           ...(serverSettings.managedPolicy === undefined
             ? {}
             : { managedPolicy: serverSettings.managedPolicy }),

@@ -1773,6 +1773,26 @@
       }
     ]
   ],
+  "84b62d969ad8102a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Contrôles ordinateur utilisés ", ["count"], " fois"],
+        "other": ["Contrôles ordinateur utilisés ", ["count"], " fois"]
+      }
+    ]
+  ],
+  "3367ba3a1439e17b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative d'utilisation des contrôles ordinateur ", ["count"], " fois"],
+        "other": ["Tentative d'utilisation des contrôles ordinateur ", ["count"], " fois"]
+      }
+    ]
+  ],
   "44ffe89f0d8b4186": [
     [
       "count",
@@ -5818,6 +5838,8 @@
   "e302d19ce54a659b": "Ouvrir un appareil dans le panneau Appareil",
   "23556f5bd5185c9e": "Prendre une capture d’écran de l’appareil",
   "0cc9f1ce3cd262ed": "Fermer un appareil",
+  "4539a9a7c5359287": "Lister les outils de contrôle ordinateur",
+  "acad7825886d02b0": "Utiliser les contrôles du bureau",
   "db33e42cde6e999b": "Exécuter une tâche planifiée",
   "98523561eba124b7": "Gérer les messages en file d’attente",
   "d2979ed0d123c217": "Traiter les questions en attente",
@@ -17671,6 +17693,8 @@
   "d157682b994030ef": "Adaptatif",
   "9f35421f6edb658c": "Votre navigateur par défaut",
   "351355c7f6227ad5": "Personnalisé",
+  "f6000f71c73b475d": "Toujours",
+  "30744965b7824336": "Désactivé",
   "daf626d7e9b8f321": "Taille d’onglet pour vous et les agents. Remplir s’adapte au panneau ; les autres tailles affichent la barre d’outils de l’appareil.",
   "5a4923b4bc6f78a1": "Réinitialiser la fenêtre d’affichage par défaut du navigateur à la valeur par défaut",
   "4af5c9dc0ff277e5": "Fenêtre d’affichage par défaut du navigateur",
@@ -17732,6 +17756,25 @@
   "973682dea38b30bc": "Ouvrez manuellement Confidentialité et sécurité → Accès complet au disque.",
   "6ab3d09cfcebe160": "Navigation",
   "b67fe984ae0fbbf8": "Enregistrements",
+  "9ba1de58c13047f6": "Connectez-vous à un environnement pour vérifier la disponibilité locale de Cua Driver.",
+  "9d845dd1d35bbf2d": "cua-driver n'a pas été détecté sur cet hôte. Installez CuaDriver.app ou ajoutez cua-driver au PATH.",
+  "1822121adda85174": "cua-driver détecté sur cet hôte.",
+  "a8ea2a4feb08fe8a": "Autoriser les agents de ce projet à piloter les apps locales via Cua Driver en arrière-plan sans voler le focus. S'applique à la prochaine session.",
+  "440feaacc9418074": "Autoriser les agents à piloter les apps locales via Cua Driver en arrière-plan sans voler le focus lorsque cua-driver est installé. Les projets peuvent remplacer ce réglage.",
+  "db1e08461795dfad": "Réinitialiser le contrôle ordinateur des agents",
+  "e76ec9375e6d5841": "Contrôle ordinateur des agents",
+  "a76bde096c2c03f5": "Le mode arrière-plan sans focus s'exécute par défaut sans écran supplémentaire. À la demande crée un écran virtuel uniquement pour les tests GUI isolés ou sur demande, puis le supprime.",
+  "d19b0e1397b54251": "Réinitialiser le mode d'écran virtuel",
+  "f5725d0be15a36f1": "Mode d'écran virtuel",
+  "aebc54bee4a0dd62": "Cua Driver local",
+  "2389b59a41f0e0ba": ["Installé v", ["version"]],
+  "693ea2b78c273b2a": "Installé",
+  "cfafd884b573c6d9": "Démon actif",
+  "972a93b134c2a49a": "Démon arrêté",
+  "c33b3758e15affdc": "Accessibilité accordée",
+  "162e2bb21ab61019": "Accessibilité désactivée",
+  "9bb1526f0cab0a89": "Enregistrement d'écran accordé",
+  "bb262089a7e30594": "Enregistrement d'écran désactivé",
   "fedb5397301d3392": "Remplir le panneau",
   "2fdc83ad8b55eb11": "Adaptatif",
   "cf05007f2ba8ad42": "Pivoter",
@@ -17922,7 +17965,6 @@
   "fdcca0534c6be5cc": "Condition",
   "4ca899fc9f087a9e": "Groupe",
   "a8719ef28bc70f35": "Quand",
-  "f6000f71c73b475d": "Toujours",
   "43f352fb68f0096a": "Expression when",
   "9ccdc3db777ed5db": ["Modifier le raccourci de ", ["command"], " : ", ["shortcut"]],
   "5cc061b32f25fe0a": "Non attribué",
@@ -20822,7 +20864,6 @@
   "a086e2c3cf2cb8b4": "Conserve les worktrees de ce projet jusqu’à ce que vous les supprimiez manuellement.",
   "aefb897336d83a00": "Utilise ces règles pour ce projet.",
   "4b79ca149209a529": "Utilise les paramètres de nettoyage des worktrees de chaque machine.",
-  "30744965b7824336": "Désactivé",
   "7d8ffe2859155d11": "Personnalisé",
   "152b32038c047f5d": "Supprimer les worktrees des fils supprimés",
   "b56e53355a6f79d5": "Supprime les worktrees inutilisés quand des fils actifs ou archivés sont supprimés. Les worktrees avec des modifications locales sont conservés.",
@@ -21983,6 +22024,9 @@
   "81aca3de1b2118ca": "appareil hôtes ssh distant mac mini identité clé connexion eas expo cloud simlock pool passerelle simulateurs locaux",
   "13af20be1cca2a7e": "Les agents peuvent utiliser les appareils",
   "6acc981c55b72099": "autoriser simulateur émulateur ios android piloter outils sessions",
+  "29505eb9e7e1d5d7": "Les agents peuvent contrôler les apps de bureau",
+  "fd56a29eb9028bac": "cua driver computer use bureau gui arrière-plan automatisation",
+  "f46ef40d895f385e": "cua agent_display écran virtuel moniteur à la demande toujours désactivé",
   "d619bbb1d51bb16b": "Utiliser les appareils",
   "3b5beae9541e613b": "hub d’appareils simulateur émulateur ios android installer démarrer version",
   "1b2f5a8deec6762f": "prise en charge simulateur xcode android studio sdk avd runtime",

@@ -182,6 +182,7 @@ import {
   claudeProgramWasReplaced,
   resolveClaudeSdkExecutablePath,
 } from "../../provider/Drivers/ClaudeExecutable.ts";
+import * as DestructiveGuard from "../../bots/destructiveGuard.ts";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
 import {
   hasClaudeSkillMention,
@@ -236,6 +237,7 @@ import {
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import {
   isBotMainThreadHandoffIdentity,
+  T3_CODE_COMPUTER_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   t3CodeOrchestrationInstructions,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
@@ -2681,13 +2683,22 @@ Text you write before a tool call may reach the user only as a one-line summary.
 `;
 
 // Native subagents start from their task, not this session's system prompt.
-const subagentDeviceInstructions: HookCallback = () =>
-  Promise.resolve({
-    hookSpecificOutput: {
-      hookEventName: "SubagentStart",
-      additionalContext: T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
-    },
-  });
+const makeSubagentToolInstructionsHook = (
+  deviceInstructions: boolean,
+  computerInstructions: boolean,
+): HookCallback => {
+  const additionalContext = [
+    ...(deviceInstructions ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH] : []),
+    ...(computerInstructions ? [T3_CODE_COMPUTER_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH] : []),
+  ].join("\n\n");
+  return () =>
+    Promise.resolve({
+      hookSpecificOutput: {
+        hookEventName: "SubagentStart",
+        additionalContext,
+      },
+    });
+};
 
 export function makeClaudeQueryOptions(input: {
   readonly modelSelection: ModelSelection;
@@ -2707,6 +2718,8 @@ export function makeClaudeQueryOptions(input: {
   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
   /** The thread's T3 MCP session holds the `device` capability. */
   readonly deviceToolsAvailable?: boolean;
+  /** The thread's T3 MCP session holds the `computer` capability. */
+  readonly computerToolsAvailable?: boolean;
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string>;
   readonly disallowedTools?: ReadonlyArray<string>;
@@ -2715,6 +2728,7 @@ export function makeClaudeQueryOptions(input: {
   readonly onUserDialog?: ClaudeQueryOptions["onUserDialog"];
   readonly onElicitation?: ClaudeQueryOptions["onElicitation"];
   readonly onStop?: HookCallback;
+  readonly onPreToolUse?: HookCallback;
   readonly supportedDialogKinds?: ClaudeQueryOptions["supportedDialogKinds"];
   readonly allowDangerouslySkipPermissions?: boolean;
   readonly appendSystemPromptFileText?: string;
@@ -2817,6 +2831,8 @@ export function makeClaudeQueryOptions(input: {
           },
         } as ClaudeSdkSettings);
   const deviceInstructions = input.mcpServers !== undefined && input.deviceToolsAvailable === true;
+  const computerInstructions =
+    input.mcpServers !== undefined && input.computerToolsAvailable === true;
   const options: ClaudeAgentSdkQueryOptions = {
     model: compiledSelection.apiModelId,
     // T3 names threads; a supplied title skips Claude's redundant naming request.
@@ -2883,17 +2899,34 @@ export function makeClaudeQueryOptions(input: {
               CLAUDE_SEND_TO_USER_INSTRUCTIONS +
               (deviceInstructions
                 ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
+                : "") +
+              (computerInstructions
+                ? `\n${T3_CODE_COMPUTER_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
                 : "")),
         ...(input.botIdentity === undefined ? [] : [input.botIdentity]),
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
-    ...(deviceInstructions || input.onStop !== undefined
+    ...(deviceInstructions ||
+    computerInstructions ||
+    input.onStop !== undefined ||
+    input.onPreToolUse !== undefined
       ? {
           hooks: {
-            ...(deviceInstructions
-              ? { SubagentStart: [{ hooks: [subagentDeviceInstructions] }] }
+            ...(deviceInstructions || computerInstructions
+              ? {
+                  SubagentStart: [
+                    {
+                      hooks: [
+                        makeSubagentToolInstructionsHook(deviceInstructions, computerInstructions),
+                      ],
+                    },
+                  ],
+                }
               : {}),
+            ...(input.onPreToolUse === undefined
+              ? {}
+              : { PreToolUse: [{ hooks: [input.onPreToolUse] }] }),
             ...(input.onStop === undefined ? {} : { Stop: [{ hooks: [input.onStop] }] }),
           },
         }
@@ -14270,10 +14303,41 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             } satisfies PermissionResult;
           }
 
-          const botRule = McpProviderSession.botToolRuleFor(
-            (yield* mcpSessions.read(context.input.threadId))?.tools?.bot,
-            { name: toolName, requestKind: providerRequestKindFromClaudeTool(toolName) },
-          );
+          const mcpSessionForGuard = yield* mcpSessions.read(context.input.threadId);
+          const destructiveDecision = DestructiveGuard.checkToolCallDestructiveGuard({
+            context: DestructiveGuard.destructiveGuardContextFromTurn({
+              threadTags: context.input.appThread.tags,
+              isSubagent: context.input.appThread.lineage.relationshipToParent === "subagent",
+              hasBotTools: mcpSessionForGuard?.tools?.bot !== undefined,
+              messageId: context.input.message.messageId,
+              messageText: context.input.message.text,
+            }),
+            toolName,
+            requestKind: providerRequestKindFromClaudeTool(toolName),
+            toolInput: nativeToolInput,
+            evalOptions: {
+              cwd: context.input.runtimePolicy.cwd,
+              workspaceRoot: context.input.runtimePolicy.cwd,
+            },
+          });
+          if (destructiveDecision.blocked) {
+            yield* Effect.logWarning("orchestration-v2.claude-destructive-guard-blocked", {
+              threadId: context.input.threadId,
+              toolName,
+              ruleId: destructiveDecision.ruleId,
+              matchedSegment: destructiveDecision.matchedSegment,
+            });
+            return {
+              behavior: "deny",
+              message: DestructiveGuard.formatDestructiveGuardMessage(destructiveDecision),
+              toolUseID: callbackOptions.toolUseID,
+            } satisfies PermissionResult;
+          }
+
+          const botRule = McpProviderSession.botToolRuleFor(mcpSessionForGuard?.tools?.bot, {
+            name: toolName,
+            requestKind: providerRequestKindFromClaudeTool(toolName),
+          });
           if (botRule === "deny") {
             return {
               behavior: "deny",
@@ -14819,6 +14883,51 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           queryPolicy: Effect.Success<ReturnType<typeof queryPolicyForTurn>>,
         ) {
           const mcpSession = yield* mcpSessions.read(turnInput.threadId);
+          // PreToolUse runs even under bypassPermissions, so unattended/bot destructive commands cannot slip past.
+          const onPreToolUse: HookCallback = (hookInput) => {
+            if (hookInput.hook_event_name !== "PreToolUse") return Promise.resolve({});
+            return runPromise(
+              Effect.gen(function* () {
+                const current = yield* Ref.get(activeTurn);
+                const turn = current?.input ?? turnInput;
+                const liveMcp = yield* mcpSessions.read(turn.threadId);
+                const decision = DestructiveGuard.checkToolCallDestructiveGuard({
+                  context: DestructiveGuard.destructiveGuardContextFromTurn({
+                    threadTags: turn.appThread.tags,
+                    isSubagent: turn.appThread.lineage.relationshipToParent === "subagent",
+                    hasBotTools: liveMcp?.tools?.bot !== undefined,
+                    messageId: turn.message.messageId,
+                    messageText: turn.message.text,
+                  }),
+                  toolName: hookInput.tool_name,
+                  requestKind: providerRequestKindFromClaudeTool(hookInput.tool_name),
+                  toolInput: hookInput.tool_input,
+                  evalOptions: {
+                    cwd: turn.runtimePolicy.cwd,
+                    workspaceRoot: turn.runtimePolicy.cwd,
+                  },
+                });
+                if (!decision.blocked) return {};
+                yield* Effect.logWarning(
+                  "orchestration-v2.claude-pretool-destructive-guard-blocked",
+                  {
+                    threadId: turn.threadId,
+                    toolName: hookInput.tool_name,
+                    ruleId: decision.ruleId,
+                    matchedSegment: decision.matchedSegment,
+                  },
+                );
+                return {
+                  hookSpecificOutput: {
+                    hookEventName: "PreToolUse" as const,
+                    permissionDecision: "deny" as const,
+                    permissionDecisionReason:
+                      DestructiveGuard.formatDestructiveGuardMessage(decision),
+                  },
+                };
+              }),
+            );
+          };
           // Claude Code defers its goal Stop hook only for its own background tasks, so a goal
           // re-prompts in a loop while T3 work that will wake this thread is still running.
           const onStop: HookCallback = (hookInput) =>
@@ -15117,6 +15226,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? {}
               : { mcpServers: mcpOverrides.mcpServers }),
             deviceToolsAvailable: mcpSession?.capabilities?.has("device") === true,
+            computerToolsAvailable: mcpSession?.capabilities?.has("computer") === true,
             permissionMode: queryPolicy.permissionMode,
             ...(queryPolicy.allowDangerouslySkipPermissions === undefined
               ? {}
@@ -15127,6 +15237,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             onUserDialog,
             onElicitation,
             onStop,
+            onPreToolUse,
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),

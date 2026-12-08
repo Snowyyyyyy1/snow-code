@@ -2,6 +2,8 @@ import { assert, describe, it } from "@effect/vitest";
 
 import {
   isBotMainThreadHandoffIdentity,
+  T3_CODE_COMPUTER_TOOL_INSTRUCTIONS,
+  T3_CODE_COMPUTER_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
   t3AcpPromptWithInstructions,
@@ -159,5 +161,35 @@ describe("Bot main thread dispatch instructions", () => {
       t3CodeOrchestrationInstructions({ botMainThreadHandoff: false }),
       T3_CODE_ORCHESTRATION_INSTRUCTIONS,
     );
+  });
+});
+
+describe("T3 computer use instructions", () => {
+  it("stays within the 450-byte budget and reaches providers only when computer access is active", () => {
+    assert.isAtMost(Buffer.byteLength(T3_CODE_COMPUTER_TOOL_INSTRUCTIONS, "utf8"), 450);
+    assert.isAtMost(
+      Buffer.byteLength(T3_CODE_COMPUTER_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH, "utf8"),
+      450,
+    );
+
+    assert.include(
+      t3OrchestrationSystemPrompt(true, false, undefined, true),
+      T3_CODE_COMPUTER_TOOL_INSTRUCTIONS,
+    );
+    assert.notInclude(
+      t3OrchestrationSystemPrompt(true, false, undefined, false),
+      "## Snow Code computer use",
+    );
+
+    const acpWithComputer = t3AcpPromptWithInstructions({
+      prompt: "Inspect Finder.",
+      state: {
+        interactionMode: "default",
+        hasT3Mcp: true,
+        hasDeviceTools: false,
+        hasComputerTools: true,
+      },
+    });
+    assert.include(acpWithComputer, T3_CODE_COMPUTER_TOOL_INSTRUCTIONS);
   });
 });

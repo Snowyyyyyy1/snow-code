@@ -1765,6 +1765,26 @@
       }
     ]
   ],
+  "84b62d969ad8102a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Computersteuerung ", ["count"], " Mal verwendet"],
+        "other": ["Computersteuerung ", ["count"], " Mal verwendet"]
+      }
+    ]
+  ],
+  "3367ba3a1439e17b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, Computersteuerung ", ["count"], " Mal zu verwenden"],
+        "other": ["Versucht, Computersteuerung ", ["count"], " Mal zu verwenden"]
+      }
+    ]
+  ],
   "44ffe89f0d8b4186": [
     [
       "count",
@@ -5846,6 +5866,8 @@
   "e302d19ce54a659b": "Gerät im Gerätebereich öffnen",
   "23556f5bd5185c9e": "Bildschirmfoto des Geräts erstellen",
   "0cc9f1ce3cd262ed": "Gerät schließen",
+  "4539a9a7c5359287": "Computer-Use-Werkzeuge auflisten",
+  "acad7825886d02b0": "Desktop-Computersteuerung verwenden",
   "db33e42cde6e999b": "Geplante Aufgabe ausführen",
   "98523561eba124b7": "Eingereihte Nachrichten verwalten",
   "d2979ed0d123c217": "Offene Fragen bearbeiten",
@@ -17664,6 +17686,8 @@
   "d157682b994030ef": "Responsiv",
   "9f35421f6edb658c": "Dein Standardbrowser",
   "351355c7f6227ad5": "Benutzerdefiniert",
+  "f6000f71c73b475d": "Immer",
+  "30744965b7824336": "Aus",
   "daf626d7e9b8f321": "Tab-Größe für dich und Agenten. „Füllen“ passt sich dem Bereich an; andere Größen zeigen die Geräteleiste.",
   "5a4923b4bc6f78a1": "Standard-Viewport des Browsers auf Standard zurücksetzen",
   "4af5c9dc0ff277e5": "Standard-Viewport des Browsers",
@@ -17725,6 +17749,25 @@
   "973682dea38b30bc": "Öffne „Datenschutz & Sicherheit → Festplattenvollzugriff“ manuell.",
   "6ab3d09cfcebe160": "Browsen",
   "b67fe984ae0fbbf8": "Aufnahmen",
+  "9ba1de58c13047f6": "Mit einer Umgebung verbinden, um die lokale Cua-Driver-Verfügbarkeit zu prüfen.",
+  "9d845dd1d35bbf2d": "cua-driver wurde auf diesem Host nicht gefunden. Installiere CuaDriver.app oder füge cua-driver zu PATH hinzu.",
+  "1822121adda85174": "cua-driver auf diesem Host erkannt.",
+  "a8ea2a4feb08fe8a": "Erlaubt Agenten in diesem Projekt, lokale Desktop-Apps über Cua Driver im Hintergrund ohne Fokusverlust zu steuern. Gilt ab der nächsten Agent-Sitzung.",
+  "440feaacc9418074": "Erlaubt Agenten, lokale Desktop-Apps über Cua Driver im Hintergrund ohne Fokusverlust zu steuern, wenn cua-driver installiert ist. Projekte können dies überschreiben.",
+  "db1e08461795dfad": "Agent-Computersteuerung auf Standard zurücksetzen",
+  "e76ec9375e6d5841": "Agent-Computersteuerung",
+  "a76bde096c2c03f5": "Standardmäßig läuft der Hintergrundmodus ohne Fokuswechsel und ohne zusätzliches Display. Bei Bedarf wird nur für isolierte GUI-Tests oder auf Anfrage ein virtuelles Display erstellt und danach entfernt.",
+  "d19b0e1397b54251": "Modus für virtuelles Display auf Standard zurücksetzen",
+  "f5725d0be15a36f1": "Modus für virtuelles Display",
+  "aebc54bee4a0dd62": "Lokaler Cua Driver",
+  "2389b59a41f0e0ba": ["Installiert v", ["version"]],
+  "693ea2b78c273b2a": "Installiert",
+  "cfafd884b573c6d9": "Daemon läuft",
+  "972a93b134c2a49a": "Daemon gestoppt",
+  "c33b3758e15affdc": "Bedienungshilfen erteilt",
+  "162e2bb21ab61019": "Bedienungshilfen aus",
+  "9bb1526f0cab0a89": "Bildschirmaufnahme erteilt",
+  "bb262089a7e30594": "Bildschirmaufnahme aus",
   "fedb5397301d3392": "Bereich füllen",
   "2fdc83ad8b55eb11": "Responsiv",
   "cf05007f2ba8ad42": "Drehen",
@@ -17915,7 +17958,6 @@
   "fdcca0534c6be5cc": "Bedingung",
   "4ca899fc9f087a9e": "Gruppe",
   "a8719ef28bc70f35": "Wenn",
-  "f6000f71c73b475d": "Immer",
   "43f352fb68f0096a": "When-Ausdruck",
   "9ccdc3db777ed5db": ["Tastenkürzel für ", ["command"], " bearbeiten: ", ["shortcut"]],
   "5cc061b32f25fe0a": "Nicht zugewiesen",
@@ -20786,7 +20828,6 @@
   "a086e2c3cf2cb8b4": "Die Worktrees dieses Projekts behalten, bis du sie manuell löschst.",
   "aefb897336d83a00": "Diese Regeln für dieses Projekt verwenden.",
   "4b79ca149209a529": "Die Worktree-Bereinigungseinstellungen jedes Rechners verwenden.",
-  "30744965b7824336": "Aus",
   "7d8ffe2859155d11": "Benutzerdefiniert",
   "152b32038c047f5d": "Worktrees gelöschter Threads löschen",
   "b56e53355a6f79d5": "Ungenutzte Worktrees entfernen, wenn aktive oder archivierte Threads gelöscht werden. Worktrees mit lokalen Änderungen bleiben erhalten.",
@@ -21939,6 +21980,9 @@
   "81aca3de1b2118ca": "gerät hosts ssh remote mac mini identität schlüssel verbindung eas expo cloud simlock pool gateway lokale simulatoren",
   "13af20be1cca2a7e": "Agenten können Geräte nutzen",
   "6acc981c55b72099": "erlauben simulator emulator ios android steuern tools sitzungen",
+  "29505eb9e7e1d5d7": "Agenten können Desktop-Apps steuern",
+  "fd56a29eb9028bac": "cua driver computer use desktop gui hintergrund automatisierung",
+  "f46ef40d895f385e": "cua agent_display virtuelles display bildschirm bedarf immer aus",
   "d619bbb1d51bb16b": "Geräte nutzen",
   "3b5beae9541e613b": "geräte-hub simulator emulator ios android installieren starten version",
   "1b2f5a8deec6762f": "simulator unterstützung xcode android studio sdk avd laufzeit",

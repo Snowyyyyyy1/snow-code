@@ -6382,6 +6382,26 @@
       }
     ]
   ],
+  "84b62d969ad8102a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Computersteuerung ", ["count"], " Mal verwendet"],
+        "other": ["Computersteuerung ", ["count"], " Mal verwendet"]
+      }
+    ]
+  ],
+  "3367ba3a1439e17b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, Computersteuerung ", ["count"], " Mal zu verwenden"],
+        "other": ["Versucht, Computersteuerung ", ["count"], " Mal zu verwenden"]
+      }
+    ]
+  ],
   "44ffe89f0d8b4186": [
     [
       "count",
@@ -10403,6 +10423,8 @@
   "e302d19ce54a659b": "Gerät im Gerätebereich öffnen",
   "23556f5bd5185c9e": "Bildschirmfoto des Geräts erstellen",
   "0cc9f1ce3cd262ed": "Gerät schließen",
+  "4539a9a7c5359287": "Computer-Use-Werkzeuge auflisten",
+  "acad7825886d02b0": "Desktop-Computersteuerung verwenden",
   "db33e42cde6e999b": "Geplante Aufgabe ausführen",
   "98523561eba124b7": "Eingereihte Nachrichten verwalten",
   "d2979ed0d123c217": "Offene Fragen bearbeiten",
