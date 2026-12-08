@@ -120,6 +120,7 @@ jobs:
           sparse-checkout: |
             /*
             !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
 
       - name: Setup dependencies
@@ -251,6 +252,7 @@ jobs:
           sparse-checkout: |
             /*
             !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
 
       - name: Setup dependencies
@@ -316,6 +318,7 @@ jobs:
           sparse-checkout: |
             /*
             !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
 
       - name: Setup dependencies
@@ -333,7 +336,7 @@ jobs:
       # The archive ships libatomic.so.1 and points snw's RUNPATH at it.
       - name: Install patchelf
         if: matrix.platform == 'linux'
-        run: command -v patchelf || { sudo apt-get update && sudo apt-get install -y patchelf; }
+        run: command -v patchelf || { sudo apt-get update -o Acquire::Languages=none && sudo apt-get install -y --no-install-recommends patchelf; }
 
       - name: Align package versions
         run: node scripts/update-release-package-versions.ts "$VERSION"
@@ -352,6 +355,7 @@ jobs:
           workspaces: |
             native/resource-monitor
             native/iroh-direct
+            native/relay-quic
           save-if: ${{ env.SAVE_CACHES == 'true' }}
 
       - name: Configure external sccache (S3/R2)
@@ -521,9 +525,34 @@ jobs:
         with:
           toolchain: stable
 
-      - name: Build the static binary
+      - name: Cache Rust builds
+        if: env.SNOW_SCCACHE_BUCKET == ''
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.arch }}-unknown-linux-musl
+          workspaces: native/relay-quic
+          save-if: ${{ env.SAVE_CACHES == 'true' }}
+
+      - name: Configure external sccache (S3/R2)
+        if: env.SNOW_SCCACHE_BUCKET != ''
         run: |
-          sudo apt-get update && sudo apt-get install -y musl-tools
+          if command -v sccache >/dev/null 2>&1; then
+            {
+              echo "RUSTC_WRAPPER=sccache"
+              echo "SCCACHE_BUCKET=$SNOW_SCCACHE_BUCKET"
+              [ -n "$SNOW_SCCACHE_ENDPOINT" ] && echo "SCCACHE_ENDPOINT=$SNOW_SCCACHE_ENDPOINT"
+              [ -n "$SNOW_SCCACHE_REGION" ] && echo "SCCACHE_REGION=$SNOW_SCCACHE_REGION"
+            } >> "$GITHUB_ENV"
+          else
+            echo "::warning::SNOW_SCCACHE_BUCKET is set but sccache is not installed on this runner; falling back to local Rust build."
+          fi
+
+      - name: Build the static binary
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.SNOW_SCCACHE_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.SNOW_SCCACHE_SECRET_ACCESS_KEY }}
+        run: |
+          sudo apt-get update -o Acquire::Languages=none && sudo apt-get install -y --no-install-recommends musl-tools
           native/relay-quic/scripts/build-static.sh "$RUNNER_TEMP/relay-quic"
 
       - name: Upload sidecar
@@ -545,11 +574,14 @@ jobs:
     timeout-minutes: 120
     steps:
       # The React Native build and the workspace install outgrow the runner's
-      # free disk otherwise.
-      - name: Free disk space
+      # free disk otherwise. Run cleanup in the background while Checkout + Setup run.
+      - name: Start freeing disk space
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/node_modules /opt/ghc /usr/local/.ghcup /usr/share/swift /opt/hostedtoolcache/CodeQL
-          df -h /
+          (
+            set +e
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/node_modules /opt/ghc /usr/local/.ghcup /usr/share/swift /opt/hostedtoolcache/CodeQL
+            echo "$?" > "$RUNNER_TEMP/free-disk-status"
+          ) > "$RUNNER_TEMP/free-disk.log" 2>&1 < /dev/null &
 
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -557,6 +589,7 @@ jobs:
           sparse-checkout: |
             /*
             !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
 
       - name: Setup dependencies
@@ -564,6 +597,16 @@ jobs:
         with:
           install-args: --filter=@t3tools/mobile... --filter=@t3tools/scripts...
           save-pnpm-store: ${{ env.SAVE_CACHES }}
+
+      - name: Finish freeing disk space
+        timeout-minutes: 5
+        run: |
+          for _ in $(seq 280); do test -s "$RUNNER_TEMP/free-disk-status" && break; sleep 1; done
+          cat "$RUNNER_TEMP/free-disk.log"
+          test -s "$RUNNER_TEMP/free-disk-status" || { echo "::error::disk cleanup did not finish in 280s"; exit 1; }
+          status="$(cat "$RUNNER_TEMP/free-disk-status")"
+          df -h /
+          exit "$status"
 
       - name: Setup Java
         uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
@@ -593,7 +636,7 @@ jobs:
       # CMake reads these variables as its compiler launchers; Gradle cannot cache native builds.
       - name: Setup ccache
         run: |
-          command -v ccache || { sudo apt-get update -qq && sudo apt-get install -y -qq ccache; }
+          command -v ccache || { sudo apt-get update -qq -o Acquire::Languages=none && sudo apt-get install -y -qq --no-install-recommends ccache; }
           {
             echo "CCACHE_DIR=$RUNNER_TEMP/ccache"
             echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE"
@@ -685,23 +728,23 @@ jobs:
           gradle_args=(:app:assembleRelease --no-daemon --build-cache -PreactNativeArchitectures=arm64-v8a)
           if [ -n "$SNOW_GRADLE_CACHE_URL" ]; then
             cat > "$RUNNER_TEMP/remote-cache.init.gradle" <<'EOF'
-            gradle.settingsEvaluated { settings ->
-              settings.buildCache {
-                remote(HttpBuildCache) {
-                  url = uri(System.getenv("SNOW_GRADLE_CACHE_URL"))
-                  push = System.getenv("SAVE_CACHES") == "true"
-                  def user = System.getenv("SNOW_GRADLE_CACHE_USER")
-                  def pass = System.getenv("SNOW_GRADLE_CACHE_PASSWORD")
-                  if (user && pass) {
-                    credentials {
-                      username = user
-                      password = pass
-                    }
+          gradle.settingsEvaluated { settings ->
+            settings.buildCache {
+              remote(HttpBuildCache) {
+                url = uri(System.getenv("SNOW_GRADLE_CACHE_URL"))
+                push = System.getenv("SAVE_CACHES") == "true"
+                def user = System.getenv("SNOW_GRADLE_CACHE_USER")
+                def pass = System.getenv("SNOW_GRADLE_CACHE_PASSWORD")
+                if (user && pass) {
+                  credentials {
+                    username = user
+                    password = pass
                   }
                 }
               }
             }
-            EOF
+          }
+          EOF
             gradle_args+=(--init-script "$RUNNER_TEMP/remote-cache.init.gradle")
           fi
           ./gradlew "${gradle_args[@]}"
@@ -855,7 +898,7 @@ jobs:
         run: |
           set -o pipefail
           archive="$RUNNER_TEMP/SnowCode.xcarchive"
-          command -v xcbeautify || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcbeautify
+          command -v xcbeautify || HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 brew install xcbeautify
           # The IPA ships no dSYM, so the archive skips dsymutil.
           xcodebuild archive \
             -workspace "$WORKSPACE" -scheme "$SCHEME" -configuration Release \

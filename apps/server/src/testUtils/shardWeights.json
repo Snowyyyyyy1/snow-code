@@ -300,7 +300,7 @@
   "src/orchestration-v2/testkit/OrchestratorReplayRecovery.integration.test.ts": 13.1,
   "src/orchestration-v2/testkit/OrchestratorReplayRestartBackgroundNote.integration.test.ts": 4.4,
   "src/orchestration-v2/testkit/PiReplayFixtures.integration.test.ts": 20.2,
-  "src/orchestration-v2/testkit/ProviderSwitch.integration.test.ts": 87.9,
+  "src/orchestration-v2/testkit/ProviderSwitch.integration.test.ts": 117.4,
   "src/orchestration-v2/testkit/ThreadFork.integration.test.ts": 15.1,
   "src/orchestration-v2/testkit/ThreadMergeBack.integration.test.ts": 14.6,
   "src/orchestration-v2/threadHistoryPaging.test.ts": 0.1,

@@ -132,7 +132,7 @@ runs:
       env:
         INSTALL_ARGS: ${{ inputs.install-args }}
       # Unquoted so each filter is its own argument.
-      run: vp install $INSTALL_ARGS
+      run: vp install --frozen-lockfile --prefer-offline $INSTALL_ARGS
 
     - name: Save lockfile verification
       if: inputs.install == 'true' && steps.pnpm_verified.outputs.cache-hit != 'true'

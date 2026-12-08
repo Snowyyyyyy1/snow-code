@@ -21,6 +21,8 @@ export function planSnowCi(
     test_packages: string;
     test_web: boolean;
     test_mobile: boolean;
+    test_client_runtime: boolean;
+    test_oxlint: boolean;
     test_server: boolean;
     rust: boolean;
     release_smoke: boolean;
