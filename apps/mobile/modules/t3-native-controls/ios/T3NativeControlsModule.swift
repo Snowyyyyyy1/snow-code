@@ -12,6 +12,7 @@ public final class T3NativeControlsModule: Module {
   private var videoPresentation: T3NativeVideoPresentation?
   private var filePresentation: T3NativeFilePresentation?
   private var imageViewer: T3NativeImageViewer?
+  @MainActor
   private lazy var liveActivityBotAvatarRenderer = T3LiveActivityBotAvatarRenderer()
   /// The last file preview that closed. Written on main, read synchronously from JS.
   private let filePreviewActivity = NSLock()
