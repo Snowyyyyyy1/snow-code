@@ -19,6 +19,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientError } from "effect/http";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
+import { createE2eeFetch, type CreateE2eeFetchOptions } from "../e2ee/e2eeFetch.ts";
 
 const isEnvironmentHttpCommonError = Schema.is(EnvironmentHttpCommonError);
 
@@ -93,11 +94,14 @@ export type RemoteEnvironmentRequestError =
 
 export const layerRemoteHttpClient = (
   fetchFn: typeof globalThis.fetch,
-): Layer.Layer<HttpClient.HttpClient> =>
-  Layer.merge(
-    FetchHttpClient.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetchFn))),
+  options?: { readonly e2ee?: CreateE2eeFetchOptions },
+): Layer.Layer<HttpClient.HttpClient> => {
+  const effectiveFetch = options?.e2ee ? createE2eeFetch(fetchFn, options.e2ee) : fetchFn;
+  return Layer.merge(
+    FetchHttpClient.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, effectiveFetch))),
     HttpObservability.layer,
   );
+};
 
 const remoteApiBaseUrl = (httpBaseUrl: string): string => {
   const url = new URL(httpBaseUrl);

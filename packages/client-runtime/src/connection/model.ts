@@ -1,4 +1,6 @@
+import type { E2eeAead } from "@t3tools/shared/e2ee/crypto";
 import { EnvironmentId, type ExecutionEnvironmentDescriptor } from "@t3tools/contracts";
+import type { E2eeClientKey } from "../e2ee/e2eeKeyStore.ts";
 import { RelayEnvironmentEndpointFailure } from "@t3tools/contracts/relay";
 import * as Schema from "effect/Schema";
 
@@ -71,6 +73,7 @@ export const PersistedConnectionTarget = Schema.Union([
 export type PersistedConnectionTarget = typeof PersistedConnectionTarget.Type;
 
 export type NetworkStatus = "unknown" | "offline" | "online";
+export type NetworkTransport = "wifi" | "cellular" | "ethernet" | "unknown";
 
 export const ConnectionTransientReason = Schema.Literals([
   "network",
@@ -190,6 +193,11 @@ export interface PreparedConnection {
   readonly target: ConnectionTarget;
   /** What the server said about itself while this connection was prepared. */
   readonly descriptor?: ExecutionEnvironmentDescriptor;
+  /** Present when this connection wraps HTTP and WS in app-layer E2EE. */
+  readonly e2ee?: {
+    readonly key: E2eeClientKey;
+    readonly aead?: E2eeAead;
+  };
 }
 
 export type SupervisorConnectionPhase =

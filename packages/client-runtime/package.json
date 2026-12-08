@@ -827,6 +827,22 @@
     "./pull-request-references": {
       "types": "./src/pullRequestReferences.ts",
       "default": "./src/pullRequestReferences.ts"
+    },
+    "./e2ee/key-store": {
+      "types": "./src/e2ee/e2eeKeyStore.ts",
+      "default": "./src/e2ee/e2eeKeyStore.ts"
+    },
+    "./e2ee/handshake": {
+      "types": "./src/e2ee/e2eeHandshake.ts",
+      "default": "./src/e2ee/e2eeHandshake.ts"
+    },
+    "./e2ee/fetch": {
+      "types": "./src/e2ee/e2eeFetch.ts",
+      "default": "./src/e2ee/e2eeFetch.ts"
+    },
+    "./e2ee/socket": {
+      "types": "./src/e2ee/e2eeSocket.ts",
+      "default": "./src/e2ee/e2eeSocket.ts"
     }
   },
   "scripts": {

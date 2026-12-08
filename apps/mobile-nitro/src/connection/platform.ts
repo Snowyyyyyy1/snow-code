@@ -44,8 +44,14 @@ const isHostKeyMismatch = Schema.is(HostKeyMismatchError);
 const networkStatus = (path: NetworkPath) =>
   path.status === "online" || path.status === "offline" ? path.status : "unknown";
 
+const networkTransport = (path: NetworkPath) =>
+  path.kind === "cellular" || path.kind === "wifi" || path.kind === "ethernet"
+    ? path.kind
+    : ("unknown" as const);
+
 const layerConnectivity = Connectivity.layer({
   status: Effect.sync(() => networkStatus(currentNetworkPath())),
+  transport: Effect.sync(() => networkTransport(currentNetworkPath())),
   changes: Stream.callback((queue) =>
     Effect.acquireRelease(
       Effect.sync(() => {

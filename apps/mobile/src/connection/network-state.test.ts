@@ -635,4 +635,26 @@ describe("createMobileNetworkState", () => {
         yield* subscriber.close;
       }),
   );
+
+  it.effect("exposes cellular, wifi, and unknown transport kinds via Connectivity.transport", () =>
+    Effect.gen(function* () {
+      const fake = makeFakeNetworkAdapter();
+      const networkState = createMobileNetworkState(fake.adapter);
+
+      const connectivity = yield* Connectivity.Connectivity.pipe(
+        Effect.provide(networkState.layerConnectivity),
+      );
+      expect(connectivity.transport).toBeDefined();
+
+      const first = yield* Effect.forkChild(connectivity.transport!);
+      yield* Effect.yieldNow;
+      fake.reads[0]!.resolve({ isConnected: true, type: CELLULAR });
+      expect(yield* Fiber.join(first)).toBe("cellular");
+
+      const second = yield* Effect.forkChild(connectivity.transport!);
+      yield* Effect.yieldNow;
+      fake.reads[1]!.resolve({ isConnected: true, type: WIFI });
+      expect(yield* Fiber.join(second)).toBe("wifi");
+    }),
+  );
 });

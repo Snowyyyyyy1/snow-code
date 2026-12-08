@@ -1,4 +1,8 @@
-import { Connectivity, type NetworkStatus } from "@t3tools/client-runtime/connection";
+import {
+  Connectivity,
+  type NetworkStatus,
+  type NetworkTransport,
+} from "@t3tools/client-runtime/connection";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
@@ -41,6 +45,19 @@ function networkStatusFromState(state: Network.NetworkState): NetworkStatus {
     return "online";
   }
   return "unknown";
+}
+
+function networkTransportFromState(state: Network.NetworkState): NetworkTransport {
+  switch (state.type) {
+    case "CELLULAR":
+      return "cellular";
+    case "WIFI":
+      return "wifi";
+    case "ETHERNET":
+      return "ethernet";
+    default:
+      return "unknown";
+  }
 }
 
 export function createMobileNetworkState(adapter: MobileNetworkAdapter) {
@@ -282,6 +299,15 @@ export function createMobileNetworkState(adapter: MobileNetworkAdapter) {
       Effect.match({
         onFailure: () => "unknown" as const,
         onSuccess: networkStatusFromState,
+      }),
+    ),
+    transport: Effect.tryPromise({
+      try: readNetworkState,
+      catch: () => undefined,
+    }).pipe(
+      Effect.match({
+        onFailure: () => "unknown" as const,
+        onSuccess: networkTransportFromState,
       }),
     ),
     changes: Stream.callback((queue) =>

@@ -11,9 +11,11 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 
 import type { ConnectionCatalogEntry, ConnectionRoute } from "./catalog.ts";
+import { Connectivity } from "./connectivity.ts";
 import type {
   ConnectionAttemptError,
   ConnectionAttemptStage,
+  NetworkTransport,
   PreparedConnection,
 } from "./model.ts";
 import { ConnectionTransientError } from "./model.ts";
@@ -23,6 +25,7 @@ import { trustHostKey } from "./hostKeyTrust.ts";
 import { irohRouteBaseUrl } from "./iroh.ts";
 import {
   connectionRouteId,
+  connectionRouteKind,
   connectionRoutes,
   routeEntry,
   routeHostKeyPin,
@@ -111,8 +114,14 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
     route: ConnectionRoute,
   ) => Effect.Effect<RouteConnection, ConnectionAttemptError, R | Scope.Scope>,
   routeOrder: RouteOrder = "responsive",
+  networkTransport: NetworkTransport = "unknown",
 ) {
-  const routes = usableRoutes(entry);
+  const allRoutes = usableRoutes(entry);
+  const nonLanRoutes =
+    networkTransport === "cellular"
+      ? allRoutes.filter((route) => connectionRouteKind(route) !== "lan")
+      : allRoutes;
+  const routes = nonLanRoutes.length > 0 ? nonLanRoutes : allRoutes;
   const attemptScope = yield* Scope.Scope;
   let transient: ConnectionAttemptError | undefined;
   // Kept when `transient` is set aside below, so a relay refusal never ends retries.
@@ -263,6 +272,7 @@ export const make = Effect.gen(function* () {
   const sessions = yield* RpcSession.RpcSessionFactory;
   const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
   const routeOrder = yield* ConnectionRouteOrder;
+  const connectivity = yield* Effect.serviceOption(Connectivity);
   const httpClient = yield* HttpClient.HttpClient;
 
   // The descriptor is public, so this sends no credential to whatever
@@ -375,11 +385,16 @@ export const make = Effect.gen(function* () {
       "connection.route.count": connectionRoutes(entry).length,
     });
     yield* reportProgress({ stage: "preparing" });
+    const transport =
+      Option.isSome(connectivity) && connectivity.value.transport !== undefined
+        ? yield* connectivity.value.transport
+        : ("unknown" as const);
     return yield* connectOverRoutes(
       entry,
       (route) => checkRoute(entry, route),
       (route) => openRoute(entry, route, reportProgress),
       routeOrder,
+      transport,
     );
   });
 

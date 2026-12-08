@@ -36,6 +36,13 @@ export class BearerConnectionProfile extends Schema.TaggedClass<BearerConnection
     network: Schema.optionalKey(Schema.Literal("tailscale")),
     /** The host key this device checks on every connection to `httpBaseUrl`: set at pairing, or reported by the host for a learned route. */
     hostKeyPin: Schema.optionalKey(HostKeyPin),
+    /** Present when this connection uses app-layer E2EE; omitted for legacy/direct connections. */
+    e2ee: Schema.optionalKey(
+      Schema.Struct({
+        version: Schema.Literal(1),
+        deviceKeyId: Schema.String,
+      }),
+    ),
   },
 ) {}
 

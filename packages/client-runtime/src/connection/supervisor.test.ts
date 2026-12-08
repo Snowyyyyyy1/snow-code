@@ -3085,4 +3085,36 @@ describe("EnvironmentSupervisor background fibers", () => {
       expect(yield* Queue.size(records)).toBe(0);
     }),
   );
+
+  it.effect(
+    "drops a LAN lease immediately on cellular resume without waiting for the 1.5s probe timeout",
+    () =>
+      Effect.gen(function* () {
+        let currentTransport: "wifi" | "cellular" = "wifi";
+        const harness = yield* makeHarness({
+          probe: () => Effect.never,
+          prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
+        });
+        const cellularConnectivity = Connectivity.layer({
+          status: Effect.succeed("online"),
+          transport: Effect.sync(() => currentTransport),
+          changes: Stream.empty,
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(LAN_THEN_RELAY_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(Layer.merge(harness.dependencies, cellularConnectivity)));
+
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 1,
+        );
+        currentTransport = "cellular";
+        yield* harness.wake("application-active-long");
+        // Without advancing TestClock by 1500ms, the dead LAN lease drops and reconnects immediately.
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 2,
+        );
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
 });

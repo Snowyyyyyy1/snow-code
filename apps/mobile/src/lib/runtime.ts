@@ -2,11 +2,14 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 
+import { E2eeClientKeyStore, makeE2eeClientKeyStore } from "@t3tools/client-runtime/e2ee/key-store";
 import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
+import * as SecureStore from "expo-secure-store";
 
 import * as Dpop from "../features/cloud/dpop";
 import * as ManagedRelayLayer from "../features/cloud/managedRelayLayer";
 import { resolveCloudPublicConfig } from "../features/cloud/publicConfig";
+import { mobileE2eeAead } from "../native/e2eeCrypto";
 import { fetchPinnedHost } from "../native/hostKeyTransport";
 import * as NativeWebSocket from "../native/nativeWebSocket";
 import * as Persistence from "../persistence/layer";
@@ -19,12 +22,27 @@ function configuredRelayUrl(): string {
   return resolveCloudPublicConfig().relay.url ?? "http://relay.invalid";
 }
 
-const layerHttpClient = layerRemoteHttpClient(fetchPinnedHost);
+const e2eeKeyStore = makeE2eeClientKeyStore(
+  {
+    getItem: (key) => SecureStore.getItemAsync(key),
+    setItem: (key, value) => SecureStore.setItemAsync(key, value),
+    removeItem: (key) => SecureStore.deleteItemAsync(key),
+  },
+  mobileE2eeAead,
+);
+const layerE2eeKeyStore = Layer.succeed(E2eeClientKeyStore, e2eeKeyStore);
+const layerHttpClient = layerRemoteHttpClient(fetchPinnedHost, {
+  e2ee: {
+    resolveKey: e2eeKeyStore.resolveByOrigin,
+    aead: e2eeKeyStore.aead,
+  },
+});
 
 type RuntimeLayerSource =
   | ReturnType<typeof ManagedRelayLayer.layer>
   | typeof NativeWebSocket.layer
   | typeof Dpop.layer
+  | typeof layerE2eeKeyStore
   | typeof layerHttpClient
   | typeof Persistence.layer;
 
@@ -33,6 +51,7 @@ const layerRuntime = Layer.merge(
   NativeWebSocket.layer,
 ).pipe(
   Layer.provideMerge(Dpop.layer),
+  Layer.provideMerge(layerE2eeKeyStore),
   Layer.provideMerge(layerHttpClient),
   Layer.provideMerge(Persistence.layer),
   // These layers read the keychain and the database while they build, and a

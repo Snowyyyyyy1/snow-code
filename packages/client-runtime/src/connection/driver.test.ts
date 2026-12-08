@@ -358,5 +358,63 @@ describe("ConnectionDriver", () => {
         expect(lease.prepared).toBe(connection.prepared);
       }),
     );
+
+    it.effect("skips LAN routes immediately when networkTransport is cellular", () =>
+      Effect.gen(function* () {
+        const environmentId = EnvironmentId.make("environment-1");
+        const lanTarget = new BearerConnectionTarget({
+          environmentId,
+          label: "LAN",
+          connectionId: "conn-lan",
+        });
+        const lanProfile = new BearerConnectionProfile({
+          connectionId: "conn-lan",
+          environmentId,
+          label: "LAN",
+          httpBaseUrl: "http://192.168.1.42:3773/",
+          wsBaseUrl: "ws://192.168.1.42:3773/",
+        });
+        const relayTarget = new RelayConnectionTarget({
+          environmentId,
+          label: "Relay",
+        });
+        const checked: Array<string> = [];
+        const attempted: Array<string> = [];
+        const relayConnection: ConnectionDriver.RouteConnection = {
+          prepared: {
+            environmentId,
+            label: "Relay",
+            httpBaseUrl: "https://relay.example.com/",
+            socketUrl: "wss://relay.example.com/ws",
+            httpAuthorization: null,
+            target: relayTarget,
+          },
+          session: {} as never,
+        };
+
+        const lease = yield* ConnectionDriver.connectOverRoutes(
+          {
+            target: lanTarget,
+            profile: Option.some(lanProfile),
+            enabled: true,
+            alternateRoutes: [{ target: relayTarget, profile: Option.none() }],
+          },
+          (route) => {
+            checked.push(route.target._tag);
+            return Effect.never;
+          },
+          (route) => {
+            attempted.push(route.target._tag);
+            return Effect.succeed(relayConnection);
+          },
+          "responsive",
+          "cellular",
+        ).pipe(Effect.scoped);
+
+        expect(checked).toEqual([]);
+        expect(attempted).toEqual(["RelayConnectionTarget"]);
+        expect(lease.prepared).toBe(relayConnection.prepared);
+      }),
+    );
   });
 });

@@ -60,6 +60,10 @@ import {
   relayAuthorization,
   SECRETS,
 } from "../../../../infra/vps-relay/test/harness.ts";
+import { createE2eeFetch } from "../../../../packages/client-runtime/src/e2ee/e2eeFetch.ts";
+import { performClientE2eeHandshake } from "../../../../packages/client-runtime/src/e2ee/e2eeHandshake.ts";
+import { makeE2eeClientKeyStore } from "../../../../packages/client-runtime/src/e2ee/e2eeKeyStore.ts";
+import { withClientE2eeSocket } from "../../../../packages/client-runtime/src/e2ee/e2eeSocket.ts";
 import { tagRelayRoute } from "../vpsRelay/relayRoute.ts";
 import * as E2eeKeyStore from "./E2eeKeyStore.ts";
 import { attachE2eeHttpInterceptor } from "./e2eeHttpInterceptor.ts";
@@ -628,6 +632,242 @@ describe("E2EE Phase 1 end-to-end integration", () => {
           });
           yield* keyStore.revokeDeviceKey(derivedDeviceKeyId);
           expect(Option.isNone(yield* keyStore.getDeviceKey(derivedDeviceKeyId))).toBe(true);
+        }),
+    );
+
+    it.effect(
+      "runs client-runtime E2EE (handshake + e2eeFetch + withClientE2eeSocket) end-to-end through L7 blind relay to server E2EE",
+      () =>
+        Effect.gen(function* () {
+          const keyStore = yield* E2eeKeyStore.E2eeKeyStore;
+          const bridge = E2eeKeyStore.createE2eeHttpBridge();
+          yield* E2eeKeyStore.bindHttpBridge(bridge, ENVIRONMENT_ID);
+          const pairingSecret = generatePairingSecret();
+          const pairingToken = "pair-client-runtime-e2e";
+          yield* keyStore.storePairingSecret({
+            pairingToken,
+            pairingSecret,
+            expiresAt: "2099-01-01T00:00:00.000Z",
+          });
+
+          const wsConnections = yield* Queue.unbounded<NodeWS.WebSocket>();
+          yield* Effect.gen(function* () {
+            while (true) {
+              const ws = yield* Queue.take(wsConnections);
+              const e2eeSocket = withE2eeSocket(effectSocketFromWs(ws), {
+                environmentId: ENVIRONMENT_ID,
+                getDeviceKey: keyStore.getDeviceKey,
+                replayWindow: keyStore.replayWindow,
+              });
+              yield* Effect.scoped(
+                Effect.gen(function* () {
+                  const reader = yield* e2eeSocket.reader;
+                  const writer = yield* e2eeSocket.writer;
+                  while (true) {
+                    const batch = yield* reader.pull;
+                    for (const frame of batch) {
+                      yield* writer.write(
+                        `srv:${typeof frame === "string" ? frame : bytesToUtf8(frame)}`,
+                      );
+                    }
+                  }
+                }).pipe(
+                  Effect.catch(() =>
+                    Effect.sync(() => {
+                      ws.close(1008, "e2ee_error");
+                    }),
+                  ),
+                ),
+              ).pipe(Effect.forkScoped);
+            }
+          }).pipe(Effect.forkScoped);
+
+          const hostServer = attachE2eeHttpInterceptor(
+            NodeHttp.createServer((req, res) => {
+              const chunks: Array<Buffer> = [];
+              req.on("data", (chunk: Buffer) => chunks.push(chunk));
+              req.on("end", () => {
+                res.writeHead(200, {
+                  "content-type": "application/octet-stream",
+                  "x-received-path": req.url ?? "",
+                });
+                res.end(Buffer.concat(chunks));
+              });
+            }),
+            bridge,
+          );
+          const wss = new NodeWS.WebSocketServer({ noServer: true });
+          hostServer.on("upgrade", (req, socket, head) => {
+            wss.handleUpgrade(req, socket, head, (ws) => {
+              Queue.offerUnsafe(wsConnections, ws);
+            });
+          });
+
+          const tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "snow-e2ee-p2-"));
+          const relay = yield* Effect.promise(() =>
+            startRelay({
+              listen: { host: "127.0.0.1", port: 0, httpHost: "127.0.0.1", httpPort: 0 },
+              relayName: TEST_IDENTITIES.relay.name,
+              tls: {
+                key: Buffer.from(TEST_IDENTITIES.relay.key),
+                cert: Buffer.from(TEST_IDENTITIES.relay.cert),
+              },
+              hooks: { databaseFile: NodePath.join(tmpDir, "hooks.sqlite") },
+              hosts: [{ name: MINI.name, secretSha256: sha256(SECRETS.mini) }],
+              log: () => {},
+            }),
+          );
+          const upgrade = yield* Effect.promise(() =>
+            agentUpgrade(
+              relay.port,
+              VPS_RELAY_STREAM_PATH,
+              relayAuthorization(SECRETS.mini),
+              VPS_RELAY_MUX_PROTOCOL,
+            ),
+          );
+          if (upgrade.status !== 101 || !("socket" in upgrade)) {
+            throw new Error(`Expected mux 101, got ${upgrade.status}`);
+          }
+          const session = new MuxSession({
+            socket: upgrade.socket,
+            role: "host",
+            onClose: () => {},
+            onStream: (stream, bytes) => {
+              const assignment = decodeAssignment(bytes.toString("utf8"));
+              if (assignment.mode === "raw-http") {
+                tagRelayRoute(stream, {
+                  kind: "relay",
+                  mode: "e2ee-http",
+                  clientAddress: undefined,
+                  keyExchange: undefined,
+                });
+                hostServer.emit("connection", stream);
+              }
+            },
+          });
+
+          // Fetch adapter that sends requests to relay.httpPort with `Host: mini.snow.test`.
+          const relayFetch: typeof globalThis.fetch = async (input, init) => {
+            const url = new URL(
+              typeof input === "string"
+                ? input
+                : input instanceof URL
+                  ? input.toString()
+                  : input.url,
+            );
+            const headers: Record<string, string> = { host: MINI.name };
+            if (init?.headers) {
+              new Headers(init.headers).forEach((value, key) => {
+                headers[key] = value;
+              });
+            }
+            const bodyBuf =
+              init?.body === undefined || init.body === null
+                ? undefined
+                : typeof init.body === "string"
+                  ? init.body
+                  : init.body instanceof Uint8Array
+                    ? init.body
+                    : new Uint8Array(await new Response(init.body).arrayBuffer());
+            const reply = await httpRequest({
+              port: relay.httpPort!,
+              method: init?.method ?? "GET",
+              path: `${url.pathname}${url.search}`,
+              headers,
+              ...(bodyBuf !== undefined ? { body: bodyBuf } : {}),
+            });
+            const outHeaders = new Headers();
+            for (const [k, v] of Object.entries(reply.headers)) {
+              if (Array.isArray(v)) {
+                for (const item of v) outHeaders.append(k, item);
+              } else if (typeof v === "string") {
+                outHeaders.set(k, v);
+              }
+            }
+            return new Response(new Uint8Array(reply.body), {
+              status: reply.status,
+              headers: outHeaders,
+            });
+          };
+
+          const backing = new Map<string, string>();
+          const clientStore = makeE2eeClientKeyStore({
+            getItem: (k) => backing.get(k) ?? null,
+            setItem: (k, v) => {
+              backing.set(k, v);
+            },
+            removeItem: (k) => {
+              backing.delete(k);
+            },
+          });
+
+          try {
+            // 1. Client-runtime 1-RTT handshake over L7 relay
+            const clientKey = yield* Effect.promise(() =>
+              performClientE2eeHandshake({
+                httpBaseUrl: `https://${MINI.name}/`,
+                pairingToken,
+                pairingSecret: toBase64Url(pairingSecret),
+                environmentId: ENVIRONMENT_ID,
+                fetchFn: relayFetch,
+              }),
+            );
+            yield* clientStore.save(clientKey);
+            yield* clientStore.bindOrigin(`https://${MINI.name}/`, ENVIRONMENT_ID);
+
+            // 2. Client-runtime e2eeFetch with 140 KiB payload over L7 relay
+            const e2eeFetch = createE2eeFetch(relayFetch, {
+              resolveKey: clientStore.resolveByOrigin,
+              aead: clientStore.aead,
+            });
+            const bigPayload = new Uint8Array(140 * 1024 + 99);
+            for (let i = 0; i < bigPayload.byteLength; i += 1) {
+              bigPayload[i] = (i * 23 + 11) & 0xff;
+            }
+            const httpRes = yield* Effect.promise(() =>
+              e2eeFetch(`https://${MINI.name}/api/files/sync?chunked=1`, {
+                method: "POST",
+                headers: { "content-type": "application/octet-stream" },
+                body: bigPayload,
+              }),
+            );
+            expect(httpRes.status).toBe(200);
+            expect(httpRes.headers.get("x-received-path")).toBe("/api/files/sync?chunked=1");
+            const echoedBytes = new Uint8Array(yield* Effect.promise(() => httpRes.arrayBuffer()));
+            expect(echoedBytes).toEqual(bigPayload);
+
+            // 3. Client-runtime withClientE2eeSocket 0-RTT WS over L7 relay -> server withE2eeSocket
+            const clientWs = yield* Effect.promise(
+              () =>
+                new Promise<NodeWS.WebSocket>((resolve, reject) => {
+                  const ws = new NodeWS.WebSocket(`ws://127.0.0.1:${relay.httpPort!}/ws?e2ee=1`, {
+                    headers: { host: MINI.name },
+                  });
+                  ws.once("open", () => resolve(ws));
+                  ws.once("error", reject);
+                }),
+            );
+            const clientSocket = withClientE2eeSocket(effectSocketFromWs(clientWs), {
+              key: clientKey,
+            });
+            const reply = yield* Effect.scoped(
+              Effect.gen(function* () {
+                const writer = yield* clientSocket.writer;
+                const reader = yield* clientSocket.reader;
+                yield* writer.write("phase2-client-0rtt");
+                const batch = yield* reader.pull;
+                return batch[0];
+              }),
+            );
+            clientWs.close();
+            expect(reply).toBe("srv:phase2-client-0rtt");
+          } finally {
+            session.close();
+            wss.close();
+            hostServer.close();
+            yield* Effect.promise(() => relay.close());
+            NodeFS.rmSync(tmpDir, { recursive: true, force: true });
+          }
         }),
     );
   });

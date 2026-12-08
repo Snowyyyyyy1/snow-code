@@ -22,6 +22,7 @@ import {
   SshConnectionProfile,
 } from "./catalog.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
+import * as E2eeKeyStore from "../e2ee/e2eeKeyStore.ts";
 import { trustHostKey } from "./hostKeyTrust.ts";
 import {
   credentialMissingError,
@@ -130,6 +131,7 @@ const makePrimaryBroker = Effect.fn("clientRuntime.connection.broker.makePrimary
 const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")(function* () {
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
   const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+  const e2eeKeyStore = yield* Effect.serviceOption(E2eeKeyStore.E2eeClientKeyStore);
 
   return Effect.fn("clientRuntime.connection.broker.bearer")(function* (
     entry: ConnectionCatalogEntry & { readonly target: BearerConnectionTarget },
@@ -153,12 +155,24 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
       });
     }
     yield* trustHostKey(profile.httpBaseUrl, profile.hostKeyPin);
+    let e2ee: PreparedConnection["e2ee"];
+    if (profile.e2ee !== undefined && Option.isSome(e2eeKeyStore)) {
+      const storedKey = yield* e2eeKeyStore.value.get(target.environmentId);
+      if (Option.isSome(storedKey)) {
+        yield* e2eeKeyStore.value.bindOrigin(profile.httpBaseUrl, target.environmentId);
+        e2ee = { key: storedKey.value, aead: e2eeKeyStore.value.aead };
+      }
+    }
     if (profile.authorization === "t3-connect") {
       const authorized = yield* remote.authorizeDpop({
         expectedEnvironmentId: target.environmentId,
         directEndpoint: { httpBaseUrl: profile.httpBaseUrl, wsBaseUrl: profile.wsBaseUrl },
       });
-      return { ...authorized, target } satisfies PreparedConnection;
+      return {
+        ...authorized,
+        target,
+        ...(e2ee !== undefined ? { e2ee } : {}),
+      } satisfies PreparedConnection;
     }
     const credential = yield* credentials.get(credentialConnectionId(target.connectionId)).pipe(
       Effect.flatMap(
@@ -186,6 +200,7 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
     return {
       ...authorized,
       target,
+      ...(e2ee !== undefined ? { e2ee } : {}),
     } satisfies PreparedConnection;
   });
 });

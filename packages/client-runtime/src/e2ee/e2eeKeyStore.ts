@@ -1,0 +1,173 @@
+import { webCryptoAead, type E2eeAead } from "@t3tools/shared/e2ee/crypto";
+import {
+  E2EE_AES_KEY_BYTES,
+  E2EE_DEVICE_KEY_ID_BYTES,
+  fromBase64Url,
+  toBase64Url,
+} from "@t3tools/shared/e2ee/protocol";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+
+export interface E2eeClientKey {
+  readonly environmentId: string;
+  readonly deviceKeyId: Uint8Array;
+  readonly deviceKeyIdB64u: string;
+  readonly deviceKey: Uint8Array;
+}
+
+export interface PersistedE2eeDeviceKey {
+  readonly version: 1;
+  readonly environmentId: string;
+  readonly deviceKeyId: string;
+  readonly deviceKeyB64u: string;
+}
+
+export interface E2eeKeyBackingStore {
+  readonly getItem: (key: string) => Promise<string | null> | string | null;
+  readonly setItem: (key: string, value: string) => Promise<void> | void;
+  readonly removeItem: (key: string) => Promise<void> | void;
+}
+
+const STORAGE_KEY_PREFIX = "snow.e2ee.v1.deviceKey.";
+
+export interface E2eeClientKeyStoreShape {
+  readonly aead: E2eeAead;
+  readonly get: (environmentId: string) => Effect.Effect<Option.Option<E2eeClientKey>>;
+  readonly save: (key: E2eeClientKey) => Effect.Effect<void>;
+  readonly remove: (environmentId: string) => Effect.Effect<void>;
+  readonly bindOrigin: (origin: string, environmentId: string) => Effect.Effect<void>;
+  readonly resolveByOrigin: (origin: string) => Promise<E2eeClientKey | null>;
+}
+
+export class E2eeClientKeyStore extends Context.Service<
+  E2eeClientKeyStore,
+  E2eeClientKeyStoreShape
+>()("@t3tools/client-runtime/e2ee/e2eeKeyStore/E2eeClientKeyStore") {}
+
+const normalizeOrigin = (value: string): string => {
+  try {
+    return new URL(value).origin;
+  } catch {
+    return value;
+  }
+};
+
+const decodePersisted = (raw: string | null): E2eeClientKey | null => {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<PersistedE2eeDeviceKey>;
+    if (
+      parsed.version !== 1 ||
+      typeof parsed.environmentId !== "string" ||
+      typeof parsed.deviceKeyId !== "string" ||
+      typeof parsed.deviceKeyB64u !== "string"
+    ) {
+      return null;
+    }
+    const deviceKeyId = fromBase64Url(parsed.deviceKeyId);
+    const deviceKey = fromBase64Url(parsed.deviceKeyB64u);
+    if (
+      deviceKeyId.byteLength !== E2EE_DEVICE_KEY_ID_BYTES ||
+      deviceKey.byteLength !== E2EE_AES_KEY_BYTES
+    ) {
+      return null;
+    }
+    return {
+      environmentId: parsed.environmentId,
+      deviceKeyId,
+      deviceKeyIdB64u: parsed.deviceKeyId,
+      deviceKey,
+    };
+  } catch {
+    return null;
+  }
+};
+
+const encodePersisted = (key: E2eeClientKey): string =>
+  JSON.stringify({
+    version: 1,
+    environmentId: key.environmentId,
+    deviceKeyId: key.deviceKeyIdB64u,
+    deviceKeyB64u: toBase64Url(key.deviceKey),
+  } satisfies PersistedE2eeDeviceKey);
+
+export const makeE2eeClientKeyStore = (
+  storage: E2eeKeyBackingStore,
+  aead: E2eeAead = webCryptoAead,
+): E2eeClientKeyStoreShape => {
+  const cache = new Map<string, E2eeClientKey>();
+  const originToEnvironment = new Map<string, string>();
+
+  const loadEnvironmentKey = async (environmentId: string): Promise<E2eeClientKey | null> => {
+    const cached = cache.get(environmentId);
+    if (cached !== undefined) return cached;
+    const raw = await storage.getItem(`${STORAGE_KEY_PREFIX}${environmentId}`);
+    const decoded = decodePersisted(raw);
+    if (decoded !== null) {
+      cache.set(environmentId, decoded);
+    }
+    return decoded;
+  };
+
+  return E2eeClientKeyStore.of({
+    aead,
+    get: Effect.fn("E2eeClientKeyStore.get")(function* (environmentId: string) {
+      const found = yield* Effect.promise(() => loadEnvironmentKey(environmentId));
+      return Option.fromNullishOr(found);
+    }),
+    save: Effect.fn("E2eeClientKeyStore.save")(function* (key: E2eeClientKey) {
+      cache.set(key.environmentId, key);
+      yield* Effect.promise(() =>
+        Promise.resolve(
+          storage.setItem(`${STORAGE_KEY_PREFIX}${key.environmentId}`, encodePersisted(key)),
+        ),
+      );
+    }),
+    remove: Effect.fn("E2eeClientKeyStore.remove")(function* (environmentId: string) {
+      cache.delete(environmentId);
+      for (const [origin, envId] of originToEnvironment) {
+        if (envId === environmentId) originToEnvironment.delete(origin);
+      }
+      yield* Effect.promise(() =>
+        Promise.resolve(storage.removeItem(`${STORAGE_KEY_PREFIX}${environmentId}`)),
+      );
+    }),
+    bindOrigin: Effect.fn("E2eeClientKeyStore.bindOrigin")(
+      (origin: string, environmentId: string) =>
+        Effect.sync(() => {
+          originToEnvironment.set(normalizeOrigin(origin), environmentId);
+        }),
+    ),
+    resolveByOrigin: async (origin: string) => {
+      const envId = originToEnvironment.get(normalizeOrigin(origin));
+      if (envId === undefined) return null;
+      return loadEnvironmentKey(envId);
+    },
+  });
+};
+
+const layerE2eeKeyStore = (
+  storage: E2eeKeyBackingStore,
+  aead: E2eeAead = webCryptoAead,
+): Layer.Layer<E2eeClientKeyStore> =>
+  Layer.succeed(E2eeClientKeyStore, makeE2eeClientKeyStore(storage, aead));
+
+export const layerMemoryE2eeKeyStore = (
+  aead: E2eeAead = webCryptoAead,
+): Layer.Layer<E2eeClientKeyStore> => {
+  const map = new Map<string, string>();
+  return layerE2eeKeyStore(
+    {
+      getItem: (key) => map.get(key) ?? null,
+      setItem: (key, value) => {
+        map.set(key, value);
+      },
+      removeItem: (key) => {
+        map.delete(key);
+      },
+    },
+    aead,
+  );
+};

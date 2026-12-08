@@ -1551,6 +1551,20 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       ) {
         yield* requestBetterRouteCheck(lease);
       }
+      if (
+        routeKind === "lan" &&
+        connectivity.transport !== undefined &&
+        (next._tag === "NetworkChanged" ||
+          (next._tag === "Wakeup" &&
+            (next.reason === "network-changed" ||
+              next.reason === "application-active-long" ||
+              next.reason === "application-active-probe")))
+      ) {
+        const transport = yield* connectivity.transport;
+        if (transport === "cellular") {
+          return false;
+        }
+      }
       const probeTimeout = probeTimeoutFor(next, routeKind);
       if (probeTimeout === undefined) {
         continue;

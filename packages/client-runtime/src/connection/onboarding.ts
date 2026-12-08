@@ -46,6 +46,8 @@ import * as Persistence from "../platform/persistence.ts";
 import * as EnvironmentRegistry from "./registry.ts";
 import { orchestrationProtocolCompatibilityError } from "./compatibility.ts";
 import { connectionRoutes, routeEntry, sshTargetKey } from "./routes.ts";
+import { performClientE2eeHandshake } from "../e2ee/e2eeHandshake.ts";
+import * as E2eeKeyStore from "../e2ee/e2eeKeyStore.ts";
 import { trustHostKey } from "./hostKeyTrust.ts";
 
 export interface PairingConnectionInput {
@@ -141,6 +143,30 @@ export const preparePairingRegistration = Effect.fn(
     return yield* differentMachineError(descriptor.label);
   }
   const connectionId = bearerConnectionId(descriptor.environmentId, target.httpBaseUrl);
+  const e2eeKeyStore = yield* Effect.serviceOption(E2eeKeyStore.E2eeClientKeyStore);
+  let e2eeProfile: { readonly version: 1; readonly deviceKeyId: string } | undefined;
+  if (target.e2eePairingSecret !== undefined && Option.isSome(e2eeKeyStore)) {
+    const derived = yield* Effect.tryPromise({
+      try: () =>
+        performClientE2eeHandshake({
+          httpBaseUrl: target.httpBaseUrl,
+          pairingToken: target.credential,
+          pairingSecret: target.e2eePairingSecret!,
+          environmentId: descriptor.environmentId,
+        }),
+      catch: (cause) =>
+        new ConnectionBlockedError({
+          reason: "authentication",
+          detail:
+            cause instanceof Error
+              ? cause.message
+              : "End-to-end encryption pairing verification failed.",
+        }),
+    });
+    yield* e2eeKeyStore.value.save(derived);
+    yield* e2eeKeyStore.value.bindOrigin(target.httpBaseUrl, descriptor.environmentId);
+    e2eeProfile = { version: 1, deviceKeyId: derived.deviceKeyIdB64u };
+  }
   const route = {
     target: new BearerConnectionTarget({
       environmentId: descriptor.environmentId,
@@ -154,6 +180,7 @@ export const preparePairingRegistration = Effect.fn(
       httpBaseUrl: target.httpBaseUrl,
       wsBaseUrl: target.wsBaseUrl,
       ...(hostKeyPin !== undefined ? { hostKeyPin } : {}),
+      ...(e2eeProfile !== undefined ? { e2ee: e2eeProfile } : {}),
     }),
   };
   // The registry checks again under its lease; this early check keeps a refused code unspent.
