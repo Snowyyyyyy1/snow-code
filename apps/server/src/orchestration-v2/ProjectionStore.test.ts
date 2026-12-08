@@ -130,10 +130,15 @@ const assertShellIndexCoversShells = Effect.fnUntraced(function* () {
     shells.filter((thread) => isListedThreadLineage(thread.lineage)).map(awareness),
   );
   assert.deepEqual(
-    activity.threads.map((thread) => [thread.id, thread.projectId, thread.latestRunCompletedAt]),
+    activity.threads.map((thread) => [
+      thread.id,
+      thread.projectId,
+      thread.latestRunCompletedAt,
+      thread.tags,
+    ]),
     shells
       .filter((thread) => isListedThreadLineage(thread.lineage))
-      .map((thread) => [thread.id, thread.projectId, thread.latestRunCompletedAt]),
+      .map((thread) => [thread.id, thread.projectId, thread.latestRunCompletedAt, thread.tags]),
   );
   assert.isFalse(statements.some((statement) => /COUNT\(\*\)|GROUP BY/i.test(statement)));
   assert.isTrue(queryTransactions.every((transaction) => transaction !== null));
@@ -144,6 +149,7 @@ const assertShellIndexCoversShells = Effect.fnUntraced(function* () {
       .pipe(Effect.withTracer(tracer));
     assert.deepEqual(targeted.threads.map(awareness), [awareness(shell)]);
     assert.deepEqual(targeted.threads[0]?.archivedAt, shell.archivedAt);
+    assert.deepEqual(targeted.threads[0]?.tags, shell.tags);
   }
   assert.isFalse(statements.some((statement) => /COUNT\(\*\)|GROUP BY/i.test(statement)));
   // The relay reads this per thread event; the event log is not awareness state.

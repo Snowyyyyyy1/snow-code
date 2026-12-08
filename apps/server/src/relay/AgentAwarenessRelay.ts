@@ -1,6 +1,8 @@
 import type { AgentAwarenessThread } from "../orchestration-v2/ProjectionStore.ts";
 import {
+  botOwnerIdFromThreadTags,
   isListedThreadLineage,
+  type Bot,
   type EnvironmentId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2TurnItem,
@@ -44,6 +46,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as BotStore from "../bots/BotStore.ts";
 import {
   isAgentActivityPublishingEnabledValue,
   PUBLISH_AGENT_ACTIVITY_SECRET,
@@ -330,10 +333,35 @@ const waitingApprovalId = (thread: AgentAwarenessThread | null) =>
     ? thread.pendingRuntimeRequest?.id
     : undefined;
 
+const NO_PROJECT_TITLE = "No project";
+
+type AwarenessBot = Pick<Bot, "displayName" | "avatar" | "mainThreadId">;
+
+function formatAwarenessProjectTitle(input: {
+  readonly thread: Pick<AgentAwarenessThread, "id">;
+  readonly project: Pick<Project, "title">;
+  readonly bot: AwarenessBot | null;
+}): string {
+  const { bot } = input;
+  if (bot === null) {
+    return input.project.title;
+  }
+  if (input.thread.id === bot.mainThreadId) {
+    const emoji = bot.avatar.kind === "emoji" ? bot.avatar.emoji.trim() : "";
+    return emoji ? `${emoji} ${bot.displayName}` : bot.displayName;
+  }
+  const projectTitle = input.project.title.trim();
+  if (projectTitle && projectTitle !== NO_PROJECT_TITLE) {
+    return `${bot.displayName} · ${projectTitle}`;
+  }
+  return bot.displayName;
+}
+
 function resolveAgentAwarenessRelayPublishSnapshot(input: {
   readonly environmentId: EnvironmentId;
   readonly thread: Option.Option<AgentAwarenessThread>;
   readonly project: Option.Option<Project>;
+  readonly bot: AwarenessBot | null;
   readonly pendingSubagentRequest: SubagentRequestAwareness | null;
 }): {
   readonly projectId: string | null;
@@ -360,7 +388,13 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
   }
   const awarenessInput = {
     environmentId: input.environmentId,
-    project: input.project.value,
+    project: {
+      title: formatAwarenessProjectTitle({
+        thread: input.thread.value,
+        project: input.project.value,
+        bot: input.bot,
+      }),
+    },
     thread: input.thread.value,
   };
   const state = projectThreadAwarenessV2({
@@ -436,6 +470,7 @@ export const make = Effect.gen(function* () {
   const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const projects = yield* ProjectService.ProjectService;
+  const bots = yield* BotStore.BotStore;
   const random = yield* SecureRandom.SecureRandom;
   const signingKey = yield* EnvironmentSigningKey;
   const directPush = yield* DirectPush.DirectPush;
@@ -655,10 +690,14 @@ export const make = Effect.gen(function* () {
     const project = Option.isSome(thread)
       ? yield* projects.getById(thread.value.projectId)
       : Option.none<Project>();
+    const botId = Option.isSome(thread) ? botOwnerIdFromThreadTags(thread.value.tags) : undefined;
+    const bot =
+      botId === undefined ? null : yield* bots.get(botId).pipe(Effect.orElseSucceed(() => null));
     const snapshot = resolveAgentAwarenessRelayPublishSnapshot({
       environmentId,
       thread,
       project,
+      bot,
       pendingSubagentRequest: yield* currentSubagentRequestFor(threadId),
     });
     const publishIdentity = agentAwarenessPublishIdentity(snapshot.state, snapshot.subagentWait);
@@ -726,6 +765,7 @@ export const make = Effect.gen(function* () {
               environmentId,
               thread: Option.some({ ...thread.value, settledOverride: null }),
               project,
+              bot,
               pendingSubagentRequest: null,
             })
           : null;

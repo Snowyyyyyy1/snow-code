@@ -1421,6 +1421,7 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
     | "activeRunId"
     | "latestRunId"
     | "hasActionableProposedPlan"
+    | "tags"
   >;
 
 type ShellThreadRow = {
@@ -11810,6 +11811,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               latestRunId: state.latestRunId,
               hasActionableProposedPlan: state.hasActionableProposedPlan,
               title: state.thread.title,
+              ...(state.thread.tags?.length ? { tags: state.thread.tags } : {}),
               lineage: state.thread.lineage,
               ...(state.thread.delegatedFrom == null
                 ? {}

@@ -1,9 +1,14 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
+  BotError,
+  BotId,
+  botDispatchedTag,
+  botThreadTag,
   EnvironmentId,
   EventId,
   NodeId,
+  type Bot,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadShell,
   ProjectId,
@@ -28,6 +33,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import * as EnvironmentKeys from "../cloud/environmentKeys.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as BotStore from "../bots/BotStore.ts";
 import {
   PUBLISH_AGENT_ACTIVITY_SECRET,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
@@ -169,6 +175,8 @@ const makeTestRelay = Effect.fnUntraced(function* (
     readonly domainEvents?: Stream.Stream<OrchestrationV2DomainEvent>;
     readonly catchUpThreads?: ReadonlyArray<OrchestrationV2ThreadShell>;
     readonly directPushActive?: boolean;
+    readonly projectTitle?: string;
+    readonly bots?: ReadonlyMap<BotId, Bot>;
   } = {},
 ) {
   const values = new Map<string, Uint8Array>(
@@ -303,7 +311,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
   );
   const project = {
     id: PROJECT_ID,
-    title: "Project",
+    title: options.projectTitle ?? "Project",
     workspaceRoot: "/workspace",
     defaultModelSelection: null,
     scripts: [],
@@ -322,6 +330,27 @@ const makeTestRelay = Effect.fnUntraced(function* (
         isActive: Effect.succeed(options.directPushActive ?? false),
         publish: (_threadId, state) => Effect.sync(() => void directPublications.push(state)),
         heartbeat: Effect.void,
+      }),
+    ),
+    Effect.provideService(
+      BotStore.BotStore,
+      BotStore.BotStore.of({
+        list: Effect.succeed([...(options.bots?.values() ?? [])]),
+        listAll: Effect.succeed([...(options.bots?.values() ?? [])]),
+        get: (botId) => {
+          const bot = options.bots?.get(botId);
+          return bot
+            ? Effect.succeed(bot)
+            : Effect.fail(new BotError({ message: `Bot ${botId} does not exist.`, botId }));
+        },
+        create: unused,
+        update: unused,
+        delete: unused,
+        whileHome: unused,
+        setHome: unused,
+        receive: unused,
+        avatarFile: unused,
+        streamChanges: Stream.empty,
       }),
     ),
     Effect.provide(EnvironmentKeys.layer),
@@ -916,3 +945,124 @@ it.effect(
       });
     }),
 );
+
+describe("bot awareness projectTitle formatting", () => {
+  const BOT_ID = BotId.make("6f1c2a52-4c4e-4d8e-9a43-1b2f9d1c0a01");
+  const MISSING_BOT_ID = BotId.make("6f1c2a52-4c4e-4d8e-9a43-1b2f9d1c0a99");
+
+  function makeBot(overrides: Partial<Bot> = {}): Bot {
+    return {
+      id: BOT_ID,
+      displayName: "Lumi",
+      avatar: { kind: "emoji", emoji: "✨", color: "#fbbf24" },
+      persona: "",
+      rules: "",
+      modelChain: [],
+      primary: false,
+      private: false,
+      mainThreadId: THREAD_ID,
+      capabilities: {
+        skills: "inherit",
+        mcp: "inherit",
+        tools: "inherit",
+        skillAllow: [],
+        mcpAllow: [],
+        toolAllow: [],
+      },
+      toolPermissions: {},
+      createdAt: NOW,
+      updatedAt: NOW,
+      ...overrides,
+    };
+  }
+
+  it.effect(
+    "formats Bot main thread with emoji avatar as '<emoji> <displayName>' for both relay and directPush",
+    () =>
+      Effect.gen(function* () {
+        const bot = makeBot({
+          mainThreadId: THREAD_ID,
+          avatar: { kind: "emoji", emoji: "✨", color: "#fbbf24" },
+        });
+        const { relay, publications, directPublications } = yield* makeTestRelay({
+          directPushActive: true,
+          projectTitle: "No project",
+          bots: new Map([[bot.id, bot]]),
+          readShell: () => Effect.succeed(shell({ id: THREAD_ID, tags: [botThreadTag(bot.id)] })),
+        });
+        yield* relay.publishThread(THREAD_ID);
+        assert.equal(publications[0]?.state?.projectTitle, "✨ Lumi");
+        assert.equal(directPublications[0]?.projectTitle, "✨ Lumi");
+      }),
+  );
+
+  it.effect("formats Bot main thread without emoji avatar as '<displayName>'", () =>
+    Effect.gen(function* () {
+      const bot = makeBot({
+        mainThreadId: THREAD_ID,
+        avatar: { kind: "character", shape: "orb", color: "amber" },
+      });
+      const { relay, publications, directPublications } = yield* makeTestRelay({
+        directPushActive: true,
+        projectTitle: "No project",
+        bots: new Map([[bot.id, bot]]),
+        readShell: () => Effect.succeed(shell({ id: THREAD_ID, tags: [botThreadTag(bot.id)] })),
+      });
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(publications[0]?.state?.projectTitle, "Lumi");
+      assert.equal(directPublications[0]?.projectTitle, "Lumi");
+    }),
+  );
+
+  it.effect(
+    "formats Bot child threads (bot: and bot-dispatched:) with a project as '<displayName> · <projectTitle>'",
+    () =>
+      Effect.gen(function* () {
+        const bot = makeBot({ mainThreadId: SECOND_THREAD_ID });
+        for (const tag of [botThreadTag(bot.id), botDispatchedTag(bot.id)]) {
+          const { relay, publications, directPublications } = yield* makeTestRelay({
+            directPushActive: true,
+            projectTitle: "Snow Code",
+            bots: new Map([[bot.id, bot]]),
+            readShell: () => Effect.succeed(shell({ id: THREAD_ID, tags: [tag] })),
+          });
+          yield* relay.publishThread(THREAD_ID);
+          assert.equal(publications[0]?.state?.projectTitle, "Lumi · Snow Code");
+          assert.equal(directPublications[0]?.projectTitle, "Lumi · Snow Code");
+        }
+      }),
+  );
+
+  it.effect("formats Bot child thread without a real project as '<displayName>'", () =>
+    Effect.gen(function* () {
+      const bot = makeBot({ mainThreadId: SECOND_THREAD_ID });
+      for (const projectTitle of ["No project", "   "]) {
+        const { relay, publications, directPublications } = yield* makeTestRelay({
+          directPushActive: true,
+          projectTitle,
+          bots: new Map([[bot.id, bot]]),
+          readShell: () =>
+            Effect.succeed(shell({ id: THREAD_ID, tags: [botDispatchedTag(bot.id)] })),
+        });
+        yield* relay.publishThread(THREAD_ID);
+        assert.equal(publications[0]?.state?.projectTitle, "Lumi");
+        assert.equal(directPublications[0]?.projectTitle, "Lumi");
+      }
+    }),
+  );
+
+  it.effect("leaves ordinary non-Bot threads and missing Bot references unchanged", () =>
+    Effect.gen(function* () {
+      for (const tags of [undefined, [botThreadTag(MISSING_BOT_ID)]]) {
+        const { relay, publications, directPublications } = yield* makeTestRelay({
+          directPushActive: true,
+          projectTitle: "Snow Code",
+          readShell: () => Effect.succeed(shell({ id: THREAD_ID, ...(tags ? { tags } : {}) })),
+        });
+        yield* relay.publishThread(THREAD_ID);
+        assert.equal(publications[0]?.state?.projectTitle, "Snow Code");
+        assert.equal(directPublications[0]?.projectTitle, "Snow Code");
+      }
+    }),
+  );
+});
