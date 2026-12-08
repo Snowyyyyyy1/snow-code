@@ -14,13 +14,18 @@ import { useHardwareBack } from "../../lib/backHandler";
 import { isPdfPreviewUri } from "../../lib/pdfPreview";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 import { useContentTopInset } from "../../components/ui/useBarInset";
+import { useResolvedE2eeAssetUri } from "../../state/assets";
 
 export function WorkspaceFileWebPreview(props: { readonly uri: string | null }) {
   const gt = useGT();
-  if (props.uri === null) {
+  const resolved = useResolvedE2eeAssetUri(props.uri);
+  if (props.uri === null || resolved.loading) {
     return <FilePreviewLoading message={gt`Preparing preview...`} background="card" />;
   }
-  return <DocumentWebPreview key={props.uri} uri={props.uri} />;
+  if (!resolved.uri) {
+    return <FilePreviewLoading message={gt`The file could not be rendered.`} background="card" />;
+  }
+  return <DocumentWebPreview key={resolved.uri} uri={resolved.uri} />;
 }
 
 function DocumentWebPreview(props: { readonly uri: string }) {
@@ -60,6 +65,10 @@ function DocumentWebPreview(props: { readonly uri: string }) {
       <View className="flex-1" style={linkedPdf ? { display: "none" } : undefined}>
         <WebView
           source={{ uri: props.uri }}
+          allowFileAccess={props.uri.startsWith("file://")}
+          allowingReadAccessToURL={
+            props.uri.startsWith("file://") ? props.uri.replace(/\/[^/]*$/, "/") : undefined
+          }
           // react-native-webview defaults to "never", which starts the page under the header.
           contentInsetAdjustmentBehavior="automatic"
           decelerationRate={webViewDecelerationRate}

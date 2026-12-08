@@ -5,16 +5,36 @@ import { WebView } from "react-native-webview";
 
 import { FilePreviewLoading, FilePreviewNotice } from "../features/files/FilePreviewFeedback";
 import { webViewDecelerationRate } from "../lib/webViewDecelerationRate";
+import { useResolvedE2eeAssetUri } from "../state/assets";
 
 export function PdfPreview(props: { readonly uri: string }) {
   const gt = useGT();
   const [error, setError] = useState<string | null>(null);
+  const resolved = useResolvedE2eeAssetUri(props.uri);
+  const displayError = error ?? (resolved.error ? gt`The PDF could not be loaded.` : null);
+  if (resolved.loading) {
+    return <FilePreviewLoading message={gt`Loading PDF...`} background="card" />;
+  }
+  if (!resolved.uri) {
+    return (
+      <View className="flex-1 bg-card">
+        <FilePreviewNotice title={gt`Could not load PDF`}>
+          {displayError ?? gt`The PDF could not be loaded.`}
+        </FilePreviewNotice>
+      </View>
+    );
+  }
+  const isLocalFile = resolved.uri.startsWith("file://");
   return (
     <View className="flex-1 bg-card">
-      {error ? <FilePreviewNotice title={gt`Could not load PDF`}>{error}</FilePreviewNotice> : null}
+      {displayError ? (
+        <FilePreviewNotice title={gt`Could not load PDF`}>{displayError}</FilePreviewNotice>
+      ) : null}
       <WebView
-        source={{ uri: props.uri }}
+        source={{ uri: resolved.uri }}
         originWhitelist={["*"]}
+        allowFileAccess={isLocalFile}
+        allowingReadAccessToURL={isLocalFile ? resolved.uri.replace(/\/[^/]*$/, "/") : undefined}
         automaticallyAdjustContentInsets={false}
         decelerationRate={webViewDecelerationRate}
         contentInsetAdjustmentBehavior="never"

@@ -32,6 +32,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentPresentations } from "../../state/presentation";
 import { environmentSession, sessionHasScope } from "../../state/session";
 import { connectionAtomRuntime } from "../../connection/runtime";
+import { e2eeFetch, isE2eeOrigin } from "../../lib/e2eeFetch";
 import { uuidv4 } from "../../lib/uuid";
 import { createEnvironmentTranscriber } from "./environmentTranscriber";
 import { readVoiceGrant, writeVoiceGrant, type VoiceGrant } from "./voiceGrantStorage";
@@ -129,6 +130,11 @@ export function runSpeech<A, E>(
                 code: "cancelled",
                 message: m(msg("Your transcription choice changed.")),
               });
+            const rawUrl =
+              typeof url === "string" ? url : url instanceof URL ? url.toString() : url.url;
+            if (isE2eeOrigin(rawUrl)) {
+              return e2eeFetch(url, options);
+            }
             return expoFetch(url, { ...options, redirect: "error" });
           }),
           Effect.provide(context),

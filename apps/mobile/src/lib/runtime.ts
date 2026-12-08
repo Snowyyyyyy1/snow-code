@@ -12,8 +12,11 @@ import { resolveCloudPublicConfig } from "../features/cloud/publicConfig";
 import { mobileE2eeAead } from "../native/e2eeCrypto";
 import * as NativeWebSocket from "../native/nativeWebSocket";
 import * as Persistence from "../persistence/layer";
+import { attachE2eeKeyStore, e2eeFetch, isE2eeOrigin } from "./e2eeFetch";
 import { disposeOnFoundationReplace, type FoundationHotModule } from "./foundation-fast-refresh";
 import { whenProtectedDataAvailable } from "./protectedData";
+
+export { e2eeFetch, isE2eeOrigin };
 
 declare const module: { readonly hot?: FoundationHotModule } | undefined;
 
@@ -29,10 +32,13 @@ const e2eeKeyStore = makeE2eeClientKeyStore(
   },
   mobileE2eeAead,
 );
+attachE2eeKeyStore(e2eeKeyStore);
+
 const layerE2eeKeyStore = Layer.succeed(E2eeClientKeyStore, e2eeKeyStore);
 const layerHttpClient = layerRemoteHttpClient((input, init) => globalThis.fetch(input, init), {
   e2ee: {
     resolveKey: e2eeKeyStore.resolveByOrigin,
+    isOriginBound: e2eeKeyStore.isOriginBound,
     aead: e2eeKeyStore.aead,
   },
 });

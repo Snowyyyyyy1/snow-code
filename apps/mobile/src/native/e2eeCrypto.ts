@@ -31,7 +31,28 @@ interface T3E2eeCryptoNativeModule {
 
 const nativeCrypto = requireOptionalNativeModule<T3E2eeCryptoNativeModule>("T3E2eeCrypto");
 
-/** Uses native iOS CryptoKit AES-256-GCM when available, falling back to WebCrypto otherwise. */
+const fallbackAead: E2eeAead = {
+  async seal(key, nonce, plaintext, aad) {
+    if (typeof globalThis.crypto?.subtle?.importKey !== "function") {
+      throw new E2eeError(
+        "auth_failed",
+        "End-to-end encryption requires a newer version of Snow Code with native AES-GCM support. Please update the app.",
+      );
+    }
+    return webCryptoAead.seal(key, nonce, plaintext, aad);
+  },
+  async open(key, nonce, ciphertextAndTag, aad) {
+    if (typeof globalThis.crypto?.subtle?.importKey !== "function") {
+      throw new E2eeError(
+        "auth_failed",
+        "End-to-end encryption requires a newer version of Snow Code with native AES-GCM support. Please update the app.",
+      );
+    }
+    return webCryptoAead.open(key, nonce, ciphertextAndTag, aad);
+  },
+};
+
+/** Uses native iOS CryptoKit AES-256-GCM when available, falling back to WebCrypto or failing closed. */
 export const mobileE2eeAead: E2eeAead =
   nativeCrypto !== null
     ? {
@@ -48,4 +69,4 @@ export const mobileE2eeAead: E2eeAead =
           }
         },
       }
-    : webCryptoAead;
+    : fallbackAead;
