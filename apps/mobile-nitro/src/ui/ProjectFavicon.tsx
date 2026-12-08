@@ -326,6 +326,7 @@ function ProjectGlyph(props: {
         fontWeight="bold"
         color={colors.foreground}
         numberOfLines={1}
+        iosRenderer="label"
         {...(textOpacityStyle === undefined ? {} : { style: textOpacityStyle })}
       >
         {text}

@@ -681,6 +681,172 @@ describe("AgentAwarenessRelay", () => {
       assert.equal(publications.at(-1)?.state ?? null, null);
     }),
   );
+
+  it.effect("stops publishing after the relay rejects the link until it is relinked", () =>
+    Effect.gen(function* () {
+      let rejectLink = true;
+      const { relay, secrets, publications } = yield* makeTestRelay({
+        respond: () =>
+          rejectLink
+            ? Response.json(
+                {
+                  _tag: "RelayAuthInvalidError",
+                  code: "auth_invalid",
+                  reason: "not_authorized",
+                  traceId: "trace",
+                },
+                { status: 401 },
+              )
+            : Response.json({ ok: true, deliveries: [] }),
+      });
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("10 minutes");
+      yield* relay.publishThread(THREAD_ID);
+      yield* relay.drain;
+      assert.equal(publications.length, 1);
+
+      rejectLink = false;
+      yield* secrets.set(
+        RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+        new TextEncoder().encode("credential-2"),
+      );
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(publications.length, 2);
+    }),
+  );
+
+  it.effect("pauses all publishing for the relay's retry-after, then publishes once", () =>
+    Effect.gen(function* () {
+      let rateLimited = true;
+      const { relay, publications } = yield* makeTestRelay({
+        respond: () =>
+          rateLimited
+            ? Response.json(
+                {
+                  _tag: "RelayAgentActivityPublishRateLimitedError",
+                  code: "agent_activity_publish_rate_limited",
+                  retryAfterSeconds: 60,
+                  traceId: "trace",
+                },
+                { status: 429 },
+              )
+            : Response.json({ ok: true, deliveries: [] }),
+      });
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(publications.length, 1);
+
+      // Neither the usual 1 s retry nor a fresh update reaches the relay during the pause.
+      rateLimited = false;
+      yield* TestClock.adjust("30 seconds");
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(publications.length, 1);
+
+      yield* TestClock.adjust("30 seconds");
+      yield* relay.drain;
+      assert.equal(publications.length, 2);
+    }),
+  );
+
+  it.effect(
+    "keeps publishing to directPush when T3 Connect rejects the environment credential",
+    () =>
+      Effect.gen(function* () {
+        let currentShell = shell();
+        const { relay, publications, directPublications } = yield* makeTestRelay({
+          directPushActive: true,
+          readShell: () => Effect.succeed(currentShell),
+          respond: () =>
+            Response.json(
+              {
+                _tag: "RelayAuthInvalidError",
+                code: "auth_invalid",
+                reason: "not_authorized",
+                traceId: "trace",
+              },
+              { status: 401 },
+            ),
+        });
+
+        yield* relay.publishThread(THREAD_ID);
+        assert.equal(publications.length, 1);
+        assert.deepEqual(
+          directPublications.map((state) => state?.phase),
+          ["running"],
+        );
+
+        // Credential rejection suppresses further T3 Connect publishes, but direct APNs still fires.
+        currentShell = shell({
+          status: "waiting",
+          activityRunStatus: "waiting",
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("req-rejected"),
+            kind: "user_input",
+            createdAt: DateTime.makeUnsafe(NOW),
+          },
+        });
+        yield* relay.publishThread(THREAD_ID);
+        assert.equal(publications.length, 1);
+        assert.deepEqual(
+          directPublications.map((state) => state?.phase),
+          ["running", "waiting_for_input"],
+        );
+      }),
+  );
+
+  it.effect("keeps publishing to directPush while T3 Connect is paused after a 429", () =>
+    Effect.gen(function* () {
+      let rateLimited = true;
+      let currentShell = shell();
+      const { relay, publications, directPublications } = yield* makeTestRelay({
+        directPushActive: true,
+        readShell: () => Effect.succeed(currentShell),
+        respond: () =>
+          rateLimited
+            ? Response.json(
+                {
+                  _tag: "RelayAgentActivityPublishRateLimitedError",
+                  code: "agent_activity_publish_rate_limited",
+                  retryAfterSeconds: 60,
+                  traceId: "trace",
+                },
+                { status: 429 },
+              )
+            : Response.json({ ok: true, deliveries: [] }),
+      });
+
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(publications.length, 1);
+      assert.deepEqual(
+        directPublications.map((state) => state?.phase),
+        ["running"],
+      );
+
+      // During the 429 pause window, T3 Connect stays paused while directPush delivers immediately.
+      rateLimited = false;
+      yield* TestClock.adjust("30 seconds");
+      currentShell = shell({
+        status: "waiting",
+        activityRunStatus: "waiting",
+        pendingRuntimeRequest: {
+          id: RuntimeRequestId.make("req-paused"),
+          kind: "user_input",
+          createdAt: DateTime.makeUnsafe(NOW),
+        },
+      });
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(publications.length, 1);
+      assert.deepEqual(
+        directPublications.map((state) => state?.phase),
+        ["running", "waiting_for_input"],
+      );
+
+      // Once the pause expires, T3 Connect receives the latest state.
+      yield* TestClock.adjust("30 seconds");
+      yield* relay.drain;
+      assert.equal(publications.length, 2);
+      assert.equal(publications.at(-1)?.state?.phase, "waiting_for_input");
+    }),
+  );
 });
 
 it.effect("catches up after startup without polling after success", () =>

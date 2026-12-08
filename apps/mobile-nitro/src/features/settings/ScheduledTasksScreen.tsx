@@ -230,7 +230,7 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
           }}
         >
           <Pressable onPress={() => edit(task)} layout={{ flex: 1, gap: 4 }}>
-            <Text fontSize={17} color={theme.foreground} numberOfLines={1}>
+            <Text fontSize={17} color={theme.foreground} numberOfLines={1} iosRenderer="label">
               {task.title}
             </Text>
             <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
@@ -378,6 +378,7 @@ function ValueRow(props: {
         fontSize={15}
         color={theme.secondary}
         numberOfLines={1}
+        iosRenderer="label"
         textAlign="end"
         layout={{ flex: 1 }}
       >
