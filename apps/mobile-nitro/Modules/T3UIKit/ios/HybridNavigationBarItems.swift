@@ -1041,12 +1041,12 @@ private final class BrandTitleView: UIView {
     mark.translatesAutoresizingMaskIntoConstraints = false
     NSLayoutConstraint.activate([
       mark.heightAnchor.constraint(equalToConstant: 15),
-      mark.widthAnchor.constraint(equalToConstant: 15 * 94.3941 / 56.96),
+      mark.widthAnchor.constraint(equalToConstant: 15),
     ])
 
     let suffix = UILabel()
     suffix.attributedText = NSAttributedString(
-      string: "Code",
+      string: "Snow Code",
       attributes: [
         .font: UIFont.systemFont(ofSize: 21, weight: .medium),
         .foregroundColor: UIColor.secondaryLabel,

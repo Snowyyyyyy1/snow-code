@@ -65,7 +65,7 @@ struct AgentActivityLiveActivity: Widget {
             )
             .widgetURL(model.deepLinkURL)
         } else {
-          T3MarkLogo(height: 11, color: model.tint(for: .dark, monochrome: false))
+          T3MarkLogo(height: 13, color: model.tint(for: .dark, monochrome: false))
             .widgetURL(model.deepLinkURL)
         }
       }
