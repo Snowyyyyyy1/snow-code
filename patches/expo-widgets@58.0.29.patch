@@ -108,7 +108,7 @@ new file mode 100644
 index 0000000000..7d025ccf6c
 --- /dev/null
 +++ b/ios/LiveActivityDirectSync.swift
-@@ -0,0 +1,318 @@
+@@ -0,0 +1,300 @@
 +import ActivityKit
 +import ExpoModulesCore
 +import Foundation
@@ -348,24 +348,6 @@ index 0000000000..7d025ccf6c
 +    request.setValue("Bearer \(config.bearerToken)", forHTTPHeaderField: "Authorization")
 +    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
 +    request.httpBody = payload
-+
-+    let bgTaskId = await MainActor.run { () -> UIBackgroundTaskIdentifier in
-+      var identifier = UIBackgroundTaskIdentifier.invalid
-+      identifier = UIApplication.shared.beginBackgroundTask(withName: "ExpoWidgetsLiveActivitySync") {
-+        if identifier != .invalid {
-+          UIApplication.shared.endBackgroundTask(identifier)
-+          identifier = .invalid
-+        }
-+      }
-+      return identifier
-+    }
-+    defer {
-+      if bgTaskId != .invalid {
-+        Task { @MainActor in
-+          UIApplication.shared.endBackgroundTask(bgTaskId)
-+        }
-+      }
-+    }
 +
 +    for attempt in 0..<2 {
 +      do {
