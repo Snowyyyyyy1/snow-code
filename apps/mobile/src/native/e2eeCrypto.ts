@@ -1,6 +1,18 @@
 import { webCryptoAead, type E2eeAead } from "@t3tools/shared/e2ee/crypto";
 import { E2eeError } from "@t3tools/shared/e2ee/protocol";
 import { requireOptionalNativeModule } from "expo";
+import * as ExpoCrypto from "expo-crypto";
+
+// Hermes has no WebCrypto globalThis.crypto.getRandomValues; install expo-crypto before E2EE runs.
+if (typeof globalThis.crypto?.getRandomValues !== "function") {
+  const target = (globalThis.crypto ?? {}) as {
+    getRandomValues?: <T extends ArrayBufferView>(array: T) => T;
+  };
+  target.getRandomValues = (array) => ExpoCrypto.getRandomValues(array as never) as typeof array;
+  if (globalThis.crypto === undefined) {
+    (globalThis as { crypto?: unknown }).crypto = target;
+  }
+}
 
 interface T3E2eeCryptoNativeModule {
   seal(

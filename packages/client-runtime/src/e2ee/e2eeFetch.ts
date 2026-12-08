@@ -74,6 +74,37 @@ const toBodyBuffer = (bytes: Uint8Array): Uint8Array<ArrayBuffer> => {
   return copy;
 };
 
+const readResponseBytes = async (res: Response): Promise<Uint8Array> => {
+  if (typeof res.arrayBuffer === "function") {
+    try {
+      return new Uint8Array(await res.arrayBuffer());
+    } catch {
+      // React Native whatwg-fetch throws "not implemented" on arrayBuffer(); fall through to blob().
+    }
+  }
+  const blob = await res.blob();
+  if (typeof blob.arrayBuffer === "function") {
+    try {
+      return new Uint8Array(await blob.arrayBuffer());
+    } catch {
+      // Fall through to FileReader on Hermes/RN.
+    }
+  }
+  return await new Promise<Uint8Array>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      if (reader.result instanceof ArrayBuffer) {
+        resolve(new Uint8Array(reader.result));
+      } else {
+        reject(new E2eeError("invalid_format", "Failed to read binary E2EE HTTP response."));
+      }
+    };
+    reader.onerror = () =>
+      reject(new E2eeError("invalid_format", "Failed to read binary E2EE HTTP response."));
+    reader.readAsArrayBuffer(blob);
+  });
+};
+
 export const createE2eeFetch = (
   baseFetch: typeof globalThis.fetch,
   options: CreateE2eeFetchOptions,
@@ -154,7 +185,7 @@ export const createE2eeFetch = (
         "content-type": E2EE_HTTP_CONTENT_TYPE,
         [E2EE_HTTP_HEADER]: e2eeHeader,
       },
-      body: encryptedPayload,
+      body: encryptedPayload.buffer,
       ...(init?.signal !== undefined ? { signal: init.signal } : {}),
       ...(init?.cache !== undefined ? { cache: init.cache } : {}),
     });
@@ -194,7 +225,7 @@ export const createE2eeFetch = (
         reader.releaseLock();
       }
     } else {
-      const allBytes = new Uint8Array(await outerRes.arrayBuffer());
+      const allBytes = await readResponseBytes(outerRes);
       const decoded = await decoder.push(allBytes);
       for (const chunk of decoded) {
         if (chunk.isHeader) {
@@ -221,7 +252,7 @@ export const createE2eeFetch = (
 
     const responseBytes = toBodyBuffer(concatBytes(...responseBodyParts));
     const status = responseHeader.status;
-    const bodyForResponse = status === 204 || status === 304 ? null : responseBytes;
+    const bodyForResponse = status === 204 || status === 304 ? null : responseBytes.buffer;
 
     return new Response(bodyForResponse, {
       status,
