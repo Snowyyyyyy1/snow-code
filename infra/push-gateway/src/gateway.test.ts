@@ -93,15 +93,19 @@ function request(
 /** APNs answers from a script keyed by origin; every request is recorded. */
 async function startGateway(
   answer: (origin: string, req: ApnsRequest) => ApnsResponse,
-  options: { readonly ttl?: LiveActivityTtlConfig } = {},
+  options: {
+    readonly ttl?: LiveActivityTtlConfig;
+    readonly hosts?: ReadonlyArray<{ name: string; group: string; tokenSha256: Buffer }>;
+    readonly clockStartSeconds?: number;
+  } = {},
 ) {
-  let clockSeconds = 1_800_000_000;
+  let clockSeconds = options.clockStartSeconds ?? 1_800_000_000;
   const sent: Array<{ origin: string; request: ApnsRequest }> = [];
   const deviceGroups = memoryDeviceGroups();
   const handler = createGatewayHandler({
     apnsKey,
-    bundleIds: new Set(["moe.snw.snowcode"]),
-    hosts,
+    bundleIds: new Set(["moe.snw.snowcode", "moe.snw.snowcode.preview"]),
+    hosts: options.hosts ?? hosts,
     deviceGroups,
     ...(options.ttl ? { liveActivityTtl: options.ttl } : {}),
     apns: {
@@ -644,5 +648,123 @@ describe("push gateway live activities", () => {
     expect(gateway.sent).toHaveLength(4);
     expect(gateway.sent[3]?.request.path).toBe(`/3/device/${UPDATE_TOKEN}`);
     expect(parseLiveActivityProps(gateway.sent[3]?.request).event).toBe("update");
+  });
+
+  it("issues scoped lad1 device tokens that allow only own device updates and expire or break on host token rotation", async () => {
+    const gateway = await startGateway(() => ({ status: 200, reason: null }));
+
+    const reg = await gateway.postPath(PUSH_GATEWAY_LIVE_ACTIVITY_DEVICES_PATH, MBP_TOKEN, {
+      deviceId: "iphone-scoped",
+      bundleId: "moe.snw.snowcode",
+      apsEnvironment: "production",
+      enabled: true,
+      pushToStartToken: PUSH_TO_START_TOKEN,
+    });
+    expect(reg.status).toBe(200);
+    const deviceToken = (reg.json as { ok: boolean; deviceToken?: string }).deviceToken;
+    expect(deviceToken).toBeDefined();
+    expect(deviceToken?.startsWith("lad1.")).toBe(true);
+
+    // Legitimate self-update succeeds and does not mint a replacement token.
+    const selfUpdate = await gateway.postPath(
+      PUSH_GATEWAY_LIVE_ACTIVITY_DEVICES_PATH,
+      deviceToken!,
+      {
+        deviceId: "iphone-scoped",
+        bundleId: "moe.snw.snowcode",
+        apsEnvironment: "production",
+        enabled: true,
+        activityId: "act-scoped",
+        updateToken: UPDATE_TOKEN,
+      },
+    );
+    expect(selfUpdate.status).toBe(200);
+    expect(selfUpdate.json).toEqual({ ok: true });
+
+    // Refused on /v1/alerts and /v1/live-activities/state with 403.
+    const alertAttempt = await gateway.post(deviceToken!, alertRequest());
+    expect(alertAttempt.status).toBe(403);
+    expect(gateway.sent).toHaveLength(0);
+
+    const stateAttempt = await gateway.postPath(
+      PUSH_GATEWAY_LIVE_ACTIVITY_STATE_PATH,
+      deviceToken!,
+      {
+        environmentId: "env-mbp",
+        threadId: "thread-1",
+        state: threadState({ phase: "running" }),
+      },
+    );
+    expect(stateAttempt.status).toBe(403);
+
+    // Refused when targeting another deviceId or bundleId with 403.
+    const otherDevice = await gateway.postPath(
+      PUSH_GATEWAY_LIVE_ACTIVITY_DEVICES_PATH,
+      deviceToken!,
+      {
+        deviceId: "iphone-other",
+        bundleId: "moe.snw.snowcode",
+        apsEnvironment: "production",
+        enabled: true,
+        updateToken: UPDATE_TOKEN,
+      },
+    );
+    expect(otherDevice.status).toBe(403);
+
+    const otherBundle = await gateway.postPath(
+      PUSH_GATEWAY_LIVE_ACTIVITY_DEVICES_PATH,
+      deviceToken!,
+      {
+        deviceId: "iphone-scoped",
+        bundleId: "moe.snw.snowcode.preview",
+        apsEnvironment: "production",
+        enabled: true,
+        updateToken: UPDATE_TOKEN,
+      },
+    );
+    expect(otherBundle.status).toBe(403);
+
+    // Tampered token is rejected with 401.
+    const tampered = `${deviceToken!.slice(0, -1)}${deviceToken!.endsWith("A") ? "B" : "A"}`;
+    const tamperedRes = await gateway.postPath(PUSH_GATEWAY_LIVE_ACTIVITY_DEVICES_PATH, tampered, {
+      deviceId: "iphone-scoped",
+      bundleId: "moe.snw.snowcode",
+      apsEnvironment: "production",
+      enabled: true,
+    });
+    expect(tamperedRes.status).toBe(401);
+
+    // Rotating the host token invalidates previously issued deviceTokens immediately.
+    const rotatedGateway = await startGateway(() => ({ status: 200, reason: null }), {
+      hosts: [
+        { name: "mbp", group: "snowyy", tokenSha256: sha256("mbp-rotated-token-9876543210") },
+        { name: "mac-mini", group: "snowyy", tokenSha256: sha256(MINI_TOKEN) },
+      ],
+    });
+    const afterRotate = await rotatedGateway.postPath(
+      PUSH_GATEWAY_LIVE_ACTIVITY_DEVICES_PATH,
+      deviceToken!,
+      {
+        deviceId: "iphone-scoped",
+        bundleId: "moe.snw.snowcode",
+        apsEnvironment: "production",
+        enabled: true,
+      },
+    );
+    expect(afterRotate.status).toBe(401);
+
+    // Expired deviceToken is rejected with 401.
+    gateway.advanceSeconds(30 * 24 * 60 * 60 + 1);
+    const expiredRes = await gateway.postPath(
+      PUSH_GATEWAY_LIVE_ACTIVITY_DEVICES_PATH,
+      deviceToken!,
+      {
+        deviceId: "iphone-scoped",
+        bundleId: "moe.snw.snowcode",
+        apsEnvironment: "production",
+        enabled: true,
+      },
+    );
+    expect(expiredRes.status).toBe(401);
   });
 });

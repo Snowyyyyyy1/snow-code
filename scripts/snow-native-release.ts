@@ -24,6 +24,9 @@ export { mergeSha256Sums, parseSha256Sums, resolveReleaseTargets };
 export const DEFAULT_REPO = "Snowyyyyyy1/snow-code";
 export const DEFAULT_MACMINI_SSH = "macmini";
 export const DEFAULT_MACMINI_DIR = "/Volumes/970pro-1T/snw-bench";
+export const DEFAULT_MOBILE_OTA_URL = "https://ota.snw.moe/prod/manifest";
+export const DEFAULT_MOBILE_OTA_CHANNEL = "prod";
+export const DEFAULT_MOBILE_OTA_KEY_ID = "main";
 
 export const NativePlatform = Schema.Literals(["ios", "android", "both"]);
 export type NativePlatform = typeof NativePlatform.Type;
@@ -55,6 +58,7 @@ export class NativeReleaseError extends Schema.TaggedError<NativeReleaseError>()
     code: Schema.Literals([
       "InvalidOptions",
       "MissingSigningSecrets",
+      "OtaVerificationFailed",
       "CommandFailed",
       "ReleasePublished",
       "ChecksumMismatch",
@@ -88,6 +92,13 @@ export interface HostPaths {
   readonly tmpDir: string;
 }
 
+export interface MobileOtaConfig {
+  readonly url: string;
+  readonly channel: string;
+  readonly keyId: string;
+  readonly certificatePem: string;
+}
+
 export interface NativeReleasePlan {
   readonly platform: NativePlatform;
   readonly selected: SelectedPlatforms;
@@ -103,6 +114,11 @@ export interface NativeReleasePlan {
   readonly dryRun: boolean;
   readonly paths: HostPaths;
   readonly expectedArtifacts: ReadonlyArray<string>;
+  readonly ota: {
+    readonly url: string;
+    readonly channel: string;
+    readonly keyId: string;
+  };
 }
 
 export interface AndroidSigningMaterial {
@@ -184,6 +200,9 @@ export function buildReleasePlan(input: {
   readonly allowPublished: boolean;
   readonly dryRun: boolean;
   readonly workspaceRoot: string;
+  readonly otaUrl?: string;
+  readonly otaChannel?: string;
+  readonly otaKeyId?: string;
 }): Effect.Effect<NativeReleasePlan, NativeReleaseError> {
   return Effect.try({
     try: () => {
@@ -222,6 +241,11 @@ export function buildReleasePlan(input: {
         dryRun: input.dryRun,
         paths,
         expectedArtifacts: expectedArtifactNames(version, selected),
+        ota: {
+          url: input.otaUrl?.trim() || DEFAULT_MOBILE_OTA_URL,
+          channel: input.otaChannel?.trim() || DEFAULT_MOBILE_OTA_CHANNEL,
+          keyId: input.otaKeyId?.trim() || DEFAULT_MOBILE_OTA_KEY_ID,
+        },
       };
     },
     catch: (error) =>
@@ -308,8 +332,138 @@ export function buildToolchainProbeScript(input: {
   return `${lines.join("\n")}\n`;
 }
 
-export function buildRemoteBuildScript(plan: NativeReleasePlan): string {
+export function assertPublicOtaCertificatePem(
+  rawPem: string,
+): Effect.Effect<string, NativeReleaseError> {
+  return Effect.suspend(() => {
+    const trimmed = rawPem.trim();
+    if (!trimmed) {
+      return Effect.fail(
+        new NativeReleaseError({
+          code: "MissingSigningSecrets",
+          detail:
+            "Mobile OTA release builds require a public X.509 PEM certificate via T3CODE_MOBILE_OTA_CODE_SIGNING_CERTIFICATE or T3CODE_MOBILE_OTA_CODE_SIGNING_CERT_PEM.",
+        }),
+      );
+    }
+    if (trimmed.includes("PRIVATE KEY")) {
+      return Effect.fail(
+        new NativeReleaseError({
+          code: "OtaVerificationFailed",
+          detail:
+            "Refusing to embed a private key as the mobile OTA certificate; provide the public X.509 PEM certificate only.",
+        }),
+      );
+    }
+    if (!trimmed.includes("BEGIN CERTIFICATE")) {
+      return Effect.fail(
+        new NativeReleaseError({
+          code: "OtaVerificationFailed",
+          detail: "Mobile OTA signing certificate must be a PEM-encoded X.509 certificate.",
+        }),
+      );
+    }
+    return Effect.succeed(`${trimmed}\n`);
+  });
+}
+
+const IosExpoPlistSchema = Schema.Struct({
+  EXUpdatesEnabled: Schema.optional(Schema.Unknown),
+  EXUpdatesURL: Schema.optional(Schema.Unknown),
+  EXUpdatesCodeSigningCertificate: Schema.optional(Schema.Unknown),
+});
+const decodeIosExpoPlist = Schema.decodeUnknownEffect(Schema.fromJsonString(IosExpoPlistSchema));
+
+export const verifyIosExpoPlistJson = Effect.fn("SnowNativeRelease.verifyIosExpoPlistJson")(
+  function* (rawJson: string, expectedUrl: string) {
+    const parsed = yield* decodeIosExpoPlist(rawJson).pipe(
+      Effect.mapError(
+        (cause) =>
+          new NativeReleaseError({
+            code: "OtaVerificationFailed",
+            detail: "Failed to parse Expo.plist JSON from built IPA.",
+            cause,
+          }),
+      ),
+    );
+    const enabled = parsed.EXUpdatesEnabled;
+    if (enabled !== true && enabled !== 1) {
+      return yield* new NativeReleaseError({
+        code: "OtaVerificationFailed",
+        detail: `iOS Expo.plist EXUpdatesEnabled must be 1/true (got ${String(enabled)}).`,
+      });
+    }
+    const url = parsed.EXUpdatesURL;
+    if (typeof url !== "string" || url.trim() === "" || url !== expectedUrl) {
+      return yield* new NativeReleaseError({
+        code: "OtaVerificationFailed",
+        detail: `iOS Expo.plist EXUpdatesURL mismatch: got '${String(url)}', expected '${expectedUrl}'.`,
+      });
+    }
+    const cert = parsed.EXUpdatesCodeSigningCertificate;
+    if (typeof cert !== "string" || !cert.includes("BEGIN CERTIFICATE")) {
+      return yield* new NativeReleaseError({
+        code: "OtaVerificationFailed",
+        detail: "iOS Expo.plist EXUpdatesCodeSigningCertificate is missing or empty.",
+      });
+    }
+  },
+);
+
+export function verifyAndroidManifestXml(
+  xml: string,
+  expectedUrl: string,
+): Effect.Effect<void, NativeReleaseError> {
+  return Effect.suspend(() => {
+    const readMeta = (name: string): string | null => {
+      const pattern = new RegExp(
+        `<meta-data[^>]*android:name="${name.replaceAll(".", "\\.")}"[^>]*>`,
+        "g",
+      );
+      const tag = pattern.exec(xml)?.[0];
+      if (!tag) return null;
+      return /android:value="([^"]*)"/.exec(tag)?.[1] ?? null;
+    };
+    const enabled = readMeta("expo.modules.updates.ENABLED");
+    if (enabled !== "true") {
+      return Effect.fail(
+        new NativeReleaseError({
+          code: "OtaVerificationFailed",
+          detail: `AndroidManifest.xml expo.modules.updates.ENABLED must be "true" (got '${String(enabled)}').`,
+        }),
+      );
+    }
+    const url = readMeta("expo.modules.updates.EXPO_UPDATE_URL");
+    if (!url || url !== expectedUrl) {
+      return Effect.fail(
+        new NativeReleaseError({
+          code: "OtaVerificationFailed",
+          detail: `AndroidManifest.xml expo.modules.updates.EXPO_UPDATE_URL mismatch: got '${String(url)}', expected '${expectedUrl}'.`,
+        }),
+      );
+    }
+    const cert = readMeta("expo.modules.updates.CODE_SIGNING_CERTIFICATE");
+    if (!cert || !cert.includes("BEGIN CERTIFICATE")) {
+      return Effect.fail(
+        new NativeReleaseError({
+          code: "OtaVerificationFailed",
+          detail:
+            "AndroidManifest.xml expo.modules.updates.CODE_SIGNING_CERTIFICATE is missing or empty.",
+        }),
+      );
+    }
+    return Effect.void;
+  });
+}
+
+export function buildRemoteBuildScript(
+  plan: NativeReleasePlan,
+  options: { readonly otaCertificatePem?: string } = {},
+): string {
   const initScriptB64 = Buffer.from(buildGradleSigningInitScript(), "utf8").toString("base64");
+  const otaCertB64 = options.otaCertificatePem
+    ? Buffer.from(options.otaCertificatePem, "utf8").toString("base64")
+    : undefined;
   const lines = [
     "set -euo pipefail",
     `REMOTE_DIR=${shellQuote(plan.remoteDir)}`,
@@ -328,11 +482,26 @@ export function buildRemoteBuildScript(plan: NativeReleasePlan): string {
     'export APP_VARIANT="production"',
     'export EXPO_NO_GIT_STATUS="1"',
     'export T3CODE_MOBILE_VERSION="$VERSION"',
+    `export T3CODE_MOBILE_OTA_URL=${shellQuote(plan.ota.url)}`,
+    `export T3CODE_MOBILE_OTA_CHANNEL=${shellQuote(plan.ota.channel)}`,
+    `export T3CODE_MOBILE_OTA_CODE_SIGNING_KEY_ID=${shellQuote(plan.ota.keyId)}`,
+    'OTA_CERT_FILE="$TMPDIR/snow-ota-public-$$.pem"',
+    ...(otaCertB64
+      ? [
+          `printf "%s" ${shellQuote(otaCertB64)} | base64 -d > "$OTA_CERT_FILE"`,
+          'export T3CODE_MOBILE_OTA_CODE_SIGNING_CERTIFICATE="$OTA_CERT_FILE"',
+        ]
+      : [
+          'if [ -n "${T3CODE_MOBILE_OTA_CODE_SIGNING_CERT_PEM:-}" ]; then printf "%s\\n" "$T3CODE_MOBILE_OTA_CODE_SIGNING_CERT_PEM" > "$OTA_CERT_FILE"; export T3CODE_MOBILE_OTA_CODE_SIGNING_CERTIFICATE="$OTA_CERT_FILE"; fi',
+        ]),
+    '[ -n "${T3CODE_MOBILE_OTA_CODE_SIGNING_CERTIFICATE:-}" ] && [ -s "$T3CODE_MOBILE_OTA_CODE_SIGNING_CERTIFICATE" ] || { echo "Missing public OTA certificate in T3CODE_MOBILE_OTA_CODE_SIGNING_CERTIFICATE" >&2; exit 1; }',
+    'if grep -q "PRIVATE KEY" "$T3CODE_MOBILE_OTA_CODE_SIGNING_CERTIFICATE"; then echo "Refusing private key as OTA certificate" >&2; exit 1; fi',
+    'grep -q "BEGIN CERTIFICATE" "$T3CODE_MOBILE_OTA_CODE_SIGNING_CERTIFICATE" || { echo "Invalid OTA public certificate PEM" >&2; exit 1; }',
     'if [ ! -d "$WORK_DIR/.git" ]; then git clone "$REPO_URL" "$WORK_DIR"; fi',
     'cd "$WORK_DIR"',
     "git fetch origin --tags",
     'git checkout --detach "$REF"',
-    "trap 'cd \"$WORK_DIR\" && git checkout -- . 2>/dev/null || true' EXIT INT TERM",
+    'trap \'rm -f "$OTA_CERT_FILE"; cd "$WORK_DIR" && git checkout -- . 2>/dev/null || true\' EXIT INT TERM',
     "pnpm install --filter=@t3tools/mobile... --filter=@t3tools/scripts...",
     'node scripts/update-release-package-versions.ts "$VERSION"',
   ];
@@ -355,6 +524,13 @@ export function buildRemoteBuildScript(plan: NativeReleasePlan): string {
       `rm -f "$OUT_DIR/snow-code-$VERSION-ios-unsigned.ipa"`,
       '(cd "$STAGE" && zip -qry "$OUT_DIR/snow-code-$VERSION-ios-unsigned.ipa" Payload)',
       'rm -rf "$STAGE" "$ARCHIVE"',
+      'VERIFY_IPA="$(mktemp -d "$TMPDIR/ipa-ota.XXXXXX")"',
+      'unzip -q "$OUT_DIR/snow-code-$VERSION-ios-unsigned.ipa" \'Payload/*.app/Expo.plist\' -d "$VERIFY_IPA"',
+      'PLIST="$(ls "$VERIFY_IPA"/Payload/*.app/Expo.plist | head -1)"',
+      '[ -f "$PLIST" ] || { echo "iOS OTA assertion failed: Expo.plist missing" >&2; rm -rf "$VERIFY_IPA"; exit 1; }',
+      'plutil -convert json -o "$VERIFY_IPA/Expo.json" "$PLIST"',
+      'node -e \'const fs=require("node:fs");const d=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));const u=process.argv[2];if((d.EXUpdatesEnabled!==true&&d.EXUpdatesEnabled!==1)||d.EXUpdatesURL!==u||typeof d.EXUpdatesCodeSigningCertificate!=="string"||!d.EXUpdatesCodeSigningCertificate.includes("BEGIN CERTIFICATE")){console.error("iOS Expo.plist OTA verification failed",d);process.exit(1);}\' "$VERIFY_IPA/Expo.json" "$T3CODE_MOBILE_OTA_URL"',
+      'rm -rf "$VERIFY_IPA"',
     );
   }
 
@@ -366,7 +542,7 @@ export function buildRemoteBuildScript(plan: NativeReleasePlan): string {
       "(cd apps/mobile && node_modules/.bin/expo prebuild --clean --platform android --no-install)",
       'SIGNING_TMP="$(mktemp -d "$TMPDIR/signing.XXXXXX")"',
       'chmod 700 "$SIGNING_TMP"',
-      'cleanup_remote() { rm -rf "$SIGNING_TMP"; cd "$WORK_DIR" && git checkout -- . 2>/dev/null || true; }',
+      'cleanup_remote() { rm -rf "$SIGNING_TMP" "$OTA_CERT_FILE"; cd "$WORK_DIR" && git checkout -- . 2>/dev/null || true; }',
       "trap cleanup_remote EXIT INT TERM",
       // Signing secrets arrive over stdin (fd 0) as 4 lines: keystore_b64, store_pass, key_alias, key_pass.
       "IFS= read -r KEYSTORE_B64",
@@ -386,6 +562,8 @@ export function buildRemoteBuildScript(plan: NativeReleasePlan): string {
       '(cd "$WORK_DIR/apps/mobile/android" && ./gradlew :app:assembleRelease --no-daemon --build-cache --init-script "$SIGNING_TMP/signing.init.gradle" -PreactNativeArchitectures=arm64-v8a)',
       "unset KEYSTORE_B64 SNW_ANDROID_KEYSTORE_FILE SNW_ANDROID_KEYSTORE_PASSWORD SNW_ANDROID_KEY_ALIAS SNW_ANDROID_KEY_PASSWORD",
       'rm -rf "$SIGNING_TMP"',
+      'MANIFEST="$WORK_DIR/apps/mobile/android/app/src/main/AndroidManifest.xml"',
+      'node -e \'const fs=require("node:fs");const xml=fs.readFileSync(process.argv[1],"utf8");const u=process.argv[2];const m=(n)=>{const t=new RegExp(`<meta-data[^>]*android:name="${n.replaceAll(".","\\\\.")}"[^>]*>`).exec(xml)?.[0];return t?(/android:value="([^"]*)"/.exec(t)?.[1]??null):null;};if(m("expo.modules.updates.ENABLED")!=="true"||m("expo.modules.updates.EXPO_UPDATE_URL")!==u||!(m("expo.modules.updates.CODE_SIGNING_CERTIFICATE")||"").includes("BEGIN CERTIFICATE")){console.error("AndroidManifest.xml OTA verification failed");process.exit(1);}\' "$MANIFEST" "$T3CODE_MOBILE_OTA_URL"',
       'APK="$WORK_DIR/apps/mobile/android/app/build/outputs/apk/release/app-release.apk"',
       'APKSIGNER="$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)"',
       '"$APKSIGNER" verify --verbose "$APK"',
@@ -536,12 +714,40 @@ const readAndroidSigningMaterial = Effect.fn("snowNativeRelease.readAndroidSigni
   },
 );
 
+const readMobileOtaCertificatePem = Effect.fn("snowNativeRelease.readMobileOtaCertificatePem")(
+  function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const certPath = Option.getOrUndefined(
+      yield* Config.option(Config.NonEmptyString("T3CODE_MOBILE_OTA_CODE_SIGNING_CERTIFICATE")),
+    );
+    const certPemEnv = Option.getOrUndefined(
+      yield* Config.option(Config.NonEmptyString("T3CODE_MOBILE_OTA_CODE_SIGNING_CERT_PEM")),
+    );
+    const rawPem =
+      certPemEnv ??
+      (certPath
+        ? yield* fs.readFileString(certPath).pipe(
+            Effect.mapError(
+              (cause) =>
+                new NativeReleaseError({
+                  code: "IoError",
+                  detail: `Failed to read mobile OTA certificate at ${certPath}.`,
+                  cause,
+                }),
+            ),
+          )
+        : "");
+    return yield* assertPublicOtaCertificatePem(rawPem);
+  },
+);
+
 const runLocalBuild = Effect.fn("snowNativeRelease.runLocalBuild")(function* (
   plan: NativeReleasePlan,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const builtFiles: Array<string> = [];
+  const otaCertificatePem = yield* readMobileOtaCertificatePem();
 
   for (const dir of [
     plan.paths.outDir,
@@ -563,247 +769,319 @@ const runLocalBuild = Effect.fn("snowNativeRelease.runLocalBuild")(function* (
     );
   }
 
-  const baseEnv: Record<string, string> = {
-    APP_VARIANT: "production",
-    EXPO_NO_GIT_STATUS: "1",
-    T3CODE_MOBILE_VERSION: plan.version,
-    GRADLE_USER_HOME: plan.paths.gradleUserHome,
-    CCACHE_DIR: plan.paths.ccacheDir,
-    CARGO_HOME: plan.paths.cargoHome,
-    TMPDIR: plan.paths.tmpDir,
-  };
+  return yield* Effect.scoped(
+    Effect.gen(function* () {
+      const otaCertDir = yield* fs.makeTempDirectoryScoped({ prefix: "snow-ota-cert-" }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new NativeReleaseError({
+              code: "IoError",
+              detail: "Failed to create temporary OTA certificate directory.",
+              cause,
+            }),
+        ),
+      );
+      const otaCertFile = path.join(otaCertDir, "ota-public.pem");
+      yield* fs.writeFileString(otaCertFile, otaCertificatePem).pipe(
+        Effect.mapError(
+          (cause) =>
+            new NativeReleaseError({
+              code: "IoError",
+              detail: `Failed to write public OTA certificate to ${otaCertFile}.`,
+              cause,
+            }),
+        ),
+      );
 
-  yield* runCommand("node", ["scripts/update-release-package-versions.ts", plan.version], {
-    cwd: plan.paths.workDir,
-    env: baseEnv,
-  });
+      const baseEnv: Record<string, string> = {
+        APP_VARIANT: "production",
+        EXPO_NO_GIT_STATUS: "1",
+        T3CODE_MOBILE_VERSION: plan.version,
+        T3CODE_MOBILE_OTA_URL: plan.ota.url,
+        T3CODE_MOBILE_OTA_CHANNEL: plan.ota.channel,
+        T3CODE_MOBILE_OTA_CODE_SIGNING_CERTIFICATE: otaCertFile,
+        T3CODE_MOBILE_OTA_CODE_SIGNING_KEY_ID: plan.ota.keyId,
+        GRADLE_USER_HOME: plan.paths.gradleUserHome,
+        CCACHE_DIR: plan.paths.ccacheDir,
+        CARGO_HOME: plan.paths.cargoHome,
+        TMPDIR: plan.paths.tmpDir,
+      };
 
-  if (plan.selected.ios) {
-    yield* Console.log(`\n[ios] Building snow-code-${plan.version}-ios-unsigned.ipa locally...`);
-    yield* runCommand("rustup", ["target", "add", "aarch64-apple-ios"], {
-      cwd: plan.paths.workDir,
-      env: baseEnv,
-    });
-    yield* runCommand("apps/mobile/modules/t3-iroh/scripts/build-iroh.sh", ["ios-device"], {
-      cwd: plan.paths.workDir,
-      env: baseEnv,
-    });
-    yield* runCommand("node_modules/.bin/expo", ["prebuild", "--clean", "--platform", "ios"], {
-      cwd: path.join(plan.paths.workDir, "apps/mobile"),
-      env: baseEnv,
-    });
-
-    const iosDir = path.join(plan.paths.workDir, "apps/mobile/ios");
-    const entries = yield* fs.readDirectory(iosDir).pipe(
-      Effect.mapError(
-        (cause) =>
-          new NativeReleaseError({
-            code: "IoError",
-            detail: `Failed to list ${iosDir}.`,
-            cause,
-          }),
-      ),
-    );
-    const workspace = entries.find((entry) => entry.endsWith(".xcworkspace"));
-    if (!workspace) {
-      return yield* new NativeReleaseError({
-        code: "IoError",
-        detail: `No .xcworkspace found in ${iosDir}.`,
+      yield* runCommand("node", ["scripts/update-release-package-versions.ts", plan.version], {
+        cwd: plan.paths.workDir,
+        env: baseEnv,
       });
-    }
-    const scheme = workspace.slice(0, -".xcworkspace".length);
-    const ipaOut = path.join(plan.paths.outDir, `snow-code-${plan.version}-ios-unsigned.ipa`);
 
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        const staging = yield* fs.makeTempDirectoryScoped({ prefix: "snow-ios-archive-" }).pipe(
+      if (plan.selected.ios) {
+        yield* Console.log(
+          `\n[ios] Building snow-code-${plan.version}-ios-unsigned.ipa locally...`,
+        );
+        yield* runCommand("rustup", ["target", "add", "aarch64-apple-ios"], {
+          cwd: plan.paths.workDir,
+          env: baseEnv,
+        });
+        yield* runCommand("apps/mobile/modules/t3-iroh/scripts/build-iroh.sh", ["ios-device"], {
+          cwd: plan.paths.workDir,
+          env: baseEnv,
+        });
+        yield* runCommand("node_modules/.bin/expo", ["prebuild", "--clean", "--platform", "ios"], {
+          cwd: path.join(plan.paths.workDir, "apps/mobile"),
+          env: baseEnv,
+        });
+
+        const iosDir = path.join(plan.paths.workDir, "apps/mobile/ios");
+        const entries = yield* fs.readDirectory(iosDir).pipe(
           Effect.mapError(
             (cause) =>
               new NativeReleaseError({
                 code: "IoError",
-                detail: "Failed to create iOS archive staging directory.",
+                detail: `Failed to list ${iosDir}.`,
                 cause,
               }),
           ),
         );
-        const archivePath = path.join(staging, "SnowCode.xcarchive");
-        yield* runCommand(
-          "xcodebuild",
-          [
-            "archive",
-            "-workspace",
-            workspace,
-            "-scheme",
-            scheme,
-            "-configuration",
-            "Release",
-            "-sdk",
-            "iphoneos",
-            "-destination",
-            "generic/platform=iOS",
-            "-archivePath",
-            archivePath,
-            "-showBuildTimingSummary",
-            "CODE_SIGNING_ALLOWED=NO",
-            "COMPILER_INDEX_STORE_ENABLE=NO",
-            "DEBUG_INFORMATION_FORMAT=dwarf",
-            "COMPILATION_CACHE_ENABLE_CACHING=YES",
-            `COMPILATION_CACHE_CAS_PATH=${plan.paths.xcodeCasDir}`,
-          ],
-          { cwd: iosDir, env: baseEnv },
-        );
-        const appsDir = path.join(archivePath, "Products/Applications");
-        const apps = yield* fs.readDirectory(appsDir).pipe(
-          Effect.mapError(
-            (cause) =>
-              new NativeReleaseError({
-                code: "IoError",
-                detail: `Failed to inspect ${appsDir}.`,
-                cause,
-              }),
-          ),
-        );
-        const appName = apps.find((entry) => entry.endsWith(".app"));
-        if (!appName) {
+        const workspace = entries.find((entry) => entry.endsWith(".xcworkspace"));
+        if (!workspace) {
           return yield* new NativeReleaseError({
             code: "IoError",
-            detail: `No .app bundle found inside ${appsDir}.`,
+            detail: `No .xcworkspace found in ${iosDir}.`,
           });
         }
-        const payloadDir = path.join(staging, "Payload");
-        yield* fs.makeDirectory(payloadDir, { recursive: true }).pipe(
-          Effect.mapError(
-            (cause) =>
-              new NativeReleaseError({
+        const scheme = workspace.slice(0, -".xcworkspace".length);
+        const ipaOut = path.join(plan.paths.outDir, `snow-code-${plan.version}-ios-unsigned.ipa`);
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const staging = yield* fs.makeTempDirectoryScoped({ prefix: "snow-ios-archive-" }).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new NativeReleaseError({
+                    code: "IoError",
+                    detail: "Failed to create iOS archive staging directory.",
+                    cause,
+                  }),
+              ),
+            );
+            const archivePath = path.join(staging, "SnowCode.xcarchive");
+            yield* runCommand(
+              "xcodebuild",
+              [
+                "archive",
+                "-workspace",
+                workspace,
+                "-scheme",
+                scheme,
+                "-configuration",
+                "Release",
+                "-sdk",
+                "iphoneos",
+                "-destination",
+                "generic/platform=iOS",
+                "-archivePath",
+                archivePath,
+                "-showBuildTimingSummary",
+                "CODE_SIGNING_ALLOWED=NO",
+                "COMPILER_INDEX_STORE_ENABLE=NO",
+                "DEBUG_INFORMATION_FORMAT=dwarf",
+                "COMPILATION_CACHE_ENABLE_CACHING=YES",
+                `COMPILATION_CACHE_CAS_PATH=${plan.paths.xcodeCasDir}`,
+              ],
+              { cwd: iosDir, env: baseEnv },
+            );
+            const appsDir = path.join(archivePath, "Products/Applications");
+            const apps = yield* fs.readDirectory(appsDir).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new NativeReleaseError({
+                    code: "IoError",
+                    detail: `Failed to inspect ${appsDir}.`,
+                    cause,
+                  }),
+              ),
+            );
+            const appName = apps.find((entry) => entry.endsWith(".app"));
+            if (!appName) {
+              return yield* new NativeReleaseError({
                 code: "IoError",
-                detail: `Failed to create ${payloadDir}.`,
-                cause,
-              }),
-          ),
+                detail: `No .app bundle found inside ${appsDir}.`,
+              });
+            }
+            const payloadDir = path.join(staging, "Payload");
+            yield* fs.makeDirectory(payloadDir, { recursive: true }).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new NativeReleaseError({
+                    code: "IoError",
+                    detail: `Failed to create ${payloadDir}.`,
+                    cause,
+                  }),
+              ),
+            );
+            yield* runCommand("cp", ["-R", path.join(appsDir, appName), payloadDir]);
+            yield* runCommand("rm", ["-f", ipaOut]);
+            yield* runCommand("zip", ["-qry", ipaOut, "Payload"], { cwd: staging });
+
+            const verifyDir = path.join(staging, "verify-ota");
+            yield* fs.makeDirectory(verifyDir, { recursive: true }).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new NativeReleaseError({
+                    code: "IoError",
+                    detail: `Failed to create ${verifyDir}.`,
+                    cause,
+                  }),
+              ),
+            );
+            yield* runCommand("unzip", ["-q", ipaOut, "Payload/*.app/Expo.plist", "-d", verifyDir]);
+            const plistPath = path.join(verifyDir, "Payload", appName, "Expo.plist");
+            const plistJson = yield* runCommand("plutil", [
+              "-convert",
+              "json",
+              "-o",
+              "-",
+              plistPath,
+            ]);
+            yield* verifyIosExpoPlistJson(plistJson.stdout, plan.ota.url);
+          }),
         );
-        yield* runCommand("cp", ["-R", path.join(appsDir, appName), payloadDir]);
-        yield* runCommand("rm", ["-f", ipaOut]);
-        yield* runCommand("zip", ["-qry", ipaOut, "Payload"], { cwd: staging });
-      }),
-    );
-    builtFiles.push(ipaOut);
-  }
+        builtFiles.push(ipaOut);
+      }
 
-  if (plan.selected.android) {
-    yield* Console.log(
-      `\n[android] Building snow-code-${plan.version}-android-arm64.apk locally...`,
-    );
-    const signing = yield* readAndroidSigningMaterial();
-    yield* runCommand("rustup", ["target", "add", "aarch64-linux-android"], {
-      cwd: plan.paths.workDir,
-      env: baseEnv,
-    });
-    yield* runCommand("apps/mobile/modules/t3-iroh/scripts/build-iroh.sh", ["android"], {
-      cwd: plan.paths.workDir,
-      env: baseEnv,
-    });
-    yield* runCommand(
-      "node_modules/.bin/expo",
-      ["prebuild", "--clean", "--platform", "android", "--no-install"],
-      {
-        cwd: path.join(plan.paths.workDir, "apps/mobile"),
-        env: baseEnv,
-      },
-    );
-
-    // Effect.scoped guarantees the temporary signing directory (and decoded keystore, if any)
-    // is removed on normal exit, build failure, or interruption. No plaintext passwords hit disk.
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        const signingDir = yield* fs.makeTempDirectoryScoped({ prefix: "snow-android-sign-" }).pipe(
-          Effect.mapError(
-            (cause) =>
-              new NativeReleaseError({
-                code: "IoError",
-                detail: "Failed to create scoped Android signing directory.",
-                cause,
-              }),
-          ),
+      if (plan.selected.android) {
+        yield* Console.log(
+          `\n[android] Building snow-code-${plan.version}-android-arm64.apk locally...`,
         );
-        yield* fs.chmod(signingDir, 0o700).pipe(Effect.ignore);
-
-        let keystoreFile = signing.keystorePath;
-        if (!keystoreFile && signing.keystoreBase64) {
-          keystoreFile = path.join(signingDir, "release.jks");
-          const decoded = Buffer.from(signing.keystoreBase64, "base64");
-          yield* fs.writeFile(keystoreFile, decoded).pipe(
-            Effect.mapError(
-              (cause) =>
-                new NativeReleaseError({
-                  code: "IoError",
-                  detail: `Failed to write ephemeral keystore to ${keystoreFile}.`,
-                  cause,
-                }),
-            ),
-          );
-          yield* fs.chmod(keystoreFile, 0o600).pipe(Effect.ignore);
-        }
-
-        const initScriptPath = path.join(signingDir, "signing.init.gradle");
-        yield* fs.writeFileString(initScriptPath, buildGradleSigningInitScript()).pipe(
-          Effect.mapError(
-            (cause) =>
-              new NativeReleaseError({
-                code: "IoError",
-                detail: `Failed to write ${initScriptPath}.`,
-                cause,
-              }),
-          ),
-        );
-
+        const signing = yield* readAndroidSigningMaterial();
+        yield* runCommand("rustup", ["target", "add", "aarch64-linux-android"], {
+          cwd: plan.paths.workDir,
+          env: baseEnv,
+        });
+        yield* runCommand("apps/mobile/modules/t3-iroh/scripts/build-iroh.sh", ["android"], {
+          cwd: plan.paths.workDir,
+          env: baseEnv,
+        });
         yield* runCommand(
-          "./gradlew",
-          [
-            ":app:assembleRelease",
-            "--no-daemon",
-            "--build-cache",
-            "--init-script",
-            initScriptPath,
-            "-PreactNativeArchitectures=arm64-v8a",
-          ],
+          "node_modules/.bin/expo",
+          ["prebuild", "--clean", "--platform", "android", "--no-install"],
           {
-            cwd: path.join(plan.paths.workDir, "apps/mobile/android"),
-            env: {
-              ...baseEnv,
-              CCACHE_BASEDIR: plan.paths.workDir,
-              CCACHE_MAXSIZE: "2G",
-              CCACHE_COMPILERCHECK: "%compiler% --version",
-              CMAKE_C_COMPILER_LAUNCHER: "ccache",
-              CMAKE_CXX_COMPILER_LAUNCHER: "ccache",
-              SNW_ANDROID_KEYSTORE_FILE: keystoreFile,
-              SNW_ANDROID_KEYSTORE_PASSWORD: signing.keystorePassword,
-              SNW_ANDROID_KEY_ALIAS: signing.keyAlias,
-              SNW_ANDROID_KEY_PASSWORD: signing.keyPassword,
-            },
+            cwd: path.join(plan.paths.workDir, "apps/mobile"),
+            env: baseEnv,
           },
         );
-      }),
-    );
 
-    const apkSrc = path.join(
-      plan.paths.workDir,
-      "apps/mobile/android/app/build/outputs/apk/release/app-release.apk",
-    );
-    const apkOut = path.join(plan.paths.outDir, `snow-code-${plan.version}-android-arm64.apk`);
-    yield* fs.copyFile(apkSrc, apkOut).pipe(
-      Effect.mapError(
-        (cause) =>
-          new NativeReleaseError({
-            code: "IoError",
-            detail: `Failed to copy built APK from ${apkSrc} to ${apkOut}.`,
-            cause,
+        // Effect.scoped guarantees the temporary signing directory (and decoded keystore, if any)
+        // is removed on normal exit, build failure, or interruption. No plaintext passwords hit disk.
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const signingDir = yield* fs
+              .makeTempDirectoryScoped({ prefix: "snow-android-sign-" })
+              .pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new NativeReleaseError({
+                      code: "IoError",
+                      detail: "Failed to create scoped Android signing directory.",
+                      cause,
+                    }),
+                ),
+              );
+            yield* fs.chmod(signingDir, 0o700).pipe(Effect.ignore);
+
+            let keystoreFile = signing.keystorePath;
+            if (!keystoreFile && signing.keystoreBase64) {
+              keystoreFile = path.join(signingDir, "release.jks");
+              const decoded = Buffer.from(signing.keystoreBase64, "base64");
+              yield* fs.writeFile(keystoreFile, decoded).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new NativeReleaseError({
+                      code: "IoError",
+                      detail: `Failed to write ephemeral keystore to ${keystoreFile}.`,
+                      cause,
+                    }),
+                ),
+              );
+              yield* fs.chmod(keystoreFile, 0o600).pipe(Effect.ignore);
+            }
+
+            const initScriptPath = path.join(signingDir, "signing.init.gradle");
+            yield* fs.writeFileString(initScriptPath, buildGradleSigningInitScript()).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new NativeReleaseError({
+                    code: "IoError",
+                    detail: `Failed to write ${initScriptPath}.`,
+                    cause,
+                  }),
+              ),
+            );
+
+            yield* runCommand(
+              "./gradlew",
+              [
+                ":app:assembleRelease",
+                "--no-daemon",
+                "--build-cache",
+                "--init-script",
+                initScriptPath,
+                "-PreactNativeArchitectures=arm64-v8a",
+              ],
+              {
+                cwd: path.join(plan.paths.workDir, "apps/mobile/android"),
+                env: {
+                  ...baseEnv,
+                  CCACHE_BASEDIR: plan.paths.workDir,
+                  CCACHE_MAXSIZE: "2G",
+                  CCACHE_COMPILERCHECK: "%compiler% --version",
+                  CMAKE_C_COMPILER_LAUNCHER: "ccache",
+                  CMAKE_CXX_COMPILER_LAUNCHER: "ccache",
+                  SNW_ANDROID_KEYSTORE_FILE: keystoreFile,
+                  SNW_ANDROID_KEYSTORE_PASSWORD: signing.keystorePassword,
+                  SNW_ANDROID_KEY_ALIAS: signing.keyAlias,
+                  SNW_ANDROID_KEY_PASSWORD: signing.keyPassword,
+                },
+              },
+            );
           }),
-      ),
-    );
-    builtFiles.push(apkOut);
-  }
+        );
 
-  return builtFiles;
+        const manifestPath = path.join(
+          plan.paths.workDir,
+          "apps/mobile/android/app/src/main/AndroidManifest.xml",
+        );
+        const manifestXml = yield* fs.readFileString(manifestPath).pipe(
+          Effect.mapError(
+            (cause) =>
+              new NativeReleaseError({
+                code: "OtaVerificationFailed",
+                detail: `Failed to read AndroidManifest.xml at ${manifestPath}.`,
+                cause,
+              }),
+          ),
+        );
+        yield* verifyAndroidManifestXml(manifestXml, plan.ota.url);
+
+        const apkSrc = path.join(
+          plan.paths.workDir,
+          "apps/mobile/android/app/build/outputs/apk/release/app-release.apk",
+        );
+        const apkOut = path.join(plan.paths.outDir, `snow-code-${plan.version}-android-arm64.apk`);
+        yield* fs.copyFile(apkSrc, apkOut).pipe(
+          Effect.mapError(
+            (cause) =>
+              new NativeReleaseError({
+                code: "IoError",
+                detail: `Failed to copy built APK from ${apkSrc} to ${apkOut}.`,
+                cause,
+              }),
+          ),
+        );
+        builtFiles.push(apkOut);
+      }
+
+      return builtFiles;
+    }),
+  );
 });
 
 const runMacminiBuild = Effect.fn("snowNativeRelease.runMacminiBuild")(function* (
@@ -838,7 +1116,8 @@ const runMacminiBuild = Effect.fn("snowNativeRelease.runMacminiBuild")(function*
     ].join("\n")}\n`;
   }
 
-  const remoteScript = buildRemoteBuildScript(plan);
+  const otaCertificatePem = yield* readMobileOtaCertificatePem();
+  const remoteScript = buildRemoteBuildScript(plan, { otaCertificatePem });
   yield* Console.log(
     `\n[macmini] Running remote build on ${plan.sshTarget}:${plan.remoteDir} (ref ${plan.ref})...`,
   );
@@ -1069,6 +1348,15 @@ export const executeNativeRelease = Effect.fn("snowNativeRelease.execute")(funct
 }) {
   const workspaceRoot = yield* RepoRoot;
   const fallbackVersion = yield* readDesktopVersion(workspaceRoot);
+  const otaUrl = Option.getOrUndefined(
+    yield* Config.option(Config.NonEmptyString("T3CODE_MOBILE_OTA_URL")),
+  );
+  const otaChannel = Option.getOrUndefined(
+    yield* Config.option(Config.NonEmptyString("T3CODE_MOBILE_OTA_CHANNEL")),
+  );
+  const otaKeyId = Option.getOrUndefined(
+    yield* Config.option(Config.NonEmptyString("T3CODE_MOBILE_OTA_CODE_SIGNING_KEY_ID")),
+  );
   const plan = yield* buildReleasePlan({
     platform: input.platform,
     host: input.host,
@@ -1082,6 +1370,9 @@ export const executeNativeRelease = Effect.fn("snowNativeRelease.execute")(funct
     allowPublished: input.allowPublished,
     dryRun: input.dryRun,
     workspaceRoot,
+    ...(otaUrl ? { otaUrl } : {}),
+    ...(otaChannel ? { otaChannel } : {}),
+    ...(otaKeyId ? { otaKeyId } : {}),
   });
 
   if (plan.dryRun) {

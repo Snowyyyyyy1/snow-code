@@ -39,6 +39,7 @@ export type PushGatewayLiveActivityDeviceRequest = typeof PushGatewayLiveActivit
 
 export const PushGatewayLiveActivityDeviceResult = Schema.Struct({
   ok: Schema.Boolean,
+  deviceToken: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(1_024))),
 });
 export type PushGatewayLiveActivityDeviceResult = typeof PushGatewayLiveActivityDeviceResult.Type;
 

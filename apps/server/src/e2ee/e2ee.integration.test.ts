@@ -45,11 +45,13 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { MuxSession } from "@t3tools/shared/relayMux";
 import { resolveRemotePairingTarget, setE2eePairingSecretOnUrl } from "@t3tools/shared/remote";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Socket from "effect/socket/Socket";
+import * as TestClock from "effect/testing/TestClock";
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
 
@@ -66,7 +68,10 @@ import { makeE2eeClientKeyStore } from "../../../../packages/client-runtime/src/
 import { withClientE2eeSocket } from "../../../../packages/client-runtime/src/e2ee/e2eeSocket.ts";
 import { tagRelayRoute } from "../vpsRelay/relayRoute.ts";
 import * as E2eeKeyStore from "./E2eeKeyStore.ts";
-import { attachE2eeHttpInterceptor } from "./e2eeHttpInterceptor.ts";
+import {
+  attachE2eeHttpInterceptor,
+  e2eeDeviceKeyIdFromRequestSource,
+} from "./e2eeHttpInterceptor.ts";
 import { withE2eeSocket } from "./e2eeWsWrapper.ts";
 
 const decodeAssignment = Schema.decodeUnknownSync(Schema.fromJsonString(VpsRelayStreamAssignment));
@@ -1209,6 +1214,236 @@ describe("E2EE Phase 1 end-to-end integration", () => {
         }
         expect(decrypted.toSorted()).toEqual(payloads.toSorted());
       }),
+    );
+
+    it.effect(
+      "tracks deviceKeyId via WeakMap, rejects mismatched WS expectedSessionId, prunes orphans, and kicks active WS with 4410 on revocation",
+      () =>
+        Effect.gen(function* () {
+          const keyStore = yield* E2eeKeyStore.E2eeKeyStore;
+          const bridge = E2eeKeyStore.createE2eeHttpBridge();
+          yield* E2eeKeyStore.bindHttpBridge(bridge, ENVIRONMENT_ID);
+
+          // 1. Pairing link revocation invalidates unused E2EE pairing secret.
+          const revokedSecret = generatePairingSecret();
+          yield* keyStore.storePairingSecret({
+            pairingToken: "pair-tok-revoked",
+            pairingSecret: revokedSecret,
+            expiresAt: "2099-01-01T00:00:00.000Z",
+            pairingLinkId: "link-to-revoke",
+          });
+          yield* keyStore.revokePairingSecretByLinkId("link-to-revoke");
+          expect(Option.isNone(yield* keyStore.consumePairingSecret("pair-tok-revoked"))).toBe(
+            true,
+          );
+
+          // 2. WeakMap records deviceKeyId on decrypted inner HTTP request and ignores plaintext requests.
+          const deviceKey = randomBytes(32);
+          const deviceKeyId = randomBytes(16);
+          const deviceKeyIdB64u = toBase64Url(deviceKeyId);
+          yield* keyStore.saveDeviceKey({ deviceKeyId: deviceKeyIdB64u, deviceKey });
+          yield* keyStore.bindSession(deviceKeyIdB64u, "session-owner");
+
+          const observedDeviceKeyIds: Array<string | undefined> = [];
+          const server = attachE2eeHttpInterceptor(
+            NodeHttp.createServer((req, res) => {
+              observedDeviceKeyIds.push(e2eeDeviceKeyIdFromRequestSource(req));
+              if (req.url === "/mcp-undef-reason") {
+                res.writeHead(200, undefined, { "mcp-session-id": "test-session" });
+                res.end(JSON.stringify({ ok: true }));
+                return;
+              }
+              if (req.url === "/mcp-array-headers") {
+                res.writeHead(200, undefined, [
+                  "mcp-session-id",
+                  "array-session",
+                  "x-multi",
+                  "one",
+                  "x-multi",
+                  "two",
+                ]);
+                res.end(JSON.stringify({ ok: true }));
+                return;
+              }
+              res.writeHead(200, { "content-type": "application/json" });
+              res.end(JSON.stringify({ ok: true }));
+            }),
+            bridge,
+          );
+          yield* Effect.promise(
+            () => new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve())),
+          );
+          const port = (server.address() as NodeNet.AddressInfo).port;
+          try {
+            // Plaintext request cannot spoof WeakMap deviceKeyId via headers.
+            const plainRes = yield* Effect.promise(() =>
+              fetch(`http://127.0.0.1:${port}/api/auth/session`, {
+                headers: { "x-snow-e2ee-device-key-id": deviceKeyIdB64u },
+              }),
+            );
+            expect(plainRes.status).toBe(200);
+            expect(observedDeviceKeyIds[0]).toBeUndefined();
+
+            // Tunneled request populates WeakMap with the authenticated deviceKeyIdB64u.
+            const reqNonce = randomBytes(16);
+            const { requestKey } = deriveHttpRequestKeys({
+              deviceKey,
+              deviceKeyId,
+              environmentId: ENVIRONMENT_ID,
+              reqNonce,
+            });
+            const cipherBody = yield* Effect.promise(() =>
+              encryptHttpMessage({
+                key: requestKey,
+                reqNonce,
+                direction: E2eeDirection.ClientToServer,
+                header: { method: "POST", path: "/api/auth/session", headers: {} },
+              }),
+            );
+            const tunnelRes = yield* Effect.promise(() =>
+              fetch(`http://127.0.0.1:${port}${E2EE_HTTP_TUNNEL_PATH}`, {
+                method: "POST",
+                headers: {
+                  "content-type": E2EE_HTTP_CONTENT_TYPE,
+                  [E2EE_HTTP_HEADER]: formatE2eeHttpHeader({ deviceKey, deviceKeyId, reqNonce }),
+                },
+                body: Buffer.from(cipherBody),
+              }),
+            );
+            expect(tunnelRes.status).toBe(200);
+            expect(observedDeviceKeyIds[1]).toBe(deviceKeyIdB64u);
+
+            // Regression: writeHead(200, undefined, headers) preserves response headers (e.g. mcp-session-id).
+            const clientFetch = createE2eeFetch(fetch, {
+              resolveKey: () => ({
+                environmentId: ENVIRONMENT_ID,
+                deviceKeyId,
+                deviceKeyIdB64u,
+                deviceKey,
+              }),
+            });
+            const mcpRes = yield* Effect.promise(() =>
+              clientFetch(`http://127.0.0.1:${port}/mcp-undef-reason`),
+            );
+            expect(mcpRes.status).toBe(200);
+            expect(mcpRes.headers.get("mcp-session-id")).toBe("test-session");
+
+            const arrayRes = yield* Effect.promise(() =>
+              clientFetch(`http://127.0.0.1:${port}/mcp-array-headers`),
+            );
+            expect(arrayRes.status).toBe(200);
+            expect(arrayRes.headers.get("mcp-session-id")).toBe("array-session");
+            expect(arrayRes.headers.get("x-multi")).toBe("one, two");
+          } finally {
+            server.close();
+          }
+
+          // 3. WS 0-RTT Init rejects session mismatch when expectedSessionId differs from bound session.
+          const makeMockWire = (frames: Array<Uint8Array>) => {
+            const closeCodes: Array<number> = [];
+            let pullBlocked = false;
+            const socket = Socket.make({
+              reader: Effect.succeed({
+                upgrade: () => Effect.void,
+                pull: Effect.suspend(() => {
+                  if (frames.length > 0) {
+                    const next = frames.splice(0, frames.length);
+                    return Effect.succeed(next as [Uint8Array, ...Uint8Array[]]);
+                  }
+                  pullBlocked = true;
+                  return Effect.never;
+                }),
+              }),
+              writer: Effect.succeed({
+                write: (chunk) =>
+                  Effect.sync(() => {
+                    if (chunk instanceof Socket.CloseEvent) closeCodes.push(chunk.code);
+                  }),
+                writeAll: () => Effect.void,
+              }),
+            });
+            return { socket, closeCodes, isPullBlocked: () => pullBlocked };
+          };
+
+          const mismatchNonce = randomBytes(16);
+          const mismatchInit = encodeWsInitFrame({
+            deviceKey,
+            deviceKeyId,
+            connNonce: mismatchNonce,
+          });
+          const mismatchWire = makeMockWire([mismatchInit]);
+          const mismatchWrapped = withE2eeSocket(mismatchWire.socket, {
+            environmentId: ENVIRONMENT_ID,
+            getDeviceKey: keyStore.getDeviceKey,
+            getDeviceKeyRecord: keyStore.getDeviceKeyRecord,
+            expectedSessionId: "session-other",
+            registerActiveSocket: keyStore.registerActiveSocket,
+            replayWindow: keyStore.replayWindow,
+          });
+          const mismatchReader = yield* mismatchWrapped.reader;
+          const mismatchErr = yield* mismatchReader.pull.pipe(Effect.flip);
+          expect(mismatchErr.reason._tag).toBe("SocketReadError");
+
+          // 4. Matching expectedSessionId succeeds, and revoking the session actively kicks the live WS with 4410.
+          const okNonce = randomBytes(16);
+          const okInit = encodeWsInitFrame({ deviceKey, deviceKeyId, connNonce: okNonce });
+          const okKeys = deriveWsSessionKeys({
+            deviceKey,
+            deviceKeyId,
+            environmentId: ENVIRONMENT_ID,
+            connNonce: okNonce,
+          });
+          const okClient = new E2eeWsChannel({ role: "client", ...okKeys });
+          const okPing = yield* Effect.promise(() => okClient.seal(utf8ToBytes("ping")));
+          const okWire = makeMockWire([okInit, okPing]);
+          const okWrapped = withE2eeSocket(okWire.socket, {
+            environmentId: ENVIRONMENT_ID,
+            getDeviceKey: keyStore.getDeviceKey,
+            getDeviceKeyRecord: keyStore.getDeviceKeyRecord,
+            expectedSessionId: "session-owner",
+            registerActiveSocket: keyStore.registerActiveSocket,
+            replayWindow: keyStore.replayWindow,
+          });
+          const okReader = yield* okWrapped.reader;
+          expect(yield* okReader.pull).toEqual(["ping"]);
+
+          // Start a blocked read, then revoke the bound session -> reader fails immediately with 4410 and sends CloseEvent(4410).
+          const waitingPull = yield* Effect.forkChild(okReader.pull.pipe(Effect.flip));
+          yield* Effect.yieldNow;
+          yield* keyStore.revokeBySessionId("session-owner");
+          const kickError = yield* Fiber.join(waitingPull);
+          expect(kickError.reason._tag).toBe("SocketCloseError");
+          if (kickError.reason._tag === "SocketCloseError") {
+            expect(kickError.reason.code).toBe(E2eeKeyStore.E2EE_WS_REVOKED_CLOSE_CODE);
+          }
+          expect(okWire.closeCodes).toContain(4410);
+          expect(Option.isNone(yield* keyStore.getDeviceKey(deviceKeyIdB64u))).toBe(true);
+
+          // 5. Orphan keys older than 10 minutes are pruned while session-bound keys survive; revokeAllExceptSessionId keeps only current session.
+          const orphanKeyId = toBase64Url(randomBytes(16));
+          const keepKeyId = toBase64Url(randomBytes(16));
+          const otherKeyId = toBase64Url(randomBytes(16));
+          yield* keyStore.saveDeviceKey({ deviceKeyId: orphanKeyId, deviceKey: randomBytes(32) });
+          yield* keyStore.saveDeviceKey({
+            deviceKeyId: keepKeyId,
+            deviceKey: randomBytes(32),
+            sessionId: "session-keep",
+          });
+          yield* keyStore.saveDeviceKey({
+            deviceKeyId: otherKeyId,
+            deviceKey: randomBytes(32),
+            sessionId: "session-drop",
+          });
+          yield* TestClock.adjust("11 minutes");
+          const pruned = yield* keyStore.pruneOrphanDeviceKeys();
+          expect(pruned).toBeGreaterThanOrEqual(1);
+          expect(Option.isNone(yield* keyStore.getDeviceKey(orphanKeyId))).toBe(true);
+          expect(Option.isSome(yield* keyStore.getDeviceKey(keepKeyId))).toBe(true);
+
+          yield* keyStore.revokeAllExceptSessionId("session-keep");
+          expect(Option.isSome(yield* keyStore.getDeviceKey(keepKeyId))).toBe(true);
+          expect(Option.isNone(yield* keyStore.getDeviceKey(otherKeyId))).toBe(true);
+        }),
     );
   });
 });

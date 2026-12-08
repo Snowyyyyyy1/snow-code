@@ -2,6 +2,7 @@ import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
+  botIdFromThreadTags,
   CommandId,
   isOrchestrationV2WorkActive,
   ModelSelection,
@@ -26,6 +27,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Cron from "effect/Cron";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -39,10 +41,12 @@ import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
@@ -63,6 +67,7 @@ import {
   type McpProviderSessionTools,
 } from "@t3tools/provider-core/server/mcpSession";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as BotStore from "../bots/BotStore.ts";
 import { makeThreadBotTools } from "../bots/botCapabilities.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import { agentTools, resolveAgentTools } from "../mcp/resolveAgentTools.ts";
@@ -95,10 +100,53 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 
-const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
+const DEFAULT_IDLE_TIMEOUT_MS = 20 * 60 * 1000;
 // A runtime that cannot restore its session comes back as a summary of the thread, so it stays longer.
 const NO_RESUME_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+// ACP engines pay heavy process spawn + MCP handshake costs, so keep them warm longer.
+const ACP_IDLE_TIMEOUT_MS = 60 * 60 * 1000;
+// Bot main threads and high-frequency scheduled-task threads stay warm to avoid repeated cold spawns.
+const HOT_THREAD_IDLE_TIMEOUT_MS = 90 * 60 * 1000;
 const DEFAULT_MAX_IDLE_PIN_MS = 4 * 60 * 60 * 1000;
+
+const ACP_DRIVER_KINDS: ReadonlySet<string> = new Set(["acpRegistry", "antigravity", "kiro", "fx"]);
+
+export function isAcpDriver(driver: ProviderDriverKind | string): boolean {
+  const value = String(driver);
+  return ACP_DRIVER_KINDS.has(value) || value.toLowerCase().includes("acp");
+}
+
+export function isHighFrequencyScheduledSchedule(scheduleJson: string): boolean {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(scheduleJson);
+  } catch {
+    return false;
+  }
+  if (typeof parsed !== "object" || parsed === null) return false;
+  const record = parsed as Record<string, unknown>;
+  if (record.type === "webhook") return true;
+  if (record.type === "interval") {
+    return (
+      typeof record.everyMs === "number" &&
+      Number.isFinite(record.everyMs) &&
+      record.everyMs > 0 &&
+      record.everyMs <= HOT_THREAD_IDLE_TIMEOUT_MS
+    );
+  }
+  if (record.type === "cron" && typeof record.expression === "string") {
+    const cron = Cron.parse(record.expression);
+    if (!Result.isSuccess(cron)) return false;
+    try {
+      const first = Cron.next(cron.success, DateTime.makeUnsafe(0));
+      const second = Cron.next(cron.success, first);
+      return second.getTime() - first.getTime() <= HOT_THREAD_IDLE_TIMEOUT_MS;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
 const RELEASE_SCOPE_CLOSE_TIMEOUT_MS = 30 * 1000;
 /** Past adapters' own 10 s stop fallbacks, so they settle first when the provider answers at all. */
 export const PROVIDER_INTERRUPT_TIMEOUT_MS = 15 * 1000;
@@ -270,6 +318,11 @@ export interface ProviderSessionManagerV2Shape {
     readonly resumeFromSession?: OrchestrationV2ProviderSession;
     readonly initialNativeThreadId?: string;
     readonly initialProviderItemIdentityVersion?: 2;
+    readonly onOpenTiming?: (timing: {
+      readonly reused: boolean;
+      readonly mcpMs: number;
+      readonly spawnMs: number;
+    }) => void;
   }) => Effect.Effect<
     ProviderAdapter.ProviderAdapterV2SessionRuntime,
     ProviderSessionManagerV2Error
@@ -506,6 +559,8 @@ export const layerWithOptions = (
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
+      const botStore = yield* Effect.serviceOption(BotStore.BotStore);
+      const sqlClient = yield* Effect.serviceOption(SqlClient.SqlClient);
       const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
       const threadBotTools = yield* makeThreadBotTools;
       const withEnvironmentReferences = Effect.fn(
@@ -673,16 +728,61 @@ export const layerWithOptions = (
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
       }) => `${input.providerSessionId}\u0000${input.threadId}`;
-      const idleTimeoutFor = (runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime) =>
-        Math.max(
-          1,
-          options.idleTimeoutMs ??
-            runtime.idleTimeoutMs ??
-            ((runtime.canResumeAfterRestart ??
-            runtime.providerSession.capabilities.turns.supportsNativeResume === true)
-              ? DEFAULT_IDLE_TIMEOUT_MS
-              : NO_RESUME_IDLE_TIMEOUT_MS),
-        );
+      const baseIdleTimeoutFor = (runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime) => {
+        if (runtime.idleTimeoutMs !== undefined) return runtime.idleTimeoutMs;
+        if (isAcpDriver(runtime.driver)) return ACP_IDLE_TIMEOUT_MS;
+        return (runtime.canResumeAfterRestart ??
+          runtime.providerSession.capabilities.turns.supportsNativeResume === true)
+          ? DEFAULT_IDLE_TIMEOUT_MS
+          : NO_RESUME_IDLE_TIMEOUT_MS;
+      };
+
+      const isHotKeepaliveThreadSet = Effect.fnUntraced(function* (
+        threadIds: ReadonlySet<ThreadId>,
+      ) {
+        if (threadIds.size === 0) return false;
+        const ids = [...threadIds];
+        for (const threadId of ids) {
+          const thread = yield* projectionStore
+            .getThread(threadId)
+            .pipe(Effect.orElseSucceed(() => undefined));
+          const botId = botIdFromThreadTags(thread?.tags);
+          if (botId !== undefined && Option.isSome(botStore)) {
+            const bot = yield* botStore.value
+              .get(botId)
+              .pipe(Effect.orElseSucceed(() => undefined));
+            if (bot?.mainThreadId === threadId) return true;
+          }
+        }
+        if (Option.isSome(sqlClient)) {
+          const sql = sqlClient.value;
+          const rows = yield* sql<{ readonly schedule_json: string }>`
+            SELECT schedule_json
+            FROM scheduled_tasks
+            WHERE thread_id IN ${sql.in(ids)}
+              AND enabled = 1
+          `.pipe(
+            Effect.orElseSucceed(() => [] as ReadonlyArray<{ readonly schedule_json: string }>),
+          );
+          if (rows.some((row) => isHighFrequencyScheduledSchedule(row.schedule_json))) {
+            return true;
+          }
+        }
+        return false;
+      });
+
+      const resolveIdleTimeoutFor = Effect.fnUntraced(function* (
+        runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+        threadIds: ReadonlySet<ThreadId>,
+      ) {
+        if (options.idleTimeoutMs !== undefined) {
+          return Math.max(1, options.idleTimeoutMs);
+        }
+        const baseMs = baseIdleTimeoutFor(runtime);
+        if (baseMs >= HOT_THREAD_IDLE_TIMEOUT_MS) return Math.max(1, baseMs);
+        const hot = yield* isHotKeepaliveThreadSet(threadIds);
+        return Math.max(1, hot ? HOT_THREAD_IDLE_TIMEOUT_MS : baseMs);
+      });
       const maxIdlePinMs = Math.max(0, options.maxIdlePinMs ?? DEFAULT_MAX_IDLE_PIN_MS);
       interface PreparedMcpCredential {
         readonly mcpCredentialId: string | undefined;
@@ -1933,7 +2033,11 @@ export const layerWithOptions = (
                 ...(hasListeningAgentServer ? { listeningAgentServer: true } : {}),
               });
               // Recheck on this fiber; scheduleIdleReleaseInternal would interrupt it and self-deadlock.
-              yield* Effect.sleep(Duration.millis(idleTimeoutFor(probedRuntime)));
+              yield* Effect.sleep(
+                Duration.millis(
+                  yield* resolveIdleTimeoutFor(probedRuntime, entry.attachedThreadIds),
+                ),
+              );
               return yield* releaseIfStillIdle(input);
             }
             yield* Effect.logWarning("orchestration-v2.driver-session.idle-release-pin-expired", {
@@ -2003,7 +2107,8 @@ export const layerWithOptions = (
 
         yield* cancelIdleFiber(entry.idleFiber);
         const generation = entry.idleGeneration + 1;
-        const idleFiber = yield* Effect.sleep(Duration.millis(idleTimeoutFor(entry.runtime))).pipe(
+        const idleTimeoutMs = yield* resolveIdleTimeoutFor(entry.runtime, entry.attachedThreadIds);
+        const idleFiber = yield* Effect.sleep(Duration.millis(idleTimeoutMs)).pipe(
           Effect.andThen(releaseIfStillIdle({ providerSessionId, generation })),
           Effect.forkIn(layerScope),
         );
@@ -2385,7 +2490,11 @@ export const layerWithOptions = (
           const pending = entry.idleThreadUnloads.get(providerThreadId);
           if (pending === undefined) return;
           const generation = pending.generation + 1;
-          const fiber = yield* Effect.sleep(Duration.millis(idleTimeoutFor(entry.runtime))).pipe(
+          const idleTimeoutMs = yield* resolveIdleTimeoutFor(
+            entry.runtime,
+            new Set([pending.threadId]),
+          );
+          const fiber = yield* Effect.sleep(Duration.millis(idleTimeoutMs)).pipe(
             Effect.andThen(
               unloadIdleThread({
                 providerSessionId,
@@ -2549,12 +2658,22 @@ export const layerWithOptions = (
                 (input.archiveOnly !== true &&
                   (yield* hasListeningAgentServerFor(new Set([input.threadId]))))
               ) {
-                return { retryAfterMs: idleTimeoutFor(entry.runtime) };
+                return {
+                  retryAfterMs: yield* resolveIdleTimeoutFor(
+                    entry.runtime,
+                    new Set([input.threadId]),
+                  ),
+                };
               }
               const child = yield* delegatedChildArchive(input.threadId);
               // Unloading now would miss the archive once the parent takes the result.
               if (child === "awaiting_delivery") {
-                return { retryAfterMs: idleTimeoutFor(entry.runtime) };
+                return {
+                  retryAfterMs: yield* resolveIdleTimeoutFor(
+                    entry.runtime,
+                    new Set([input.threadId]),
+                  ),
+                };
               }
               const archive = child === "ready";
               if (input.archiveOnly === true && !archive) return "skipped" as const;
@@ -3715,16 +3834,19 @@ export const layerWithOptions = (
                   providerInstanceId: existing.runtime.instanceId,
                 });
                 yield* touchActivity(input.providerSessionId);
+                input.onOpenTiming?.({ reused: true, mcpMs: 0, spawnMs: 0 });
                 return existing.exposedRuntime;
               }
 
               const adapter = yield* lookupAdapter(target);
               yield* checkDriver(target, adapter.driver);
               const openedWithLinkedEnvironments = yield* readLinkedEnvironments;
+              const mcpStartMs = yield* Clock.currentTimeMillis;
               const prepared = yield* prepareMcpSession(
                 input.threadId,
                 input.modelSelection.instanceId,
               );
+              const mcpMs = Math.max(0, (yield* Clock.currentTimeMillis) - mcpStartMs);
               const mcpCredentialId = prepared.mcpCredentialId;
               let reservationDropped = mcpCredentialId === undefined;
               const dropReservation = Effect.sync(() => {
@@ -3743,6 +3865,7 @@ export const layerWithOptions = (
               const sessionClosed = yield* Deferred.make<void>();
               yield* Scope.addFinalizer(sessionScope, Deferred.done(sessionClosed, Exit.void));
               yield* agentScope.clear(input.threadId);
+              const spawnStartMs = yield* Clock.currentTimeMillis;
               const runtime = yield* installationGate
                 .execute(
                   input.modelSelection.instanceId,
@@ -3797,6 +3920,8 @@ export const layerWithOptions = (
                     attributes: { provider: adapter.driver, operation: "open" },
                   }),
                 );
+              const spawnMs = Math.max(0, (yield* Clock.currentTimeMillis) - spawnStartMs);
+              input.onOpenTiming?.({ reused: false, mcpMs, spawnMs });
               const eventSubscribers = yield* Ref.make<
                 ReadonlyMap<number, Queue.Queue<ProviderSessionEventSignal, Cause.Done>>
               >(new Map());

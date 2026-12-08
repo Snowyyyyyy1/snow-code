@@ -38,6 +38,8 @@ import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import * as SessionStore from "./SessionStore.ts";
 import { deriveAuthClientMetadata } from "./utils.ts";
 import { checkRequestDpopProof } from "./dpop.ts";
+import * as E2eeKeyStore from "../e2ee/E2eeKeyStore.ts";
+import { e2eeDeviceKeyIdFromRequestSource } from "../e2ee/e2eeHttpInterceptor.ts";
 import { requestUrl } from "../requestUrl.ts";
 
 const CREDENTIAL_RESPONSE_HEADERS = {
@@ -282,6 +284,29 @@ export const layer = HttpApiBuilder.group(
   Effect.fnUntraced(function* (handlers) {
     const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
     const sessions = yield* SessionStore.SessionStore;
+    const e2eeKeyStore = yield* Effect.serviceOption(E2eeKeyStore.E2eeKeyStore);
+
+    const bindE2eeDeviceToSession = (
+      request: HttpServerRequest.HttpServerRequest,
+      sessionId: string,
+    ) => {
+      const deviceKeyId = e2eeDeviceKeyIdFromRequestSource(request.source);
+      if (deviceKeyId === undefined || Option.isNone(e2eeKeyStore)) return Effect.void;
+      return e2eeKeyStore.value.bindSession(deviceKeyId, sessionId);
+    };
+
+    const bindE2eeDeviceToAccessToken = (
+      request: HttpServerRequest.HttpServerRequest,
+      accessToken: string,
+    ) => {
+      const deviceKeyId = e2eeDeviceKeyIdFromRequestSource(request.source);
+      if (deviceKeyId === undefined || Option.isNone(e2eeKeyStore)) return Effect.void;
+      const store = e2eeKeyStore.value;
+      return sessions.verify(accessToken).pipe(
+        Effect.flatMap((verified) => store.bindSession(deviceKeyId, verified.sessionId)),
+        Effect.ignore,
+      );
+    };
 
     return handlers
       .handle(
@@ -353,6 +378,7 @@ export const layer = HttpApiBuilder.group(
                 ).pipe(Effect.catch(() => failEnvironmentInternal("browser_session_cookie_failed")))
               : selectedCookie;
 
+            yield* bindE2eeDeviceToSession(request, result.sessionId);
             yield* HttpEffect.appendPreResponseHandler((_request, response) =>
               Effect.succeed(HttpServerResponse.mergeCookies(response, sessionCookies)),
             );
@@ -410,13 +436,15 @@ export const layer = HttpApiBuilder.group(
                 yield* appendDpopChallengeHeader;
                 return yield* failEnvironmentAuthInvalid("invalid_credential");
               }
-              return yield* serverAuth.renewAccessToken(
+              const renewed = yield* serverAuth.renewAccessToken(
                 args.payload.subject_token,
                 proof.thumbprint,
                 proof.consume,
               );
+              yield* bindE2eeDeviceToAccessToken(request, renewed.access_token);
+              return renewed;
             }
-            return yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
+            const exchanged = yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
               args.payload.subject_token,
               requestedScopes,
               deriveAuthClientMetadata({
@@ -431,6 +459,8 @@ export const layer = HttpApiBuilder.group(
               }),
               proof ? { proofKeyThumbprint: proof.thumbprint } : undefined,
             );
+            yield* bindE2eeDeviceToAccessToken(request, exchanged.access_token);
+            return exchanged;
           },
           Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
             failEnvironmentAuthInvalid(

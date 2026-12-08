@@ -11,12 +11,17 @@ import * as Effect from "effect/Effect";
 import * as Semaphore from "effect/Semaphore";
 import * as Socket from "effect/socket/Socket";
 
-import type { E2eeClientKey } from "./e2eeKeyStore.ts";
+import {
+  E2EE_WS_REVOKED_CLOSE_CODE,
+  revokeStoredClientKey,
+  type E2eeClientKey,
+} from "./e2eeKeyStore.ts";
 
 export interface ClientE2eeSocketOptions {
   readonly key: E2eeClientKey;
   readonly aead?: E2eeAead;
   readonly connNonce?: Uint8Array;
+  readonly onDeviceKeyRevoked?: () => Promise<void> | void;
 }
 
 const toReadSocketError = (cause: unknown): Socket.SocketError =>
@@ -61,7 +66,17 @@ export function withClientE2eeSocket(
         readonly [string | Uint8Array, ...(string | Uint8Array)[]],
         Socket.SocketError
       > = Effect.gen(function* () {
-        const batch = yield* reader.pull;
+        const batch = yield* reader.pull.pipe(
+          Effect.tapError((error) =>
+            error.reason._tag === "SocketCloseError" &&
+            error.reason.code === E2EE_WS_REVOKED_CLOSE_CODE
+              ? Effect.promise(async () => {
+                  await revokeStoredClientKey(options.key);
+                  await options.onDeviceKeyRevoked?.();
+                })
+              : Effect.void,
+          ),
+        );
         const decrypted: Array<string> = [];
         for (const item of batch) {
           if (typeof item === "string") {

@@ -27,6 +27,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -669,6 +670,10 @@ export const layer: Layer.Layer<
       captureStartingRun: (run: OrchestrationV2Run) => void,
     ) {
       const { runId, threadId } = input;
+      const turnStartMs = yield* Clock.currentTimeMillis;
+      let worktreeMs = 0;
+      let openTiming = { reused: false, mcpMs: 0, spawnMs: 0 };
+      let resumeMs = 0;
       const projection = yield* projectionStore.getTurnStartContext(input.threadId, runId);
       const run = projection.runs.find((candidate) => candidate.id === runId);
       if (run === undefined) {
@@ -1033,7 +1038,9 @@ export const layer: Layer.Layer<
           return;
         }
       }
+      const worktreeStartMs = yield* Clock.currentTimeMillis;
       const recreateResult = yield* Effect.result(restoreMissingWorktree(projection.thread));
+      worktreeMs = Math.max(0, (yield* Clock.currentTimeMillis) - worktreeStartMs);
       if (recreateResult._tag === "Failure") {
         if (input.willRetry === true) return yield* recreateResult.failure;
         const { worktreePath } = projection.thread;
@@ -1256,6 +1263,9 @@ export const layer: Layer.Layer<
                 initialProviderItemIdentityVersion:
                   providerThread.nativeMetadata.itemIdentityVersion,
               }),
+          onOpenTiming: (timing) => {
+            openTiming = timing;
+          },
         }),
       );
       if (sessionResult._tag === "Failure") {
@@ -2169,6 +2179,7 @@ export const layer: Layer.Layer<
               handoff.toProviderThreadId === providerThread.id &&
               handoff.strategy === "manual_context",
           );
+        const resumeStartMs = yield* Clock.currentTimeMillis;
         const resumed = yield* Effect.result(
           uncertainDelivery || nativeSessionLacksKeptTurns || rejectedHistory
             ? Effect.fail(
@@ -2192,6 +2203,7 @@ export const layer: Layer.Layer<
                 importedNativeSession,
               }),
         );
+        resumeMs += Math.max(0, (yield* Clock.currentTimeMillis) - resumeStartMs);
         if (resumed._tag === "Success") {
           const context = handoffContextForThread(resumed.success);
           context.budget = yield* Effect.cached(context.budget);
@@ -2871,6 +2883,18 @@ export const layer: Layer.Layer<
       const deliverySession = carriesPendingContext
         ? makeDeliverySession(session, startWithHandoffs)
         : session;
+      const totalMs = Math.max(0, (yield* Clock.currentTimeMillis) - turnStartMs);
+      yield* Effect.logInfo("orchestration-v2.turn-start.timing", {
+        threadId: projection.thread.id,
+        runId: run.id,
+        driver: session.driver,
+        sessionReused: openTiming.reused,
+        worktreeMs,
+        mcpMs: openTiming.mcpMs,
+        spawnMs: openTiming.spawnMs,
+        resumeMs,
+        totalMs,
+      });
       return runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,

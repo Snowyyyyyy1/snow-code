@@ -6,6 +6,7 @@ import {
   PUSH_GATEWAY_LIVE_ACTIVITY_DEVICES_PATH,
   PUSH_GATEWAY_LIVE_ACTIVITY_STATE_PATH,
   PushGatewayAlertResult,
+  PushGatewayLiveActivityDeviceResult,
   type DirectPushRegisterDeviceInput,
   type DirectPushRegisterDeviceResult,
   type DirectPushRegisterLiveActivityInput,
@@ -304,12 +305,17 @@ const make = Effect.gen(function* () {
           detail: `The push gateway answered ${response.status}.`,
         });
       }
+      return response;
     },
     Effect.timeoutOrElse({
       duration: GATEWAY_REQUEST_TIMEOUT,
       orElse: () =>
         Effect.fail(new PushGatewayRequestError({ detail: "The push gateway did not answer." })),
     }),
+  );
+
+  const decodeLiveActivityDeviceResult = Schema.decodeUnknownOption(
+    PushGatewayLiveActivityDeviceResult,
   );
 
   const registerDevice: DirectPush["Service"]["registerDevice"] = Effect.fn(
@@ -373,13 +379,29 @@ const make = Effect.gen(function* () {
       ];
     });
     const configured = yield* loadGateway(true);
+    let deviceToken: string | undefined;
     if (configured !== null) {
-      yield* postGatewayJson(configured.liveActivityDevicesUrl, configured.token, input).pipe(
+      deviceToken = yield* postGatewayJson(
+        configured.liveActivityDevicesUrl,
+        configured.token,
+        input,
+      ).pipe(
+        Effect.flatMap((response) =>
+          response.json.pipe(
+            Effect.map((body) => {
+              const decoded = decodeLiveActivityDeviceResult(body);
+              return Option.isSome(decoded) && decoded.value.ok
+                ? decoded.value.deviceToken
+                : undefined;
+            }),
+            Effect.orElseSucceed(() => undefined),
+          ),
+        ),
         Effect.catch((error) =>
           Effect.logWarning("direct push live activity registration failed", {
             deviceId: input.deviceId,
             error: error.message,
-          }),
+          }).pipe(Effect.as(undefined)),
         ),
       );
     }
@@ -387,10 +409,14 @@ const make = Effect.gen(function* () {
       ? ({ delivery: "missing-credentials" } as const)
       : ({
           delivery: "ready",
-          gatewayConfig: {
-            liveActivityDevicesUrl: configured.liveActivityDevicesUrl,
-            bearerToken: configured.token,
-          },
+          ...(input.enabled && deviceToken !== undefined
+            ? {
+                gatewayConfig: {
+                  liveActivityDevicesUrl: configured.liveActivityDevicesUrl,
+                  bearerToken: deviceToken,
+                },
+              }
+            : {}),
         } as const);
   });
 

@@ -518,6 +518,7 @@ export class EnvironmentAuth extends Context.Service<
     ) => Effect.Effect<
       {
         readonly response: AuthBrowserSessionResult;
+        readonly sessionId: AuthSessionId;
         readonly sessionToken: string;
         readonly cookieName?: string;
         readonly expireNormalCookie?: boolean;
@@ -688,6 +689,7 @@ export class EnvironmentAuth extends Context.Service<
 
 type BootstrapExchangeResult = {
   readonly response: AuthBrowserSessionResult;
+  readonly sessionId: AuthSessionId;
   readonly sessionToken: string;
   readonly cookieName?: string;
   readonly expireNormalCookie?: boolean;
@@ -1000,6 +1002,7 @@ export const make = Effect.gen(function* () {
                     sessionMethod: session.method,
                     expiresAt: DateTime.toUtc(DateTime.add(now, { days: 30 })),
                   } satisfies AuthBrowserSessionResult,
+                  sessionId: session.sessionId,
                   sessionToken: credential,
                   cookieName: devAuth.cookieName,
                   expireNormalCookie: true,
@@ -1046,6 +1049,7 @@ export const make = Effect.gen(function* () {
         sessionMethod: session.method,
         expiresAt: DateTime.toUtc(session.expiresAt),
       } satisfies AuthBrowserSessionResult,
+      sessionId: session.sessionId,
       sessionToken: session.token,
     } satisfies BootstrapExchangeResult;
   });
@@ -1250,6 +1254,7 @@ export const make = Effect.gen(function* () {
           pairingToken: issued.credential,
           pairingSecret,
           expiresAt: DateTime.formatIso(expiresAt),
+          pairingLinkId: issued.id,
         });
         e2eePairingSecret = toBase64Url(pairingSecret);
       }
@@ -1301,11 +1306,17 @@ export const make = Effect.gen(function* () {
       Effect.withSpan("EnvironmentAuth.listPairingLinks"),
     );
 
-  const revokePairingLink: EnvironmentAuth["Service"]["revokePairingLink"] = (id) =>
-    bootstrapCredentials.revoke(id).pipe(
-      Effect.mapError((cause) => new ServerAuthPairingLinkRevocationError({ cause })),
-      Effect.withSpan("EnvironmentAuth.revokePairingLink"),
-    );
+  const revokePairingLink: EnvironmentAuth["Service"]["revokePairingLink"] = Effect.fn(
+    "EnvironmentAuth.revokePairingLink",
+  )(function* (id) {
+    const revoked = yield* bootstrapCredentials
+      .revoke(id)
+      .pipe(Effect.mapError((cause) => new ServerAuthPairingLinkRevocationError({ cause })));
+    if (Option.isSome(e2eeKeyStore)) {
+      yield* e2eeKeyStore.value.revokePairingSecretByLinkId(id);
+    }
+    return revoked;
+  });
 
   const recordConnectRequest = (pairingLinkId: string, client: AuthClientMetadata | undefined) =>
     client === undefined
@@ -1386,10 +1397,13 @@ export const make = Effect.gen(function* () {
       const removed = yield* bootstrapCredentials
         .revokeConnectDevice(proofKeyThumbprint)
         .pipe(Effect.mapError((cause) => new ServerAuthConnectDevicesError({ cause })));
-      const revokedSessions = yield* sessions
+      const revokedSessionIds = yield* sessions
         .revokeByProofKey(proofKeyThumbprint)
         .pipe(Effect.mapError((cause) => new ServerAuthSessionRevocationError({ cause })));
-      return removed || revokedSessions > 0;
+      if (Option.isSome(e2eeKeyStore) && revokedSessionIds.length > 0) {
+        yield* e2eeKeyStore.value.revokeBySessionIds(revokedSessionIds);
+      }
+      return removed || revokedSessionIds.length > 0;
     }).pipe(connectTrustLock.withPermits(1));
   });
 
@@ -1437,17 +1451,28 @@ export const make = Effect.gen(function* () {
       Effect.withSpan("EnvironmentAuth.listSessions"),
     );
 
-  const revokeSession: EnvironmentAuth["Service"]["revokeSession"] = (sessionId) =>
-    sessions.revoke(sessionId).pipe(
-      Effect.mapError((cause) => new ServerAuthSessionRevocationError({ cause })),
-      Effect.withSpan("EnvironmentAuth.revokeSession"),
-    );
+  const revokeSession: EnvironmentAuth["Service"]["revokeSession"] = Effect.fn(
+    "EnvironmentAuth.revokeSession",
+  )(function* (sessionId) {
+    // Revoke E2EE keys first so active E2EE sockets close with 4410 before session invalidation tears them down.
+    if (Option.isSome(e2eeKeyStore)) {
+      yield* e2eeKeyStore.value.revokeBySessionId(sessionId);
+    }
+    return yield* sessions
+      .revoke(sessionId)
+      .pipe(Effect.mapError((cause) => new ServerAuthSessionRevocationError({ cause })));
+  });
 
-  const revokeOtherSessionsExcept = (sessionId: AuthSessionId) =>
-    sessions.revokeAllExcept(sessionId).pipe(
-      Effect.mapError((cause) => new ServerAuthOtherSessionsRevocationError({ cause })),
-      Effect.withSpan("EnvironmentAuth.revokeOtherSessionsExcept"),
-    );
+  const revokeOtherSessionsExcept = Effect.fn("EnvironmentAuth.revokeOtherSessionsExcept")(
+    function* (sessionId: AuthSessionId) {
+      if (Option.isSome(e2eeKeyStore)) {
+        yield* e2eeKeyStore.value.revokeAllExceptSessionId(sessionId);
+      }
+      return yield* sessions
+        .revokeAllExcept(sessionId)
+        .pipe(Effect.mapError((cause) => new ServerAuthOtherSessionsRevocationError({ cause })));
+    },
+  );
 
   const issuePairingCredential: EnvironmentAuth["Service"]["issuePairingCredential"] = (input) =>
     createPairingLink({
@@ -1785,6 +1810,7 @@ export const make = Effect.gen(function* () {
   yield* revokePairedClientsThePolicyDisallows(managedPolicy, {
     sessions,
     pairingLinks: bootstrapCredentials,
+    e2eeKeyStore,
   });
 
   return EnvironmentAuth.of({
@@ -1851,6 +1877,7 @@ const revokePairedClientsThePolicyDisallows = Effect.fn(
   stores: {
     readonly sessions: SessionStore.SessionStore["Service"];
     readonly pairingLinks: PairingGrantStore.PairingGrantStore["Service"];
+    readonly e2eeKeyStore: Option.Option<E2eeKeyStore.E2eeKeyStoreShape>;
   },
 ) {
   const remoteAllowed = ManagedLimits.allowsRemoteClients(policy);
@@ -1876,6 +1903,13 @@ const revokePairedClientsThePolicyDisallows = Effect.fn(
       // Approval codes let an agent elsewhere sign in, as plain codes do.
       (!remoteAllowed && link.subject.startsWith(MCP_APPROVAL_SUBJECT_PREFIX)),
   );
+  if (Option.isSome(stores.e2eeKeyStore)) {
+    const store = stores.e2eeKeyStore.value;
+    yield* store.revokeBySessionIds(sessions.map((session) => session.sessionId));
+    yield* Effect.forEach(links, (link) => store.revokePairingSecretByLinkId(link.id), {
+      discard: true,
+    });
+  }
   yield* Effect.forEach(sessions, (session) => stores.sessions.revoke(session.sessionId), {
     discard: true,
   });

@@ -64,6 +64,7 @@ function makeHarness(options: {
   /** This many requests fail as if the connection dropped before the gateway answered. */
   readonly dropFirst?: number;
   readonly respond: (body: PushGatewayAlertRequest) => PushGatewayAlertResult;
+  readonly respondLiveActivityDevice?: (body: unknown) => unknown;
   readonly shell?: Partial<OrchestrationV2ThreadShell>;
 }) {
   const stored = new Map<string, Uint8Array>(
@@ -90,10 +91,14 @@ function makeHarness(options: {
         request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "{}",
       ) as PushGatewayAlertRequest;
       sent.push({ url: request.url, authorization: request.headers.authorization, body });
+      const responseBody =
+        request.url.endsWith("/v1/live-activities/devices") && options.respondLiveActivityDevice
+          ? options.respondLiveActivityDevice(body)
+          : options.respond(body);
       return Effect.succeed(
         HttpClientResponse.fromWeb(
           request,
-          new Response(JSON.stringify(options.respond(body)), {
+          new Response(JSON.stringify(responseBody), {
             status: 200,
             headers: { "content-type": "application/json" },
           }),
@@ -282,9 +287,13 @@ describe("DirectPush", () => {
   });
 
   it.effect(
-    "forwards Live Activity tokens, reports real-time thread states, and heartbeats active threads",
+    "forwards Live Activity tokens, returns scoped deviceToken (never host token), reports states, and heartbeats active threads",
     () => {
-      const harness = makeHarness({ respond: delivered });
+      const scopedDeviceToken = "lad1.eyJkZXZpY2VJZCI6ImlwaG9uZS1sYSJ9.scoped-mac-signature";
+      const harness = makeHarness({
+        respond: delivered,
+        respondLiveActivityDevice: () => ({ ok: true, deviceToken: scopedDeviceToken }),
+      });
       const pushToStartToken = "11".repeat(40);
       const updateToken = "22".repeat(40);
       return Effect.gen(function* () {
@@ -303,7 +312,7 @@ describe("DirectPush", () => {
             delivery: "ready",
             gatewayConfig: {
               liveActivityDevicesUrl: "https://push.example/v1/live-activities/devices",
-              bearerToken: "host-token-for-tests-0123456789",
+              bearerToken: scopedDeviceToken,
             },
           },
         );
@@ -328,15 +337,39 @@ describe("DirectPush", () => {
         yield* push.heartbeat;
         assert.equal(harness.sent.length, 4);
 
-        // Disabling Live Activity removes local state and notifies gateway.
-        yield* push.registerLiveActivity({
-          deviceId: "iphone-la",
-          bundleId: "moe.snw.snowcode",
-          apsEnvironment: "production",
-          enabled: false,
-        });
+        // Disabling Live Activity removes local state and notifies gateway without returning gatewayConfig.
+        assert.deepEqual(
+          yield* push.registerLiveActivity({
+            deviceId: "iphone-la",
+            bundleId: "moe.snw.snowcode",
+            apsEnvironment: "production",
+            enabled: false,
+          }),
+          { delivery: "ready" },
+        );
         assert.isFalse(yield* push.isActive);
         assert.equal(harness.sent[4]?.url, "https://push.example/v1/live-activities/devices");
+      }).pipe(Effect.provide(harness.layer));
+    },
+  );
+
+  it.effect(
+    "omits gatewayConfig when an older gateway does not return a scoped deviceToken",
+    () => {
+      const harness = makeHarness({
+        respond: delivered,
+        respondLiveActivityDevice: () => ({ ok: true }),
+      });
+      return Effect.gen(function* () {
+        const push = yield* DirectPush.DirectPush;
+        const result = yield* push.registerLiveActivity({
+          deviceId: "iphone-legacy",
+          bundleId: "moe.snw.snowcode",
+          apsEnvironment: "production",
+          enabled: true,
+          pushToStartToken: "11".repeat(40),
+        });
+        assert.deepEqual(result, { delivery: "ready" });
       }).pipe(Effect.provide(harness.layer));
     },
   );

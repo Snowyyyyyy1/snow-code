@@ -13,16 +13,21 @@ import {
   resolveReleaseTargets,
 } from "../.github/scripts/snow-release-targets.cjs";
 import {
+  assertPublicOtaCertificatePem,
   buildGradleSigningInitScript,
   buildReleasePlan,
   buildRemoteBuildScript,
   buildToolchainProbeScript,
   DEFAULT_MACMINI_DIR,
   DEFAULT_MACMINI_SSH,
+  DEFAULT_MOBILE_OTA_CHANNEL,
+  DEFAULT_MOBILE_OTA_URL,
   DEFAULT_REPO,
   resolveHostPaths,
   resolveSelectedPlatforms,
   sha256File,
+  verifyAndroidManifestXml,
+  verifyIosExpoPlistJson,
 } from "./snow-native-release.ts";
 
 const HASH_A = "a".repeat(64);
@@ -219,6 +224,7 @@ const WorkflowStep = Schema.Struct({
 });
 const WorkflowJob = Schema.Struct({
   name: Schema.optional(Schema.String),
+  env: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
   steps: Schema.Array(WorkflowStep),
 });
 const ReleaseWorkflow = Schema.Struct({
@@ -290,6 +296,45 @@ it.layer(NodeServices.layer)("snow-release workflow YAML", (it) => {
       assert.isDefined(cliCleanupStep);
       assert.include(cliCleanupStep.if ?? "", "always()");
       assert.include(cliCleanupStep.run ?? "", "security delete-keychain");
+
+      const androidJob = workflow.jobs.android_apk;
+      assert.isDefined(androidJob);
+      assert.include(String(androidJob.env?.T3CODE_MOBILE_OTA_URL ?? ""), DEFAULT_MOBILE_OTA_URL);
+      assert.include(
+        String(androidJob.env?.T3CODE_MOBILE_OTA_CHANNEL ?? ""),
+        DEFAULT_MOBILE_OTA_CHANNEL,
+      );
+      const androidCertStep = androidJob.steps.find(
+        (step) => step.name === "Configure OTA public signing certificate",
+      );
+      assert.isDefined(androidCertStep);
+      assert.include(androidCertStep.run ?? "", "PRIVATE KEY");
+      assert.include(androidCertStep.run ?? "", "T3CODE_MOBILE_OTA_CODE_SIGNING_CERTIFICATE");
+      const androidVerifyOta = androidJob.steps.find(
+        (step) => step.name === "Verify Android OTA configuration",
+      );
+      assert.isDefined(androidVerifyOta);
+      assert.include(androidVerifyOta.run ?? "", "expo.modules.updates.ENABLED");
+      assert.include(androidVerifyOta.run ?? "", "AndroidManifest.xml");
+
+      const iosJob = workflow.jobs.ios_ipa;
+      assert.isDefined(iosJob);
+      assert.include(String(iosJob.env?.T3CODE_MOBILE_OTA_URL ?? ""), DEFAULT_MOBILE_OTA_URL);
+      assert.include(
+        String(iosJob.env?.T3CODE_MOBILE_OTA_CHANNEL ?? ""),
+        DEFAULT_MOBILE_OTA_CHANNEL,
+      );
+      const iosCertStep = iosJob.steps.find(
+        (step) => step.name === "Configure OTA public signing certificate",
+      );
+      assert.isDefined(iosCertStep);
+      assert.include(iosCertStep.run ?? "", "PRIVATE KEY");
+      assert.include(iosCertStep.run ?? "", "T3CODE_MOBILE_OTA_CODE_SIGNING_CERTIFICATE");
+      const iosVerifyOta = iosJob.steps.find((step) => step.name === "Verify iOS OTA Expo.plist");
+      assert.isDefined(iosVerifyOta);
+      assert.include(iosVerifyOta.run ?? "", "EXUpdatesEnabled");
+      assert.include(iosVerifyOta.run ?? "", "EXUpdatesURL");
+      assert.include(iosVerifyOta.run ?? "", "EXUpdatesCodeSigningCertificate");
     }),
   );
 });
@@ -381,7 +426,14 @@ describe("snow-native-release planning and security guarantees", () => {
           dryRun: false,
           workspaceRoot: "/tmp/snow-code",
         });
-        const remoteScript = buildRemoteBuildScript(plan);
+        const remoteScript = buildRemoteBuildScript(plan, {
+          otaCertificatePem: "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n",
+        });
+        assert.include(remoteScript, `T3CODE_MOBILE_OTA_URL='${DEFAULT_MOBILE_OTA_URL}'`);
+        assert.include(remoteScript, `T3CODE_MOBILE_OTA_CHANNEL='${DEFAULT_MOBILE_OTA_CHANNEL}'`);
+        assert.include(remoteScript, "T3CODE_MOBILE_OTA_CODE_SIGNING_CERTIFICATE");
+        assert.include(remoteScript, "EXUpdatesEnabled");
+        assert.include(remoteScript, "expo.modules.updates.ENABLED");
         assert.include(remoteScript, 'chmod 700 "$SIGNING_TMP"');
         assert.include(remoteScript, 'chmod 600 "$SIGNING_TMP/release.jks"');
         assert.include(remoteScript, "trap cleanup_remote EXIT INT TERM");
@@ -396,6 +448,73 @@ describe("snow-native-release planning and security guarantees", () => {
         assert.include(probe, "external volume");
         assert.include(probe, "xcodebuild");
         assert.include(probe, "ANDROID_NDK_HOME");
+      }),
+  );
+
+  it.effect(
+    "validates public OTA certs and post-build iOS Expo.plist & AndroidManifest.xml assertions",
+    () =>
+      Effect.gen(function* () {
+        const publicPem = "-----BEGIN CERTIFICATE-----\nMIIBIjANBgkqh\n-----END CERTIFICATE-----";
+        assert.strictEqual(yield* assertPublicOtaCertificatePem(publicPem), `${publicPem}\n`);
+
+        const privateKeyErr = yield* Effect.flip(
+          assertPublicOtaCertificatePem(
+            "-----BEGIN PRIVATE KEY-----\nSECRET\n-----END PRIVATE KEY-----",
+          ),
+        );
+        assert.strictEqual(privateKeyErr.code, "OtaVerificationFailed");
+
+        yield* verifyIosExpoPlistJson(
+          JSON.stringify({
+            EXUpdatesEnabled: true,
+            EXUpdatesURL: DEFAULT_MOBILE_OTA_URL,
+            EXUpdatesCodeSigningCertificate: publicPem,
+          }),
+          DEFAULT_MOBILE_OTA_URL,
+        );
+        const disabledIos = yield* Effect.flip(
+          verifyIosExpoPlistJson(
+            JSON.stringify({
+              EXUpdatesEnabled: false,
+              EXUpdatesURL: DEFAULT_MOBILE_OTA_URL,
+              EXUpdatesCodeSigningCertificate: publicPem,
+            }),
+            DEFAULT_MOBILE_OTA_URL,
+          ),
+        );
+        assert.strictEqual(disabledIos.code, "OtaVerificationFailed");
+
+        const missingCertIos = yield* Effect.flip(
+          verifyIosExpoPlistJson(
+            JSON.stringify({
+              EXUpdatesEnabled: 1,
+              EXUpdatesURL: DEFAULT_MOBILE_OTA_URL,
+              EXUpdatesCodeSigningCertificate: "",
+            }),
+            DEFAULT_MOBILE_OTA_URL,
+          ),
+        );
+        assert.strictEqual(missingCertIos.code, "OtaVerificationFailed");
+
+        const validAndroidManifest = `
+        <manifest>
+          <application>
+            <meta-data android:name="expo.modules.updates.ENABLED" android:value="true"/>
+            <meta-data android:name="expo.modules.updates.EXPO_UPDATE_URL" android:value="${DEFAULT_MOBILE_OTA_URL}"/>
+            <meta-data android:name="expo.modules.updates.CODE_SIGNING_CERTIFICATE" android:value="${publicPem}"/>
+          </application>
+        </manifest>
+      `;
+        yield* verifyAndroidManifestXml(validAndroidManifest, DEFAULT_MOBILE_OTA_URL);
+
+        const disabledAndroid = yield* Effect.flip(
+          verifyAndroidManifestXml(
+            validAndroidManifest.replace('android:value="true"', 'android:value="false"'),
+            DEFAULT_MOBILE_OTA_URL,
+          ),
+        );
+        assert.strictEqual(disabledAndroid.code, "OtaVerificationFailed");
       }),
   );
 });

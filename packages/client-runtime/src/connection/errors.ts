@@ -1,6 +1,7 @@
 import type { ClientConnectionMethod, EnvironmentId } from "@t3tools/contracts";
 import type { RelayProtectedError } from "@t3tools/contracts/relay";
 import type { ManagedRelayClientError } from "../relay/managedRelay.ts";
+import { E2eeError } from "@t3tools/shared/e2ee/protocol";
 import { msg } from "gt-i18n";
 import { dpopFailureText, relayProtectedErrorText } from "../relay/errorPresentation.ts";
 import type { RemoteEnvironmentAuthError } from "../authorization/remote.ts";
@@ -227,6 +228,19 @@ export function mapManagedRelayError(error: ManagedRelayClientError): Connection
   }
 }
 
+const hasE2eeUnknownDeviceError = (cause: unknown, depth = 0): boolean => {
+  if (depth > 5 || cause === null || cause === undefined) return false;
+  if (cause instanceof E2eeError && cause.code === "unknown_device") return true;
+  if (typeof cause === "object") {
+    const record = cause as { readonly cause?: unknown; readonly reason?: unknown };
+    return (
+      hasE2eeUnknownDeviceError(record.cause, depth + 1) ||
+      hasE2eeUnknownDeviceError(record.reason, depth + 1)
+    );
+  }
+  return false;
+};
+
 export function mapRemoteEnvironmentError(
   error: RemoteEnvironmentAuthError,
   connectionMethod: ClientConnectionMethod = "direct",
@@ -288,6 +302,14 @@ export function mapRemoteEnvironmentError(
         via,
       });
     case "RemoteEnvironmentAuthFetchError":
+      if (hasE2eeUnknownDeviceError(error.cause)) {
+        return new ConnectionBlockedError({
+          reason: "authentication",
+          detail: "End-to-end encryption device key was revoked. Pair this device again.",
+          hop: "device",
+          via,
+        });
+      }
       return new ConnectionTransientError({
         reason: "network",
         ...withNetworkHint(error),

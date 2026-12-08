@@ -35,7 +35,7 @@ export type DirectPushRegisterLiveActivityInput = typeof DirectPushRegisterLiveA
 
 export const DirectPushLiveActivityGatewayConfig = Schema.Struct({
   liveActivityDevicesUrl: TrimmedNonEmptyString.check(Schema.isMaxLength(2_000)),
-  bearerToken: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
+  bearerToken: TrimmedNonEmptyString.check(Schema.isMaxLength(1_024)),
 });
 export type DirectPushLiveActivityGatewayConfig = typeof DirectPushLiveActivityGatewayConfig.Type;
 

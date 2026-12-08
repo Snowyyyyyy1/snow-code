@@ -33,9 +33,15 @@ import * as Option from "effect/Option";
 import * as Socket from "effect/socket/Socket";
 import { describe, expect } from "vite-plus/test";
 
+import { mapRemoteEnvironmentError } from "../connection/errors.ts";
+import { RemoteEnvironmentAuthFetchError } from "../rpc/http.ts";
 import { createE2eeFetch } from "./e2eeFetch.ts";
 import { performClientE2eeHandshake } from "./e2eeHandshake.ts";
-import { E2eeClientKeyStore, layerMemoryE2eeKeyStore } from "./e2eeKeyStore.ts";
+import {
+  E2EE_WS_REVOKED_CLOSE_CODE,
+  E2eeClientKeyStore,
+  layerMemoryE2eeKeyStore,
+} from "./e2eeKeyStore.ts";
 import { withClientE2eeSocket } from "./e2eeSocket.ts";
 
 describe("client-runtime E2EE layer", () => {
@@ -377,6 +383,108 @@ describe("client-runtime E2EE layer", () => {
           expect(err.code).toBe("unknown_device");
           expect(baseFetchCalled).toBe(false);
         }),
+    );
+
+    it.effect(
+      "evicts local device key and maps to ConnectionBlockedError on outer HTTP 401 unknown_device",
+      () =>
+        Effect.gen(function* () {
+          const store = yield* E2eeClientKeyStore;
+          const origin = "https://revoked-http.example.test";
+          const environmentId = "env-revoked-http";
+          const key = {
+            environmentId,
+            deviceKey: new Uint8Array(32).fill(7),
+            deviceKeyId: new Uint8Array(16).fill(8),
+            deviceKeyIdB64u: toBase64Url(new Uint8Array(16).fill(8)),
+          };
+          yield* store.save(key);
+          yield* store.bindOrigin(origin, environmentId);
+
+          let callbackOrigin: string | undefined;
+          const wrapped = createE2eeFetch(
+            async () =>
+              new Response(JSON.stringify({ code: "unknown_device", message: "Revoked" }), {
+                status: 401,
+                headers: { "content-type": "application/json" },
+              }),
+            {
+              resolveKey: store.resolveByOrigin,
+              isOriginBound: store.isOriginBound,
+              onDeviceKeyRevoked: (revokedOrigin) => {
+                callbackOrigin = revokedOrigin;
+              },
+            },
+          );
+
+          const err = yield* Effect.promise(() =>
+            wrapped(`${origin}/api/auth/session`).then(
+              () => null,
+              (cause: unknown) => cause,
+            ),
+          );
+
+          expect(err).toBeInstanceOf(E2eeError);
+          expect((err as E2eeError).code).toBe("unknown_device");
+          expect(callbackOrigin).toBe(origin);
+          expect(Option.isNone(yield* store.get(environmentId))).toBe(true);
+          expect(store.isOriginBound(origin)).toBe(true);
+
+          const mapped = mapRemoteEnvironmentError(
+            new RemoteEnvironmentAuthFetchError({ message: "fetch failed", cause: err }),
+          );
+          expect(mapped._tag).toBe("ConnectionBlockedError");
+          expect(mapped.reason).toBe("authentication");
+        }),
+    );
+
+    it.effect("evicts local device key when client E2EE WebSocket closes with code 4410", () =>
+      Effect.gen(function* () {
+        const store = yield* E2eeClientKeyStore;
+        const environmentId = "env-revoked-ws";
+        const key = {
+          environmentId,
+          deviceKey: new Uint8Array(32).fill(3),
+          deviceKeyId: new Uint8Array(16).fill(6),
+          deviceKeyIdB64u: toBase64Url(new Uint8Array(16).fill(6)),
+        };
+        yield* store.save(key);
+        yield* store.bindOrigin("https://revoked-ws.example.test", environmentId);
+
+        const mockWireSocket = Socket.make({
+          reader: Effect.succeed({
+            upgrade: () => Effect.void,
+            pull: Effect.fail(
+              new Socket.SocketError({
+                reason: new Socket.SocketCloseError({
+                  code: E2EE_WS_REVOKED_CLOSE_CODE,
+                  closeReason: "e2ee_device_revoked",
+                }),
+              }),
+            ),
+          }),
+          writer: Effect.succeed({
+            write: () => Effect.void,
+            writeAll: () => Effect.void,
+          }),
+        });
+
+        let revokedNotified = false;
+        const socket = withClientE2eeSocket(mockWireSocket, {
+          key,
+          onDeviceKeyRevoked: () => {
+            revokedNotified = true;
+          },
+        });
+        const reader = yield* socket.reader;
+        const closeErr = yield* reader.pull.pipe(Effect.flip);
+        expect(closeErr.reason._tag).toBe("SocketCloseError");
+        if (closeErr.reason._tag === "SocketCloseError") {
+          expect(closeErr.reason.code).toBe(4410);
+        }
+        expect(revokedNotified).toBe(true);
+        expect(Option.isNone(yield* store.get(environmentId))).toBe(true);
+      }),
     );
   });
 });

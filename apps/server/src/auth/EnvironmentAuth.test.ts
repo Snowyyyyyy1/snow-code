@@ -5,6 +5,7 @@ import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -12,6 +13,7 @@ import * as ServerConfig from "../config.ts";
 import { makeDpopKey } from "./dpop.testkit.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as E2eeKeyStore from "../e2ee/E2eeKeyStore.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import * as PairingGrantStore from "./PairingGrantStore.ts";
 
@@ -1041,6 +1043,81 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       }).pipe(
         Effect.provide(layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" })),
       ),
+    );
+
+    it.effect(
+      "cascades E2EE key and pairing secret revocation across revokeSession, revokeOtherClientSessions, revokeConnectDevice, and revokePairingLink",
+      () =>
+        Effect.gen(function* () {
+          const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+          const sessions = yield* SessionStore.SessionStore;
+          const e2eeKeys = yield* E2eeKeyStore.E2eeKeyStore;
+
+          const makeKeyId = (byte: number) => Buffer.alloc(16, byte).toString("base64url");
+          const makeKey = (byte: number) => new Uint8Array(32).fill(byte);
+
+          // 1. revokePairingLink deletes the unused E2EE pairing secret.
+          const link = yield* serverAuth.createPairingLink({ label: "Revoke me" });
+          expect(link.e2eePairingSecret).toBeTypeOf("string");
+          expect(yield* serverAuth.revokePairingLink(link.id)).toBe(true);
+          expect(Option.isNone(yield* e2eeKeys.consumePairingSecret(link.credential))).toBe(true);
+
+          // 2. revokeSession deletes the E2EE device key bound to that session.
+          const s1 = yield* serverAuth.issueSession({ label: "Device 1" });
+          const k1 = makeKeyId(1);
+          yield* e2eeKeys.saveDeviceKey({
+            deviceKeyId: k1,
+            deviceKey: makeKey(1),
+            sessionId: s1.sessionId,
+          });
+          expect(yield* serverAuth.revokeSession(s1.sessionId)).toBe(true);
+          expect(Option.isNone(yield* e2eeKeys.getDeviceKey(k1))).toBe(true);
+
+          // 3. revokeConnectDevice deletes E2EE device keys bound to that DPoP proof key's sessions.
+          const dpopKey = makeDpopKey();
+          const connectCred = yield* serverAuth.issueConnectCredential({
+            proofKeyThumbprint: dpopKey.thumbprint,
+            requireApproval: false,
+          });
+          const connectToken = yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
+            connectCred.credential,
+            undefined,
+            requestMetadata,
+            { proofKeyThumbprint: dpopKey.thumbprint },
+          );
+          const connectSession = yield* sessions.verify(connectToken.access_token);
+          const kConnect = makeKeyId(2);
+          yield* e2eeKeys.saveDeviceKey({
+            deviceKeyId: kConnect,
+            deviceKey: makeKey(2),
+            sessionId: connectSession.sessionId,
+          });
+          expect(yield* serverAuth.revokeConnectDevice(dpopKey.thumbprint)).toBe(true);
+          expect(Option.isNone(yield* e2eeKeys.getDeviceKey(kConnect))).toBe(true);
+
+          // 4. revokeOtherClientSessions preserves only the caller's E2EE device key.
+          const keepSession = yield* serverAuth.issueSession({ label: "Current" });
+          const otherSession = yield* serverAuth.issueSession({ label: "Other" });
+          const kKeep = makeKeyId(3);
+          const kOther = makeKeyId(4);
+          yield* e2eeKeys.saveDeviceKey({
+            deviceKeyId: kKeep,
+            deviceKey: makeKey(3),
+            sessionId: keepSession.sessionId,
+          });
+          yield* e2eeKeys.saveDeviceKey({
+            deviceKeyId: kOther,
+            deviceKey: makeKey(4),
+            sessionId: otherSession.sessionId,
+          });
+          expect(yield* serverAuth.revokeOtherClientSessions(keepSession.sessionId)).toBe(1);
+          expect(Option.isSome(yield* e2eeKeys.getDeviceKey(kKeep))).toBe(true);
+          expect(Option.isNone(yield* e2eeKeys.getDeviceKey(kOther))).toBe(true);
+        }).pipe(
+          Effect.provide(
+            layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" }),
+          ),
+        ),
     );
   },
 );

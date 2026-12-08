@@ -79,7 +79,27 @@ describe("buildBotIdentity", () => {
 
     const withIndex = buildBotIdentity(bot, { memoryIndex: "- likes tea" });
     assert.include(withIndex, "<memory_index>\n- likes tea\n</memory_index>");
-    assert.isTrue(withIndex.endsWith("</snow_bot_identity>"));
+    assert.isTrue(
+      withIndex.endsWith("<memory_index>\n- likes tea\n</memory_index>\n\n</snow_bot_identity>"),
+    );
+
+    // Stable sections (<persona>, <rules>, <recall_rules>, <working_rules>, <work_style>) must precede volatile <memory_index>
+    // so writing memories preserves the entire static prompt cache prefix.
+    const mainThreadId = ThreadId.make("main-cache-thread");
+    const mainBot: Bot = { ...bot, mainThreadId };
+    const beforeMemory = buildBotIdentity(mainBot, {
+      threadId: mainThreadId,
+      memoryIndex: "- [user/a] first",
+    });
+    const afterMemory = buildBotIdentity(mainBot, {
+      threadId: mainThreadId,
+      memoryIndex: "- [user/a] first\n- [user/b] second",
+    });
+    const workStyleIdx = afterMemory.indexOf("<work_style>");
+    const memoryIdx = afterMemory.indexOf("<memory_index>");
+    assert.isAbove(workStyleIdx, -1);
+    assert.isAbove(memoryIdx, workStyleIdx);
+    assert.equal(beforeMemory.slice(0, memoryIdx), afterMemory.slice(0, memoryIdx));
   });
 
   it("tells every bot how to recall and to acknowledge long tasks, the same text for every bot", () => {

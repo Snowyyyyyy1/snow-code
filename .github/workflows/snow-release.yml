@@ -570,6 +570,9 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
       T3CODE_MOBILE_VERSION: ${{ needs.version.outputs.version }}
+      T3CODE_MOBILE_OTA_URL: ${{ vars.T3CODE_MOBILE_OTA_URL || 'https://ota.snw.moe/prod/manifest' }}
+      T3CODE_MOBILE_OTA_CHANNEL: ${{ vars.T3CODE_MOBILE_OTA_CHANNEL || 'prod' }}
+      T3CODE_MOBILE_OTA_CODE_SIGNING_KEY_ID: ${{ vars.T3CODE_MOBILE_OTA_CODE_SIGNING_KEY_ID || 'main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -689,6 +692,27 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SNOW_SCCACHE_SECRET_ACCESS_KEY }}
         run: apps/mobile/modules/t3-iroh/scripts/build-iroh.sh android
 
+      - name: Configure OTA public signing certificate
+        env:
+          OTA_CERT_PEM: ${{ vars.T3CODE_MOBILE_OTA_CODE_SIGNING_CERT_PEM || secrets.T3CODE_MOBILE_OTA_CODE_SIGNING_CERT_PEM }}
+        run: |
+          set -euo pipefail
+          if [ -z "${OTA_CERT_PEM:-}" ]; then
+            echo "::error::T3CODE_MOBILE_OTA_CODE_SIGNING_CERT_PEM is not configured (set the public X.509 PEM certificate in repository variables or secrets)."
+            exit 1
+          fi
+          if grep -q "PRIVATE KEY" <<<"$OTA_CERT_PEM"; then
+            echo "::error::Refusing to embed a private key as T3CODE_MOBILE_OTA_CODE_SIGNING_CERTIFICATE; provide the public X.509 certificate only."
+            exit 1
+          fi
+          if ! grep -q "BEGIN CERTIFICATE" <<<"$OTA_CERT_PEM"; then
+            echo "::error::T3CODE_MOBILE_OTA_CODE_SIGNING_CERT_PEM must be a PEM-encoded X.509 certificate."
+            exit 1
+          fi
+          cert_path="$RUNNER_TEMP/snow-ota-public.pem"
+          printf '%s\n' "$OTA_CERT_PEM" > "$cert_path"
+          echo "T3CODE_MOBILE_OTA_CODE_SIGNING_CERTIFICATE=$cert_path" >> "$GITHUB_ENV"
+
       - name: Generate the Android project
         working-directory: apps/mobile
         run: node_modules/.bin/expo prebuild --clean --platform android --no-install
@@ -764,6 +788,47 @@ jobs:
           path: ~/.gradle/caches/build-cache-1
           key: ${{ steps.gradle_build_cache.outputs.cache-primary-key }}
 
+      - name: Verify Android OTA configuration
+        run: |
+          set -euo pipefail
+          manifest="apps/mobile/android/app/src/main/AndroidManifest.xml"
+          apk="apps/mobile/android/app/build/outputs/apk/release/app-release.apk"
+          node -e '
+            const fs = require("node:fs");
+            const xml = fs.readFileSync(process.argv[1], "utf8");
+            const expectedUrl = process.argv[2];
+            const meta = (name) => {
+              const re = new RegExp(`<meta-data[^>]*android:name="${name.replaceAll(".", "\\.")}"[^>]*>`, "g");
+              const tag = re.exec(xml)?.[0];
+              if (!tag) return null;
+              return /android:value="([^"]*)"/.exec(tag)?.[1] ?? null;
+            };
+            const enabled = meta("expo.modules.updates.ENABLED");
+            const url = meta("expo.modules.updates.EXPO_UPDATE_URL");
+            const cert = meta("expo.modules.updates.CODE_SIGNING_CERTIFICATE");
+            if (enabled !== "true") {
+              console.error(`::error::Android OTA assertion failed: expo.modules.updates.ENABLED=${JSON.stringify(enabled)} (expected "true").`);
+              process.exit(1);
+            }
+            if (!url || url !== expectedUrl) {
+              console.error(`::error::Android OTA assertion failed: expo.modules.updates.EXPO_UPDATE_URL=${JSON.stringify(url)} (expected ${JSON.stringify(expectedUrl)}).`);
+              process.exit(1);
+            }
+            if (!cert || !cert.includes("BEGIN CERTIFICATE")) {
+              console.error("::error::Android OTA assertion failed: expo.modules.updates.CODE_SIGNING_CERTIFICATE is missing or empty.");
+              process.exit(1);
+            }
+            console.log("Android OTA manifest verified:", { enabled, url, certLength: cert.length });
+          ' "$manifest" "$T3CODE_MOBILE_OTA_URL"
+          aapt2="$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -1 || true)"
+          if [ -n "$aapt2" ]; then
+            tree="$("$aapt2" dump xmltree "$apk" --file AndroidManifest.xml)"
+            if ! grep -A 3 'expo\.modules\.updates\.ENABLED' <<<"$tree" | grep -qE '0xffffffff|true'; then
+              echo "::error::Android APK binary AndroidManifest.xml does not have expo.modules.updates.ENABLED=true."
+              exit 1
+            fi
+          fi
+
       - name: Verify APK signature
         run: |
           version="$VERSION"
@@ -799,6 +864,9 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
       T3CODE_MOBILE_VERSION: ${{ needs.version.outputs.version }}
+      T3CODE_MOBILE_OTA_URL: ${{ vars.T3CODE_MOBILE_OTA_URL || 'https://ota.snw.moe/prod/manifest' }}
+      T3CODE_MOBILE_OTA_CHANNEL: ${{ vars.T3CODE_MOBILE_OTA_CHANNEL || 'prod' }}
+      T3CODE_MOBILE_OTA_CODE_SIGNING_KEY_ID: ${{ vars.T3CODE_MOBILE_OTA_CODE_SIGNING_KEY_ID || 'main' }}
     runs-on: macos-26
     timeout-minutes: 120
     steps:
@@ -862,6 +930,27 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.SNOW_SCCACHE_SECRET_ACCESS_KEY }}
         run: apps/mobile/modules/t3-iroh/scripts/build-iroh.sh ios-device
 
+      - name: Configure OTA public signing certificate
+        env:
+          OTA_CERT_PEM: ${{ vars.T3CODE_MOBILE_OTA_CODE_SIGNING_CERT_PEM || secrets.T3CODE_MOBILE_OTA_CODE_SIGNING_CERT_PEM }}
+        run: |
+          set -euo pipefail
+          if [ -z "${OTA_CERT_PEM:-}" ]; then
+            echo "::error::T3CODE_MOBILE_OTA_CODE_SIGNING_CERT_PEM is not configured (set the public X.509 PEM certificate in repository variables or secrets)."
+            exit 1
+          fi
+          if grep -q "PRIVATE KEY" <<<"$OTA_CERT_PEM"; then
+            echo "::error::Refusing to embed a private key as T3CODE_MOBILE_OTA_CODE_SIGNING_CERTIFICATE; provide the public X.509 certificate only."
+            exit 1
+          fi
+          if ! grep -q "BEGIN CERTIFICATE" <<<"$OTA_CERT_PEM"; then
+            echo "::error::T3CODE_MOBILE_OTA_CODE_SIGNING_CERT_PEM must be a PEM-encoded X.509 certificate."
+            exit 1
+          fi
+          cert_path="$RUNNER_TEMP/snow-ota-public.pem"
+          printf '%s\n' "$OTA_CERT_PEM" > "$cert_path"
+          echo "T3CODE_MOBILE_OTA_CODE_SIGNING_CERTIFICATE=$cert_path" >> "$GITHUB_ENV"
+
       - name: Generate the iOS project
         working-directory: apps/mobile
         run: |
@@ -914,6 +1003,41 @@ jobs:
           mkdir -p "$stage/Payload" "$GITHUB_WORKSPACE/out"
           cp -R "$app" "$stage/Payload/"
           (cd "$stage" && zip -qry "$GITHUB_WORKSPACE/out/snow-code-$VERSION-ios-unsigned.ipa" Payload)
+
+      - name: Verify iOS OTA Expo.plist
+        run: |
+          set -euo pipefail
+          ipa="$GITHUB_WORKSPACE/out/snow-code-$VERSION-ios-unsigned.ipa"
+          verify_dir="$(mktemp -d "$RUNNER_TEMP/ipa-ota-verify.XXXXXXXX")"
+          trap 'rm -rf "$verify_dir"' EXIT
+          unzip -q "$ipa" 'Payload/*.app/Expo.plist' -d "$verify_dir"
+          plist="$(ls "$verify_dir"/Payload/*.app/Expo.plist | head -1)"
+          if [ -z "$plist" ] || [ ! -f "$plist" ]; then
+            echo "::error::iOS OTA assertion failed: Expo.plist not found inside $ipa."
+            exit 1
+          fi
+          plutil -convert json -o "$verify_dir/Expo.json" "$plist"
+          node -e '
+            const fs = require("node:fs");
+            const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            const expectedUrl = process.argv[2];
+            const enabled = data.EXUpdatesEnabled;
+            const url = data.EXUpdatesURL;
+            const cert = data.EXUpdatesCodeSigningCertificate;
+            if (enabled !== true && enabled !== 1) {
+              console.error(`::error::iOS OTA assertion failed: EXUpdatesEnabled=${JSON.stringify(enabled)} (expected 1/true).`);
+              process.exit(1);
+            }
+            if (typeof url !== "string" || url.trim() === "" || url !== expectedUrl) {
+              console.error(`::error::iOS OTA assertion failed: EXUpdatesURL=${JSON.stringify(url)} (expected ${JSON.stringify(expectedUrl)}).`);
+              process.exit(1);
+            }
+            if (typeof cert !== "string" || !cert.includes("BEGIN CERTIFICATE")) {
+              console.error("::error::iOS OTA assertion failed: EXUpdatesCodeSigningCertificate is missing or empty.");
+              process.exit(1);
+            }
+            console.log("iOS OTA Expo.plist verified:", { enabled, url, certLength: cert.length });
+          ' "$verify_dir/Expo.json" "$T3CODE_MOBILE_OTA_URL"
 
       - name: Save Xcode compilation cache
         if: env.SAVE_CACHES == 'true' && steps.xcas.outputs.cache-hit != 'true'
