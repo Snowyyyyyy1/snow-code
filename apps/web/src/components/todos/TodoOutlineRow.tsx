@@ -7,9 +7,11 @@ import {
   BellIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  CheckCircle2Icon,
+  CircleIcon,
+  CopyIcon,
   CornerDownRightIcon,
   EllipsisIcon,
-  GripVerticalIcon,
   LinkIcon,
   Maximize2Icon,
   MessageSquarePlusIcon,
@@ -22,6 +24,7 @@ import {
   useState,
   type ClipboardEvent,
   type KeyboardEvent,
+  memo,
   type MouseEvent,
   type ReactNode,
 } from "react";
@@ -31,7 +34,14 @@ import { cn, isMacPlatform } from "~/lib/utils";
 import { ensureLocalApi } from "~/localApi";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
+import {
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuShortcut,
+  MenuTrigger,
+} from "~/components/ui/menu";
 import { useQuietThreadShell } from "~/state/entities";
 import { todoEnvironment } from "~/state/todos";
 
@@ -199,7 +209,7 @@ function renderTextWithLinks(text: string, keyPrefix: string) {
   return parts;
 }
 
-export function TodoOutlineRow(props: {
+function TodoOutlineRowImpl(props: {
   readonly row: OutlineRow;
   readonly today: string;
   readonly now: string;
@@ -209,6 +219,9 @@ export function TodoOutlineRow(props: {
   readonly focus: TodoFocusRequest | null;
   readonly selected: boolean;
   readonly highlighted?: boolean;
+  readonly virtualized?: boolean;
+  readonly joinsPrevious?: boolean;
+  readonly joinsNext?: boolean;
   readonly onActivate: (row: OutlineRow, caret: TodoCaretTarget) => void;
   readonly onDeactivate: (key: string) => void;
   readonly onStartDragSelect: (
@@ -227,6 +240,8 @@ export function TodoOutlineRow(props: {
   ) => void;
   readonly onAddChild: (row: OutlineRow, text: string) => void;
   readonly onCopyItemLink: (row: OutlineRow) => void;
+  readonly onCopyItem: (row: OutlineRow) => void;
+  readonly onMakePlain: (row: OutlineRow) => void;
   /** The picked thread replaces `@query` inline; caret lands right after the inserted chip. */
   readonly onMentionPick: (
     row: OutlineRow,
@@ -248,6 +263,8 @@ export function TodoOutlineRow(props: {
   readonly onZoom: (row: OutlineRow) => void;
   /** Shift-click extends the block selection to this row. */
   readonly onSelectTo: (row: OutlineRow) => void;
+  /** Shift-arrow past this row's edge grows the block selection one row upward or downward. */
+  readonly onExtendSelection: (row: OutlineRow, direction: "up" | "down") => void;
   readonly onTextCommit: (row: OutlineRow, text: string) => void;
   readonly onToggleComplete: (row: OutlineRow) => void;
   readonly onToggleCollapsed: (key: string, collapsed: boolean) => void;
@@ -261,11 +278,18 @@ export function TodoOutlineRow(props: {
   const editableRef = useRef<HTMLSpanElement | null>(null);
   const isComposingRef = useRef(false);
   const draftRef = useRef<string | null>(null);
+  const draftUndoRef = useRef<ReadonlyArray<{ readonly text: string; readonly caret: number }>>([]);
+  const draftRedoRef = useRef<ReadonlyArray<{ readonly text: string; readonly caret: number }>>([]);
+  const lastDraftInputAtRef = useRef(0);
   const [draft, setDraft] = useState<string | null>(null);
   const [chipHosts, setChipHosts] = useState<ReadonlyArray<InlineMentionHost>>([]);
   const [mention, setMention] = useState<TodoMentionQuery | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
   const [selectedLegacyMentionIndex, setSelectedLegacyMentionIndex] = useState<number | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuAnchor, setMenuAnchor] = useState<{ getBoundingClientRect: () => DOMRect } | null>(
+    null,
+  );
   const canEdit = useAtomValue(todoEnvironment.upsert.permissionAtom(row.environmentId));
   const completed = row.todo.completedAt !== null;
   const threadShell = useQuietThreadShell(
@@ -322,6 +346,9 @@ export function TodoOutlineRow(props: {
   const saveDraft = () => {
     const pending = draftRef.current;
     draftRef.current = null;
+    draftUndoRef.current = [];
+    draftRedoRef.current = [];
+    lastDraftInputAtRef.current = 0;
     setDraft(null);
     if (pending !== null && pending !== row.todo.text) {
       props.onTextCommit(row, pending);
@@ -412,6 +439,18 @@ export function TodoOutlineRow(props: {
     const sel = getSelectionOffsets(editable);
     const editorCaret = sel?.start ?? todoEditorLength(next);
     const rawCaret = todoEditorOffsetToRawOffset(next, editorCaret);
+    const previous = draftRef.current ?? row.todo.text;
+    if (next !== previous) {
+      // oxlint-disable-next-line react/purity -- typing undo groups use wall-clock idle time in the input event path.
+      const now = Date.now();
+      if (now - lastDraftInputAtRef.current > 1000) {
+        draftUndoRef.current = [...draftUndoRef.current, { text: previous, caret: rawCaret }].slice(
+          -100,
+        );
+      }
+      lastDraftInputAtRef.current = now;
+      draftRedoRef.current = [];
+    }
     setDraftValue(next);
     setSelectedLegacyMentionIndex(null);
     props.onClearGoalX();
@@ -516,19 +555,50 @@ export function TodoOutlineRow(props: {
 
     if (mod && !event.altKey && (letter === "z" || (letter === "y" && !mac))) {
       event.preventDefault();
-      // Unsaved typing is undone first, as one step; after that the outline's history runs.
+      const redoing = letter === "y" || event.shiftKey;
       const pending = draftRef.current;
-      if (pending !== null && pending !== row.todo.text && letter === "z" && !event.shiftKey) {
-        setDraftValue(null);
-        const nextHosts = syncEditableDom(editable, row.todo.text);
+      const restoreDraft = (snapshot: { readonly text: string; readonly caret: number }) => {
+        draftRef.current = snapshot.text;
+        setDraft(snapshot.text);
+        const nextHosts = syncEditableDom(editable, snapshot.text);
         updateChipHosts(nextHosts);
         syncActiveLinkHighlights(editable);
-        setCaretOffset(editable, todoEditorLength(row.todo.text));
+        setCaretOffset(
+          editable,
+          Math.min(
+            todoRawOffsetToEditorOffset(snapshot.text, snapshot.caret),
+            todoEditorLength(snapshot.text),
+          ),
+        );
         setMention(null);
+      };
+      if (redoing) {
+        const snapshot = draftRedoRef.current.at(-1);
+        if (snapshot !== undefined && pending !== null) {
+          draftRedoRef.current = draftRedoRef.current.slice(0, -1);
+          draftUndoRef.current = [
+            ...draftUndoRef.current,
+            { text: pending, caret: getSelectionOffsets(editable)?.start ?? 0 },
+          ].slice(-100);
+          restoreDraft(snapshot);
+          return;
+        }
+      } else if (pending !== null && pending !== row.todo.text) {
+        const snapshot = draftUndoRef.current.at(-1);
+        draftRedoRef.current = [
+          ...draftRedoRef.current,
+          { text: pending, caret: getSelectionOffsets(editable)?.start ?? 0 },
+        ].slice(-100);
+        if (snapshot !== undefined) {
+          draftUndoRef.current = draftUndoRef.current.slice(0, -1);
+          restoreDraft(snapshot);
+        } else {
+          restoreDraft({ text: row.todo.text, caret: todoEditorLength(row.todo.text) });
+        }
         return;
       }
       saveDraft();
-      props.onHistory(letter === "y" || event.shiftKey ? "redo" : "undo");
+      props.onHistory(redoing ? "redo" : "undo");
       return;
     }
 
@@ -568,6 +638,29 @@ export function TodoOutlineRow(props: {
 
     const caretAtStart = sel.collapsed && sel.start === 0;
     const caretAtEnd = sel.collapsed && sel.end === totalEditorLen;
+
+    if (mod && !event.altKey && !event.shiftKey && letter === "a") {
+      if (sel.start === 0 && sel.end === totalEditorLen) {
+        event.preventDefault();
+        saveDraft();
+        props.onSelectTo(row);
+        return;
+      }
+      return;
+    }
+
+    if (!mod && !event.altKey && event.shiftKey && event.key === "ArrowUp" && caretAtStart) {
+      event.preventDefault();
+      saveDraft();
+      props.onExtendSelection(row, "up");
+      return;
+    }
+    if (!mod && !event.altKey && event.shiftKey && event.key === "ArrowDown" && caretAtEnd) {
+      event.preventDefault();
+      saveDraft();
+      props.onExtendSelection(row, "down");
+      return;
+    }
 
     if (
       event.key === "ArrowRight" &&
@@ -758,17 +851,35 @@ export function TodoOutlineRow(props: {
   return (
     <li
       ref={setNodeRef}
-      style={{ transform: CSS.Translate.toString(transform), transition }}
+      style={{
+        transform: CSS.Translate.toString(transform),
+        transition,
+        ...(props.virtualized === true
+          ? { contentVisibility: "auto", containIntrinsicSize: "32px" }
+          : {}),
+      }}
+
       aria-selected={props.selected}
       data-todo-row-key={row.key}
       data-todo-active={isEditing ? "" : undefined}
       data-todo-highlighted={props.highlighted ? "" : undefined}
       className={cn(
-        "group relative flex min-h-8 items-start gap-1 rounded-md px-1.5 py-0.5 outline-none transition-colors duration-500",
+        "group relative flex min-h-8 items-start gap-1 rounded-md px-1 py-0.5 outline-none transition-colors duration-500",
+        props.joinsPrevious && "rounded-t-none",
+        props.joinsNext && "rounded-b-none",
         props.selected && "bg-primary/12 hover:bg-primary/16",
         props.highlighted && !props.selected && "bg-primary/10 ring-1 ring-primary/30",
         isDragging && "z-20 bg-background shadow-lg ring-1 ring-border",
       )}
+      onContextMenu={(event) => {
+        if (!canEdit) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const x = event.clientX;
+        const y = event.clientY;
+        setMenuAnchor({ getBoundingClientRect: () => new DOMRect(x, y, 0, 0) });
+        setMenuOpen(true);
+      }}
       onMouseDown={(event) => {
         if (event.shiftKey) {
           event.preventDefault();
@@ -793,68 +904,63 @@ export function TodoOutlineRow(props: {
           key={level}
           aria-hidden
           className="pointer-events-none absolute inset-y-0 w-px bg-border/70"
-          style={{ left: `calc(${level * 1.35}rem + 2.625rem)` }}
+          style={{ left: `calc(${level * 18}px + 34px)` }}
         />
       ))}
       <div
         className="flex min-w-0 flex-1 items-start"
-        style={{ paddingLeft: `${row.depth * 1.35}rem` }}
+        style={{ paddingLeft: `${row.depth * 18}px` }}
       >
-        <span className="flex h-7 shrink-0 items-center">
-          <span
-            ref={setActivatorNodeRef}
-            data-todo-drag-handle=""
-            {...attributes}
-            {...listeners}
-            aria-label={gt`Drag to-do`}
-            className="-ml-0.5 flex size-6 shrink-0 cursor-grab touch-none items-center justify-center rounded text-muted-foreground/0 transition-colors hover:text-muted-foreground focus-visible:text-muted-foreground active:cursor-grabbing group-hover:text-muted-foreground/70"
-          >
-            <GripVerticalIcon className="size-3.5" />
-          </span>
+        <span className="relative flex h-7 w-[34px] shrink-0 items-center">
           {row.visibleChildCount > 0 ? (
             <button
               type="button"
               aria-label={row.collapsed ? gt`Expand children` : gt`Collapse children`}
-              className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className={cn(
+                "absolute -left-3.5 flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground opacity-0 outline-none transition-opacity hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-hover:opacity-100",
+                row.collapsed && "opacity-100",
+              )}
               onClick={() => props.onToggleCollapsed(row.key, !row.collapsed)}
             >
               {row.collapsed ? (
-                <ChevronRightIcon className="size-3.5" />
+                <ChevronRightIcon className="size-3" />
               ) : (
-                <ChevronDownIcon className="size-3.5" />
+                <ChevronDownIcon className="size-3" />
               )}
             </button>
-          ) : (
-            <span className="size-6 shrink-0" />
-          )}
+          ) : null}
+          <button
+            ref={setActivatorNodeRef}
+            data-todo-drag-handle=""
+            {...attributes}
+            {...listeners}
+            type="button"
+            tabIndex={-1}
+            aria-label={gt`Zoom in`}
+            className="group/bullet absolute left-0 flex size-4 shrink-0 cursor-grab touch-none items-center justify-center rounded-full outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:cursor-grabbing"
+            onClick={(event) => {
+              if (isDragging) return;
+              event.stopPropagation();
+              saveDraft();
+              props.onZoom(row);
+            }}
+          >
+            <span
+              className={cn(
+                "size-1.5 rounded-full bg-muted-foreground/60 group-hover/bullet:bg-foreground",
+                value === "" && !isEditing && "opacity-0",
+              )}
+            />
+          </button>
           {row.todo.isTodo ? (
             <Checkbox
               checked={completed}
               onCheckedChange={() => props.onToggleComplete(row)}
               disabled={!canEdit}
               aria-label={completed ? gt`Reopen to-do` : gt`Complete to-do`}
-              className="mx-1"
+              className="absolute left-[18px] size-3.5"
             />
-          ) : (
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-label={gt`Zoom in`}
-              className="group/bullet mx-1 flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-full hover:bg-muted"
-              onClick={() => {
-                saveDraft();
-                props.onZoom(row);
-              }}
-            >
-              <span
-                className={cn(
-                  "size-1.5 rounded-full bg-muted-foreground/60 group-hover/bullet:bg-foreground",
-                  // An empty line shows its bullet only while it is being written.
-                  value === "" && !isEditing && "opacity-0",
-                )}
-              />
-            </button>
-          )}
+          ) : null}
         </span>
         <div className="min-w-0 flex-1">
           <div
@@ -1020,47 +1126,13 @@ export function TodoOutlineRow(props: {
                 props.onSchedule(row, patch);
               }}
             />
-            <Button
-              type="button"
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-label={gt`Zoom in`}
-              onClick={() => {
-                saveDraft();
-                props.onZoom(row);
+            <Menu
+              open={menuOpen}
+              onOpenChange={(open) => {
+                setMenuOpen(open);
+                if (!open) setMenuAnchor(null);
               }}
             >
-              <Maximize2Icon />
-            </Button>
-            {linkedThread === null ? (
-              <Button
-                type="button"
-                size="icon-xs"
-                variant="ghost-muted"
-                aria-label={gt`Turn into a thread`}
-                title={gt`Turn into a thread`}
-                onClick={() => {
-                  saveDraft();
-                  props.onConvert(row);
-                }}
-              >
-                <MessageSquarePlusIcon />
-              </Button>
-            ) : null}
-            <Button
-              type="button"
-              size="icon-xs"
-              variant="ghost-muted"
-              aria-label={gt`Delete to-do`}
-              onClick={() => {
-                const text = currentEditableText();
-                setDraftValue(null);
-                props.onCommand("delete", row.key, { text, caret: text.length });
-              }}
-            >
-              <Trash2Icon />
-            </Button>
-            <Menu>
               <MenuTrigger
                 render={
                   <Button
@@ -1074,7 +1146,50 @@ export function TodoOutlineRow(props: {
               >
                 <EllipsisIcon />
               </MenuTrigger>
-              <MenuPopup align="end">
+              <MenuPopup align="end" anchor={menuAnchor ?? undefined}>
+                <MenuItem
+                  onClick={() => {
+                    saveDraft();
+                    props.onZoom(row);
+                  }}
+                >
+                  <Maximize2Icon className="size-3.5" aria-hidden />
+                  <T>Zoom in</T>
+                  <MenuShortcut>⌘.</MenuShortcut>
+                </MenuItem>
+                <MenuItem
+                  onClick={() => {
+                    const text = currentEditableText();
+                    setDraftValue(null);
+                    props.onCommand("cycleTodo", row.key, { text, caret: text.length });
+                  }}
+                >
+                  {row.todo.isTodo ? (
+                    <CheckCircle2Icon className="size-3.5" aria-hidden />
+                  ) : (
+                    <CircleIcon className="size-3.5" aria-hidden />
+                  )}
+                  {!row.todo.isTodo ? (
+                    <T>Make to-do</T>
+                  ) : completed ? (
+                    <T>Make plain note</T>
+                  ) : (
+                    <T>Mark done</T>
+                  )}
+                  <MenuShortcut>⌘↵</MenuShortcut>
+                </MenuItem>
+                {row.todo.isTodo && !completed ? (
+                  <MenuItem
+                    onClick={() => {
+                      saveDraft();
+                      props.onMakePlain(row);
+                    }}
+                  >
+                    <CircleIcon className="size-3.5" aria-hidden />
+                    <T>Make plain note</T>
+                  </MenuItem>
+                ) : null}
+                <MenuSeparator />
                 <MenuItem
                   onClick={() => {
                     const text = currentEditableText();
@@ -1084,6 +1199,17 @@ export function TodoOutlineRow(props: {
                 >
                   <CornerDownRightIcon className="size-3.5" aria-hidden />
                   <T>Add child</T>
+                  <MenuShortcut>↵</MenuShortcut>
+                </MenuItem>
+                <MenuItem
+                  onClick={() => {
+                    saveDraft();
+                    props.onCopyItem(row);
+                  }}
+                >
+                  <CopyIcon className="size-3.5" aria-hidden />
+                  <T>Copy</T>
+                  <MenuShortcut>⌘C</MenuShortcut>
                 </MenuItem>
                 <MenuItem
                   onClick={() => {
@@ -1092,7 +1218,42 @@ export function TodoOutlineRow(props: {
                   }}
                 >
                   <LinkIcon className="size-3.5" aria-hidden />
-                  <T>Copy link to item</T>
+                  <T>Copy link</T>
+                </MenuItem>
+                {row.day === props.today ? null : (
+                  <MenuItem
+                    onClick={() => {
+                      saveDraft();
+                      props.onSchedule(row, { day: props.today });
+                    }}
+                  >
+                    <CheckCircle2Icon className="size-3.5" aria-hidden />
+                    <T>Move to today</T>
+                  </MenuItem>
+                )}
+                {linkedThread === null ? (
+                  <MenuItem
+                    onClick={() => {
+                      saveDraft();
+                      props.onConvert(row);
+                    }}
+                  >
+                    <MessageSquarePlusIcon className="size-3.5" aria-hidden />
+                    <T>Convert to thread</T>
+                  </MenuItem>
+                ) : null}
+                <MenuSeparator />
+                <MenuItem
+                  variant="destructive"
+                  onClick={() => {
+                    const text = currentEditableText();
+                    setDraftValue(null);
+                    props.onCommand("delete", row.key, { text, caret: text.length });
+                  }}
+                >
+                  <Trash2Icon className="size-3.5" aria-hidden />
+                  <T>Delete</T>
+                  <MenuShortcut>⌫</MenuShortcut>
                 </MenuItem>
               </MenuPopup>
             </Menu>
@@ -1102,3 +1263,5 @@ export function TodoOutlineRow(props: {
     </li>
   );
 }
+
+export const TodoOutlineRow = memo(TodoOutlineRowImpl);

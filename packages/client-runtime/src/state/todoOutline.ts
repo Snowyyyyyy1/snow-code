@@ -25,6 +25,8 @@ export interface OutlineRow {
   readonly environmentId: EnvironmentId;
   readonly todo: Todo;
   readonly depth: number;
+  /** The day of this row's top-level ancestor in the page stream. */
+  readonly day: IsoDate;
   /** Children in the whole list, so a parent's progress does not change with the view. */
   readonly childCount: number;
   readonly todoChildCount: number;
@@ -127,6 +129,7 @@ export function buildOutline(
         environmentId,
         todo: row.todo,
         depth: row.depth,
+        day: options.day,
         childCount: full?.childCount ?? 0,
         todoChildCount: full?.todoChildCount ?? 0,
         completedChildCount: full?.completedChildCount ?? 0,
@@ -197,6 +200,8 @@ export type OutlineCommand =
   | "expand"
   | "focusPrevious"
   | "focusNext"
+  | "focusPreviousEnd"
+  | "focusNextStart"
   | "delete";
 
 export interface OutlineKey {
@@ -228,6 +233,8 @@ export function resolveOutlineKey(input: OutlineKey): OutlineCommand | OutlineVi
   if (key === "Delete" && !mod && !shift && input.caretAtEnd === true) return "mergeDown";
   if (key === "Enter") return mod ? (shift ? null : "cycleTodo") : shift ? null : "split";
   if (key === "Tab" && !mod) return shift ? "outdent" : "indent";
+  if (key === "ArrowLeft" && !mod && !shift && input.caretAtStart) return "focusPreviousEnd";
+  if (key === "ArrowRight" && !mod && !shift && input.caretAtEnd === true) return "focusNextStart";
   if (key === "ArrowUp")
     return mod ? (shift ? "moveUp" : "collapse") : shift ? null : "focusPrevious";
   if (key === "ArrowDown")
@@ -338,6 +345,23 @@ const sameThreadIds = (left: ReadonlyArray<ThreadId>, right: ReadonlyArray<Threa
 
 const NOTHING: OutlinePlan = { changes: [], focus: null };
 
+/** The day of a row's top-level ancestor; the row's own `day` is already that day in page rows. */
+function outlineRowDay(
+  todos: ReadonlyArray<ScopedTodo>,
+  row: OutlineRow,
+  fallback: IsoDate,
+): IsoDate {
+  const own = todos.filter((scoped) => scoped.environmentId === row.environmentId);
+  const byId = new Map(own.map((scoped) => [scoped.todo.id, scoped.todo]));
+  const seen = new Set<TodoId>();
+  let current: Todo | undefined = row.todo;
+  while (current !== undefined && current.parentId !== null && !seen.has(current.id)) {
+    seen.add(current.id);
+    current = byId.get(current.parentId);
+  }
+  return current?.day ?? row.day ?? fallback;
+}
+
 /** What a command changes and where focus goes next. Pure, so each key is a table row in tests. */
 export function planOutlineCommand(
   command: OutlineCommand,
@@ -350,16 +374,51 @@ export function planOutlineCommand(
   if (row === undefined) return NOTHING;
   const { environmentId, todo } = row;
   const stay = { key: row.key, caret: "end" as const };
+  const rowDay = outlineRowDay(todos, row, context.day);
 
   switch (command) {
     case "split": {
+      if (context.text === "") {
+        // Enter first demotes an empty to-do line to a plain note.
+        if (todo.isTodo) {
+          return {
+            changes: [{ environmentId, upsert: { id: todo.id, isTodo: false } }],
+            focus: { key: row.key, caret: "start" },
+          };
+        }
+        // Enter on an empty indented tail line leaves one level instead of making empty children forever.
+        const siblings = realSiblings(todos, environmentId, todo.parentId, rowDay);
+        const parent = visibleParent(rows, index);
+        if (
+          todo.parentId !== null &&
+          parent !== undefined &&
+          parent.todo.id === todo.parentId &&
+          siblings.at(-1)?.id === todo.id
+        ) {
+          const parentSiblings = realSiblings(todos, environmentId, parent.todo.parentId, rowDay);
+          const parentAt = parentSiblings.findIndex((sibling) => sibling.id === parent.todo.id);
+          return {
+            changes: [
+              {
+                environmentId,
+                upsert: {
+                  id: todo.id,
+                  parentId: parent.todo.parentId,
+                  ...withOrderKey(keyBetween(parent.todo, parentSiblings[parentAt + 1])),
+                },
+              },
+            ],
+            focus: { key: row.key, caret: "start" },
+          };
+        }
+      }
       const id = context.newId();
       const before = context.text.slice(0, context.caret).trimEnd();
       const after = context.text.slice(context.caret).trimStart();
-      const fields = { projectId: todo.projectId, day: context.day, isTodo: todo.isTodo };
+      const fields = { projectId: todo.projectId, day: rowDay, isTodo: todo.isTodo };
       // At the start of a non-empty line the new to-do goes above, and the caret stays put.
       if (context.caret === 0 && context.text !== "") {
-        const siblings = realSiblings(todos, environmentId, todo.parentId, context.day);
+        const siblings = realSiblings(todos, environmentId, todo.parentId, rowDay);
         const at = siblings.findIndex((sibling) => sibling.id === todo.id);
         return {
           changes: [
@@ -398,7 +457,7 @@ export function planOutlineCommand(
       const afterMentionField = afterMentions.length > 0 ? { mentionThreadIds: afterMentions } : {};
       // An open parent takes the new line as its first child, as in other outliners.
       if (row.visibleChildCount > 0 && !row.collapsed) {
-        const first = realSiblings(todos, environmentId, todo.id, context.day)[0];
+        const first = realSiblings(todos, environmentId, todo.id, rowDay)[0];
         return {
           changes: [
             ...textChange,
@@ -417,7 +476,7 @@ export function planOutlineCommand(
           focus: { key: todoKey(environmentId, id), caret: "start" },
         };
       }
-      const siblings = realSiblings(todos, environmentId, todo.parentId, context.day);
+      const siblings = realSiblings(todos, environmentId, todo.parentId, rowDay);
       const at = siblings.findIndex((sibling) => sibling.id === todo.id);
       return {
         changes: [
@@ -450,7 +509,6 @@ export function planOutlineCommand(
       if (
         previous === undefined ||
         previous.environmentId !== environmentId ||
-        row.childCount > 0 ||
         context.caret !== 0
       ) {
         return NOTHING;
@@ -466,6 +524,35 @@ export function planOutlineCommand(
           ...syncTodoMentionThreadIds(context.text, todo.text, todo.mentionThreadIds),
         ]),
       ];
+      const previousIsAncestor = (() => {
+        let parentId = todo.parentId;
+        while (parentId !== null) {
+          if (parentId === previous.todo.id) return true;
+          parentId =
+            todos.find(
+              (scoped) => scoped.environmentId === environmentId && scoped.todo.id === parentId,
+            )?.todo.parentId ?? null;
+        }
+        return false;
+      })();
+      const children = realSiblings(todos, environmentId, todo.id, rowDay);
+      const childMoves: OutlineChange[] = [];
+      if (!previousIsAncestor) {
+        let lastKey =
+          realSiblings(todos, environmentId, previous.todo.id, rowDay).at(-1)?.orderKey ?? null;
+        for (const child of children) {
+          const orderKey = pinOrderKeyBetween(lastKey, null);
+          if (orderKey !== null) lastKey = orderKey;
+          childMoves.push({
+            environmentId,
+            upsert: { id: child.id, parentId: previous.todo.id, ...withOrderKey(orderKey) },
+          });
+        }
+      } else {
+        for (const child of children) {
+          childMoves.push({ environmentId, upsert: { id: child.id, parentId: todo.parentId } });
+        }
+      }
       return {
         changes: [
           {
@@ -478,9 +565,11 @@ export function planOutlineCommand(
                 : { mentionThreadIds: mergedMentions }),
             },
           },
+          ...childMoves,
           { environmentId, deleteId: todo.id },
         ],
         focus: { key: previous.key, caret: previous.todo.text.length },
+        ...(previous.collapsed ? { collapsed: { key: previous.key, value: false } } : {}),
       };
     }
     case "mergeDown": {
@@ -542,7 +631,7 @@ export function planOutlineCommand(
     case "indent": {
       const parent = previousSibling(rows, index);
       if (parent === undefined) return NOTHING;
-      const children = realSiblings(todos, environmentId, parent.todo.id, context.day);
+      const children = realSiblings(todos, environmentId, parent.todo.id, rowDay);
       return {
         changes: [
           {
@@ -561,7 +650,7 @@ export function planOutlineCommand(
     case "outdent": {
       const parent = visibleParent(rows, index);
       if (parent === undefined || parent.todo.id !== todo.parentId) return NOTHING;
-      const siblings = realSiblings(todos, environmentId, parent.todo.parentId, context.day);
+      const siblings = realSiblings(todos, environmentId, parent.todo.parentId, rowDay);
       const at = siblings.findIndex((sibling) => sibling.id === parent.todo.id);
       return {
         changes: [
@@ -582,7 +671,7 @@ export function planOutlineCommand(
       const neighbor =
         command === "moveUp" ? previousSibling(rows, index) : nextSibling(rows, index);
       if (neighbor === undefined || neighbor.todo.parentId !== todo.parentId) return NOTHING;
-      const siblings = realSiblings(todos, environmentId, todo.parentId, context.day).filter(
+      const siblings = realSiblings(todos, environmentId, todo.parentId, rowDay).filter(
         (sibling) => sibling.id !== todo.id,
       );
       const at = siblings.findIndex((sibling) => sibling.id === neighbor.todo.id);
@@ -612,6 +701,18 @@ export function planOutlineCommand(
       return target === undefined
         ? NOTHING
         : { changes: [], focus: { key: target.key, caret: "end" } };
+    }
+    case "focusPreviousEnd": {
+      const target = rows[index - 1];
+      return target === undefined
+        ? NOTHING
+        : { changes: [], focus: { key: target.key, caret: "end" } };
+    }
+    case "focusNextStart": {
+      const target = rows[index + 1];
+      return target === undefined
+        ? NOTHING
+        : { changes: [], focus: { key: target.key, caret: "start" } };
     }
   }
 }
@@ -754,16 +855,16 @@ function dropSlot(
   const above = rest[gap - 1];
   const below = rest[gap];
   const days = rootDays(groupByEnvironment(todos).get(active.environmentId) ?? []);
-  const day = days.get(active.todo.id);
-  if (day === undefined) return null;
+  const activeDay = days.get(active.todo.id);
+  if (activeDay === undefined) return null;
   for (const neighbor of [above, below]) {
-    if (
-      neighbor !== undefined &&
-      (neighbor.environmentId !== active.environmentId || days.get(neighbor.todo.id) !== day)
-    ) {
-      return null;
-    }
+    if (neighbor !== undefined && neighbor.environmentId !== active.environmentId) return null;
   }
+  // A gap may belong to another day in the continuous stream. Moving a root line there moves its day.
+  const day =
+    (above === undefined ? undefined : days.get(above.todo.id)) ??
+    (below === undefined ? undefined : days.get(below.todo.id)) ??
+    activeDay;
   const maxDepth = above === undefined ? 0 : above.collapsed ? above.depth : above.depth + 1;
   return { active, rest, gap, day, maxDepth };
 }
@@ -857,6 +958,7 @@ export function planDropAt(
     upsert: {
       id: active.todo.id,
       parentId,
+      ...(parentId === null ? { day } : {}),
       ...withOrderKey(keyBetween(prev, next)),
     },
   };

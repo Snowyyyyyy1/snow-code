@@ -299,10 +299,9 @@ async function addLine(
   text: string,
 ) {
   const count = rowEls(screen.container).length;
-  await userEvent.click(
-    (screen.getByRole as (role: string, options: { name: string }) => HTMLElement)("button", {
-      name: "Add a line",
-    }),
+  const blankArea = screen.container.querySelector<HTMLElement>("[data-todo-blank-area]")!;
+  blankArea.dispatchEvent(
+    new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }),
   );
   await vi.waitFor(() => expect(rowEls(screen.container)).toHaveLength(count + 1));
   await vi.waitFor(() => {
@@ -802,7 +801,7 @@ describe("TodosPage outline editing", () => {
 
     await userEvent.hover(contentEls(screen.container)[0]!);
     await userEvent.click(screen.getByRole("button", { name: "Row actions" }).first());
-    await userEvent.click(page.getByRole("menuitem", { name: "Add child" }));
+    await userEvent.click(page.getByRole("menuitem", { name: /Add child/ }));
 
     // Parent expands automatically and the new child is immediately active and focused.
     await vi.waitFor(() => expect(rowEls(screen.container)).toHaveLength(3));
@@ -813,7 +812,7 @@ describe("TodosPage outline editing", () => {
     // Copy link to item from the row quick menu.
     await userEvent.hover(contentEls(screen.container)[0]!);
     await userEvent.click(screen.getByRole("button", { name: "Row actions" }).first());
-    await userEvent.click(page.getByRole("menuitem", { name: "Copy link to item" }));
+    await userEvent.click(page.getByRole("menuitem", { name: /Copy link/ }));
     await vi.waitFor(() => expect(testState.copiedTexts).toHaveLength(1));
     const copiedUrl = new URL(testState.copiedTexts[0]!);
     expect(copiedUrl.pathname).toBe("/todos");
@@ -976,7 +975,7 @@ describe("TodosPage outline editing", () => {
     await vi.waitFor(() => expect(rowTexts(screen.container)).toEqual(["Plan", "A", "B"]));
   });
 
-  it("lists open to-dos from earlier days on today's page and moves one to today", async () => {
+  it("renders earlier days in the continuous stream and moves an open item to today", async () => {
     resetState([
       seedTodo("open", { text: "Call the bank" }),
       seedTodo("done", {
@@ -987,14 +986,17 @@ describe("TodosPage outline editing", () => {
     ]);
     await using screen = await render(<TodosPage />, { router: "/todos" });
 
-    const leftovers = screen.getByRole("region", { name: "Left over from earlier days" });
-    await expect.element(leftovers.getByText("Call the bank")).toBeVisible();
-    await expect.element(leftovers.getByText("Pay rent")).not.toBeInTheDocument();
-    expect(rowEls(screen.container)).toHaveLength(0);
+    await expect.element(screen.getByText("Call the bank")).toBeVisible();
+    await expect.element(screen.getByText("Pay rent")).toBeVisible();
+    expect(rowTexts(screen.container)).toEqual(["Pay rent", "Call the bank"]);
 
-    await userEvent.click(leftovers.getByRole("button", { name: "Move to today" }));
-    await vi.waitFor(() => expect(rowTexts(screen.container)).toEqual(["Call the bank"]));
-    await expect.element(leftovers).not.toBeInTheDocument();
+    await userEvent.click(
+      rowEls(screen.container)[1]!.querySelector("button[aria-label='Row actions']")!,
+    );
+    await userEvent.click(screen.getByRole("menuitem", { name: /Move to today/ }));
+    await vi.waitFor(() =>
+      expect(rowTexts(screen.container)).toEqual(["Call the bank", "Pay rent"]),
+    );
   });
 
   it("shows a reminder set in a year before 1000 instead of crashing the page", async () => {
@@ -1020,7 +1022,8 @@ describe("TodosPage outline editing", () => {
     await writeOutline(screen as never, "{Enter}Write tests{Tab}");
     await vi.waitFor(() => expect(rowEls(screen.container)).toHaveLength(2));
     await userEvent.hover(contentEls(screen.container)[0]!);
-    await userEvent.click(screen.getByRole("button", { name: "Turn into a thread" }).first());
+    await userEvent.click(screen.getByRole("button", { name: "Row actions" }).first());
+    await userEvent.click(page.getByRole("menuitem", { name: "Convert to thread", exact: true }));
 
     const dialog = page.getByRole("dialog");
     const prompt = dialog.getByRole("textbox", { name: "Prompt" });

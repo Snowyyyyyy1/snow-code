@@ -5,11 +5,13 @@ import { useEffect, useRef, useState } from "react";
 
 import { Button } from "~/components/ui/button";
 import { useRenderedAppearance } from "~/hooks/useTheme";
+import { cn } from "~/lib/utils";
 
 const X_EMBED_ORIGIN = "https://platform.twitter.com";
 const X_DEFAULT_HEIGHT = 240;
 const X_MIN_HEIGHT = 140;
 const X_MAX_HEIGHT = 900;
+const MEDIA_LAZY_ROOT_MARGIN = "200px 0px";
 
 function parseXResizeHeight(data: unknown): number | null {
   let payload: unknown = data;
@@ -33,7 +35,7 @@ function parseXResizeHeight(data: unknown): number | null {
   return Math.round(height);
 }
 
-/** Compact YouTube / X preview card rendered under a Today outline row, collapsible and safe on load failure. */
+/** Compact YouTube / X preview card rendered under a Today outline row. */
 export function TodoMediaEmbedCard(props: {
   readonly embed: TodoMediaEmbed;
   readonly onOpenExternal: (url: string) => void;
@@ -43,12 +45,16 @@ export function TodoMediaEmbedCard(props: {
   const [collapsed, setCollapsed] = useState(false);
   const [failed, setFailed] = useState(false);
   const [xHeight, setXHeight] = useState<number>(X_DEFAULT_HEIGHT);
+  const [nearViewport, setNearViewport] = useState(
+    () => typeof IntersectionObserver === "undefined",
+  );
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const cardRef = useRef<HTMLDivElement | null>(null);
 
   const isX = props.embed.kind === "x";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens to Twitter's cross-origin resize postMessage so the X embed card matches the tweet's height.
   useEffect(() => {
-    if (!isX || collapsed || failed) return;
+    if (!isX || collapsed || failed || !nearViewport) return;
     const onMessage = (event: MessageEvent) => {
       if (event.origin !== X_EMBED_ORIGIN) return;
       if (iframeRef.current !== null && event.source !== iframeRef.current.contentWindow) return;
@@ -57,38 +63,56 @@ export function TodoMediaEmbedCard(props: {
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [collapsed, failed, isX]);
+  }, [collapsed, failed, isX, nearViewport]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts expensive embed iframes only once the card approaches the viewport.
+  useEffect(() => {
+    const card = cardRef.current;
+    if (card === null || nearViewport) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setNearViewport(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: MEDIA_LAZY_ROOT_MARGIN },
+    );
+    observer.observe(card);
+    return () => observer.disconnect();
+  }, [nearViewport]);
 
   const iframeSrc = todoMediaEmbedUrl(props.embed, appearance);
   const providerLabel = props.embed.kind === "youtube" ? "YouTube" : "X";
+  const mountFrame = nearViewport && !collapsed && !failed;
 
   return (
     <div
+      ref={cardRef}
       data-todo-media-embed={props.embed.key}
       data-todo-media-kind={props.embed.kind}
       onMouseDown={(event) => event.stopPropagation()}
-      className="mt-1.5 max-w-[480px] overflow-hidden rounded-lg border border-border/70 bg-muted/25"
+      className={cn(
+        "group/media relative mt-1.5 max-w-[480px] overflow-hidden rounded-lg border border-border/60 bg-background",
+        collapsed && "w-fit border-transparent bg-transparent",
+      )}
     >
-      <div className="flex items-center gap-1.5 px-2 py-1 text-2xs text-muted-foreground">
-        <button
-          type="button"
-          aria-expanded={!collapsed}
-          aria-label={collapsed ? gt`Show preview` : gt`Hide preview`}
-          onClick={() => setCollapsed((current) => !current)}
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 text-left outline-none hover:text-foreground"
-        >
-          {collapsed ? (
-            <ChevronRightIcon className="size-3 shrink-0" aria-hidden />
-          ) : (
-            <ChevronDownIcon className="size-3 shrink-0" aria-hidden />
-          )}
-          <span className="shrink-0 font-medium text-foreground/85">{providerLabel}</span>
-          <span className="min-w-0 flex-1 truncate opacity-75">{props.embed.url}</span>
-        </button>
+      <div className="absolute right-1.5 top-1.5 z-10 flex items-center gap-0.5 rounded-md bg-background/85 p-0.5 opacity-0 shadow-sm ring-1 ring-border/60 backdrop-blur transition-opacity group-hover/media:opacity-100 group-focus-within/media:opacity-100">
         <Button
           type="button"
           size="icon-xs"
-          variant="ghost-muted"
+          variant="ghost"
+          aria-expanded={!collapsed}
+          aria-label={collapsed ? gt`Show preview` : gt`Hide preview`}
+          title={collapsed ? gt`Show preview` : gt`Hide preview`}
+          onClick={() => setCollapsed((current) => !current)}
+        >
+          {collapsed ? <ChevronRightIcon /> : <ChevronDownIcon />}
+        </Button>
+        <Button
+          type="button"
+          size="icon-xs"
+          variant="ghost"
           aria-label={gt`Open link`}
           title={gt`Open link`}
           onClick={() => props.onOpenExternal(props.embed.url)}
@@ -96,8 +120,19 @@ export function TodoMediaEmbedCard(props: {
           <ExternalLinkIcon />
         </Button>
       </div>
-      {collapsed ? null : failed ? (
-        <div className="flex items-center justify-between gap-2 border-t border-border/60 px-3 py-2 text-xs text-muted-foreground">
+      {collapsed ? (
+        <button
+          type="button"
+          aria-expanded="false"
+          aria-label={gt`Show preview`}
+          onClick={() => setCollapsed(false)}
+          className="flex h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border/60 bg-muted/40 px-2.5 text-2xs text-muted-foreground outline-none hover:bg-muted/70 hover:text-foreground"
+        >
+          <ChevronRightIcon className="size-3" aria-hidden />
+          <span className="font-medium">{providerLabel}</span>
+        </button>
+      ) : failed ? (
+        <div className="flex h-24 w-full max-w-[480px] flex-col items-center justify-center gap-2 px-3 text-xs text-muted-foreground">
           <span>
             <T>Preview unavailable.</T>
           </span>
@@ -111,35 +146,39 @@ export function TodoMediaEmbedCard(props: {
           </Button>
         </div>
       ) : props.embed.kind === "youtube" ? (
-        <div className="aspect-video w-full border-t border-border/60 bg-black/5">
-          <iframe
-            ref={iframeRef}
-            src={iframeSrc}
-            title={gt`YouTube video preview`}
-            loading="lazy"
-            referrerPolicy="strict-origin-when-cross-origin"
-            // oxlint-disable-next-line react/iframe-missing-sandbox -- cross-origin youtube-nocookie player requires its own origin alongside scripts.
-            sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-presentation"
-            allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
-            allowFullScreen
-            onError={() => setFailed(true)}
-            className="size-full border-0"
-          />
+        <div className="aspect-video w-full bg-black/5">
+          {mountFrame ? (
+            <iframe
+              ref={iframeRef}
+              src={iframeSrc}
+              title={gt`YouTube video preview`}
+              loading="lazy"
+              referrerPolicy="strict-origin-when-cross-origin"
+              // oxlint-disable-next-line react/iframe-missing-sandbox -- cross-origin youtube-nocookie player requires its own origin alongside scripts.
+              sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-presentation"
+              allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
+              allowFullScreen
+              onError={() => setFailed(true)}
+              className="size-full border-0"
+            />
+          ) : null}
         </div>
       ) : (
-        <div className="w-full border-t border-border/60" style={{ height: `${xHeight}px` }}>
-          <iframe
-            ref={iframeRef}
-            key={`${props.embed.key}:${appearance}`}
-            src={iframeSrc}
-            title={gt`X post preview`}
-            loading="lazy"
-            referrerPolicy="strict-origin-when-cross-origin"
-            // oxlint-disable-next-line react/iframe-missing-sandbox -- cross-origin X embed player requires its own origin alongside scripts.
-            sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
-            onError={() => setFailed(true)}
-            className="size-full border-0"
-          />
+        <div className="w-full" style={{ height: `${xHeight}px` }}>
+          {mountFrame ? (
+            <iframe
+              ref={iframeRef}
+              key={`${props.embed.key}:${appearance}`}
+              src={iframeSrc}
+              title={gt`X post preview`}
+              loading="lazy"
+              referrerPolicy="strict-origin-when-cross-origin"
+              // oxlint-disable-next-line react/iframe-missing-sandbox -- cross-origin X embed player requires its own origin alongside scripts.
+              sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+              onError={() => setFailed(true)}
+              className="size-full border-0"
+            />
+          ) : null}
         </div>
       )}
     </div>

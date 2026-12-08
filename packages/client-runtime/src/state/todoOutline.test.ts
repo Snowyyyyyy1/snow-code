@@ -561,3 +561,65 @@ describe("inline mention split/merge and addChild", () => {
     ]);
   });
 });
+
+describe("Lody-style outline keyboard behavior", () => {
+  it("turns an empty to-do into a plain note before creating another line", () => {
+    const todos = [scoped("a", { text: "", orderKey: "b" })];
+    const rows = outline(todos);
+    const plan = planOutlineCommand("split", rows[0]!.key, commandOptions(rows, todos, "", 0));
+
+    expect(plan.changes).toEqual([
+      { environmentId, upsert: { id: TodoId.make("a"), isTodo: false } },
+    ]);
+    expect(plan.focus).toEqual({ key: rows[0]!.key, caret: "start" });
+  });
+
+  it("outdents an empty indented tail line instead of creating an empty child", () => {
+    const parentId = TodoId.make("parent");
+    const todos = [
+      scoped("parent", { orderKey: "b" }),
+      scoped("child", { parentId, orderKey: "n", text: "", isTodo: false }),
+    ];
+    const rows = outline(todos);
+    const plan = planOutlineCommand("split", rows[1]!.key, commandOptions(rows, todos, "", 0));
+
+    expect(plan.changes).toHaveLength(1);
+    expect(plan.changes[0]).toMatchObject({
+      environmentId,
+      upsert: { id: TodoId.make("child"), parentId: null },
+    });
+    expect(plan.focus).toEqual({ key: rows[1]!.key, caret: "start" });
+  });
+
+  it("merges a row with children upward and rehangers its children under the previous row", () => {
+    const childId = TodoId.make("child");
+    const todos = [
+      scoped("previous", { text: "before", orderKey: "b" }),
+      scoped("current", { text: "now", orderKey: "n" }),
+      scoped("child", { parentId: TodoId.make("current"), orderKey: "u" }),
+    ];
+    const rows = outline(todos);
+    const plan = planOutlineCommand("mergeUp", rows[1]!.key, commandOptions(rows, todos, "now", 0));
+
+    expect(plan.changes).toEqual([
+      { environmentId, upsert: { id: TodoId.make("previous"), text: "beforenow" } },
+      expect.objectContaining({
+        environmentId,
+        upsert: expect.objectContaining({ id: childId, parentId: TodoId.make("previous") }),
+      }),
+      { environmentId, deleteId: TodoId.make("current") },
+    ]);
+  });
+
+  it("maps horizontal row-edge navigation and vertical edge navigation", () => {
+    const base = { mod: false, shift: false, alt: false, caretAtStart: false, empty: false };
+    expect(resolveOutlineKey({ ...base, key: "ArrowLeft", caretAtStart: true })).toBe(
+      "focusPreviousEnd",
+    );
+    expect(resolveOutlineKey({ ...base, key: "ArrowRight", caretAtEnd: true })).toBe(
+      "focusNextStart",
+    );
+    expect(resolveOutlineKey({ ...base, key: "ArrowUp" })).toBe("focusPrevious");
+    expect(resolveOutlineKey({ ...base, key: "ArrowDown" })).toBe("focusNext");
+  });
+});
