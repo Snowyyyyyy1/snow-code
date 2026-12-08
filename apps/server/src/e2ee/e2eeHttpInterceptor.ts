@@ -105,9 +105,7 @@ const createRateLimiter = () => {
   };
 };
 
-const toRawHeaders = (
-  headers: Readonly<Record<string, string | ReadonlyArray<string>>>,
-): Array<string> => {
+const toRawHeaders = (headers: NodeHttp.IncomingHttpHeaders): Array<string> => {
   const raw: Array<string> = [];
   for (const [key, value] of Object.entries(headers)) {
     if (Array.isArray(value)) {
@@ -152,10 +150,30 @@ const createSyntheticRequest = (
     rawTrailers: Array<string>;
     setTimeout: (msecs: number, callback?: () => void) => NodeHttp.IncomingMessage;
   };
+  const normalizedHeaders = normalizeHeaders(innerHeader.headers);
+  if (normalizedHeaders.host === undefined && typeof outerReq.headers.host === "string") {
+    normalizedHeaders.host = outerReq.headers.host;
+  }
+  if (
+    normalizedHeaders["x-forwarded-proto"] === undefined &&
+    (typeof outerReq.headers["x-forwarded-proto"] === "string" ||
+      relayRouteOf(outerReq.socket)?.mode === "e2ee-http")
+  ) {
+    normalizedHeaders["x-forwarded-proto"] =
+      typeof outerReq.headers["x-forwarded-proto"] === "string"
+        ? outerReq.headers["x-forwarded-proto"]
+        : "https";
+  }
+  if (
+    normalizedHeaders["x-forwarded-for"] === undefined &&
+    typeof outerReq.headers["x-forwarded-for"] === "string"
+  ) {
+    normalizedHeaders["x-forwarded-for"] = outerReq.headers["x-forwarded-for"];
+  }
   req.method = innerHeader.method.toUpperCase();
   req.url = innerHeader.path;
-  req.headers = normalizeHeaders(innerHeader.headers);
-  req.rawHeaders = toRawHeaders(innerHeader.headers);
+  req.headers = normalizedHeaders;
+  req.rawHeaders = toRawHeaders(normalizedHeaders);
   req.httpVersion = "1.1";
   req.httpVersionMajor = 1;
   req.httpVersionMinor = 1;

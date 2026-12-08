@@ -90,8 +90,21 @@ const readResponseBytes = async (res: Response): Promise<Uint8Array> => {
       // Fall through to FileReader on Hermes/RN.
     }
   }
+  const FileReaderCtor = (
+    globalThis as unknown as {
+      readonly FileReader?: new () => {
+        result: unknown;
+        onloadend: (() => void) | null;
+        onerror: (() => void) | null;
+        readAsArrayBuffer: (blob: Blob) => void;
+      };
+    }
+  ).FileReader;
+  if (FileReaderCtor === undefined) {
+    throw new E2eeError("invalid_format", "Failed to read binary E2EE HTTP response.");
+  }
   return await new Promise<Uint8Array>((resolve, reject) => {
-    const reader = new FileReader();
+    const reader = new FileReaderCtor();
     reader.onloadend = () => {
       if (reader.result instanceof ArrayBuffer) {
         resolve(new Uint8Array(reader.result));
@@ -159,10 +172,14 @@ export const createE2eeFetch = (
       reqNonce,
     });
 
+    const innerHeaders = headersToRecord(mergedHeaders);
+    if (innerHeaders.host === undefined) {
+      innerHeaders.host = parsedUrl.host;
+    }
     const innerHeader: E2eeHttpRequestHeader = {
       method,
       path: `${parsedUrl.pathname}${parsedUrl.search}`,
-      headers: headersToRecord(mergedHeaders),
+      headers: innerHeaders,
     };
 
     const encryptedChunks: Array<Uint8Array> = [];
