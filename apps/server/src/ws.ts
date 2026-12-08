@@ -36,7 +36,9 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import type * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
+import { E2EE_WS_QUERY_PARAM } from "@t3tools/shared/e2ee/protocol";
 import { rpcInitialItems } from "./rpcInitialItems.ts";
 import { subscribeChatGptHandoff } from "./provider/CodexChatGptHandoff.ts";
 import {
@@ -292,6 +294,8 @@ import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as VpsRelay from "./vpsRelay/VpsRelay.ts";
 import * as IrohDirect from "./irohDirect/IrohDirect.ts";
+import * as E2eeKeyStore from "./e2ee/E2eeKeyStore.ts";
+import { withE2eeSocket } from "./e2ee/e2eeWsWrapper.ts";
 import { relayRouteFromRequestSource } from "./vpsRelay/relayRoute.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as DefectReporter from "./observability/DefectReporter.ts";
@@ -4713,6 +4717,8 @@ export const layer = Layer.unwrap(
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
     const botMove = yield* BotMove.BotMove;
     const sql = yield* SqlClient.SqlClient;
+    const e2eeKeyStore = yield* Effect.serviceOption(E2eeKeyStore.E2eeKeyStore);
+    const serverEnvironment = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
     return HttpRouter.add(
       "GET",
       "/ws",
@@ -4742,8 +4748,19 @@ export const layer = Layer.unwrap(
             failEnvironmentInternal("internal_error", error),
           ),
         );
+        const relayRoute = relayRouteFromRequestSource(request.source);
+        const useE2ee = url.value.searchParams.get(E2EE_WS_QUERY_PARAM) === "1";
+        if (relayRoute?.mode === "e2ee-http" && !useE2ee) {
+          return HttpServerResponse.jsonUnsafe(
+            {
+              code: "e2ee_required",
+              message: "Application-layer E2EE is required over this relay route.",
+            },
+            { status: 426 },
+          );
+        }
         // Desktop bootstrap sessions connect to their own backend, including same-machine WSL.
-        if (session.subject === "desktop-bootstrap") {
+        if (session.subject === "desktop-bootstrap" || useE2ee) {
           delete NodeHttpServerRequest.toIncomingMessage(request).headers[
             "sec-websocket-extensions"
           ];
@@ -4816,6 +4833,21 @@ export const layer = Layer.unwrap(
           ),
         );
         const splitFrames = url.value.searchParams.has(SOCKET_FRAME_PARTS_QUERY_PARAM);
+        const e2eeEnvironmentId =
+          useE2ee && Option.isSome(e2eeKeyStore) && Option.isSome(serverEnvironment)
+            ? yield* serverEnvironment.value.getEnvironmentId
+            : undefined;
+        const wrapSocket = (socket: Socket.Socket): Socket.Socket => {
+          const baseSocket =
+            useE2ee && Option.isSome(e2eeKeyStore) && e2eeEnvironmentId !== undefined
+              ? withE2eeSocket(socket, {
+                  environmentId: e2eeEnvironmentId,
+                  getDeviceKey: e2eeKeyStore.value.getDeviceKey,
+                  replayWindow: e2eeKeyStore.value.replayWindow,
+                })
+              : socket;
+          return withSocketHeartbeat(splitFrames ? splitLargeSocketFrames(baseSocket) : baseSocket);
+        };
         const framedRpcWebSocketHttpEffect = rpcWebSocketHttpEffect.pipe(
           Effect.provideService(
             HttpServerRequest.HttpServerRequest,
@@ -4823,14 +4855,11 @@ export const layer = Layer.unwrap(
             // wrapped through the request it reads.
             Object.create(request, {
               upgrade: {
-                value: Effect.map(request.upgrade, (socket) =>
-                  withSocketHeartbeat(splitFrames ? splitLargeSocketFrames(socket) : socket),
-                ),
+                value: Effect.map(request.upgrade, wrapSocket),
               },
             }),
           ),
         );
-        const relayRoute = relayRouteFromRequestSource(request.source);
         return yield* Effect.acquireUseRelease(
           sessions.markConnected(session.sessionId, relayRoute),
           () =>

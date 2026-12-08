@@ -16,6 +16,11 @@ export const RelayConfigFile = Schema.Struct({
     port: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65_535 })),
     /** Every connection starts with a PROXY protocol v1 line, as nginx `stream` sends with `proxy_protocol on`. */
     proxyProtocol: Schema.optionalKey(Schema.Boolean),
+    /** Optional L7 blind HTTP/WS relay listener behind an outer TLS-terminating proxy (e.g. 127.0.0.1:28444). */
+    httpHost: Schema.optionalKey(Schema.String),
+    httpPort: Schema.optionalKey(
+      Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65_535 })),
+    ),
   }),
   /** `false` answers the mux upgrade with 400, which sends every host back to the legacy stream pool. */
   mux: Schema.optionalKey(Schema.Boolean),
@@ -51,6 +56,8 @@ export interface RelayIdentity {
     readonly host: string;
     readonly port: number;
     readonly proxyProtocol?: boolean;
+    readonly httpHost?: string;
+    readonly httpPort?: number;
   };
   readonly mux?: boolean;
   readonly relayName: string;
@@ -91,6 +98,8 @@ export const parseRelayConfig = (text: string, configDirectory: string): RelayId
       host: file.listen.host,
       port: file.listen.port,
       proxyProtocol: file.listen.proxyProtocol ?? false,
+      ...(file.listen.httpHost === undefined ? {} : { httpHost: file.listen.httpHost }),
+      ...(file.listen.httpPort === undefined ? {} : { httpPort: file.listen.httpPort }),
     },
     mux: file.mux ?? true,
     relayName: file.relayName,

@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - builds the host's node:tls secure context.
+import type * as NodeStream from "node:stream";
 import * as NodeTls from "node:tls";
 
 import {
@@ -43,7 +44,7 @@ const HELD_HOOKS_DELAY = Duration.seconds(30);
 /** Hands a relay connection, still before its TLS handshake, to the app's own HTTP server. */
 export class VpsRelayConnectionSink extends Context.Service<
   VpsRelayConnectionSink,
-  { readonly accept: (socket: NodeTls.TLSSocket) => void }
+  { readonly accept: (socket: NodeStream.Duplex) => void }
 >()("t3/vpsRelay/VpsRelay/VpsRelayConnectionSink") {}
 
 export class VpsRelay extends Context.Service<
@@ -126,13 +127,13 @@ const make = Effect.gen(function* () {
       minVersion: "TLSv1.3",
     });
     // Clients outlive one control connection, but not the relay settings they came in under.
-    const clients = new Set<NodeTls.TLSSocket>();
+    const clients = new Set<NodeStream.Duplex>();
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         for (const socket of clients) socket.destroy();
       }),
     );
-    const onClient = (socket: NodeTls.TLSSocket) => {
+    const onClient = (socket: NodeStream.Duplex) => {
       clients.add(socket);
       socket.once("close", () => clients.delete(socket));
       sink.accept(socket);

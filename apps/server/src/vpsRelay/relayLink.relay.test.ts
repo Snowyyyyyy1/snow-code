@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeEvents from "node:events";
 import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
+import type * as NodeStream from "node:stream";
 import * as NodeTls from "node:tls";
 
 import { VpsRelayMuxFrame, type VpsRelayProblem, type VpsRelaySettings } from "@t3tools/contracts";
@@ -170,7 +171,7 @@ const eagerRelay = Effect.acquireRelease(
 
 interface Observed {
   readonly pools: Array<{ open: number; problem: VpsRelayProblem | undefined; transport: string }>;
-  readonly clients: Array<NodeTls.TLSSocket>;
+  readonly clients: Array<NodeStream.Duplex>;
   /** Every QUIC offer decision the link reported, in order. */
   readonly offers: Array<boolean>;
   readonly changes: Watch;
@@ -203,7 +204,7 @@ const linkInput = (port: number, observed: Observed, server: NodeHttp.Server) =>
     observed.pools.push({ open, problem, transport });
     observed.changes.notify();
   },
-  onClient: (socket: NodeTls.TLSSocket) => {
+  onClient: (socket: NodeStream.Duplex) => {
     observed.clients.push(socket);
     socket.on("error", () => {});
     server.emit("connection", socket);

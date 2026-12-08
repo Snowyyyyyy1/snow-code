@@ -767,6 +767,26 @@
     "./turnFoldReplies": {
       "types": "./src/turnFoldReplies.ts",
       "import": "./src/turnFoldReplies.ts"
+    },
+    "./e2ee/protocol": {
+      "types": "./src/e2ee/protocol.ts",
+      "import": "./src/e2ee/protocol.ts"
+    },
+    "./e2ee/crypto": {
+      "types": "./src/e2ee/crypto.ts",
+      "import": "./src/e2ee/crypto.ts"
+    },
+    "./e2ee/handshake": {
+      "types": "./src/e2ee/handshake.ts",
+      "import": "./src/e2ee/handshake.ts"
+    },
+    "./e2ee/frames": {
+      "types": "./src/e2ee/frames.ts",
+      "import": "./src/e2ee/frames.ts"
+    },
+    "./e2ee/httpTunnel": {
+      "types": "./src/e2ee/httpTunnel.ts",
+      "import": "./src/e2ee/httpTunnel.ts"
     }
   },
   "scripts": {

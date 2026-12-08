@@ -24,6 +24,7 @@ import {
   reconnectDelay,
   type RelayLinkInput,
 } from "./relayLinkSupport.ts";
+import { displayClientAddress, tagRelayRoute } from "./relayRoute.ts";
 import { terminateRelayTls } from "./relayTls.ts";
 
 const NO_BYTES = new Uint8Array();
@@ -122,6 +123,16 @@ export const openMuxLink = (input: RelayLinkInput, handlers: MuxLinkHandlers): (
         const assignment = decodeAssignment(bytes.toString("utf8"));
         if (Option.isNone(assignment) || assignment.value.serverName !== relay.hostName) {
           return stream.reset(VpsRelayMuxReset.Refused);
+        }
+        if (assignment.value.mode === "raw-http") {
+          tagRelayRoute(stream, {
+            kind: "relay",
+            mode: "e2ee-http",
+            clientAddress: displayClientAddress(assignment.value.clientAddress),
+            keyExchange: undefined,
+          });
+          input.onClient(stream);
+          return;
         }
         input.onClient(
           terminateRelayTls({

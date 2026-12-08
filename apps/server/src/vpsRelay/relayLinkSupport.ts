@@ -1,4 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off -- shares raw Node socket types across the VPS relay link boundary.
 import type * as NodeNet from "node:net";
+import type * as NodeStream from "node:stream";
 import type * as NodeTls from "node:tls";
 
 import {
@@ -72,7 +74,7 @@ export interface RelayLinkInput {
   readonly onStreamOpen?: () => void;
   /** Runs for each accepted upgrade, with whether the relay offered QUIC in it. */
   readonly onQuicOffer?: (offered: boolean) => void;
-  readonly onClient: (socket: NodeTls.TLSSocket) => void;
+  readonly onClient: (socket: NodeStream.Duplex) => void;
   /** Runs when the relay says webhooks are held; it never opens streams. */
   readonly onHooksPending: (count: number) => void;
   /** Subscribes to network switches and wakes from sleep (`networkWatch.ts`); returns the unsubscribe. */

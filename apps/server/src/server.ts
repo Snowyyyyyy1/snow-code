@@ -289,6 +289,8 @@ import * as ProjectHttp from "./project/http.ts";
 import * as NetService from "@t3tools/shared/Net";
 import * as RelayClient from "@t3tools/shared/relayClient";
 import { manageTailscaleServe } from "@t3tools/tailscale";
+import * as E2eeKeyStore from "./e2ee/E2eeKeyStore.ts";
+import { attachE2eeHttpInterceptor } from "./e2ee/e2eeHttpInterceptor.ts";
 import * as ServerActivation from "./serverActivation.ts";
 
 // Escaped MCP handoff provenance can exceed find-my-way's 100-character segment default.
@@ -425,9 +427,13 @@ const layerHttpServer = Layer.unwrap(
       privateNetworkOnly: config.privateNetworkOnly,
     });
     yield* ManagedLimits.closeTailscaleServeTo(policy, { host: bindHost, port: config.port });
-    const server = rejectRequestsUntilServing(
-      keepIdleConnections(guardHttpResponseWriteErrors(NodeHttp.createServer())),
-      () => Ref.getUnsafe(migrationProgress.current),
+    const e2eeBridge = E2eeKeyStore.createE2eeHttpBridge();
+    const server = attachE2eeHttpInterceptor(
+      rejectRequestsUntilServing(
+        keepIdleConnections(guardHttpResponseWriteErrors(NodeHttp.createServer())),
+        () => Ref.getUnsafe(migrationProgress.current),
+      ),
+      e2eeBridge,
     );
     if (config.privateNetworkOnly) {
       yield* closeNonPrivateNetworkConnections(server);
@@ -453,6 +459,7 @@ const layerHttpServer = Layer.unwrap(
       Layer.merge(layerFileSystem),
       Layer.merge(relayConnectionSink),
       Layer.merge(irohConnectionSink),
+      Layer.merge(Layer.succeed(E2eeKeyStore.E2eeHttpBridge, e2eeBridge)),
     );
   }),
 ).pipe(
@@ -811,6 +818,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   T3Import.layer.pipe(Layer.provide(layerServerRestart)),
   layerThreadPullRequestWorker,
   KeepAwake.layer,
+  E2eeKeyStore.layer,
   Layer.merge(TodoThreadReactor.layer, TodoReminders.layer).pipe(
     Layer.provideMerge(TodoService.layer),
   ),
@@ -1053,6 +1061,13 @@ const layerMakeRoutes = Layer.mergeAll(
   ),
   // Resumes bot moves a restart cut short or whose answer was lost.
   Layer.effectDiscard(BotMove.BotMove.pipe(Effect.flatMap((moves) => moves.start_()))),
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const bridge = yield* E2eeKeyStore.E2eeHttpBridge;
+      const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+      yield* E2eeKeyStore.bindHttpBridge(bridge, yield* serverEnvironment.getEnvironmentId);
+    }),
+  ),
 ).pipe(
   Layer.provide(
     PullRequestReviewGuideService.layer.pipe(Layer.provide(PullRequestReviewGuides.layer)),

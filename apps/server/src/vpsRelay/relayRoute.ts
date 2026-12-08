@@ -10,6 +10,8 @@ import { isPublicFaviconHost } from "@t3tools/shared/hostClassification";
  */
 export interface RelayRoute {
   readonly kind: "relay" | "p2p";
+  /** `"e2ee-http"` marks an L7 blind-relayed stream where app-layer E2EE is mandatory. */
+  readonly mode?: "tls-splice" | "e2ee-http";
   /** A public address the relay reported, for display. Absent when it sent none or a private one. */
   readonly clientAddress: string | undefined;
   /** Read from the ServerHello this host wrote; set before the TLS handshake finishes. */

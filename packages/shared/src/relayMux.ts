@@ -152,6 +152,10 @@ export class MuxStream extends NodeStream.Duplex {
   }
 
   override _write(chunk: Buffer, _encoding: BufferEncoding, done: (error?: Error | null) => void) {
+    if (chunk.length === 0) {
+      done();
+      return;
+    }
     this.#pending = { chunk, offset: 0, done };
     this.#host.markReady(this);
   }

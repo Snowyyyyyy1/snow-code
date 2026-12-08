@@ -87,13 +87,18 @@ export const VpsRelayMuxReset = {
  * client's own bytes: a JSON line for pooled streams, the SYN payload for mux, and the first
  * message of a stream for any later transport. The first client bytes are always its ClientHello.
  */
+export const VpsRelayStreamMode = Schema.Literals(["tls-splice", "raw-http"]);
+export type VpsRelayStreamMode = typeof VpsRelayStreamMode.Type;
+
 export const VpsRelayStreamAssignment = Schema.Struct({
   /** Opaque relay-made correlation ID. Not the frame header's numeric stream ID. */
   streamId: Schema.String,
-  /** SNI the client sent. Equals the host's registered name. */
+  /** SNI or HTTP Host the client sent. Equals the host's registered name. */
   serverName: Schema.String,
   /** Peer address the relay saw. Display only: a relay can lie and proxies rewrite it. */
   clientAddress: Schema.NullOr(Schema.String),
+  /** Omitted means legacy `"tls-splice"`; `"raw-http"` carries L7 E2EE HTTP/WS bytes directly. */
+  mode: Schema.optionalKey(VpsRelayStreamMode),
 });
 export type VpsRelayStreamAssignment = typeof VpsRelayStreamAssignment.Type;
 

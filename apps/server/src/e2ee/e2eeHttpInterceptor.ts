@@ -1,0 +1,622 @@
+// @effect-diagnostics nodeBuiltinImport:off globalDate:off - intercepts raw NodeHttp requests before Effect router dispatch.
+import * as NodeEvents from "node:events";
+import type * as NodeHttp from "node:http";
+import * as NodeStream from "node:stream";
+
+import {
+  deriveHttpRequestKeys,
+  respondServerHandshake,
+  type E2eeHandshakeRequest,
+} from "@t3tools/shared/e2ee/handshake";
+import {
+  E2eeHttpChunkDecoder,
+  encodeHttpChunk,
+  parseE2eeHttpHeader,
+  parseHttpHeaderJson,
+  verifyE2eeHttpHeader,
+  type E2eeHttpRequestHeader,
+  type E2eeHttpResponseHeader,
+} from "@t3tools/shared/e2ee/httpTunnel";
+import {
+  E2EE_HANDSHAKE_PATH,
+  E2EE_HTTP_CONTENT_TYPE,
+  E2EE_HTTP_HEADER,
+  E2EE_HTTP_MAX_CHUNK_PLAINTEXT_BYTES,
+  E2EE_HTTP_TUNNEL_PATH,
+  E2eeDirection,
+  E2eeError,
+  utf8ToBytes,
+} from "@t3tools/shared/e2ee/protocol";
+
+import { relayRouteOf } from "../vpsRelay/relayRoute.ts";
+import type { E2eeHttpBridgeShape, E2eeInterceptorRuntime } from "./E2eeKeyStore.ts";
+
+const HANDSHAKE_MAX_BODY_BYTES = 4_096;
+const HANDSHAKE_RATE_LIMIT_WINDOW_MS = 60_000;
+const HANDSHAKE_RATE_LIMIT_MAX = 10;
+
+const PLAINTEXT_RELAY_GET_WHITELIST = new Set(["/.well-known/t3/environment", "/healthz"]);
+
+const syntheticRequests = new WeakSet<NodeHttp.IncomingMessage>();
+
+const writeJson = (
+  res: NodeHttp.ServerResponse,
+  status: number,
+  body: Readonly<Record<string, unknown>>,
+): void => {
+  if (res.headersSent || res.writableEnded) return;
+  const payload = Buffer.from(JSON.stringify(body), "utf8");
+  res.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "content-length": String(payload.byteLength),
+    "cache-control": "no-store",
+  });
+  res.end(payload);
+};
+
+const readBodyLimited = (req: NodeHttp.IncomingMessage, maxBytes: number): Promise<Buffer> =>
+  new Promise((resolve, reject) => {
+    const chunks: Array<Buffer> = [];
+    let total = 0;
+    const onData = (chunk: Buffer) => {
+      total += chunk.byteLength;
+      if (total > maxBytes) {
+        cleanup();
+        reject(new E2eeError("limit_exceeded", "Handshake request body too large."));
+        return;
+      }
+      chunks.push(chunk);
+    };
+    const onEnd = () => {
+      cleanup();
+      resolve(Buffer.concat(chunks));
+    };
+    const onError = (error: Error) => {
+      cleanup();
+      reject(error);
+    };
+    const cleanup = () => {
+      req.off("data", onData);
+      req.off("end", onEnd);
+      req.off("error", onError);
+    };
+    req.on("data", onData);
+    req.once("end", onEnd);
+    req.once("error", onError);
+  });
+
+const createRateLimiter = () => {
+  const buckets = new Map<string, Array<number>>();
+  return (key: string, nowMs = Date.now()): boolean => {
+    const cutoff = nowMs - HANDSHAKE_RATE_LIMIT_WINDOW_MS;
+    const timestamps = (buckets.get(key) ?? []).filter((ts) => ts > cutoff);
+    if (timestamps.length >= HANDSHAKE_RATE_LIMIT_MAX) {
+      buckets.set(key, timestamps);
+      return false;
+    }
+    timestamps.push(nowMs);
+    buckets.set(key, timestamps);
+    if (buckets.size > 1_024) {
+      for (const [k, list] of buckets) {
+        if ((list[list.length - 1] ?? 0) <= cutoff) buckets.delete(k);
+      }
+    }
+    return true;
+  };
+};
+
+const toRawHeaders = (
+  headers: Readonly<Record<string, string | ReadonlyArray<string>>>,
+): Array<string> => {
+  const raw: Array<string> = [];
+  for (const [key, value] of Object.entries(headers)) {
+    if (Array.isArray(value)) {
+      for (const entry of value) {
+        raw.push(key, entry);
+      }
+    } else if (typeof value === "string") {
+      raw.push(key, value);
+    }
+  }
+  return raw;
+};
+
+const normalizeHeaders = (
+  headers: Readonly<Record<string, string | ReadonlyArray<string>>>,
+): NodeHttp.IncomingHttpHeaders => {
+  const normalized: Record<string, string | Array<string>> = {};
+  for (const [key, value] of Object.entries(headers)) {
+    normalized[key.toLowerCase()] = Array.isArray(value) ? [...value] : (value as string);
+  }
+  return normalized;
+};
+
+const createSyntheticRequest = (
+  outerReq: NodeHttp.IncomingMessage,
+  innerHeader: E2eeHttpRequestHeader,
+): { readonly req: NodeHttp.IncomingMessage; readonly bodyStream: NodeStream.PassThrough } => {
+  const bodyStream = new NodeStream.PassThrough();
+  const req = bodyStream as unknown as NodeHttp.IncomingMessage & {
+    method: string;
+    url: string;
+    headers: NodeHttp.IncomingHttpHeaders;
+    rawHeaders: Array<string>;
+    httpVersion: string;
+    httpVersionMajor: number;
+    httpVersionMinor: number;
+    socket: NodeHttp.IncomingMessage["socket"];
+    connection: NodeHttp.IncomingMessage["socket"];
+    complete: boolean;
+    aborted: boolean;
+    trailers: Record<string, string>;
+    rawTrailers: Array<string>;
+    setTimeout: (msecs: number, callback?: () => void) => NodeHttp.IncomingMessage;
+  };
+  req.method = innerHeader.method.toUpperCase();
+  req.url = innerHeader.path;
+  req.headers = normalizeHeaders(innerHeader.headers);
+  req.rawHeaders = toRawHeaders(innerHeader.headers);
+  req.httpVersion = "1.1";
+  req.httpVersionMajor = 1;
+  req.httpVersionMinor = 1;
+  req.socket = outerReq.socket;
+  req.connection = outerReq.socket;
+  req.complete = false;
+  req.aborted = false;
+  req.trailers = {};
+  req.rawTrailers = [];
+  req.setTimeout = (_msecs, _callback) => req;
+  bodyStream.once("end", () => {
+    req.complete = true;
+  });
+  syntheticRequests.add(req);
+  return { req, bodyStream };
+};
+
+const createEncryptedResponseProxy = (input: {
+  readonly outerRes: NodeHttp.ServerResponse;
+  readonly socket: NodeHttp.IncomingMessage["socket"];
+  readonly responseKey: Uint8Array;
+  readonly reqNonce: Uint8Array;
+}): NodeHttp.ServerResponse => {
+  const { outerRes, socket, responseKey, reqNonce } = input;
+  const emitter = new NodeEvents.EventEmitter();
+  const headers = new Map<string, string | Array<string>>();
+
+  let statusCode = 200;
+  let statusMessage = "";
+  let headersSent = false;
+  let writableEnded = false;
+  let chunkIdx = 0;
+  let outerStarted = false;
+  let pendingBody: Buffer | null = null;
+  let writeChain: Promise<void> = Promise.resolve();
+
+  const ensureOuterStarted = () => {
+    if (outerStarted) return;
+    outerStarted = true;
+    outerRes.writeHead(200, {
+      "content-type": E2EE_HTTP_CONTENT_TYPE,
+      "cache-control": "no-store",
+    });
+  };
+
+  const writeEncryptedChunk = async (
+    plaintext: Uint8Array,
+    isHeader: boolean,
+    isFinal: boolean,
+  ): Promise<void> => {
+    const idx = chunkIdx;
+    chunkIdx += 1;
+    const framed = await encodeHttpChunk({
+      key: responseKey,
+      reqNonce,
+      direction: E2eeDirection.ServerToClient,
+      chunkIdx: idx,
+      isHeader,
+      isFinal,
+      plaintext,
+    });
+    ensureOuterStarted();
+    if (!outerRes.write(framed)) {
+      await new Promise<void>((resolve) => outerRes.once("drain", resolve));
+    }
+  };
+
+  const buildHeaderBytes = (): Uint8Array => {
+    const serializedHeaders: Record<string, string | Array<string>> = {};
+    for (const [k, v] of headers) {
+      serializedHeaders[k] = v;
+    }
+    const payload: E2eeHttpResponseHeader = {
+      status: statusCode,
+      ...(statusMessage.length > 0 ? { statusText: statusMessage } : {}),
+      headers: serializedHeaders,
+    };
+    return utf8ToBytes(JSON.stringify(payload));
+  };
+
+  const enqueueBodyBuffer = (data: Buffer): void => {
+    if (data.byteLength === 0) return;
+    writeChain = writeChain.then(async () => {
+      if (!headersSent) {
+        headersSent = true;
+        await writeEncryptedChunk(buildHeaderBytes(), true, false);
+      }
+      let offset = 0;
+      while (offset < data.byteLength) {
+        const end = Math.min(data.byteLength, offset + E2EE_HTTP_MAX_CHUNK_PLAINTEXT_BYTES);
+        const slice = data.subarray(offset, end);
+        offset = end;
+        if (pendingBody !== null) {
+          await writeEncryptedChunk(pendingBody, false, false);
+        }
+        pendingBody = slice;
+      }
+    });
+  };
+
+  const proxy = Object.assign(emitter, {
+    get statusCode() {
+      return statusCode;
+    },
+    set statusCode(value: number) {
+      statusCode = value;
+    },
+    get statusMessage() {
+      return statusMessage;
+    },
+    set statusMessage(value: string) {
+      statusMessage = value;
+    },
+    get headersSent() {
+      return headersSent;
+    },
+    get writableEnded() {
+      return writableEnded;
+    },
+    get writableFinished() {
+      return outerRes.writableFinished;
+    },
+    get finished() {
+      return writableEnded;
+    },
+    socket,
+    connection: socket,
+    setHeader(name: string, value: number | string | ReadonlyArray<string>) {
+      const lower = name.toLowerCase();
+      headers.set(lower, Array.isArray(value) ? value.map(String) : String(value));
+      return proxy;
+    },
+    getHeader(name: string) {
+      return headers.get(name.toLowerCase());
+    },
+    getHeaderNames() {
+      return [...headers.keys()];
+    },
+    getHeaders() {
+      const out: Record<string, string | Array<string>> = {};
+      for (const [k, v] of headers) out[k] = v;
+      return out;
+    },
+    hasHeader(name: string) {
+      return headers.has(name.toLowerCase());
+    },
+    removeHeader(name: string) {
+      headers.delete(name.toLowerCase());
+    },
+    writeHead(
+      code: number,
+      reasonOrHeaders?: string | NodeHttp.OutgoingHttpHeaders | NodeHttp.OutgoingHttpHeader[],
+      maybeHeaders?: NodeHttp.OutgoingHttpHeaders | NodeHttp.OutgoingHttpHeader[],
+    ) {
+      statusCode = code;
+      const headerArg =
+        typeof reasonOrHeaders === "string"
+          ? ((statusMessage = reasonOrHeaders), maybeHeaders)
+          : reasonOrHeaders;
+      if (headerArg && !Array.isArray(headerArg)) {
+        for (const [k, v] of Object.entries(headerArg)) {
+          if (v !== undefined) proxy.setHeader(k, v);
+        }
+      }
+      return proxy;
+    },
+    flushHeaders() {
+      writeChain = writeChain.then(async () => {
+        if (!headersSent) {
+          headersSent = true;
+          await writeEncryptedChunk(buildHeaderBytes(), true, false);
+        }
+      });
+    },
+    write(
+      chunk: string | Uint8Array,
+      encodingOrCb?: BufferEncoding | ((error?: Error | null) => void),
+      cb?: (error?: Error | null) => void,
+    ) {
+      const encoding = typeof encodingOrCb === "string" ? encodingOrCb : "utf8";
+      const callback = typeof encodingOrCb === "function" ? encodingOrCb : cb;
+      const buf = typeof chunk === "string" ? Buffer.from(chunk, encoding) : Buffer.from(chunk);
+      enqueueBodyBuffer(buf);
+      if (callback) {
+        void writeChain.then(
+          () => callback(null),
+          (error: Error) => callback(error),
+        );
+      }
+      return true;
+    },
+    end(
+      chunkOrCb?: string | Uint8Array | (() => void),
+      encodingOrCb?: BufferEncoding | (() => void),
+      cb?: () => void,
+    ) {
+      if (writableEnded) return proxy;
+      writableEnded = true;
+      if (typeof chunkOrCb === "string" || chunkOrCb instanceof Uint8Array) {
+        const encoding = typeof encodingOrCb === "string" ? encodingOrCb : "utf8";
+        const buf =
+          typeof chunkOrCb === "string" ? Buffer.from(chunkOrCb, encoding) : Buffer.from(chunkOrCb);
+        enqueueBodyBuffer(buf);
+      }
+      const callback =
+        typeof chunkOrCb === "function"
+          ? chunkOrCb
+          : typeof encodingOrCb === "function"
+            ? encodingOrCb
+            : cb;
+      writeChain = writeChain
+        .then(async () => {
+          if (!headersSent) {
+            headersSent = true;
+            await writeEncryptedChunk(buildHeaderBytes(), true, true);
+          } else if (pendingBody !== null) {
+            const last = pendingBody;
+            pendingBody = null;
+            await writeEncryptedChunk(last, false, true);
+          } else {
+            await writeEncryptedChunk(new Uint8Array(0), false, true);
+          }
+          outerRes.end();
+          emitter.emit("finish");
+          emitter.emit("close");
+          callback?.();
+        })
+        .catch((error) => {
+          emitter.emit("error", error);
+          if (!outerRes.writableEnded) outerRes.destroy(error as Error);
+        });
+      return proxy;
+    },
+    cork() {},
+    uncork() {},
+    destroy(error?: Error) {
+      outerRes.destroy(error);
+      return proxy;
+    },
+  });
+
+  return proxy as unknown as NodeHttp.ServerResponse;
+};
+
+const handleHandshake = async (
+  req: NodeHttp.IncomingMessage,
+  res: NodeHttp.ServerResponse,
+  runtime: E2eeInterceptorRuntime,
+  allowHandshake: (key: string) => boolean,
+): Promise<void> => {
+  const peerKey = relayRouteOf(req.socket)?.clientAddress ?? req.socket.remoteAddress ?? "unknown";
+  if (!allowHandshake(peerKey)) {
+    writeJson(res, 429, { code: "rate_limited", message: "Too many E2EE handshake attempts." });
+    return;
+  }
+  try {
+    const raw = await readBodyLimited(req, HANDSHAKE_MAX_BODY_BYTES);
+    const parsed = JSON.parse(raw.toString("utf8")) as Partial<E2eeHandshakeRequest>;
+    if (
+      typeof parsed.pairingToken !== "string" ||
+      typeof parsed.clientEphemeralPub !== "string" ||
+      typeof parsed.clientNonce !== "string" ||
+      typeof parsed.clientProof !== "string"
+    ) {
+      writeJson(res, 400, { code: "invalid_format", message: "Malformed E2EE handshake payload." });
+      return;
+    }
+    const pairingSecret = await runtime.consumePairingSecret(parsed.pairingToken);
+    if (pairingSecret === null) {
+      writeJson(res, 401, {
+        code: "invalid_pairing_token",
+        message: "Pairing token is unknown, expired, or already used.",
+      });
+      return;
+    }
+    const { response, derived } = respondServerHandshake({
+      request: parsed as E2eeHandshakeRequest,
+      pairingSecret,
+      environmentId: runtime.environmentId,
+    });
+    await runtime.saveDeviceKey({
+      deviceKeyId: derived.deviceKeyIdB64u,
+      deviceKey: derived.deviceKey,
+    });
+    writeJson(res, 200, response as unknown as Record<string, unknown>);
+  } catch (error) {
+    if (error instanceof E2eeError) {
+      const status = error.code === "auth_failed" ? 401 : 400;
+      writeJson(res, status, { code: error.code, message: error.message });
+      return;
+    }
+    writeJson(res, 400, { code: "invalid_format", message: "Invalid E2EE handshake request." });
+  }
+};
+
+const handleEncryptedHttpTunnel = async (
+  req: NodeHttp.IncomingMessage,
+  res: NodeHttp.ServerResponse,
+  runtime: E2eeInterceptorRuntime,
+  dispatchInner: (innerReq: NodeHttp.IncomingMessage, innerRes: NodeHttp.ServerResponse) => void,
+): Promise<void> => {
+  const headerValue = req.headers[E2EE_HTTP_HEADER];
+  if (typeof headerValue !== "string") {
+    writeJson(res, 401, { code: "missing_e2ee_header", message: "Missing X-Snow-E2EE header." });
+    return;
+  }
+
+  let parsedHeader;
+  try {
+    parsedHeader = parseE2eeHttpHeader(headerValue);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Invalid X-Snow-E2EE header.";
+    writeJson(res, 400, { code: "invalid_format", message });
+    return;
+  }
+
+  const deviceKey = await runtime.getDeviceKey(parsedHeader.deviceKeyIdB64u);
+  if (deviceKey === null) {
+    writeJson(res, 401, { code: "unknown_device", message: "Unknown E2EE device key." });
+    return;
+  }
+
+  try {
+    verifyE2eeHttpHeader({ parsed: parsedHeader, deviceKey });
+    runtime.replayWindow.checkAndRecord(
+      `http:${parsedHeader.deviceKeyIdB64u}:${parsedHeader.reqNonceB64u}`,
+      parsedHeader.unixSec,
+    );
+  } catch (error) {
+    if (error instanceof E2eeError) {
+      writeJson(res, 401, { code: error.code, message: error.message });
+      return;
+    }
+    writeJson(res, 401, { code: "auth_failed", message: "E2EE header verification failed." });
+    return;
+  }
+
+  const { requestKey, responseKey } = deriveHttpRequestKeys({
+    deviceKey,
+    deviceKeyId: parsedHeader.deviceKeyId,
+    environmentId: runtime.environmentId,
+    reqNonce: parsedHeader.reqNonce,
+  });
+
+  const decoder = new E2eeHttpChunkDecoder({
+    key: requestKey,
+    reqNonce: parsedHeader.reqNonce,
+    direction: E2eeDirection.ClientToServer,
+  });
+
+  let synthetic:
+    | { readonly req: NodeHttp.IncomingMessage; readonly bodyStream: NodeStream.PassThrough }
+    | undefined;
+
+  try {
+    for await (const rawChunk of req) {
+      const piece =
+        rawChunk instanceof Uint8Array ? rawChunk : Buffer.from(rawChunk as string, "utf8");
+      const decodedChunks = await decoder.push(piece);
+      for (const decoded of decodedChunks) {
+        if (decoded.isHeader) {
+          const innerHeader = parseHttpHeaderJson<E2eeHttpRequestHeader>(decoded.plaintext);
+          synthetic = createSyntheticRequest(req, innerHeader);
+          const innerRes = createEncryptedResponseProxy({
+            outerRes: res,
+            socket: req.socket,
+            responseKey,
+            reqNonce: parsedHeader.reqNonce,
+          });
+          dispatchInner(synthetic.req, innerRes);
+        } else if (synthetic !== undefined && decoded.plaintext.byteLength > 0) {
+          if (!synthetic.bodyStream.write(decoded.plaintext)) {
+            await new Promise<void>((resolve) => synthetic!.bodyStream.once("drain", resolve));
+          }
+        }
+      }
+    }
+    decoder.finish();
+    if (!synthetic) {
+      writeJson(res, 400, {
+        code: "invalid_format",
+        message: "Missing E2EE request header chunk.",
+      });
+      return;
+    }
+    synthetic.bodyStream.end();
+  } catch (error) {
+    if (synthetic) {
+      synthetic.bodyStream.destroy(error as Error);
+    }
+    if (!res.headersSent && !res.writableEnded) {
+      if (error instanceof E2eeError) {
+        const status = error.code === "auth_failed" || error.code === "replay" ? 401 : 400;
+        writeJson(res, status, { code: error.code, message: error.message });
+      } else {
+        writeJson(res, 400, { code: "invalid_format", message: "Failed to decrypt E2EE request." });
+      }
+    } else if (!res.writableEnded) {
+      res.destroy(error as Error);
+    }
+  }
+};
+
+export function attachE2eeHttpInterceptor<T extends NodeHttp.Server>(
+  server: T,
+  bridge: E2eeHttpBridgeShape,
+): T {
+  const allowHandshake = createRateLimiter();
+  const originalEmit = server.emit.bind(server);
+
+  const dispatchInner = (innerReq: NodeHttp.IncomingMessage, innerRes: NodeHttp.ServerResponse) => {
+    originalEmit("request", innerReq, innerRes);
+  };
+
+  server.emit = ((event: string | symbol, ...args: Array<unknown>) => {
+    if (event !== "request") {
+      return Reflect.apply(originalEmit, server, [event, ...args]);
+    }
+    const req = args[0] as NodeHttp.IncomingMessage;
+    const res = args[1] as NodeHttp.ServerResponse;
+    if (syntheticRequests.has(req)) {
+      return Reflect.apply(originalEmit, server, [event, ...args]);
+    }
+
+    const pathname = (req.url ?? "/").split("?", 1)[0] ?? "/";
+    const method = (req.method ?? "GET").toUpperCase();
+
+    if (method === "POST" && pathname === E2EE_HANDSHAKE_PATH) {
+      const runtime = bridge.getRuntime();
+      if (!runtime) {
+        writeJson(res, 503, { code: "e2ee_not_ready", message: "E2EE runtime is starting." });
+        return true;
+      }
+      void handleHandshake(req, res, runtime, allowHandshake);
+      return true;
+    }
+
+    if (method === "POST" && pathname === E2EE_HTTP_TUNNEL_PATH) {
+      const runtime = bridge.getRuntime();
+      if (!runtime) {
+        writeJson(res, 503, { code: "e2ee_not_ready", message: "E2EE runtime is starting." });
+        return true;
+      }
+      void handleEncryptedHttpTunnel(req, res, runtime, dispatchInner);
+      return true;
+    }
+
+    const route = relayRouteOf(req.socket);
+    if (route?.mode === "e2ee-http") {
+      const allowedPlaintext = method === "GET" && PLAINTEXT_RELAY_GET_WHITELIST.has(pathname);
+      if (!allowedPlaintext) {
+        writeJson(res, 426, {
+          code: "e2ee_required",
+          message: "Application-layer E2EE is required over this relay route.",
+        });
+        return true;
+      }
+    }
+
+    return Reflect.apply(originalEmit, server, [event, ...args]);
+  }) as T["emit"];
+
+  return server;
+}

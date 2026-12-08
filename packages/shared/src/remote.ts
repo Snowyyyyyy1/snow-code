@@ -5,6 +5,8 @@ import { parseUrl } from "./url.ts";
 
 const PAIRING_TOKEN_PARAM = "token";
 const HOST_KEY_PIN_PARAM = "hostKey";
+const E2EE_PAIRING_SECRET_PARAM = "ek";
+const E2EE_HOST_PUB_PARAM = "hp";
 const HOSTED_PAIRING_HOST_PARAM = "host";
 const HOSTED_PAIRING_LABEL_PARAM = "label";
 const PAIRING_APP_LINK_PARAM = "pairingUrl";
@@ -141,6 +143,8 @@ export interface ResolvedRemotePairingTarget {
   readonly wsBaseUrl: string;
   /** Present when the pairing URL carries the host key; the client must then pin it. */
   readonly hostKeyPin?: HostKeyPin;
+  /** Present when the pairing URL carries a one-time E2EE pairing secret in its fragment. */
+  readonly e2eePairingSecret?: string;
 }
 
 export interface HostedPairingRequest {
@@ -162,9 +166,16 @@ export const getPairingTokenFromUrl = (url: URL): string | null => {
 export const stripPairingTokenFromUrl = (url: URL): URL => {
   const next = new URL(url.toString());
   const hashParams = readHashParams(next);
-  if (hashParams.has(PAIRING_TOKEN_PARAM) || hashParams.has(HOST_KEY_PIN_PARAM)) {
+  if (
+    hashParams.has(PAIRING_TOKEN_PARAM) ||
+    hashParams.has(HOST_KEY_PIN_PARAM) ||
+    hashParams.has(E2EE_PAIRING_SECRET_PARAM) ||
+    hashParams.has(E2EE_HOST_PUB_PARAM)
+  ) {
     hashParams.delete(PAIRING_TOKEN_PARAM);
     hashParams.delete(HOST_KEY_PIN_PARAM);
+    hashParams.delete(E2EE_PAIRING_SECRET_PARAM);
+    hashParams.delete(E2EE_HOST_PUB_PARAM);
     next.hash = hashParams.toString();
   }
   next.searchParams.delete(PAIRING_TOKEN_PARAM);
@@ -185,6 +196,24 @@ export const setHostKeyPinOnUrl = (url: URL, hostKeyPin: HostKeyPin): URL => {
   hashParams.set(HOST_KEY_PIN_PARAM, hostKeyPin);
   next.hash = hashParams.toString();
   return next;
+};
+
+export const setE2eePairingSecretOnUrl = (url: URL, pairingSecret: string): URL => {
+  const next = new URL(url.toString());
+  const hashParams = readHashParams(next);
+  hashParams.set(E2EE_PAIRING_SECRET_PARAM, pairingSecret);
+  next.hash = hashParams.toString();
+  return next;
+};
+
+export const getE2eePairingSecretFromUrl = (url: URL): string | null => {
+  const value = readHashParams(url).get(E2EE_PAIRING_SECRET_PARAM)?.trim() ?? "";
+  return value.length > 0 ? value : null;
+};
+
+const readE2eePairingSecret = (url: URL): { readonly e2eePairingSecret?: string } => {
+  const secret = getE2eePairingSecretFromUrl(url);
+  return secret === null ? {} : { e2eePairingSecret: secret };
 };
 
 const isHostKeyPin = Schema.is(HostKeyPin);
@@ -256,6 +285,7 @@ export const resolveRemotePairingTarget = (input: {
         httpBaseUrl: toHttpBaseUrl(hostedBackendUrl),
         wsBaseUrl: toWsBaseUrl(hostedBackendUrl),
         ...readHostKeyPin(url),
+        ...readE2eePairingSecret(url),
       };
     }
 
@@ -268,6 +298,7 @@ export const resolveRemotePairingTarget = (input: {
       httpBaseUrl: toHttpBaseUrl(url),
       wsBaseUrl: toWsBaseUrl(url),
       ...readHostKeyPin(url),
+      ...readE2eePairingSecret(url),
     };
   }
 

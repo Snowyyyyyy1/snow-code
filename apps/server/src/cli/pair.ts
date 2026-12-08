@@ -10,7 +10,13 @@ import { resolveWorktreeT3Home } from "@t3tools/shared/devHome";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { formatHostForUrl, isWildcardHost } from "@t3tools/shared/hostClassification";
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
-import { buildPairingAppLink, setHostKeyPinOnUrl } from "@t3tools/shared/remote";
+import { generatePairingSecret } from "@t3tools/shared/e2ee/handshake";
+import { toBase64Url } from "@t3tools/shared/e2ee/protocol";
+import {
+  buildPairingAppLink,
+  setE2eePairingSecretOnUrl,
+  setHostKeyPinOnUrl,
+} from "@t3tools/shared/remote";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 import {
   buildTailscaleHttpsBaseUrl,
@@ -36,6 +42,8 @@ import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } fr
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
+import * as E2eeKeyStore from "../e2ee/E2eeKeyStore.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { resolveBaseDir } from "../os-jank.ts";
@@ -633,15 +641,26 @@ const mintPairingLink = Effect.fn("pair.mintPairingLink")(function* (input: {
 }) {
   return yield* Effect.gen(function* () {
     const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
-    return yield* environmentAuth.createPairingLink({
+    const e2eeKeyStore = yield* E2eeKeyStore.E2eeKeyStore;
+    const issued = yield* environmentAuth.createPairingLink({
       scopes: input.scopes,
       subject: "one-time-token",
       label: Option.getOrElse(input.label, () => "snw pair"),
       ...(Option.isSome(input.ttl) ? { ttl: input.ttl.value } : {}),
     });
+    const pairingSecret = generatePairingSecret();
+    yield* e2eeKeyStore.storePairingSecret({
+      pairingToken: issued.credential,
+      pairingSecret,
+      expiresAt: DateTime.formatIso(issued.expiresAt),
+    });
+    return { ...issued, e2eePairingSecret: toBase64Url(pairingSecret) };
   }).pipe(
     Effect.provide(
-      EnvironmentAuth.layerRuntime.pipe(
+      Layer.merge(
+        EnvironmentAuth.layerRuntime,
+        E2eeKeyStore.layer.pipe(Layer.provide(SqlitePersistence.layerCliConfig)),
+      ).pipe(
         Layer.provide(ServerConfig.layer(input.config)),
         Layer.provide(Layer.succeed(References.MinimumLogLevel, input.config.logLevel)),
       ),
@@ -783,7 +802,10 @@ export const pairCommand = Command.make("pair", {
         ttl: flags.ttl,
         label: flags.label,
       });
-      const pairingUrl = buildPairingUrl(pairingBaseUrl, issued.credential);
+      const pairingUrl = setE2eePairingSecretOnUrl(
+        new URL(buildPairingUrl(pairingBaseUrl, issued.credential)),
+        issued.e2eePairingSecret,
+      ).toString();
       const outputPairingUrl =
         hostKeyPin === undefined
           ? pairingUrl

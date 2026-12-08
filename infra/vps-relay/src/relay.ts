@@ -80,6 +80,8 @@ export interface RelayOptions extends RelayIdentity {
 
 export interface Relay {
   readonly port: number;
+  /** Present when the L7 blind HTTP/WS relay listener (`listen.httpPort`) is enabled. */
+  readonly httpPort?: number;
   /** Stops taking clients, tells every mux host to open no more streams, and closes after the grace period. */
   readonly drain: () => Promise<void>;
   readonly close: () => Promise<void>;
@@ -129,6 +131,37 @@ const refuse = (socket: NodeStream.Duplex, status: number) => {
   socket.end(
     `HTTP/1.1 ${status} ${NodeHttp.STATUS_CODES[status]}\r\nConnection: close\r\nContent-Length: 0\r\n${challenge}\r\n`,
   );
+};
+
+const HTTP_HEADER_END = Buffer.from("\r\n\r\n");
+
+const parseHttpRoutingHeaders = (
+  headerBlock: string,
+): { readonly hostName: string | null; readonly clientAddress: string | null } => {
+  const lines = headerBlock.split("\r\n");
+  let hostName: string | null = null;
+  let realIp: string | null = null;
+  let forwardedFor: string | null = null;
+
+  for (let index = 1; index < lines.length; index += 1) {
+    const line = lines[index]!;
+    const colon = line.indexOf(":");
+    if (colon <= 0) continue;
+    const name = line.slice(0, colon).trim().toLowerCase();
+    const value = line.slice(colon + 1).trim();
+    if (name === "host" && hostName === null && value.length > 0) {
+      const stripped = value.startsWith("[")
+        ? value.slice(1, value.indexOf("]") > 0 ? value.indexOf("]") : value.length)
+        : value.split(":", 1)[0]!;
+      hostName = stripped.trim().toLowerCase() || null;
+    } else if (name === "x-real-ip" && realIp === null && value.length > 0) {
+      realIp = value;
+    } else if (name === "x-forwarded-for" && forwardedFor === null && value.length > 0) {
+      forwardedFor = value.split(",", 1)[0]?.trim() || null;
+    }
+  }
+
+  return { hostName, clientAddress: realIp ?? forwardedFor };
 };
 
 export const startRelay = async (options: RelayOptions): Promise<Relay> => {
@@ -597,6 +630,175 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
     socket.once("close", onClientGone);
   };
 
+  const acceptHttpClient = (socket: NodeNet.Socket) => {
+    const startedAt = performance.now();
+    let from = socket.remoteAddress ?? null;
+    let buffered: Buffer<ArrayBufferLike> = Buffer.alloc(0);
+    let phase: "headers" | "waiting" | "done" = "headers";
+    let serverName: string | null = null;
+    let waitingOn: HostState | null = null;
+    let timer = setTimeout(() => drop("http-header-timeout", 408), limits.helloTimeoutMs);
+
+    const detach = () => {
+      phase = "done";
+      clearTimeout(timer);
+      socket.off("data", onData);
+      socket.off("end", onClientGone);
+      socket.off("close", onClientGone);
+    };
+
+    const drop = (result: string, status?: number) => {
+      if (phase === "done") return;
+      detach();
+      if (status !== undefined && !socket.destroyed) {
+        refuse(socket, status);
+      } else {
+        socket.destroy();
+      }
+      if (waitingOn) {
+        const index = waitingOn.waiting.indexOf(client);
+        if (index >= 0) waitingOn.waiting.splice(index, 1);
+        waitingOn.demanded = Math.min(waitingOn.demanded, waitingOn.waiting.length);
+      }
+      log({
+        ev: "http-client",
+        result,
+        host: serverName,
+        from,
+        headerBytes: buffered.length,
+        ms: elapsedMs(startedAt),
+      });
+    };
+
+    const assign = (
+      stream: IdleStream,
+      transport: "pool" | "quic" = "pool",
+      onEnd: () => void = ignore,
+    ) => {
+      if (serverName === null) return;
+      detach();
+      stream.detach();
+      const tunnel = stream.socket;
+      tunnel.on("error", ignore);
+      if (transport === "quic") socket.setKeepAlive(true, limits.keepaliveIntervalMs);
+      const streamId = NodeCrypto.randomUUID();
+      tunnel.write(
+        `${encodeAssignment({ streamId, serverName, clientAddress: from, mode: "raw-http" })}\n`,
+      );
+      tunnel.write(buffered);
+      socket.pipe(tunnel);
+      tunnel.pipe(socket);
+      log({
+        ev: "http-client",
+        result: "spliced",
+        transport,
+        host: serverName,
+        streamId,
+        from,
+        waitedMs: elapsedMs(startedAt),
+      });
+      let finished = false;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        socket.destroy();
+        tunnel.destroy();
+        onEnd();
+      };
+      socket.once("close", finish);
+      tunnel.once("close", finish);
+    };
+
+    const assignMux = (link: MuxLink) => {
+      const host = waitingOn ?? hosts.get(serverName ?? "");
+      if (serverName === null || !host) return;
+      detach();
+      const streamId = NodeCrypto.randomUUID();
+      const tunnel = link.session.openStream(
+        Buffer.from(
+          encodeAssignment({ streamId, serverName, clientAddress: from, mode: "raw-http" }),
+        ),
+      );
+      tunnel.on("error", ignore);
+      tunnel.write(buffered);
+      socket.setKeepAlive(true, limits.keepaliveIntervalMs);
+      socket.pipe(tunnel);
+      tunnel.pipe(socket);
+      log({
+        ev: "http-client",
+        result: "spliced",
+        transport: "mux",
+        host: serverName,
+        streamId,
+        link: link.id,
+        from,
+        waitedMs: elapsedMs(startedAt),
+      });
+      let finished = false;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        socket.destroy();
+        tunnel.destroy();
+        serveWaiting(host);
+      };
+      socket.once("close", finish);
+      tunnel.once("close", finish);
+    };
+
+    const client: WaitingClient = {
+      assign,
+      assignMux,
+      drop: (result) => drop(result, result === "host-offline" ? 502 : 503),
+    };
+
+    const routeHttp = (host: HostState) => {
+      if (closing) return drop("relay-draining", 503);
+      const link = pickLink(host);
+      if (link) return assignMux(link);
+      if (!isOnline(host)) return drop("host-offline", 502);
+      const stream = host.links.size === 0 ? host.idle.pop() : undefined;
+      if (stream) return assign(stream);
+      if (host.waiting.length >= limits.maxWaitingClients) return drop("queue-full", 503);
+      phase = "waiting";
+      waitingOn = host;
+      timer = setTimeout(() => drop("wait-timeout", 504), limits.waitTimeoutMs);
+      host.waiting.push(client);
+      log({ ev: "client-queued", host: host.name, waiting: host.waiting.length });
+      requestStreams(host);
+    };
+
+    const onData = (chunk: Buffer) => {
+      if (phase !== "headers") return;
+      buffered = buffered.length === 0 ? chunk : Buffer.concat([buffered, chunk]);
+      const headerEnd = buffered.indexOf(HTTP_HEADER_END);
+      if (headerEnd < 0) {
+        if (buffered.length > limits.maxHelloBytes) {
+          return drop("http-header-too-large", 431);
+        }
+        return;
+      }
+      clearTimeout(timer);
+      const headerText = buffered.subarray(0, headerEnd).toString("latin1");
+      const parsed = parseHttpRoutingHeaders(headerText);
+      if (parsed.clientAddress !== null) from = parsed.clientAddress;
+      serverName = parsed.hostName;
+      if (serverName === null) return drop("missing-host", 400);
+      const host = hosts.get(serverName);
+      if (!host) return drop("unknown-host", 404);
+      routeHttp(host);
+    };
+    const onClientGone = () => drop("client-closed");
+
+    rawSockets.add(socket);
+    socket.once("close", () => rawSockets.delete(socket));
+    socket.on("error", ignore);
+    socket.setNoDelay(true);
+    socket.on("data", onData);
+    socket.once("end", onClientGone);
+    socket.once("close", onClientGone);
+  };
+
   const hooks = createHookRoutes({
     databaseFile: options.hooks.databaseFile,
     hostNames: new Set(hosts.keys()),
@@ -615,6 +817,10 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
     log,
   });
   const publicServer = NodeNet.createServer({ allowHalfOpen: true }, acceptClient);
+  const httpServer =
+    options.listen.httpPort === undefined
+      ? undefined
+      : NodeNet.createServer({ allowHalfOpen: true }, acceptHttpClient);
   const agentServer = NodeHttps.createServer(
     { key: options.tls.key, cert: options.tls.cert, minVersion: "TLSv1.3" },
     (request, response) => hooks.handle(request, response),
@@ -651,16 +857,30 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
         resolve();
       });
     });
+    if (httpServer !== undefined && options.listen.httpPort !== undefined) {
+      const httpHost = options.listen.httpHost ?? "127.0.0.1";
+      await new Promise<void>((resolve, reject) => {
+        httpServer.once("error", reject);
+        httpServer.listen(options.listen.httpPort, httpHost, () => {
+          httpServer.off("error", reject);
+          resolve();
+        });
+      });
+    }
   } catch (error) {
     clearInterval(keepalive);
+    publicServer.close();
+    httpServer?.close();
     hooks.close();
     throw error;
   }
   const address = publicServer.address() as NodeNet.AddressInfo;
+  const httpAddress = httpServer?.address() as NodeNet.AddressInfo | undefined;
   log({
     ev: "listen",
     host: options.listen.host,
     port: address.port,
+    ...(httpAddress === undefined ? {} : { httpPort: httpAddress.port }),
     relayName,
     hosts: hosts.size,
   });
@@ -668,13 +888,17 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
   const closeOnce = async () => {
     clearInterval(keepalive);
     const closed = new Promise<void>((resolve) => publicServer.close(() => resolve()));
+    const httpClosed =
+      httpServer === undefined
+        ? Promise.resolve()
+        : new Promise<void>((resolve) => httpServer.close(() => resolve()));
     for (const host of hosts.values()) {
       host.control?.socket.terminate();
       for (const link of host.links) link.session.close();
     }
     for (const socket of rawSockets) socket.destroy();
     controlServer.close();
-    await closed;
+    await Promise.all([closed, httpClosed]);
     await quic?.close();
     hooks.close();
   };
@@ -683,10 +907,12 @@ export const startRelay = async (options: RelayOptions): Promise<Relay> => {
 
   return {
     port: address.port,
+    ...(httpAddress === undefined ? {} : { httpPort: httpAddress.port }),
     drain: async () => {
       if (closing) return;
       closing = true;
       publicServer.close();
+      httpServer?.close();
       if (quicBusy > 0 || [...hosts.values()].some((host) => host.links.size > 0)) {
         const gone = new Promise<void>((resolve) => {
           onDrained = resolve;
