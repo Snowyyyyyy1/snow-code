@@ -13,7 +13,7 @@ import {
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import type { ApnsRequest, ApnsResponse, LiveActivityAggregateState } from "./apns.ts";
-import { sha256 } from "./config.ts";
+import { parseGatewayConfig, sha256 } from "./config.ts";
 import { createGatewayHandler, type DeviceGroups } from "./gateway.ts";
 import type { LiveActivityTtlConfig } from "./liveActivity.ts";
 
@@ -376,5 +376,21 @@ describe("push gateway live activities", () => {
       "https://api.push.apple.com",
       "https://api.sandbox.push.apple.com",
     ]);
+  });
+
+  it("defaults liveActivityDevicesFile beside deviceGroupsFile so read-only /etc configs stay writable", () => {
+    const parsed = parseGatewayConfig(
+      JSON.stringify({
+        listen: { host: "127.0.0.1", port: 47830 },
+        apns: { teamId: "TEAM123456", keyId: "KEY1234567", keyFile: "AuthKey.p8" },
+        bundleIds: ["moe.snw.snowcode"],
+        deviceGroupsFile: "/var/lib/push-gateway/device-groups.json",
+        hosts: [{ name: "mbp", group: "snowyy", tokenSha256: sha256(MBP_TOKEN).toString("hex") }],
+      }),
+      "/etc/push-gateway",
+      () => apnsKey.privateKeyPem,
+    );
+    expect(parsed.deviceGroupsFile).toBe("/var/lib/push-gateway/device-groups.json");
+    expect(parsed.liveActivityDevicesFile).toBe("/var/lib/push-gateway/live-activity-devices.json");
   });
 });
