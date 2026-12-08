@@ -1,4 +1,5 @@
 import {
+  secretInputHandoffAnswerInput,
   secretRequestAnswerInput,
   secretRequestDisplay,
   secretRequestFailureMessage,
@@ -20,7 +21,9 @@ import {
   AuthProvidersManageScope,
   type EnvironmentId,
   type OrchestrationV2ProjectedTurnItem,
+  type SecretInputHandoffAnswerInput,
   type SecretProviderId,
+  type SecretRequestAnswerInput,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT, useMessages } from "gt-react-native";
@@ -32,6 +35,7 @@ import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/
 import { SecretTextInput } from "../../components/ui/SecretTextInput";
 import type { SecretTextInputHandle } from "../../components/ui/SecretTextInput.types";
 import { serverEnvironment } from "../../state/server";
+import { mobileE2eeAead } from "../../native/e2eeCrypto";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -84,12 +88,18 @@ function PendingSecretRequestForm(props: {
   const gt = useGT();
   const m = useMessages();
   const { item } = props;
-  const answer = useAtomCommand(serverEnvironment.answerSecretRequest, {
+  // A card carrying `encryption` is a secret-input handoff: values seal on this device and the
+  // answer goes to the handoff method. It has no reference answers: nothing may read the value
+  // but the user.
+  const handoff = item.encryption !== undefined;
+  const commandOptions = {
     label: "answer secret request",
     // The failure cause holds the request; keep it out of the console.
     reportFailure: false,
     reportDefect: false,
-  });
+  };
+  const answer = useAtomCommand(serverEnvironment.answerSecretRequest, commandOptions);
+  const answerHandoff = useAtomCommand(serverEnvironment.answerSecretInputHandoff, commandOptions);
   const inputs = secretRequestInputs(item, m);
   const multiple = item.fields !== undefined;
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
@@ -97,7 +107,7 @@ function PendingSecretRequestForm(props: {
   const canUseReferences = useEnvironmentScope(props.environmentId, AuthProvidersManageScope);
   // A reference answers one value, so a card with fields is always typed.
   const sources =
-    multiple || !canUseReferences
+    multiple || !canUseReferences || handoff
       ? NO_SOURCES
       : secretRequestSources(config, config?.settings.secretProviders ?? {}, m);
   const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
@@ -111,7 +121,23 @@ function PendingSecretRequestForm(props: {
   const inputRefs = useRef<Array<SecretTextInputHandle | null>>([]);
 
   const send = async (reply: SecretRequestReply) => {
-    const input = secretRequestAnswerInput(item, reply);
+    if (handoff && reply.type === "reference") return;
+    let input;
+    try {
+      input = handoff
+        ? await secretInputHandoffAnswerInput(
+            item,
+            reply as
+              | { type: "decline" }
+              | { type: "save"; values: Readonly<Record<string, string>> },
+            mobileE2eeAead,
+          )
+        : secretRequestAnswerInput(item, reply);
+    } catch {
+      // The device could not seal the answer; nothing was sent.
+      setError(secretRequestFailureMessage(null, m));
+      return;
+    }
     if (input === null || inFlight.current) return;
     inFlight.current = true;
     setSubmitting(true);
@@ -120,7 +146,17 @@ function PendingSecretRequestForm(props: {
     // password, so the card is emptied before it closes; a failed answer puts the values back.
     const typed = reply.type === "save" ? reply.values : values;
     setValues({});
-    const result = await answer({ environmentId: props.environmentId, input }).finally(() => {
+    const result = await (
+      handoff
+        ? answerHandoff({
+            environmentId: props.environmentId,
+            input: input as SecretInputHandoffAnswerInput,
+          })
+        : answer({
+            environmentId: props.environmentId,
+            input: input as SecretRequestAnswerInput,
+          })
+    ).finally(() => {
       inFlight.current = false;
       setSubmitting(false);
     });

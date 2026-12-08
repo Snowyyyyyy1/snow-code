@@ -69,6 +69,7 @@ import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as WebhookDelivery from "../scheduledTasks/webhookDelivery.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
+import * as SecretInputHandoffs from "../secrets/SecretInputHandoffs.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 
@@ -345,6 +346,9 @@ const layerWorkflowsProvided = WorkflowRuntime.layer.pipe(
 const layerSecretRequestsProvided = SecretRequests.layer.pipe(
   Layer.provide(layerThreadManagementProvided),
 );
+const layerSecretInputHandoffsProvided = SecretInputHandoffs.layer.pipe(
+  Layer.provide(Layer.merge(layerThreadManagementProvided, layerSecretRequestsProvided)),
+);
 const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -472,6 +476,7 @@ export const layerProduction = Layer.mergeAll(
   layerWebhookDeliveryProvided,
   layerThreadWorkspaceServiceProvided,
   layerSecretRequestsProvided,
+  layerSecretInputHandoffsProvided,
   GuestShareService.layer.pipe(
     Layer.provide(Layer.merge(layerOrchestratorProvided, layerCommandOutputHubProvided)),
   ),

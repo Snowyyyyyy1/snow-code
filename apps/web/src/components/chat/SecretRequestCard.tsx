@@ -1,5 +1,6 @@
 import { pipe } from "effect/Function";
 import {
+  secretInputHandoffAnswerInput,
   secretRequestAnswerInput,
   secretRequestDisplay,
   secretRequestFailureMessage,
@@ -105,10 +106,16 @@ function PendingSecretRequestForm(props: {
     reportFailure: false,
     reportDefect: false,
   });
+  const answerHandoff = useAtomCommand(serverEnvironment.answerSecretInputHandoff, {
+    label: "answer secret input request",
+    reportFailure: false,
+    reportDefect: false,
+  });
   const multiple = item.fields !== undefined;
-  // A reference answers one value, so a card with fields is always typed.
+  // A reference answers one value, so a card with fields is always typed. An encrypted
+  // handoff card only takes typed values: a reference would make the server read plaintext.
   const configuredSources = useSecretRequestSources(props.environmentId);
-  const sources = multiple ? NO_SOURCES : configuredSources;
+  const sources = multiple || item.encryption !== undefined ? NO_SOURCES : configuredSources;
   const [sourceId, setSourceId] = useState<SecretProviderId | null>(null);
   const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
   const [values, setValues] = useState<Readonly<Record<string, string>>>({});
@@ -126,8 +133,44 @@ function PendingSecretRequestForm(props: {
       : reference.trim().length > 0;
 
   const send = async (reply: SecretRequestReply) => {
+    if (inFlight.current) return;
+    // A card with `encryption` seals its values on this device and is answered as ciphertext.
+    if (item.encryption !== undefined) {
+      let input;
+      try {
+        input =
+          reply.type === "reference" ? null : await secretInputHandoffAnswerInput(item, reply);
+      } catch {
+        // The device could not seal the answer; nothing was sent.
+        setError(secretRequestFailureMessage(null, messages));
+        return;
+      }
+      if (input === null) return;
+      inFlight.current = true;
+      setSubmitting(true);
+      setError(null);
+      const typed = values;
+      setValues({});
+      const result = await answerHandoff({
+        environmentId: props.environmentId,
+        input,
+      }).finally(() => {
+        inFlight.current = false;
+        setSubmitting(false);
+      });
+      if (result._tag === "Success") return;
+      setValues(typed);
+      if (!isAtomCommandInterrupted(result)) {
+        pipe(
+          squashAtomCommandFailure(result),
+          (failure) => secretRequestFailureMessage(failure, messages),
+          setError,
+        );
+      }
+      return;
+    }
     const input = secretRequestAnswerInput(item, reply);
-    if (input === null || inFlight.current) return;
+    if (input === null) return;
     inFlight.current = true;
     setSubmitting(true);
     setError(null);

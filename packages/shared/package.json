@@ -787,6 +787,10 @@
     "./e2ee/httpTunnel": {
       "types": "./src/e2ee/httpTunnel.ts",
       "import": "./src/e2ee/httpTunnel.ts"
+    },
+    "./e2ee/secretInput": {
+      "types": "./src/e2ee/secretInput.ts",
+      "import": "./src/e2ee/secretInput.ts"
     }
   },
   "scripts": {

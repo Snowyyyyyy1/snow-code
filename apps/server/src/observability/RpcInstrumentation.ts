@@ -165,6 +165,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.botsGroupsUpdate]: "bots",
   [WS_METHODS.botsGroupsDelete]: "bots",
   [WS_METHODS.secretsAnswerRequest]: "secrets",
+  [WS_METHODS.secretsAnswerInputHandoff]: "secrets",
   [WS_METHODS.guestShareCreate]: "guest-share",
   [WS_METHODS.cloudGetRelayClientStatus]: "cloud",
   [WS_METHODS.cloudInstallRelayClient]: "cloud",
