@@ -154,7 +154,7 @@ if (-not $version) {
     default { Fail "T3CODE_CHANNEL must be stable, nightly, or preview" }
   }
   if ($channel -eq "stable") {
-    # release.yml marks only plain stable releases latest. This is a github.com
+    # snow-release.yml marks only plain stable releases latest. This is a github.com
     # page, so it is not cut off by a page of newer nightlies or the API quota.
     $release = Invoke-Retrying { Invoke-RestMethod -Uri "https://github.com/$repo/releases/latest" -Headers @{ "User-Agent" = "snw-install"; "Accept" = "application/json" } }
     $tag = ($release | Where-Object { $_.tag_name -match $tagPattern }).tag_name

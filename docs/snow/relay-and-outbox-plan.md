@@ -1,5 +1,8 @@
 # Snow Code：VPS 自建中转（计划 v6：App 之间端到端 + 后量子）
 
+> [!NOTE]
+> **历史规划归档（已演进替代）：** 本文记录的是 2026-12-04～12-05 的早期 v6 方案（SNI 直通 + 客户端 TLS 公钥固定 + 本机转发器 + 临时端口 `:28443`）。当前 `main` 已落地演进为**应用层端到端加密（`X25519 + ML-KEM-768 + PSK` / `AES-256-GCM`）+ nginx `http {}` L7 盲中继（`infra/vps-relay/nginx/snow-relay-http.conf`，`127.0.0.1:28444`）**，移除了旧版客户端 TLS 公钥固定与 `snow-relay-stream.conf`。现行架构与运维请以 [`infra/vps-relay/README.md`](../../infra/vps-relay/README.md)、[`docs/user/self-hosted-relay.md`](../user/self-hosted-relay.md) 和 [`docs/internals/05_remote.md`](../internals/05_remote.md) 为准。
+
 > 状态：v6（2026-12-04），替换 v1 到 v5。分支 `feat/vps-relay`。R0、R0b 本机部分、R0c 真实部署已完成，其余未开始。
 > v6 的要求：你自己的所有设备之间都端到端，手机、电脑、Mac mini、MacBook 互相连接时，VPS、DNS 服务商、证书机构都插不进来。
 > v6 改动：App 认配对时记下的主机公钥（指纹），第一期就做；CA 证书加 CAA 只留给浏览器；一台 VPS 服务多台主机；隧道用预建连接池；手机上不能核对指纹的网络栈走 App 内的本机转发器。R0c 在真实机器上验证了这些。

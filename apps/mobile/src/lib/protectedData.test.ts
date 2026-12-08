@@ -12,11 +12,22 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("expo", () => ({
-  requireOptionalNativeModule: () => ({
-    ...(mocks.nativeCheckSupported && {
-      isProtectedDataAvailable: mocks.isProtectedDataAvailable,
-    }),
-  }),
+  requireOptionalNativeModule: (name?: string) =>
+    name === "T3NativeControls"
+      ? {
+          ...(mocks.nativeCheckSupported && {
+            isProtectedDataAvailable: mocks.isProtectedDataAvailable,
+          }),
+        }
+      : null,
+}));
+vi.mock("expo-secure-store", () => ({
+  getItemAsync: vi.fn(async () => null),
+  setItemAsync: vi.fn(async () => undefined),
+  deleteItemAsync: vi.fn(async () => undefined),
+}));
+vi.mock("expo-crypto", () => ({
+  getRandomValues: <T extends ArrayBufferView>(array: T) => array,
 }));
 vi.mock("react-native", () => ({
   Platform: {

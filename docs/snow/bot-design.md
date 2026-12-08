@@ -1,6 +1,9 @@
 # Snow Code bot 设计
 
-状态：设计已定，尚未实现。
+> [!NOTE]
+> **历史设计归档（已落地实现）：** 本文为 Snow Code 个人 Bot 系统的初始设计方案。核心能力（`apps/server/src/bots/`、身份注入、记忆与自动整理、多端 Web/Mobile Inspector、群聊、Telegram 渠道、定时任务与跨机迁移等）均已合入 `main` 并持续演进；具体接口与行为请以源码及契约（`packages/contracts`、`apps/server/src/bots/`）为准。
+
+历史状态：设计已定，尚未实现（撰文时）。
 
 ## 目标
 

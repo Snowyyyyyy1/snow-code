@@ -1,8 +1,8 @@
 # Self-hosted VPS relay
 
-Reach your Snow Code hosts from anywhere with the Snow Code mobile and desktop apps, without opening ports on your home or office network, using a small VPS you control instead of the hosted [T3 Connect](./remote-access.md#t3-connect-recommended) service.
+Reach your Snow Code hosts from anywhere with the Snow Code web, desktop, and mobile apps, without opening ports on your home or office network, using a small VPS you control instead of the hosted [T3 Connect](./remote-access.md#t3-connect-recommended) service.
 
-Each host dials out to the relay and keeps one or two connections open, each carrying many independent streams. When a client connects, the relay reads only the server name (SNI) of the TLS handshake, opens a stream to that host on one of those connections and splices the client's byte stream onto it. Everything after that is end-to-end TLS between the client and your host. A host or relay from before this design keeps working with a new one: they fall back to the older pool of idle connections on their own.
+Each host dials out to the relay and keeps one or two multiplexed TLS 1.3 connections open, each carrying many independent streams. Behind nginx (`--behind-nginx`), nginx terminates outer Let's Encrypt TLS 1.3 on port 443 and forwards raw HTTP/1.1 + WebSocket traffic to the relay's loopback L7 listener (`127.0.0.1:28444`). The relay routes each request by its `Host` header onto a `raw-http` stream to that host. All application payloads stay end-to-end encrypted at the application layer (`X25519 + ML-KEM-768 + PSK` / `AES-256-GCM`) inside `POST /_e2ee/v1/http` and `GET /ws?e2ee=1`. A host or relay from before the mux design keeps working with a new one: they fall back to the older pool of idle connections on their own.
 
 Choose this over T3 Connect when you want the relay infrastructure under your own control, or when policy forbids third-party relays. T3 Connect is simpler and needs none of this setup.
 
@@ -10,7 +10,7 @@ Choose this over T3 Connect when you want the relay infrastructure under your ow
 
 The relay is a byte forwarder with a narrow view:
 
-**The relay cannot read your app traffic.** Your host terminates TLS with its own private key, which never leaves the host. Apps learn the host's key fingerprint when pairing and refuse any other key — so neither the relay, nor a DNS hijack, nor a mis-issued CA certificate can impersonate your host to a paired app. A compromised relay can drop or delay your traffic, but not read or forge it.
+**The relay cannot read your app traffic.** Application HTTP requests (`POST /_e2ee/v1/http`) and WebSocket frames (`GET /ws?e2ee=1`) are end-to-end encrypted between each paired client and your host using hybrid post-quantum key exchange (`X25519 + ML-KEM-768 + PSK`) and `AES-256-GCM`, bound to the pairing secret (`#ek=` in the URL fragment, never sent over HTTP). Even when nginx terminates outer TLS 1.3 on port 443, neither nginx, the relay, nor a mis-issued CA certificate can decrypt or forge your traffic. A compromised relay can drop or delay connections, but not read or tamper with them.
 
 **The relay does see metadata:** client IP addresses, the host names clients ask for, connection times, and byte counts. This is inherent to routing — any relay you or anyone operates sees the same.
 
@@ -100,25 +100,25 @@ Pass `--port 8443` (for example) only when port 443 is already occupied and you 
 
 **What no script can do for you:** create the DNS records and satisfy the CA's domain check. Both have to be true before the install can succeed — DNS first, then the certificate, then the script.
 
-## Share port 443 with nginx
+## Share port 443 with nginx (L7 HTTP blind relay)
 
-If nginx already serves websites on 443, add `--behind-nginx` to the install command. nginx keeps the port and hands only the relay's names to the relay, which then listens on `127.0.0.1:28443` and is not reachable from the internet. Every other name, and clients that send no name, still reach your sites. Your websites keep working while the relay restarts or is upgraded.
+If nginx already serves websites on port 443, add `--behind-nginx` to the install command. nginx keeps port 443 inside its existing `http {}` block, terminates outer Let's Encrypt TLS 1.3 for your Snow Code host names, and proxies raw HTTP/1.1 + WebSocket traffic to the relay's loopback L7 listener on `127.0.0.1:28444` (not reachable from the internet). Your existing nginx sites on port 443 do not need to change and keep working while the relay restarts or is upgraded.
 
 ```sh
 sudo infra/vps-relay/install.sh --behind-nginx --relay-name relay.example.com --host mini.example.com
 ```
 
-The installer never edits nginx. It writes `/etc/vps-relay/nginx-stream.conf` and prints three steps:
+The relay's host-agent and webhook TLS listener binds port `8443` by default (override with `--port`), and its L7 blind HTTP/WS listener binds `127.0.0.1:28444` (override with `--http-port`). The installer never edits nginx. It renders `/etc/vps-relay/nginx-http.conf` from `infra/vps-relay/nginx/snow-relay-http.conf` and prints three steps:
 
-1. Include that file at the top level of `nginx.conf`, beside `http {}` and not inside it. nginx needs its stream and `ssl_preread` modules (`nginx -V 2>&1 | grep ssl_preread`).
-2. In each existing server that listens on 443, change `listen 443 ssl` to `listen 127.0.0.1:8443 ssl proxy_protocol`, and add `set_real_ip_from 127.0.0.1; real_ip_header proxy_protocol;`. Without the second part your sites log 127.0.0.1 for every visitor.
+1. Point `ssl_certificate` / `ssl_certificate_key` in `/etc/vps-relay/nginx-http.conf` at your Let's Encrypt certificate covering the configured host names (for example a wildcard certificate for `*.r2.relay.example.com`).
+2. Include `/etc/vps-relay/nginx-http.conf` inside `http {}` in `nginx.conf`. Do not add `keepalive` to `upstream snow_relay_http` — each L7 connection to `127.0.0.1:28444` binds to one host route based on its first `Host` header.
 3. Run `nginx -t && nginx -s reload`.
 
-To move a relay that is already installed behind nginx, rerunning with `--behind-nginx` is refused: the installer keeps the existing config, and that config does not expect the PROXY line nginx sends. Edit `listen` in `/etc/vps-relay/config.json` to `{ "host": "0.0.0.0", "port": 28443, "proxyProtocol": true }` first, then rerun with `--behind-nginx`, which republishes the port on loopback only and writes the nginx file. The relay is unreachable from the moment it restarts until nginx forwards its names, so do both in one maintenance window. Reinstalling with `--force-config` avoids the edit but mints new host secrets.
+To move a relay that is already installed behind nginx, rerunning with `--behind-nginx` is refused until `config.json` enables `httpPort`: edit `listen` in `/etc/vps-relay/config.json` to `{ "host": "0.0.0.0", "port": 8443, "httpHost": "0.0.0.0", "httpPort": 28444 }`, then rerun with `--behind-nginx`, which publishes `127.0.0.1:28444` and writes `/etc/vps-relay/nginx-http.conf`. Reinstalling with `--force-config` avoids the manual edit but mints new host secrets.
 
-The endpoint stays `https://relay.example.com` with no port, since clients and hosts still connect to 443. Issue the relay's certificate with certbot's web root method (see above), because nginx owns port 80 too.
+The host-agent and webhook endpoint is `https://relay.example.com:8443`, while paired clients reach each host on standard port 443 (`https://mini.example.com`). Issue the relay's certificate with certbot's web root method (see above) or DNS-01, because nginx owns port 80 too.
 
-Do not publish the relay's loopback port to the internet: it trusts the client address that nginx sends in front of each connection. Rerunning the installer keeps this mode.
+Do not publish `28444` to the internet: it trusts `X-Real-IP` / `X-Forwarded-For` from nginx for client address logging. Rerunning the installer keeps this mode.
 
 ## Connect each host
 
@@ -131,9 +131,9 @@ On every host named in the installer:
 
 No inbound port is needed on the host network; the host only dials out to the relay. The host generates its own TLS key on first use and never sends it anywhere.
 
-When the relay is connected, the host's **Connections** page offers a pairing link for the relay endpoint. That link carries the host key pin. Use it in the Snow Code desktop or mobile app: those apps enforce the pin for every connection. An ordinary browser cannot enforce a pinning instruction from a URL, so browser access is outside the trust model of this first release. If the key ever changes, the app says so and asks you to pair again rather than silently trusting the new key.
+When the relay is connected, the host's **Connections** page offers a pairing link for the relay endpoint. That link carries the E2EE pairing secret in its `#ek=` URL fragment so web, desktop, and mobile clients establish end-to-end encrypted sessions (`POST /_e2ee/v1/http` and `GET /ws?e2ee=1`) over standard HTTPS/WSS.
 
-On a headless host, run `snw pair --relay` instead. It prints the same pinned pairing link and QR code, and refuses while the relay is disabled or not connected.
+On a headless host, run `snw pair --relay` instead. It prints the same pairing link and QR code, and refuses while the relay is disabled or not connected.
 
 Webhooks need no manual path rewriting for scheduled tasks: once the VPS relay settings are enabled, new webhook tasks display a relay URL of the form below. Relay-delivered scheduled-task webhooks must use a third-party signature; unsigned tasks are rejected. Workflow hooks do not yet have a separate signing secret, so this release does not accept them through the relay.
 
@@ -155,11 +155,11 @@ Paste the printed JSON entry into the `hosts` array of `/etc/vps-relay/config.js
 
 ### Configuration reference
 
-`/etc/vps-relay/config.json` as written by the installer:
+`/etc/vps-relay/config.json` as written by the installer (`--behind-nginx` adds `"httpHost": "0.0.0.0", "httpPort": 28444` and uses `"port": 8443`):
 
 ```json
 {
-  "listen": { "host": "0.0.0.0", "port": 443 },
+  "listen": { "host": "0.0.0.0", "port": 8443, "httpHost": "0.0.0.0", "httpPort": 28444 },
   "relayName": "relay.example.com",
   "tls": { "certFile": "tls/relay.crt", "keyFile": "tls/relay.key" },
   "hooks": { "databaseFile": "/var/lib/vps-relay/hooks.sqlite" },
@@ -167,7 +167,7 @@ Paste the printed JSON entry into the `hosts` array of `/etc/vps-relay/config.js
 }
 ```
 
-Optional: `"mux": false` makes the relay refuse multiplexed links so every host uses the older pool, and `"listen": { "proxyProtocol": true }` (written by `--behind-nginx`) expects a PROXY protocol line from nginx at the start of each connection.
+Optional: `"mux": false` makes the relay refuse multiplexed links so every host uses the older pool. Omit `httpHost` / `httpPort` when running standalone on port `443` without nginx in front.
 
 Certificate paths are relative to the config file; the hooks database path is absolute inside the container and lives on the `hooks-data` docker volume. Use port 443 unless another service already occupies it. A custom port works because hosts advertise pairing URLs with that port, but every endpoint and webhook URL must then include it explicitly.
 
@@ -187,18 +187,18 @@ docker compose stop / start
 
 One JSON object per line. The most useful events:
 
-| event                                                      | meaning                                                           |
-| ---------------------------------------------------------- | ----------------------------------------------------------------- |
-| `listen`                                                   | startup; shows relay name and host count                          |
-| `host-up` / `host-down`                                    | a host attached or went offline; `transport` is `mux` or `pool`   |
-| `link-down` / `link-drain`                                 | one mux link closed, with the reason / a host sent DRAIN on it    |
-| `drain`                                                    | the relay is stopping and drained every host's links              |
-| `client` `result:spliced`                                  | a client was spliced onto a host stream                           |
-| `splice-end`                                               | that client finished; carries byte counts and the link's `rtt` ms |
-| `client` `result:unknown-host` / `host-offline` / `no-sni` | a connection was closed before TLS — see troubleshooting          |
-| `hook-held` / `hook-pull` / `hook-ack`                     | webhook stored / read by host / deleted                           |
-| `hook-refused` / `hook-rate-limited`                       | webhook caps or rate limits fired                                 |
-| `agent-reject`                                             | a bad secret was presented — `reason:secret`                      |
+| event                                                      | meaning                                                                 |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `listen`                                                   | startup; shows relay name and host count                                |
+| `host-up` / `host-down`                                    | a host attached or went offline; `transport` is `mux` or `pool`         |
+| `link-down` / `link-drain`                                 | one mux link closed, with the reason / a host sent DRAIN on it          |
+| `drain`                                                    | the relay is stopping and drained every host's links                    |
+| `client` / `http-client` `result:spliced`                  | a client (TLS passthrough or L7 HTTP/WS) was spliced onto a host stream |
+| `splice-end`                                               | that client finished; carries byte counts and the link's `rtt` ms       |
+| `client` `result:unknown-host` / `host-offline` / `no-sni` | a connection was closed before TLS — see troubleshooting                |
+| `hook-held` / `hook-pull` / `hook-ack`                     | webhook stored / read by host / deleted                                 |
+| `hook-refused` / `hook-rate-limited`                       | webhook caps or rate limits fired                                       |
+| `agent-reject`                                             | a bad secret was presented — `reason:secret`                            |
 
 Payload bytes, hook tokens, hook ids, and secrets are never logged — only metadata.
 
@@ -241,7 +241,7 @@ Nothing else is installed system-wide; the checkout can go too. Hosts keep their
 By default a host holds TCP connections to the relay. In our lab tests with simulated packet loss (1% to 5%), a QUIC connection kept a host's throughput up where TCP stalled, and a lost packet delayed one client instead of all of them. With no loss it is no faster than TCP. You turn it on once, on the relay. Hosts notice it by themselves and fall back to TCP on their own whenever UDP does not get through. Clients are not affected: they connect to the relay over TCP as before.
 
 1. **Install with QUIC.** Add `--quic` to the install command. It downloads a prebuilt static sidecar binary from the release this checkout pins and checks its SHA-256 before it builds the image, so nothing compiles Rust on the VPS. It then publishes the UDP port (`"443:443/udp"`), and enables QUIC in a new `config.json`. The installer stops before building if the UDP port is already taken. Rerunning the installer without the flag keeps QUIC when the config enables it. A relay installed without QUIC keeps its config on a rerun with `--quic`: add `"quic": { "enabled": true }` to `/etc/vps-relay/config.json` yourself and restart.
-2. **Open the UDP port.** Allow UDP on the same port number as the relay's TCP port (normally 443) in the VPS firewall and in your provider's network rules. With `--behind-nginx`, `--quic` maps public UDP 443 to the relay's loopback port. That needs UDP 443 free, so it does not work next to an nginx HTTP/3 (`listen 443 quic`) listener; in that case leave QUIC off. Use `"port"` inside `quic` in the config to move the UDP port. The log shows `quic-listening` when the relay accepts QUIC.
+2. **Open the UDP port.** Allow UDP on the same port number as the relay's agent TCP port (`443` standalone, or `8443` with `--behind-nginx`) in the VPS firewall and in your provider's network rules. Use `"port"` inside `quic` in the config to override the UDP port. The log shows `quic-listening` when the relay accepts QUIC.
 3. **Nothing to do at the hosts.** A relay with QUIC on says so when a host connects. The host then tries QUIC in the background, and the relay settings show `Using QUIC` once it is up and `TCP` while it is not. A relay without QUIC, and a relay from before this feature, never makes a host try it.
 
 If UDP is blocked, the host keeps retrying (up to every 5 minutes), logs each failed dial as a warning, and stays on TCP. A host that loses QUIC mid-session is served over TCP again within a few seconds; connections already open over QUIC reconnect.

@@ -1,5 +1,5 @@
-# Snow Code's CI on GitHub-hosted runners. Upstream's ci.yml stays in the tree for
-# merges but is disabled in this repository: it needs Blacksmith runners and T3 secrets.
+# Snow Code's CI on GitHub-hosted runners. Upstream's ci.yml and windows-tests.yml were removed
+# in this fork because they require Blacksmith runners and T3 secrets.
 # This file reuses upstream's parts (setup-ci-deps, ci-changes.cjs, test-cached.ts)
 # and needs no secrets. Local work runs scripts/snow-fast-check.ts; the full suite
 # runs here. See docs/operations/snow-ci.md.
@@ -875,8 +875,8 @@ jobs:
       - name: Lint mobile native sources
         run: vp run lint:mobile
 
-  # No release_smoke job: scripts/release-smoke.ts runs .github/scripts/relay-state-output.test.cjs,
-  # which reads upstream's release.yml, deleted in this fork. snow-release.yml is the release path.
+  # No release_smoke job: upstream's release.yml and scripts/release-smoke.ts were removed in this fork.
+  # snow-release.yml is the release path.
 
   # Aggregates every job (fast-path or full suite) into a single `Snow Check` status.
   # `always()`: a skipped check reports success, so a cancelled or unexpectedly skipped run must fail here.

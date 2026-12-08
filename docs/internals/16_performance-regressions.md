@@ -2,14 +2,14 @@
 
 One benchmark per surface, a CI gate on wire size, and a startup profiler:
 
-| Checks                 | Run                               | Source                                                                       |
-| :--------------------- | :-------------------------------- | :--------------------------------------------------------------------------- |
-| Server process         | `vp run report:server`            | [`scripts/metrics/server`](../../scripts/metrics/server)                     |
-| Web client             | `vp run report:client`            | [`scripts/metrics/web`](../../scripts/metrics/web)                           |
-| Mobile client          | `vp run mobile:metrics`           | [`scripts/metrics/mobile`](../../scripts/metrics/mobile)                     |
-| Wire transfer (RX+TX)  | `vp run report:wire`              | [`scripts/metrics/wire`](../../scripts/metrics/wire)                         |
-| Thread payload budgets | CI (`thread-transfer-report.yml`) | [`apps/server/integration`](../../apps/server/integration) `TransferBudget*` |
-| Cold start             | `vp run profile:startup`          | [`scripts/profile-startup.mjs`](../../scripts/profile-startup.mjs)           |
+| Checks                 | Run                       | Source                                                                       |
+| :--------------------- | :------------------------ | :--------------------------------------------------------------------------- |
+| Server process         | `vp run report:server`    | [`scripts/metrics/server`](../../scripts/metrics/server)                     |
+| Web client             | `vp run report:client`    | [`scripts/metrics/web`](../../scripts/metrics/web)                           |
+| Mobile client          | `vp run mobile:metrics`   | [`scripts/metrics/mobile`](../../scripts/metrics/mobile)                     |
+| Wire transfer (RX+TX)  | `vp run report:wire`      | [`scripts/metrics/wire`](../../scripts/metrics/wire)                         |
+| Thread payload budgets | `Snow CI` (`Test Server`) | [`apps/server/integration`](../../apps/server/integration) `TransferBudget*` |
+| Cold start             | `vp run profile:startup`  | [`scripts/profile-startup.mjs`](../../scripts/profile-startup.mjs)           |
 
 Each benchmark takes `run`, `ab <checkoutA> <checkoutB>` and `compare`, and `--help` says what
 each case measures. Isolated runs on a loaded machine say nothing: compare refs with `ab` on one
@@ -33,8 +33,8 @@ and client-side subscription, prefetch, Ack, and refetch efficiency is enforced 
 [`wireEfficiency.test.ts`](../../packages/client-runtime/src/state/wireEfficiency.test.ts). Run
 `vp run report:wire run --out <path>` and `vp run report:wire compare <before> <after>` locally
 whenever changing wire schemas, RPC streaming, compression, config/settings/shell sync, or client
-query/subscription wiring; CI publishes all three measurements in the single PR comment managed by
-[`thread-transfer-report.yml`](../../.github/workflows/thread-transfer-report.yml).
+query/subscription wiring; `transferBudgetV2.integration.test.ts` runs in `Snow CI` (`Test Server`)
+and `TransferBudgetReport.integration.ts` produces the formatted report locally.
 
 Core wire invariants:
 

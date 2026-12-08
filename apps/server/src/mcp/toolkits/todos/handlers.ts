@@ -117,6 +117,7 @@ const make = Effect.gen(function* () {
                 ...(todoId === undefined && given.day === undefined
                   ? { day: yield* localToday }
                   : {}),
+                ...(todoId === undefined && given.isTodo === undefined ? { isTodo: true } : {}),
                 ...(threadId === undefined ? {} : { threadId }),
               },
               { existingOnly: todoId !== undefined },
