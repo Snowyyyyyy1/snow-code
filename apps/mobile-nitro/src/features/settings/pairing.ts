@@ -24,13 +24,20 @@ function isIpLiteral(host: string): boolean {
   }
 }
 
-export function buildPairingUrl(host: string, code: string, hostKeyPin?: HostKeyPin): string {
+export function buildPairingUrl(
+  host: string,
+  code: string,
+  hostKeyPin?: HostKeyPin,
+  ek?: string,
+): string {
   const h = host.trim();
   const c = code.trim();
   if (!h) return "";
   if (!c) return h;
   const hashParams = new URLSearchParams([["token", c]]);
   if (hostKeyPin !== undefined) hashParams.set("hostKey", hostKeyPin);
+  const trimmedEk = ek?.trim();
+  if (trimmedEk) hashParams.set("ek", trimmedEk);
   const hash = hashParams.toString();
   try {
     const url = new URL(h.includes("://") ? h : `${isIpLiteral(h) ? "http" : "https"}://${h}`);
@@ -47,6 +54,7 @@ export function parsePairingUrl(url: string): {
   readonly host: string;
   readonly code: string;
   readonly hostKey?: HostKeyPin;
+  readonly ek?: string;
 } {
   const trimmed = url.trim();
   if (!trimmed) return { host: "", code: "" };
@@ -56,12 +64,15 @@ export function parsePairingUrl(url: string): {
     const hashParams = new URLSearchParams(parsed.hash.slice(1));
     const rawHostKey = hashParams.get("hostKey")?.trim();
     const hostKey = rawHostKey !== undefined && isHostKeyPin(rawHostKey) ? rawHostKey : undefined;
+    const rawEk = hashParams.get("ek")?.trim();
+    const ek = rawEk && rawEk.length > 0 ? rawEk : undefined;
     const hosted = readHostedPairingRequest(parsed);
     if (hosted) {
       return {
         host: hosted.host.replace(/\/$/, ""),
         code: hosted.token,
         ...(hostKey === undefined ? {} : { hostKey }),
+        ...(ek === undefined ? {} : { ek }),
       };
     }
     const hashToken = hashParams.get("token");
@@ -74,6 +85,7 @@ export function parsePairingUrl(url: string): {
       host: parsed.toString().replace(/\/$/, ""),
       code,
       ...(hostKey === undefined ? {} : { hostKey }),
+      ...(ek === undefined ? {} : { ek }),
     };
   } catch {
     return { host: trimmed, code: "" };

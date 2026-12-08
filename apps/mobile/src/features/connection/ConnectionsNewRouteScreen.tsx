@@ -99,6 +99,7 @@ function PairingForm({
   const [hostKeyPin, setHostKeyPin] = useState<HostKeyPin | undefined>(
     linked?.hostKeyPin ?? initialPairing.hostKey,
   );
+  const [e2eeKey, setE2eeKey] = useState<string | undefined>(initialPairing.ek);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   // The user's own edit or submit dismisses the dev auto-connect report.
@@ -139,10 +140,12 @@ function PairingForm({
       setHostInput(pairing.host);
       setCodeInput(pairing.code);
       setHostKeyPin(pairing.hostKey);
+      setE2eeKey(pairing.ek);
     } else {
       setHostInput(value);
       if (value.trim() !== hostInput.trim()) {
         setHostKeyPin(undefined);
+        setE2eeKey(undefined);
       }
     }
     clearError();
@@ -179,10 +182,11 @@ function PairingForm({
 
     try {
       const pairingUrl = extractPairingUrlFromQrPayload(data);
-      const { host, code, hostKey } = parsePairingUrl(pairingUrl);
+      const { host, code, hostKey, ek } = parsePairingUrl(pairingUrl);
       setHostInput(host);
       setCodeInput(code);
       setHostKeyPin(hostKey);
+      setE2eeKey(ek);
       onChangeConnectionPairingUrl(pairingUrl);
       setScanComplete(true);
       setScannerLocked(false);
@@ -212,7 +216,7 @@ function PairingForm({
   };
 
   const handleSubmit = async () => {
-    const pairingUrl = buildPairingUrl(hostInput, codeInput, hostKeyPin);
+    const pairingUrl = buildPairingUrl(hostInput, codeInput, hostKeyPin, e2eeKey);
     setOwnAttempt(true);
     setSubmitError(null);
     setIsSubmitting(true);

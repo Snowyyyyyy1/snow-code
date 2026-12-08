@@ -58,6 +58,9 @@ export function AddEnvironmentScreen() {
   const [hostKey, setHostKey] = useState<HostKeyPin | undefined>(
     () => parsePairingUrl(linkedPairingUrl).hostKey,
   );
+  const [e2eeKey, setE2eeKey] = useState<string | undefined>(
+    () => parsePairingUrl(linkedPairingUrl).ek,
+  );
   // Remounts the uncontrolled fields when a scan or a pasted link fills them.
   const [fieldsKey, setFieldsKey] = useState(0);
   const [connecting, setConnecting] = useState(false);
@@ -71,10 +74,12 @@ export function AddEnvironmentScreen() {
     readonly host: string;
     readonly code: string;
     readonly hostKey?: HostKeyPin;
+    readonly ek?: string;
   }) => {
     setHost(next.host);
     setCode(next.code);
     setHostKey(next.hostKey);
+    setE2eeKey(next.ek);
     setFieldsKey((key) => key + 1);
   };
   // A second link over the open form replaces its params; refill from it.
@@ -93,7 +98,10 @@ export function AddEnvironmentScreen() {
     if (pasted && pairing.code) fill(pairing);
     else {
       setHost(value);
-      if (value.trim() !== host.trim()) setHostKey(undefined);
+      if (value.trim() !== host.trim()) {
+        setHostKey(undefined);
+        setE2eeKey(undefined);
+      }
     }
     setError(null);
   };
@@ -138,7 +146,7 @@ export function AddEnvironmentScreen() {
     void runAtomCommand(
       appAtomRegistry,
       connectPairingUrl,
-      buildPairingUrl(host, code, hostKey),
+      buildPairingUrl(host, code, hostKey, e2eeKey),
     ).then((result) => {
       if (!mountedRef.current) return;
       setConnecting(false);

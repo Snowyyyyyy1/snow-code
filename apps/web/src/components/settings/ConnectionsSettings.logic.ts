@@ -246,7 +246,7 @@ export function parseManualDesktopSshTarget(
 
 export function parsePairingUrlFields(
   input: string,
-): { readonly host: string; readonly pairingCode: string } | null {
+): { readonly host: string; readonly pairingCode: string; readonly ek?: string } | null {
   const trimmed = input.trim();
   if (!trimmed) return null;
 
@@ -256,11 +256,14 @@ export function parsePairingUrlFields(
         ? trimmed
         : `https://${trimmed}`;
     const url = new URL(urlLikeInput, window.location.origin);
+    const rawEk = new URLSearchParams(url.hash.slice(1)).get("ek")?.trim();
+    const ek = rawEk && rawEk.length > 0 ? rawEk : undefined;
     const hostedPairingRequest = readHostedPairingRequest(url);
     if (hostedPairingRequest) {
       return {
         host: hostedPairingRequest.host,
         pairingCode: hostedPairingRequest.token,
+        ...(ek === undefined ? {} : { ek }),
       };
     }
 
@@ -269,6 +272,7 @@ export function parsePairingUrlFields(
     return {
       host: url.origin,
       pairingCode,
+      ...(ek === undefined ? {} : { ek }),
     };
   } catch {
     return null;
@@ -284,6 +288,7 @@ export function parseRemotePairingFields(
 ): {
   readonly host: string;
   readonly pairingCode: string;
+  readonly ek?: string;
 } {
   const parsedPairingUrl = parsePairingUrlFields(input.host);
   if (parsedPairingUrl) return parsedPairingUrl;
