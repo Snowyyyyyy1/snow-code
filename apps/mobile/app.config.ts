@@ -1,3 +1,5 @@
+import * as NodePath from "node:path";
+
 import type { ExpoConfig } from "expo/config";
 
 import { BRAND_ASSET_PATHS } from "../../scripts/lib/brand-assets.ts";
@@ -115,7 +117,13 @@ const appLinkHost = optionalEnv("T3CODE_MOBILE_APP_LINK_HOST");
 const otaUrl = optionalEnv("T3CODE_MOBILE_OTA_URL");
 const otaChannel =
   optionalEnv("T3CODE_MOBILE_OTA_CHANNEL") ?? (APP_VARIANT === "production" ? "prod" : APP_VARIANT);
-const otaCodeSigningCertificate = optionalEnv("T3CODE_MOBILE_OTA_CODE_SIGNING_CERTIFICATE");
+// Expo resolves updates.codeSigningCertificate against the app root, which turns an absolute
+// path into <app>/<absolute path>; hand Expo a relative path so CI's $RUNNER_TEMP cert resolves.
+const otaCodeSigningCertificateEnv = optionalEnv("T3CODE_MOBILE_OTA_CODE_SIGNING_CERTIFICATE");
+const otaCodeSigningCertificate =
+  otaCodeSigningCertificateEnv && NodePath.isAbsolute(otaCodeSigningCertificateEnv)
+    ? NodePath.relative(__dirname, otaCodeSigningCertificateEnv)
+    : otaCodeSigningCertificateEnv;
 const otaCodeSigningKeyId = optionalEnv("T3CODE_MOBILE_OTA_CODE_SIGNING_KEY_ID") ?? "main";
 
 if (otaUrl) {

@@ -1,3 +1,5 @@
+import * as NodePath from "node:path";
+
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 const ACCOUNT_ENV = [
@@ -95,6 +97,17 @@ it("enables self-hosted OTA updates without EAS and applies code signing config"
     },
   });
   expect(config.extra?.eas).toBeUndefined();
+});
+
+it("rewrites an absolute OTA code signing certificate path relative to the app root", async () => {
+  const config = await loadConfig("production", {
+    T3CODE_MOBILE_OTA_URL: "https://ota.snw.moe/prod/manifest",
+    T3CODE_MOBILE_OTA_CODE_SIGNING_CERTIFICATE: "/tmp/snw-ota-public.pem",
+  });
+  const certPath = config.updates?.codeSigningCertificate;
+  expect(certPath).toBeDefined();
+  expect(certPath).not.toMatch(/^\//);
+  expect(NodePath.resolve(__dirname, certPath!)).toBe("/tmp/snw-ota-public.pem");
 });
 
 it("disables self-hosted OTA when T3CODE_MOBILE_UPDATES_ENABLED=0 and rejects invalid URLs", async () => {
