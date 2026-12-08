@@ -299,7 +299,13 @@ describe("DirectPush", () => {
             activityId: "act-1",
             updateToken,
           }),
-          { delivery: "ready" },
+          {
+            delivery: "ready",
+            gatewayConfig: {
+              liveActivityDevicesUrl: "https://push.example/v1/live-activities/devices",
+              bearerToken: "host-token-for-tests-0123456789",
+            },
+          },
         );
         assert.isTrue(yield* push.isActive);
         assert.equal(harness.sent[0]?.url, "https://push.example/v1/live-activities/devices");

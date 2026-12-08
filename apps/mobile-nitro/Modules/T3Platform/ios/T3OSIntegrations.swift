@@ -3,6 +3,7 @@ public import ActivityKit
 #endif
 internal import Foundation
 internal import NitroModules
+internal import Security
 internal import UIKit
 #if canImport(WidgetKit)
 internal import WidgetKit
@@ -143,13 +144,118 @@ enum T3AppGroupStore {
 }
 
 /// Manages iOS ActivityKit Live Activities for `AgentActivity`.
-final class T3LiveActivityManager: @unchecked Sendable {
-  static let shared = T3LiveActivityManager()
+public final class T3LiveActivityManager: @unchecked Sendable {
+  public static let shared = T3LiveActivityManager()
   private static let activityName = "AgentActivity"
 
+  private struct GatewayConfig: Equatable {
+    let url: URL
+    let bearerToken: String
+    let deviceId: String
+    let bundleId: String
+    let apsEnvironment: String
+  }
+
+  private enum StorageKeys {
+    static let url = "t3.liveActivity.directGateway.url"
+    static let deviceId = "t3.liveActivity.directGateway.deviceId"
+    static let bundleId = "t3.liveActivity.directGateway.bundleId"
+    static let apsEnvironment = "t3.liveActivity.directGateway.apsEnvironment"
+    static let keychainService = "com.t3tools.liveActivity.directGateway"
+    static let keychainAccount = "bearerToken"
+  }
+
   private let lock = NSLock()
+  private var installed = false
   private var pushTokenListener: (any Callback<(String, String), Void>)?
   private var observerTasks: [String: Task<Void, Never>] = [:]
+  private var lifecycleTasks: [Task<Void, Never>] = []
+  private var lastReportedSignature: String?
+
+  public func install() {
+    let shouldStart: Bool = lock.withLock {
+      if installed { return false }
+      installed = true
+      return true
+    }
+    guard shouldStart else { return }
+
+    #if canImport(ActivityKit)
+    if #available(iOS 16.2, *) {
+      reconcileActivities(keepingNewestId: nil)
+
+      let updatesTask = Task { [weak self] in
+        for await activity in Activity<LiveActivityAttributes>.activityUpdates {
+          guard let self else { return }
+          guard activity.content.state.name == Self.activityName else { continue }
+          self.reconcileActivities(keepingNewestId: activity.id)
+          self.observePushTokens(for: activity)
+          if let tokenData = activity.pushToken {
+            self.handleObservedPushToken(activityId: activity.id, token: Self.hex(tokenData))
+          }
+        }
+      }
+      lock.withLock { lifecycleTasks.append(updatesTask) }
+
+      if #available(iOS 17.2, *) {
+        let startTokenTask = Task { [weak self] in
+          if let initial = Activity<LiveActivityAttributes>.pushToStartToken {
+            await self?.reportToGateway(activityId: nil, updateToken: nil, pushToStartToken: Self.hex(initial))
+          }
+          for await tokenData in Activity<LiveActivityAttributes>.pushToStartTokenUpdates {
+            guard let self else { return }
+            await self.reportToGateway(activityId: nil, updateToken: nil, pushToStartToken: Self.hex(tokenData))
+          }
+        }
+        lock.withLock { lifecycleTasks.append(startTokenTask) }
+      }
+    }
+    #endif
+  }
+
+  func configureDirectPushGateway(
+    urlString: String,
+    bearerToken: String,
+    deviceId: String,
+    bundleId: String,
+    apsEnvironment: String
+  ) {
+    guard let url = URL(string: urlString), !bearerToken.isEmpty, !deviceId.isEmpty, !bundleId.isEmpty else {
+      return
+    }
+    let defaults = UserDefaults.standard
+    defaults.set(url.absoluteString, forKey: StorageKeys.url)
+    defaults.set(deviceId, forKey: StorageKeys.deviceId)
+    defaults.set(bundleId, forKey: StorageKeys.bundleId)
+    defaults.set(apsEnvironment, forKey: StorageKeys.apsEnvironment)
+    Self.saveKeychainToken(bearerToken)
+    lock.withLock { lastReportedSignature = nil }
+
+    #if canImport(ActivityKit)
+    if #available(iOS 16.2, *) {
+      let active = Activity<LiveActivityAttributes>.activities.filter {
+        $0.content.state.name == Self.activityName
+          && ($0.activityState == .active || $0.activityState == .stale)
+      }
+      if let newest = active.last, let tokenData = newest.pushToken {
+        let token = Self.hex(tokenData)
+        Task { [weak self] in
+          await self?.reportToGateway(activityId: newest.id, updateToken: token, pushToStartToken: nil)
+        }
+      }
+    }
+    #endif
+  }
+
+  func clearDirectPushGateway() {
+    let defaults = UserDefaults.standard
+    defaults.removeObject(forKey: StorageKeys.url)
+    defaults.removeObject(forKey: StorageKeys.deviceId)
+    defaults.removeObject(forKey: StorageKeys.bundleId)
+    defaults.removeObject(forKey: StorageKeys.apsEnvironment)
+    Self.deleteKeychainToken()
+    lock.withLock { lastReportedSignature = nil }
+  }
 
   func areLiveActivitiesEnabled() -> Bool {
     #if canImport(ActivityKit)
@@ -178,6 +284,7 @@ final class T3LiveActivityManager: @unchecked Sendable {
   func activeIds() -> [String] {
     #if canImport(ActivityKit)
     if #available(iOS 16.2, *) {
+      reconcileActivities(keepingNewestId: nil)
       let activities = Activity<LiveActivityAttributes>.activities.filter {
         $0.content.state.name == Self.activityName
           && ($0.activityState == .active || $0.activityState == .stale)
@@ -219,6 +326,7 @@ final class T3LiveActivityManager: @unchecked Sendable {
           content: ActivityContent(state: state, staleDate: staleDate),
           pushType: .token
         )
+        reconcileActivities(keepingNewestId: activity.id)
         observePushTokens(for: activity)
         return activity.id
       } catch {
@@ -260,6 +368,31 @@ final class T3LiveActivityManager: @unchecked Sendable {
 
   #if canImport(ActivityKit)
   @available(iOS 16.2, *)
+  private func reconcileActivities(keepingNewestId preferredId: String?) {
+    let matching = Activity<LiveActivityAttributes>.activities.filter {
+      $0.content.state.name == Self.activityName
+    }
+    for activity in matching where activity.activityState == .ended {
+      cancelObserver(for: activity.id)
+      Task { await activity.end(nil, dismissalPolicy: .immediate) }
+    }
+    let live = matching.filter { $0.activityState == .active || $0.activityState == .stale }
+    guard live.count > 1 else {
+      if let only = live.first {
+        observePushTokens(for: only)
+      }
+      return
+    }
+    let survivor =
+      (preferredId.flatMap { id in live.first(where: { $0.id == id }) }) ?? live.last!
+    for duplicate in live where duplicate.id != survivor.id {
+      cancelObserver(for: duplicate.id)
+      Task { await duplicate.end(nil, dismissalPolicy: .immediate) }
+    }
+    observePushTokens(for: survivor)
+  }
+
+  @available(iOS 16.2, *)
   private func observePushTokens(for activity: Activity<LiveActivityAttributes>) {
     let activityId = activity.id
     let alreadyObserving = lock.withLock { observerTasks[activityId] != nil }
@@ -269,14 +402,151 @@ final class T3LiveActivityManager: @unchecked Sendable {
       for await tokenData in activity.pushTokenUpdates {
         guard let self else { return }
         let token = Self.hex(tokenData)
-        let listener = self.lock.withLock { self.pushTokenListener }
-        listener?.callAndForget(activityId, token)
+        self.handleObservedPushToken(activityId: activityId, token: token)
       }
       self?.cancelObserver(for: activityId)
     }
     lock.withLock { observerTasks[activityId] = task }
   }
   #endif
+
+  private func handleObservedPushToken(activityId: String, token: String) {
+    let listener = lock.withLock { pushTokenListener }
+    listener?.callAndForget(activityId, token)
+    Task { [weak self] in
+      await self?.reportToGateway(activityId: activityId, updateToken: token, pushToStartToken: nil)
+    }
+  }
+
+  private func loadGatewayConfig() -> GatewayConfig? {
+    let defaults = UserDefaults.standard
+    guard
+      let urlString = defaults.string(forKey: StorageKeys.url),
+      let url = URL(string: urlString),
+      let deviceId = defaults.string(forKey: StorageKeys.deviceId), !deviceId.isEmpty,
+      let bundleId = defaults.string(forKey: StorageKeys.bundleId), !bundleId.isEmpty,
+      let apsEnvironment = defaults.string(forKey: StorageKeys.apsEnvironment), !apsEnvironment.isEmpty,
+      let bearerToken = Self.loadKeychainToken(), !bearerToken.isEmpty
+    else {
+      return nil
+    }
+    return GatewayConfig(
+      url: url,
+      bearerToken: bearerToken,
+      deviceId: deviceId,
+      bundleId: bundleId,
+      apsEnvironment: apsEnvironment
+    )
+  }
+
+  private func reportToGateway(
+    activityId: String?,
+    updateToken: String?,
+    pushToStartToken: String?
+  ) async {
+    guard let config = loadGatewayConfig() else { return }
+    let signature = [
+      config.url.absoluteString,
+      config.deviceId,
+      activityId ?? "",
+      updateToken ?? "",
+      pushToStartToken ?? "",
+    ].joined(separator: "|")
+    let alreadySent = lock.withLock { lastReportedSignature == signature }
+    if alreadySent { return }
+
+    var body: [String: Any] = [
+      "deviceId": config.deviceId,
+      "bundleId": config.bundleId,
+      "apsEnvironment": config.apsEnvironment,
+      "enabled": true,
+    ]
+    if let activityId { body["activityId"] = activityId }
+    if let updateToken { body["updateToken"] = updateToken }
+    if let pushToStartToken { body["pushToStartToken"] = pushToStartToken }
+
+    guard let payload = try? JSONSerialization.data(withJSONObject: body) else { return }
+
+    var request = URLRequest(url: config.url)
+    request.httpMethod = "POST"
+    request.timeoutInterval = 15
+    request.setValue("Bearer \(config.bearerToken)", forHTTPHeaderField: "Authorization")
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    request.httpBody = payload
+
+    let bgTaskId = await MainActor.run { () -> UIBackgroundTaskIdentifier in
+      var identifier = UIBackgroundTaskIdentifier.invalid
+      identifier = UIApplication.shared.beginBackgroundTask(withName: "T3LiveActivityTokenSync") {
+        if identifier != .invalid {
+          UIApplication.shared.endBackgroundTask(identifier)
+          identifier = .invalid
+        }
+      }
+      return identifier
+    }
+    defer {
+      if bgTaskId != .invalid {
+        Task { @MainActor in
+          UIApplication.shared.endBackgroundTask(bgTaskId)
+        }
+      }
+    }
+
+    for attempt in 0..<2 {
+      do {
+        let (_, response) = try await URLSession.shared.data(for: request)
+        if let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) {
+          lock.withLock { lastReportedSignature = signature }
+          return
+        }
+        if let http = response as? HTTPURLResponse, (400..<500).contains(http.statusCode) {
+          return
+        }
+      } catch {
+        // Retry once on transient network errors while waking from lock screen.
+      }
+      if attempt == 0 {
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+      }
+    }
+  }
+
+  private static func saveKeychainToken(_ token: String) {
+    guard let data = token.data(using: .utf8) else { return }
+    let baseQuery: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: StorageKeys.keychainService,
+      kSecAttrAccount as String: StorageKeys.keychainAccount,
+    ]
+    SecItemDelete(baseQuery as CFDictionary)
+    var addQuery = baseQuery
+    addQuery[kSecValueData as String] = data
+    addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+    SecItemAdd(addQuery as CFDictionary, nil)
+  }
+
+  private static func loadKeychainToken() -> String? {
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: StorageKeys.keychainService,
+      kSecAttrAccount as String: StorageKeys.keychainAccount,
+      kSecReturnData as String: true,
+      kSecMatchLimit as String: kSecMatchLimitOne,
+    ]
+    var item: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &item)
+    guard status == errSecSuccess, let data = item as? Data else { return nil }
+    return String(data: data, encoding: .utf8)
+  }
+
+  private static func deleteKeychainToken() {
+    let query: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: StorageKeys.keychainService,
+      kSecAttrAccount as String: StorageKeys.keychainAccount,
+    ]
+    SecItemDelete(query as CFDictionary)
+  }
 
   private func cancelObserver(for activityId: String) {
     let task = lock.withLock { observerTasks.removeValue(forKey: activityId) }

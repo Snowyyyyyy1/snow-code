@@ -93,6 +93,7 @@ function toGatewayThreadState(state: RelayAgentActivityState): PushGatewayLiveAc
   return {
     environmentId: state.environmentId,
     threadId: state.threadId,
+    ...(state.botId === undefined ? {} : { botId: state.botId }),
     projectTitle: state.projectTitle,
     threadTitle: state.threadTitle,
     modelTitle: state.modelTitle,
@@ -107,6 +108,7 @@ function liveActivityStateSignature(state: RelayAgentActivityState | null): stri
   if (state === null) return "null";
   return JSON.stringify({
     environmentId: state.environmentId,
+    botId: state.botId ?? null,
     projectTitle: state.projectTitle,
     threadTitle: state.threadTitle,
     modelTitle: state.modelTitle,
@@ -381,7 +383,15 @@ const make = Effect.gen(function* () {
         ),
       );
     }
-    return { delivery: configured === null ? "missing-credentials" : "ready" } as const;
+    return configured === null
+      ? ({ delivery: "missing-credentials" } as const)
+      : ({
+          delivery: "ready",
+          gatewayConfig: {
+            liveActivityDevicesUrl: configured.liveActivityDevicesUrl,
+            bearerToken: configured.token,
+          },
+        } as const);
   });
 
   const isActive: DirectPush["Service"]["isActive"] = Effect.gen(function* () {

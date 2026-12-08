@@ -977,7 +977,7 @@ describe("bot awareness projectTitle formatting", () => {
   }
 
   it.effect(
-    "formats Bot main thread with emoji avatar as '<emoji> <displayName>' for both relay and directPush",
+    "formats Bot main thread with emoji avatar as '<displayName>' and passes botId for both relay and directPush",
     () =>
       Effect.gen(function* () {
         const bot = makeBot({
@@ -991,31 +991,37 @@ describe("bot awareness projectTitle formatting", () => {
           readShell: () => Effect.succeed(shell({ id: THREAD_ID, tags: [botThreadTag(bot.id)] })),
         });
         yield* relay.publishThread(THREAD_ID);
-        assert.equal(publications[0]?.state?.projectTitle, "✨ Lumi");
-        assert.equal(directPublications[0]?.projectTitle, "✨ Lumi");
+        assert.equal(publications[0]?.state?.projectTitle, "Lumi");
+        assert.equal(directPublications[0]?.projectTitle, "Lumi");
+        assert.equal(publications[0]?.state?.botId, bot.id);
+        assert.equal(directPublications[0]?.botId, bot.id);
       }),
   );
 
-  it.effect("formats Bot main thread without emoji avatar as '<displayName>'", () =>
-    Effect.gen(function* () {
-      const bot = makeBot({
-        mainThreadId: THREAD_ID,
-        avatar: { kind: "character", shape: "orb", color: "amber" },
-      });
-      const { relay, publications, directPublications } = yield* makeTestRelay({
-        directPushActive: true,
-        projectTitle: "No project",
-        bots: new Map([[bot.id, bot]]),
-        readShell: () => Effect.succeed(shell({ id: THREAD_ID, tags: [botThreadTag(bot.id)] })),
-      });
-      yield* relay.publishThread(THREAD_ID);
-      assert.equal(publications[0]?.state?.projectTitle, "Lumi");
-      assert.equal(directPublications[0]?.projectTitle, "Lumi");
-    }),
+  it.effect(
+    "formats Bot main thread without emoji avatar as '<displayName>' and passes botId",
+    () =>
+      Effect.gen(function* () {
+        const bot = makeBot({
+          mainThreadId: THREAD_ID,
+          avatar: { kind: "character", shape: "orb", color: "amber" },
+        });
+        const { relay, publications, directPublications } = yield* makeTestRelay({
+          directPushActive: true,
+          projectTitle: "No project",
+          bots: new Map([[bot.id, bot]]),
+          readShell: () => Effect.succeed(shell({ id: THREAD_ID, tags: [botThreadTag(bot.id)] })),
+        });
+        yield* relay.publishThread(THREAD_ID);
+        assert.equal(publications[0]?.state?.projectTitle, "Lumi");
+        assert.equal(directPublications[0]?.projectTitle, "Lumi");
+        assert.equal(publications[0]?.state?.botId, bot.id);
+        assert.equal(directPublications[0]?.botId, bot.id);
+      }),
   );
 
   it.effect(
-    "formats Bot child threads (bot: and bot-dispatched:) with a project as '<displayName> · <projectTitle>'",
+    "formats Bot child threads (bot: and bot-dispatched:) with a project as '<displayName> · <projectTitle>' and passes botId",
     () =>
       Effect.gen(function* () {
         const bot = makeBot({ mainThreadId: SECOND_THREAD_ID });
@@ -1029,6 +1035,8 @@ describe("bot awareness projectTitle formatting", () => {
           yield* relay.publishThread(THREAD_ID);
           assert.equal(publications[0]?.state?.projectTitle, "Lumi · Snow Code");
           assert.equal(directPublications[0]?.projectTitle, "Lumi · Snow Code");
+          assert.equal(publications[0]?.state?.botId, bot.id);
+          assert.equal(directPublications[0]?.botId, bot.id);
         }
       }),
   );
@@ -1047,6 +1055,8 @@ describe("bot awareness projectTitle formatting", () => {
         yield* relay.publishThread(THREAD_ID);
         assert.equal(publications[0]?.state?.projectTitle, "Lumi");
         assert.equal(directPublications[0]?.projectTitle, "Lumi");
+        assert.equal(publications[0]?.state?.botId, bot.id);
+        assert.equal(directPublications[0]?.botId, bot.id);
       }
     }),
   );
@@ -1062,6 +1072,8 @@ describe("bot awareness projectTitle formatting", () => {
         yield* relay.publishThread(THREAD_ID);
         assert.equal(publications[0]?.state?.projectTitle, "Snow Code");
         assert.equal(directPublications[0]?.projectTitle, "Snow Code");
+        assert.equal(publications[0]?.state?.botId, undefined);
+        assert.equal(directPublications[0]?.botId, undefined);
       }
     }),
   );

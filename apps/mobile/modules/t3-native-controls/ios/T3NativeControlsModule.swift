@@ -12,6 +12,7 @@ public final class T3NativeControlsModule: Module {
   private var videoPresentation: T3NativeVideoPresentation?
   private var filePresentation: T3NativeFilePresentation?
   private var imageViewer: T3NativeImageViewer?
+  private lazy var liveActivityBotAvatarRenderer = T3LiveActivityBotAvatarRenderer()
   /// The last file preview that closed. Written on main, read synchronously from JS.
   private let filePreviewActivity = NSLock()
   private var finishedFilePreview: String?
@@ -236,6 +237,30 @@ public final class T3NativeControlsModule: Module {
   @MainActor
   func isProtectedDataAvailable() async -> Bool {
     UIApplication.shared.isProtectedDataAvailable
+  }
+
+  @JS
+  @MainActor
+  func renderLiveActivityBotAvatar(
+    botId: String,
+    kind: String,
+    payload: String,
+    colorHex: String?,
+    targetDirectory: String
+  ) async throws -> Bool {
+    try await liveActivityBotAvatarRenderer.render(
+      botId: botId,
+      kind: kind,
+      payload: payload,
+      colorHex: colorHex,
+      targetDirectory: targetDirectory
+    )
+  }
+
+  @JS
+  @MainActor
+  func pruneLiveActivityBotAvatars(activeBotIds: [String], targetDirectory: String) async -> Int {
+    liveActivityBotAvatarRenderer.prune(activeBotIds: activeBotIds, targetDirectory: targetDirectory)
   }
 
   private func launchArgument(_ flag: String) -> String? {

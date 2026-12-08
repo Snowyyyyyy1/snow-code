@@ -64,6 +64,7 @@ export function subagentAwaitsUser(
 export interface AgentAwarenessState {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
+  readonly botId?: string;
   readonly projectTitle: string;
   readonly threadTitle: string;
   readonly phase: AgentAwarenessPhase;
@@ -83,6 +84,7 @@ function buildAgentAwarenessDeepLink(input: {
 
 export interface ProjectThreadAwarenessV2Input {
   readonly environmentId: EnvironmentId;
+  readonly botId?: string;
   readonly project: Pick<Project, "title">;
   readonly thread: Pick<
     OrchestrationV2ThreadShell,
@@ -139,6 +141,7 @@ export function projectThreadAwarenessV2(
   return {
     environmentId,
     threadId: thread.id,
+    ...(input.botId === undefined ? {} : { botId: input.botId }),
     projectTitle: project.title,
     threadTitle: thread.title,
     phase,

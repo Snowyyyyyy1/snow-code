@@ -34,6 +34,7 @@ export type AgentActivityPhase =
 export interface AgentActivityRowProps {
   readonly environmentId: string;
   readonly threadId: string;
+  readonly botId?: string;
   readonly projectTitle: string;
   readonly threadTitle: string;
   readonly modelTitle: string;
@@ -219,33 +220,41 @@ function AgentActivity(
     </HStack>
   );
 
-  const renderCompactRow = (row: AgentActivityRowProps) => (
-    <HStack spacing={7} alignment="center">
-      <Text
-        modifiers={[
-          font({ weight: "semibold", size: 13 }),
-          foregroundStyle(primaryForeground),
-          lineLimit(1),
-        ]}
-      >
-        {row.threadTitle}
-      </Text>
-      {/* Bare texts share shrinkage proportionally; project frames or layoutPriority would prevent balanced truncation. */}
-      <Text modifiers={[font({ size: 11 }), foregroundStyle(secondaryForeground), lineLimit(1)]}>
-        {row.projectTitle}
-      </Text>
-      <Spacer minLength={8} />
-      <Text
-        modifiers={[
-          font({ weight: "semibold", size: 11 }),
-          foregroundStyle(phaseTint(row.phase)),
-          layoutPriority(1),
-        ]}
-      >
-        {row.status}
-      </Text>
-    </HStack>
-  );
+  const renderCompactRow = (row: AgentActivityRowProps) => {
+    const avatarUri = row.botId ? environment.botAvatarUris?.[row.botId] : undefined;
+    return (
+      <HStack spacing={7} alignment="center">
+        {avatarUri ? (
+          <HStack modifiers={[frame({ width: 20, height: 20 })]}>
+            <Image uiImage={avatarUri} modifiers={[resizable()]} />
+          </HStack>
+        ) : null}
+        <Text
+          modifiers={[
+            font({ weight: "semibold", size: 13 }),
+            foregroundStyle(primaryForeground),
+            lineLimit(1),
+          ]}
+        >
+          {row.threadTitle}
+        </Text>
+        {/* Bare texts share shrinkage proportionally; project frames or layoutPriority would prevent balanced truncation. */}
+        <Text modifiers={[font({ size: 11 }), foregroundStyle(secondaryForeground), lineLimit(1)]}>
+          {row.projectTitle}
+        </Text>
+        <Spacer minLength={8} />
+        <Text
+          modifiers={[
+            font({ weight: "semibold", size: 11 }),
+            foregroundStyle(phaseTint(row.phase)),
+            layoutPriority(1),
+          ]}
+        >
+          {row.status}
+        </Text>
+      </HStack>
+    );
+  };
 
   // Image views only honor `resizable` directly (frame/foregroundStyle are
   // dropped), so we size it via a container frame the resizable image fills and
@@ -271,7 +280,7 @@ function AgentActivity(
       >
         <ZStack>
           <HStack spacing={0} alignment="center">
-            {renderLogo(13, primaryForeground)}
+            {renderLogo(16, primaryForeground)}
             <Spacer minLength={0} />
           </HStack>
           <HStack spacing={6} alignment="center">
@@ -312,7 +321,7 @@ function AgentActivity(
     bannerSmall: (
       <VStack alignment="leading" spacing={5} modifiers={[padding({ all: 10 })]}>
         <HStack spacing={7} alignment="center">
-          {renderLogo(14, primaryForeground)}
+          {renderLogo(16, primaryForeground)}
           <Text
             modifiers={[
               font({ weight: "bold", size: 13 }),
@@ -343,7 +352,7 @@ function AgentActivity(
         ) : null}
       </VStack>
     ),
-    compactLeading: renderLogo(14, tint, linkModifiers),
+    compactLeading: renderLogo(17, tint, linkModifiers),
     // While agents are only working, stay quiet: the thread list's Working
     // glyph marks the activity without a count. Labels appear only for
     // attention or outcomes.
@@ -381,10 +390,10 @@ function AgentActivity(
     ),
     minimal: heroRow
       ? renderGlyph(phaseSymbol(heroRow.phase), 13, phaseTint(heroRow.phase), linkModifiers)
-      : renderLogo(13, tint, linkModifiers),
+      : renderLogo(15, tint, linkModifiers),
     expandedLeading: (
-      <HStack spacing={5} alignment="center" modifiers={[padding({ leading: 4, vertical: 4 })]}>
-        {renderLogo(15, tint)}
+      <HStack spacing={6} alignment="center" modifiers={[padding({ leading: 4, vertical: 4 })]}>
+        {renderLogo(18, tint)}
         <Text modifiers={[font({ weight: "bold", size: 13 }), foregroundStyle(tint)]}>
           {allDone || environment.isStale ? activeLabel : `${props.activeCount}`}
         </Text>

@@ -1,6 +1,7 @@
 import ActivityKit
 import Foundation
 import SwiftUI
+import UIKit
 
 /// Matches the relay APNs `content-state: { name, props }` schema used by T3 Connect.
 public struct LiveActivityAttributes: ActivityAttributes {
@@ -47,6 +48,27 @@ enum WidgetAppGroup {
     guard let path, path.hasPrefix("/"), !path.hasPrefix("//") else { return nil }
     return URL(string: "\(urlScheme)://\(path.dropFirst())")
   }
+
+  static func botAvatarImage(for botId: String?) -> UIImage? {
+    guard let botId = botId?.trimmingCharacters(in: .whitespacesAndNewlines), !botId.isEmpty else {
+      return nil
+    }
+    let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
+    let safeId = String(botId.unicodeScalars.map { allowed.contains($0) ? Character($0) : "_" })
+    guard !safeId.isEmpty,
+      let containerUrl = FileManager.default.containerURL(
+        forSecurityApplicationGroupIdentifier: suiteName
+      )
+    else {
+      return nil
+    }
+    let fileUrl = containerUrl
+      .appendingPathComponent("ExpoWidgets", isDirectory: true)
+      .appendingPathComponent("bot-avatars", isDirectory: true)
+      .appendingPathComponent("\(safeId).png")
+    guard let data = try? Data(contentsOf: fileUrl) else { return nil }
+    return UIImage(data: data)
+  }
 }
 
 extension String {
@@ -58,6 +80,7 @@ extension String {
 struct AgentActivityRow: Codable, Hashable, Sendable, Identifiable {
   var environmentId: String
   var threadId: String
+  var botId: String?
   var projectTitle: String
   var threadTitle: String
   var modelTitle: String
