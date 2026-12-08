@@ -181,6 +181,17 @@ export class ScheduledTaskRunLimits extends Context.Reference<{
   defaultValue: () => ({ perTaskPerHour: 200, perBotPerHour: 100, globalPerHour: 300 }),
 }) {}
 
+/**
+ * A recurring task bound for its bot's main thread waits `retryDelayMs` at a time while the user
+ * has a turn there that is going or ended within `windowMs`. A `windowMs` of 0 turns this off.
+ */
+export class ScheduledTaskActiveYield extends Context.Reference<{
+  readonly windowMs: number;
+  readonly retryDelayMs: number;
+}>("t3/scheduledTasks/ScheduledTaskActiveYield", {
+  defaultValue: () => ({ windowMs: 10 * 60 * 1_000, retryDelayMs: 90 * 1_000 }),
+}) {}
+
 /** Lets a task's owner skip a scheduled occurrence with nothing to do. Manual runs always run. */
 export class ScheduledTaskRunGate extends Context.Service<
   ScheduledTaskRunGate,
@@ -601,6 +612,7 @@ export const layer = Layer.effect(
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     const runLimits = yield* ScheduledTaskRunLimits;
+    const activeYield = yield* ScheduledTaskActiveYield;
     // Optional so hosts without bots, tests included, build the service without one.
     const botThreads = Option.getOrUndefined(yield* Effect.serviceOption(BotThreads.BotThreads));
     const runGate = Option.getOrUndefined(yield* Effect.serviceOption(ScheduledTaskRunGate));
@@ -1162,6 +1174,31 @@ export const layer = Layer.effect(
             : null;
     });
 
+    // Scheduled prompts, this task's own included, and notifications are not the user talking.
+    const userActiveIn = Effect.fn("ScheduledTaskService.userActiveIn")(function* (
+      threadId: ThreadId,
+      now: DateTime.DateTime,
+    ) {
+      const { runs } = yield* threadManagement.getThreadRecords(threadId, ["runs"]);
+      const since = DateTime.toEpochMillis(now) - activeYield.windowMs;
+      const recent = runs.filter(
+        (run) =>
+          ThreadManagementService.isActiveRun(run) ||
+          DateTime.toEpochMillis(run.completedAt ?? run.requestedAt) >= since,
+      );
+      if (recent.length === 0) return false;
+      const { messages } = yield* threadManagement.getThreadRecords(threadId, ["messages"], {
+        messageIds: recent.map((run) => run.userMessageId),
+      });
+      return messages.some(
+        (message) =>
+          message.role === "user" &&
+          message.createdBy === "user" &&
+          message.scheduledTaskId === undefined &&
+          message.notification === undefined,
+      );
+    });
+
     // The run already started the thread, so a failed write only costs the binding.
     // A thread deleted before the binding landed already ran its task cleanup, so apply that
     // cleanup here; a later deletion finds the binding. An unconfirmed lookup keeps the binding.
@@ -1434,9 +1471,10 @@ export const layer = Layer.effect(
         // A thread that stays busy would otherwise collect one copy of the
         // prompt per interval. A failed read falls through to the normal send.
         if (trigger === "scheduled" && active.schedule.type !== "once" && targetThreadId !== null) {
+          const threadId = ThreadId.make(targetThreadId);
           const occurrence = yield* unfinishedOccurrence(
             active.id,
-            ThreadId.make(targetThreadId),
+            threadId,
             threadMode === "fresh_session",
           ).pipe(Effect.orElseSucceed(() => null));
           if (occurrence !== null) {
@@ -1447,6 +1485,21 @@ export const layer = Layer.effect(
                 ? "previous occurrence still awaiting background work"
                 : "previous occurrence still queued",
               occurrence === "held" ? HELD_OCCURRENCE_ERROR : undefined,
+            );
+            return { task: active, threadId: null, dispatchFailed: false };
+          }
+          // Waiting is not a failure: the task keeps its status and run count.
+          if (
+            activeYield.windowMs > 0 &&
+            targetThreadId === bot?.mainThreadId &&
+            (yield* userActiveIn(threadId, startedAt).pipe(Effect.orElseSucceed(() => false)))
+          ) {
+            yield* rescheduleMissedRun(
+              active,
+              startedAt,
+              "bot main thread active",
+              undefined,
+              iso(DateTime.addDuration(startedAt, activeYield.retryDelayMs)),
             );
             return { task: active, threadId: null, dispatchFailed: false };
           }
