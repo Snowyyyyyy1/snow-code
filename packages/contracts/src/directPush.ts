@@ -33,9 +33,16 @@ export const DirectPushRegisterLiveActivityInput = Schema.Struct({
 });
 export type DirectPushRegisterLiveActivityInput = typeof DirectPushRegisterLiveActivityInput.Type;
 
+export const DirectPushLiveActivityGatewayConfig = Schema.Struct({
+  liveActivityDevicesUrl: TrimmedNonEmptyString.check(Schema.isMaxLength(2_000)),
+  bearerToken: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
+});
+export type DirectPushLiveActivityGatewayConfig = typeof DirectPushLiveActivityGatewayConfig.Type;
+
 /** `missing-credentials`: the host keeps the device but has no APNs Auth Key to send with. */
 export const DirectPushRegisterDeviceResult = Schema.Struct({
   delivery: Schema.Literals(["ready", "missing-credentials"]),
+  gatewayConfig: Schema.optional(DirectPushLiveActivityGatewayConfig),
 });
 export type DirectPushRegisterDeviceResult = typeof DirectPushRegisterDeviceResult.Type;
 

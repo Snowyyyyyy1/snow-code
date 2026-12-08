@@ -14,6 +14,20 @@ export function startAgentLiveActivity(
   return null;
 }
 
+export interface AgentLiveActivityDirectReporterConfig {
+  readonly url: string;
+  readonly bearerToken: string;
+  readonly deviceId: string;
+  readonly bundleId: string;
+  readonly apsEnvironment: "sandbox" | "production";
+}
+
+export function configureAgentLiveActivityDirectReporter(
+  _config: AgentLiveActivityDirectReporterConfig,
+): void {}
+
+export function clearAgentLiveActivityDirectReporter(): void {}
+
 export function addAgentLiveActivityPushToStartTokenListener(
   _listener: (token: string) => void,
 ): () => void {

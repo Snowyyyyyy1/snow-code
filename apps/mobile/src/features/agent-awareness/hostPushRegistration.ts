@@ -12,6 +12,8 @@ import { mobilePreferencesAtom } from "../../state/preferences";
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
 import {
   addAgentLiveActivityPushToStartTokenListener,
+  clearAgentLiveActivityDirectReporter,
+  configureAgentLiveActivityDirectReporter,
   dismissEndedAgentLiveActivities,
   getAgentLiveActivities,
 } from "./agentLiveActivity";
@@ -197,6 +199,19 @@ const hostLiveActivity = makeHostLiveActivitySync({
   readContext: readLiveActivityContext,
   register: (environmentId, input) =>
     runtime.runPromise(registerHostLiveActivity.run(appAtomRegistry, { environmentId, input })),
+  onGatewayConfig: (config, payload) => {
+    if (config === null) {
+      clearAgentLiveActivityDirectReporter();
+      return;
+    }
+    configureAgentLiveActivityDirectReporter({
+      url: config.liveActivityDevicesUrl,
+      bearerToken: config.bearerToken,
+      deviceId: payload.deviceId,
+      bundleId: payload.bundleId,
+      apsEnvironment: payload.apsEnvironment,
+    });
+  },
   onStatusChange: () => {
     for (const listener of liveActivityStatusListeners) listener();
   },

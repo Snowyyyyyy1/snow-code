@@ -265,22 +265,42 @@ export function createLiveActivityHub(options: LiveActivityHubOptions) {
   const startDispatchedAt = new Map<string, number>();
   const idleSinceByDevice = new Map<string, number>();
   const lastDeliveredSignature = new Map<string, string>();
+  const deviceLocks = new Map<string, Promise<void>>();
+
+  const withDeviceLock = async <T>(deviceId: string, fn: () => Promise<T>): Promise<T> => {
+    const previous = deviceLocks.get(deviceId) ?? Promise.resolve();
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const chained = previous.then(() => current);
+    deviceLocks.set(deviceId, chained);
+    await previous;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (deviceLocks.get(deviceId) === chained) {
+        deviceLocks.delete(deviceId);
+      }
+    }
+  };
 
   const pruneGroup = (group: string, currentMs: number): boolean => {
     const hosts = groupHosts.get(group);
     if (!hosts) return false;
-    let removedActive = false;
+    let removedAny = false;
     for (const [hostName, threads] of hosts) {
       for (const [key, entry] of threads) {
         if (isEntryExpired(entry, currentMs, ttl)) {
-          if (!isTerminalPhase(entry.state.phase)) removedActive = true;
+          removedAny = true;
           threads.delete(key);
         }
       }
       if (threads.size === 0) hosts.delete(hostName);
     }
     if (hosts.size === 0) groupHosts.delete(group);
-    return removedActive;
+    return removedAny;
   };
 
   const groupAggregate = (group: string, currentMs: number): LiveActivityAggregateState | null => {
@@ -344,22 +364,24 @@ export function createLiveActivityHub(options: LiveActivityHubOptions) {
     return false;
   };
 
-  const syncDevice = async (
-    device: LiveActivityDeviceRecord,
-    aggregate: LiveActivityAggregateState | null,
+  const syncDeviceUnlocked = async (
+    deviceId: string,
+    group: string,
     currentSeconds: number,
   ): Promise<boolean> => {
+    const device = options.devices.get(deviceId);
+    if (!device || device.group !== group) return false;
     const currentMs = currentSeconds * 1_000;
-    const isActive = aggregate !== null && aggregate.activeCount > 0;
+    const aggregate = groupAggregate(group, currentMs);
 
-    if (isActive) {
+    if (aggregate !== null) {
       const signature = JSON.stringify(aggregate);
       if (device.updateToken) {
-        idleSinceByDevice.delete(device.deviceId);
-        if (
-          lastDeliveredSignature.get(device.deviceId) ===
-          `update:${device.updateToken}:${signature}`
-        ) {
+        if (aggregate.activeCount > 0) {
+          idleSinceByDevice.delete(device.deviceId);
+        }
+        const updateSignature = `update:${device.updateToken}:${signature}`;
+        if (lastDeliveredSignature.get(device.deviceId) === updateSignature) {
           return false;
         }
         const ok = await sendToDevice(
@@ -371,11 +393,11 @@ export function createLiveActivityHub(options: LiveActivityHubOptions) {
           currentSeconds,
         );
         if (ok) {
-          lastDeliveredSignature.set(device.deviceId, `update:${device.updateToken}:${signature}`);
+          lastDeliveredSignature.set(device.deviceId, updateSignature);
         }
         return ok;
       }
-      if (device.pushToStartToken) {
+      if (aggregate.activeCount > 0 && device.pushToStartToken) {
         if (startDispatchedAt.has(device.deviceId)) {
           const idleSince = idleSinceByDevice.get(device.deviceId);
           if (idleSince === undefined || currentMs - idleSince < START_REARM_AFTER_IDLE_MS) {
@@ -385,6 +407,8 @@ export function createLiveActivityHub(options: LiveActivityHubOptions) {
           startDispatchedAt.delete(device.deviceId);
           idleSinceByDevice.delete(device.deviceId);
         }
+        startDispatchedAt.set(device.deviceId, currentMs);
+        idleSinceByDevice.delete(device.deviceId);
         const ok = await sendToDevice(
           device,
           "start",
@@ -394,19 +418,25 @@ export function createLiveActivityHub(options: LiveActivityHubOptions) {
           currentSeconds,
         );
         if (ok) {
-          startDispatchedAt.set(device.deviceId, currentMs);
-          idleSinceByDevice.delete(device.deviceId);
           lastDeliveredSignature.set(
             device.deviceId,
             `start:${device.pushToStartToken}:${signature}`,
           );
+        } else if (startDispatchedAt.get(device.deviceId) === currentMs) {
+          startDispatchedAt.delete(device.deviceId);
         }
         return ok;
+      }
+      if (aggregate.activeCount === 0) {
+        if (startDispatchedAt.has(device.deviceId) && !idleSinceByDevice.has(device.deviceId)) {
+          idleSinceByDevice.set(device.deviceId, currentMs);
+        }
+        lastDeliveredSignature.delete(device.deviceId);
       }
       return false;
     }
 
-    // All hosts in the group are idle.
+    // All hosts in the group are idle and the terminal display window has elapsed.
     if (!device.updateToken) {
       if (startDispatchedAt.has(device.deviceId) && !idleSinceByDevice.has(device.deviceId)) {
         idleSinceByDevice.set(device.deviceId, currentMs);
@@ -421,7 +451,7 @@ export function createLiveActivityHub(options: LiveActivityHubOptions) {
       "end",
       device.updateToken,
       "update",
-      aggregate,
+      null,
       currentSeconds,
     );
     const latest = options.devices.get(device.deviceId);
@@ -432,6 +462,9 @@ export function createLiveActivityHub(options: LiveActivityHubOptions) {
     return ok;
   };
 
+  const syncDevice = (deviceId: string, group: string, currentSeconds: number): Promise<boolean> =>
+    withDeviceLock(deviceId, () => syncDeviceUnlocked(deviceId, group, currentSeconds));
+
   const syncGroup = async (
     group: string,
     currentSeconds: number,
@@ -441,7 +474,7 @@ export function createLiveActivityHub(options: LiveActivityHubOptions) {
     let delivered = 0;
     for (const device of devices) {
       try {
-        if (await syncDevice(device, aggregate, currentSeconds)) delivered += 1;
+        if (await syncDevice(device.deviceId, group, currentSeconds)) delivered += 1;
       } catch (error) {
         options.log({
           ev: "live-activity-apns-error",
@@ -454,84 +487,96 @@ export function createLiveActivityHub(options: LiveActivityHubOptions) {
     return { activeCount: aggregate?.activeCount ?? 0, delivered };
   };
 
-  const registerDevice = async (
+  const registerDevice = (
     host: GatewayHost,
     request: PushGatewayLiveActivityDeviceRequest,
   ): Promise<
     { readonly ok: true } | { readonly ok: false; readonly error: "device-in-another-group" }
-  > => {
-    const existing = options.devices.get(request.deviceId);
-    if (existing !== undefined && existing.group !== host.group) {
-      return { ok: false, error: "device-in-another-group" };
-    }
-    const currentSeconds = options.nowSeconds();
-    if (!request.enabled) {
-      if (existing?.updateToken) {
-        await sendToDevice(
-          existing,
-          "end",
-          existing.updateToken,
-          "update",
-          null,
-          currentSeconds,
-        ).catch(() => false);
+  > =>
+    withDeviceLock(request.deviceId, async () => {
+      const existing = options.devices.get(request.deviceId);
+      if (existing !== undefined && existing.group !== host.group) {
+        return { ok: false, error: "device-in-another-group" } as const;
       }
-      options.devices.delete(request.deviceId);
-      startDispatchedAt.delete(request.deviceId);
-      idleSinceByDevice.delete(request.deviceId);
-      lastDeliveredSignature.delete(request.deviceId);
-      return { ok: true };
-    }
+      const currentSeconds = options.nowSeconds();
+      if (!request.enabled) {
+        if (existing?.updateToken) {
+          await sendToDevice(
+            existing,
+            "end",
+            existing.updateToken,
+            "update",
+            null,
+            currentSeconds,
+          ).catch(() => false);
+        }
+        options.devices.delete(request.deviceId);
+        startDispatchedAt.delete(request.deviceId);
+        idleSinceByDevice.delete(request.deviceId);
+        lastDeliveredSignature.delete(request.deviceId);
+        return { ok: true } as const;
+      }
 
-    const nextPushToStart =
-      request.pushToStartToken === undefined
-        ? (existing?.pushToStartToken ?? null)
-        : request.pushToStartToken === null
-          ? null
-          : request.pushToStartToken.toLowerCase();
-    const nextActivityId =
-      request.activityId === undefined ? (existing?.activityId ?? null) : request.activityId;
-    const nextUpdateToken =
-      request.updateToken === undefined
-        ? (existing?.updateToken ?? null)
-        : request.updateToken === null
-          ? null
-          : request.updateToken.toLowerCase();
+      const nextPushToStart =
+        request.pushToStartToken === undefined
+          ? (existing?.pushToStartToken ?? null)
+          : request.pushToStartToken === null
+            ? null
+            : request.pushToStartToken.toLowerCase();
+      const nextActivityId =
+        request.activityId === undefined ? (existing?.activityId ?? null) : request.activityId;
+      const nextUpdateToken =
+        request.updateToken === undefined
+          ? (existing?.updateToken ?? null)
+          : request.updateToken === null
+            ? request.activityId !== null &&
+              request.activityId !== undefined &&
+              existing?.activityId === request.activityId
+              ? (existing.updateToken ?? null)
+              : null
+            : request.updateToken.toLowerCase();
 
-    const record: LiveActivityDeviceRecord = {
-      deviceId: request.deviceId,
-      group: host.group,
-      bundleId: request.bundleId,
-      apsEnvironment: request.apsEnvironment,
-      pushToStartToken: nextPushToStart,
-      activityId: nextActivityId,
-      updateToken: nextUpdateToken,
-    };
-    options.devices.upsert(record);
+      const record: LiveActivityDeviceRecord = {
+        deviceId: request.deviceId,
+        group: host.group,
+        bundleId: request.bundleId,
+        apsEnvironment: request.apsEnvironment,
+        pushToStartToken: nextPushToStart,
+        activityId: nextActivityId,
+        updateToken: nextUpdateToken,
+      };
+      options.devices.upsert(record);
 
-    const updateTokenChanged =
-      nextUpdateToken !== null && nextUpdateToken !== (existing?.updateToken ?? null);
-    const activityExplicitlyCleared = request.activityId === null || request.updateToken === null;
-    if (updateTokenChanged || activityExplicitlyCleared) {
-      startDispatchedAt.delete(request.deviceId);
-      idleSinceByDevice.delete(request.deviceId);
-      lastDeliveredSignature.delete(request.deviceId);
-    }
+      pruneGroup(host.group, currentSeconds * 1_000);
+      const aggregate = groupAggregate(host.group, currentSeconds * 1_000);
 
-    pruneGroup(host.group, currentSeconds * 1_000);
-    const aggregate = groupAggregate(host.group, currentSeconds * 1_000);
-    if (aggregate !== null && aggregate.activeCount > 0) {
-      await syncDevice(record, aggregate, currentSeconds).catch((error) => {
-        options.log({
-          ev: "live-activity-replay-error",
-          group: host.group,
-          deviceId: record.deviceId,
-          error: String(error),
+      const updateTokenChanged =
+        nextUpdateToken !== null && nextUpdateToken !== (existing?.updateToken ?? null);
+      const hadTrackedActivity =
+        (existing?.activityId ?? null) !== null || (existing?.updateToken ?? null) !== null;
+      const bothExplicitlyCleared = request.activityId === null && request.updateToken === null;
+      const groupIsIdle = aggregate === null || aggregate.activeCount === 0;
+      if (updateTokenChanged || (bothExplicitlyCleared && (hadTrackedActivity || groupIsIdle))) {
+        startDispatchedAt.delete(request.deviceId);
+        idleSinceByDevice.delete(request.deviceId);
+        lastDeliveredSignature.delete(request.deviceId);
+      }
+
+      if (
+        aggregate !== null &&
+        (aggregate.activeCount > 0 || (updateTokenChanged && nextUpdateToken !== null))
+      ) {
+        await syncDeviceUnlocked(record.deviceId, host.group, currentSeconds).catch((error) => {
+          options.log({
+            ev: "live-activity-replay-error",
+            group: host.group,
+            deviceId: record.deviceId,
+            error: String(error),
+          });
         });
-      });
-    }
-    return { ok: true };
-  };
+      }
+      return { ok: true } as const;
+    });
 
   const reportThreadState = async (
     host: GatewayHost,

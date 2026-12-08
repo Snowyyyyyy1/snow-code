@@ -1,4 +1,5 @@
 import type {
+  DirectPushLiveActivityGatewayConfig,
   DirectPushRegisterDeviceInput,
   DirectPushRegisterDeviceResult,
   DirectPushRegisterLiveActivityInput,
@@ -188,6 +189,10 @@ export function makeHostLiveActivitySync(deps: {
     environmentId: EnvironmentId,
     input: DirectPushRegisterLiveActivityInput,
   ) => Promise<DirectPushRegisterDeviceResult>;
+  readonly onGatewayConfig?: (
+    config: DirectPushLiveActivityGatewayConfig | null,
+    payload: DirectPushRegisterLiveActivityInput,
+  ) => void;
   readonly onStatusChange: () => void;
 }) {
   const applied = new Map<EnvironmentId, string>();
@@ -219,6 +224,7 @@ export function makeHostLiveActivitySync(deps: {
         enabled: false,
       };
       await deps.register(environmentId, disablePayload).catch(() => undefined);
+      deps.onGatewayConfig?.(null, disablePayload);
       applied.set(environmentId, UNREGISTERED);
       setStatus(environmentId, null);
       return;
@@ -227,6 +233,9 @@ export function makeHostLiveActivitySync(deps: {
     if (applied.get(environmentId) === signature) return;
     try {
       const result = await deps.register(environmentId, context.payload);
+      if (result.gatewayConfig) {
+        deps.onGatewayConfig?.(result.gatewayConfig, context.payload);
+      }
       applied.set(environmentId, signature);
       setStatus(environmentId, result.delivery === "ready" ? "registered" : "missing-credentials");
     } catch {

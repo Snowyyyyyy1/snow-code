@@ -383,7 +383,15 @@ const make = Effect.gen(function* () {
         ),
       );
     }
-    return { delivery: configured === null ? "missing-credentials" : "ready" } as const;
+    return configured === null
+      ? ({ delivery: "missing-credentials" } as const)
+      : ({
+          delivery: "ready",
+          gatewayConfig: {
+            liveActivityDevicesUrl: configured.liveActivityDevicesUrl,
+            bearerToken: configured.token,
+          },
+        } as const);
   });
 
   const isActive: DirectPush["Service"]["isActive"] = Effect.gen(function* () {
