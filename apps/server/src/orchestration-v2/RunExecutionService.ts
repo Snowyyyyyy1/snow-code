@@ -62,9 +62,16 @@ import {
 } from "@t3tools/provider-core/server/failure";
 import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
+import { turnItemMarksPartialWork } from "./RunResiliencePolicy.ts";
+import { RunResilienceSignals } from "./RunResilienceService.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import { userFacingDatabaseErrorMessage } from "./UserFacingErrors.ts";
+import {
+  startZeroProgressWatchdog,
+  ZERO_PROGRESS_TIMEOUT_CODE,
+  ZeroProgressWatchdogConfig,
+} from "./ZeroProgressWatchdog.ts";
 
 export interface ProviderEventRoutingState {
   readonly ownedThreadIds: ReadonlySet<ThreadId>;
@@ -666,6 +673,8 @@ export interface RunExecutionServiceV2StartRootRunInput {
     threadId: ThreadId,
     nodeIds: ReadonlyArray<NodeId>,
   ) => Effect.Effect<UnsettledWork, ProjectionStoreV2Error>;
+  /** Force-closes the provider session if the zero-progress watchdog's graceful interrupt hangs. */
+  readonly onForceCloseSession?: () => Effect.Effect<void, unknown>;
   /**
    * Runs the turn in a fresh native session when its start found the native session gone,
    * returning that session's thread, or undefined to let the start fail.
@@ -734,6 +743,10 @@ export const layer: Layer.Layer<
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const finalizationObserver = yield* RunFinalizationService.RunFinalizationObserver;
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+    const resilienceSignals = Option.getOrUndefined(
+      yield* Effect.serviceOption(RunResilienceSignals),
+    );
+    const watchdogConfig = yield* ZeroProgressWatchdogConfig;
 
     const writeFinalRunEvents = Effect.fn("RunExecutionService.writeFinalRunEvents")(
       function* (input: {
@@ -1212,10 +1225,19 @@ export const layer: Layer.Layer<
         if (responseStreamingMode === null) {
           return;
         }
+        if (resilienceSignals !== undefined) {
+          yield* resilienceSignals.reportRunStarted({
+            threadId: input.run.threadId,
+            runId: input.run.id,
+            createdBy: input.message.createdBy,
+          });
+        }
         const terminalEvent = yield* Ref.make<ProviderTerminalEvent | null>(null);
         const latestTurnItemOrdinal = yield* Ref.make(input.providerTurnOrdinal * 100);
         const latestProviderThread = yield* Ref.make(input.providerThread);
         const latestRootProviderTurn = yield* Ref.make<OrchestrationV2ProviderTurn | null>(null);
+        const hasPartialOutputOrToolCalls = yield* Ref.make(false);
+        const resilienceReported = yield* Ref.make(false);
         const routeIdentity: ProviderEventRouteIdentity = {
           threadId: input.run.threadId,
           runId: input.run.id,
@@ -1282,6 +1304,74 @@ export const layer: Layer.Layer<
             ? Effect.succeed(false)
             : input.hasWorkspaceMoved(),
         );
+        const reportResilienceTerminal = Effect.fnUntraced(function* (
+          settledTerminal: ProviderTerminalEvent,
+          watchdogTimedOut: boolean,
+          userInterrupted: boolean,
+        ) {
+          if (resilienceSignals === undefined) return;
+          const alreadyReported = yield* Ref.getAndSet(resilienceReported, true);
+          if (alreadyReported) return;
+          yield* resilienceSignals.reportRunTerminal({
+            threadId: input.run.threadId,
+            runId: input.run.id,
+            status: settledTerminal.status,
+            modelSelection: input.modelSelection,
+            failure: settledTerminal.status === "failed" ? settledTerminal.failure : null,
+            watchdogTimedOut,
+            userInterrupted,
+            hasPartialOutputOrToolCalls: yield* Ref.get(hasPartialOutputOrToolCalls),
+          });
+        });
+        const watchdog = yield* startZeroProgressWatchdog({
+          threadId: input.run.threadId,
+          runId: input.run.id,
+          providerThreadId: input.providerThread.id,
+          settings: watchdogConfig,
+          isRootSettled: Ref.get(rootTerminalSeen),
+          interruptGracefully: Effect.gen(function* () {
+            const routing = yield* Ref.get(eventRouting);
+            if (routing.rootProviderTurnId === null || routing.rootTurnEnded) {
+              return false;
+            }
+            const providerThread = yield* Ref.get(latestProviderThread);
+            yield* input.session.interruptTurn({
+              providerThread,
+              providerTurnId: routing.rootProviderTurnId,
+              requestRuntimeRestart: true,
+            });
+            return true;
+          }).pipe(
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : Effect.logWarning("orchestration-v2.watchdog.graceful-interrupt-failed", {
+                    runId: input.run.id,
+                    cause,
+                  }).pipe(Effect.as(false)),
+            ),
+          ),
+          forceCloseSession:
+            input.onForceCloseSession === undefined
+              ? Effect.void
+              : input.onForceCloseSession().pipe(
+                  Effect.catchCause((cause) =>
+                    Cause.hasInterruptsOnly(cause)
+                      ? Effect.interrupt
+                      : Effect.logWarning("orchestration-v2.watchdog.force-close-failed", {
+                          runId: input.run.id,
+                          cause,
+                        }),
+                  ),
+                ),
+        });
+        const makeWatchdogTimeoutFailure = (): OrchestrationV2ProviderFailure =>
+          makeProviderFailure({
+            code: ZERO_PROGRESS_TIMEOUT_CODE,
+            class: "transport_error",
+            retryable: true,
+            message: "No progress from the provider before the zero-progress watchdog timed out.",
+          });
         const finalizeRootRun = Effect.fn("RunExecutionService.finalizeRootRun")(function* (
           terminal: ProviderTerminalEvent,
           abandonedProviderTurn?: OrchestrationV2ProviderTurn,
@@ -1289,6 +1379,24 @@ export const layer: Layer.Layer<
           if (yield* Ref.get(rootRunFinalized)) {
             return;
           }
+          const watchdogTimedOut = yield* watchdog.didTimeout;
+          const hasUserInterruptRequest =
+            input.hasUnpairedRunInterruptRequest === undefined
+              ? false
+              : yield* input.hasUnpairedRunInterruptRequest();
+          const effectiveTerminal: ProviderTerminalEvent =
+            watchdogTimedOut && !hasUserInterruptRequest && terminal.status === "interrupted"
+              ? {
+                  ...makeFailedTerminalEvent(
+                    makeWatchdogTimeoutFailure(),
+                    (yield* Ref.get(latestTurnItemOrdinal)) + 1,
+                  ),
+                  providerTurnId: terminal.providerTurnId,
+                  threadDisposition: terminal.threadDisposition,
+                }
+              : terminal;
+          const failureItemAlreadyPersisted =
+            effectiveTerminal.status === "failed" && effectiveTerminal === terminal;
           const providerThread = yield* Ref.get(latestProviderThread);
           const openSubagents = yield* Ref.get(openRunOwnedSubagents);
           const writeTerminal = Effect.fnUntraced(
@@ -1313,7 +1421,7 @@ export const layer: Layer.Layer<
                       writeIfRunCurrent: {
                         activeAttemptId: input.attempt.id,
                         expectedStatus: "running" as const,
-                        unlessInterruptRequested: settledTerminal !== terminal,
+                        unlessInterruptRequested: settledTerminal !== effectiveTerminal,
                       },
                     }),
                 ...(input.hasUnpairedRunInterruptRequest === undefined
@@ -1325,11 +1433,11 @@ export const layer: Layer.Layer<
                   ? {}
                   : { loadRunInterruptReason: input.loadRunInterruptReason }),
                 openRunOwnedSubagents: openSubagents,
-                openRunOwnedSubagentsTerminal: terminal,
+                openRunOwnedSubagentsTerminal: effectiveTerminal,
                 ...(abandonedProviderTurn === undefined ? {} : { abandonedProviderTurn }),
                 ...(restoredHandoffs === undefined ? {} : { restoredHandoffs }),
                 terminal: settledTerminal,
-                failureItemPersisted: settledTerminal.status === "failed",
+                failureItemPersisted: failureItemAlreadyPersisted,
                 refreshAfterTurn,
               });
             },
@@ -1344,15 +1452,29 @@ export const layer: Layer.Layer<
           // for it: the run completes, while its native subagents still settle
           // as interrupted. The completed write refuses in the same transaction
           // as a stored Stop request, so a racing Stop stays authoritative.
-          const handedOff = terminal.status === "interrupted" && (yield* workspaceHandedOff);
-          if (!handedOff || !(yield* writeTerminal({ ...terminal, status: "completed" }))) {
-            yield* writeTerminal(terminal);
-          }
-          if (isRunOwnedSubagentTerminalStatus(terminal.status) && !childTurnsContinue(terminal)) {
+          const handedOff =
+            effectiveTerminal.status === "interrupted" && (yield* workspaceHandedOff);
+          const settledTerminal =
+            handedOff && (yield* writeTerminal({ ...effectiveTerminal, status: "completed" }))
+              ? ({ ...effectiveTerminal, status: "completed" } as ProviderTerminalEvent)
+              : (yield* writeTerminal(effectiveTerminal))
+                ? effectiveTerminal
+                : null;
+          if (
+            isRunOwnedSubagentTerminalStatus(effectiveTerminal.status) &&
+            !childTurnsContinue(effectiveTerminal)
+          ) {
             yield* Ref.set(openRunOwnedSubagents, emptyOpenRunOwnedSubagentProjection());
             idleFlushClosed = true;
           }
           yield* Ref.set(rootRunFinalized, true);
+          if (settledTerminal !== null) {
+            const userInterrupted =
+              hasUserInterruptRequest ||
+              settledTerminal.status === "interrupted" ||
+              settledTerminal.status === "cancelled";
+            yield* reportResilienceTerminal(settledTerminal, watchdogTimedOut, userInterrupted);
+          }
         });
         // The stored rows of the work this run still tracks as open on the given threads.
         const loadTrackedWork = Effect.fn("RunExecutionService.loadTrackedWork")(function* (
@@ -1877,6 +1999,21 @@ export const layer: Layer.Layer<
           accepted: boolean;
         }) {
           if (!accepted) return;
+          const routingSnapshot = yield* Ref.get(eventRouting);
+          if (event.type !== "turn.terminal") {
+            yield* watchdog.observe(event, routingSnapshot.rootProviderTurnId);
+          }
+          if (
+            (event.type === "turn_item.updated" &&
+              event.turnItem.runId === input.run.id &&
+              turnItemMarksPartialWork(event.turnItem)) ||
+            (event.type === "message.updated" &&
+              event.message.runId === input.run.id &&
+              event.message.role === "assistant" &&
+              event.message.text.trim().length > 0)
+          ) {
+            yield* Ref.set(hasPartialOutputOrToolCalls, true);
+          }
           if (
             event.type === "provider_turn.updated" &&
             event.providerTurn.runAttemptId === input.attempt.id &&
@@ -1969,6 +2106,7 @@ export const layer: Layer.Layer<
           if (event.type === "turn.terminal") {
             yield* Ref.set(terminalEvent, event);
             yield* Ref.set(rootTerminalSeen, true);
+            yield* watchdog.markRootSettled;
             yield* finalizeRootRun(event);
           }
           if (event.type === "background_work.updated") {
@@ -2156,8 +2294,28 @@ export const layer: Layer.Layer<
                         ),
                       )
                     : [];
+                  const watchdogTimedOut = yield* watchdog.didTimeout;
+                  const hasUserInterruptRequest =
+                    input.hasUnpairedRunInterruptRequest === undefined
+                      ? false
+                      : yield* input.hasUnpairedRunInterruptRequest();
+                  const failedTerminal: ProviderTerminalEvent = {
+                    ...makeFailedTerminalEvent(
+                      watchdogTimedOut && !hasUserInterruptRequest
+                        ? makeWatchdogTimeoutFailure()
+                        : makeProviderFailure({
+                            cause: squashed,
+                            message:
+                              knownProviderFailureMessage(squashed) ??
+                              userFacingDatabaseErrorMessage(squashed),
+                            class: "unknown",
+                          }),
+                      latestItemOrdinal + 1,
+                    ),
+                    ...(droppedPrompt ? { promptDropped: true as const } : {}),
+                  };
                   let nextRetryWarningAt = completedAt;
-                  yield* writeFinalRunEvents({
+                  const committedFailure = yield* writeFinalRunEvents({
                     run: input.run,
                     rootNode: input.rootNode,
                     checkpointScope: input.checkpointScope,
@@ -2174,19 +2332,7 @@ export const layer: Layer.Layer<
                       : { restoredHandoffs: recoveredHandoffs }),
                     lostToolCalls,
                     completedAt,
-                    terminal: {
-                      ...makeFailedTerminalEvent(
-                        makeProviderFailure({
-                          cause: squashed,
-                          message:
-                            knownProviderFailureMessage(squashed) ??
-                            userFacingDatabaseErrorMessage(squashed),
-                          class: "unknown",
-                        }),
-                        latestItemOrdinal + 1,
-                      ),
-                      ...(droppedPrompt ? { promptDropped: true as const } : {}),
-                    },
+                    terminal: failedTerminal,
                     failureItemPersisted: false,
                     refreshAfterTurn,
                   }).pipe(
@@ -2224,8 +2370,16 @@ export const layer: Layer.Layer<
                     Effect.forkIn(scope),
                     Effect.flatMap(Fiber.join),
                   );
+                  if (committedFailure) {
+                    yield* reportResilienceTerminal(
+                      failedTerminal,
+                      watchdogTimedOut,
+                      hasUserInterruptRequest,
+                    );
+                  }
                 }),
             ),
+            Effect.ensuring(watchdog.stop),
             Effect.ensuring(endPreviewActivity),
             Effect.ensuring(eventSubscription.close),
             Effect.forkDetach,
@@ -2281,6 +2435,7 @@ export const layer: Layer.Layer<
             ? Exit.succeed(true)
             : yield* Effect.exit(input.shouldStartProviderTurn());
         if (Exit.isSuccess(shouldStart) && !shouldStart.value) {
+          yield* watchdog.stop;
           yield* Fiber.interrupt(providerEventFiber);
           return;
         }
@@ -2349,14 +2504,22 @@ export const layer: Layer.Layer<
               runId: input.run.id,
               cause,
             }).pipe(
+              Effect.andThen(watchdog.stop),
               Effect.andThen(Fiber.interrupt(providerEventFiber)),
               Effect.andThen(Ref.get(latestProviderThread)),
               Effect.flatMap((providerThread) =>
                 Ref.get(latestTurnItemOrdinal).pipe(
                   Effect.flatMap((latestItemOrdinal) =>
                     Ref.get(openRunOwnedSubagents).pipe(
-                      Effect.flatMap((openSubagents) =>
-                        writeFinalRunEvents({
+                      Effect.flatMap((openSubagents) => {
+                        const startFailedTerminal = makeFailedTerminalEvent(
+                          makeProviderFailure({
+                            cause: Cause.squash(cause),
+                            class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
+                          }),
+                          latestItemOrdinal + 1,
+                        );
+                        return writeFinalRunEvents({
                           run: input.run,
                           rootNode: input.rootNode,
                           checkpointScope: input.checkpointScope,
@@ -2367,17 +2530,17 @@ export const layer: Layer.Layer<
                             expectedStatus: "running",
                           },
                           openRunOwnedSubagents: openSubagents,
-                          terminal: makeFailedTerminalEvent(
-                            makeProviderFailure({
-                              cause: Cause.squash(cause),
-                              class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
-                            }),
-                            latestItemOrdinal + 1,
-                          ),
+                          terminal: startFailedTerminal,
                           failureItemPersisted: false,
                           refreshAfterTurn,
-                        }),
-                      ),
+                        }).pipe(
+                          Effect.tap((committed) =>
+                            committed
+                              ? reportResilienceTerminal(startFailedTerminal, false, false)
+                              : Effect.void,
+                          ),
+                        );
+                      }),
                     ),
                   ),
                 ),

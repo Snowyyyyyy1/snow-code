@@ -6,6 +6,7 @@ import {
   botThreadTag,
   EnvironmentId,
   type MessageId,
+  type OrchestrationV2Run,
   type OrchestrationV2ServerCommand,
   ProviderInstanceId,
   RunId,
@@ -517,4 +518,184 @@ it.effect("only a run a task started can end quietly", () =>
       },
     },
   ),
+);
+
+/** The bot's main thread, holding one earlier run per entry; sends record the sending task. */
+const mainThreadWith = (
+  history: ReadonlyArray<{
+    readonly status: OrchestrationV2Run["status"];
+    readonly at: string;
+    readonly scheduledTaskId?: string;
+  }>,
+  sent: Ref.Ref<ReadonlyArray<string | undefined>>,
+): Partial<ThreadManagementService.ThreadManagementService["Service"]> => {
+  const runs = history.map(({ status, at }, index) => ({
+    id: `run:${index}`,
+    status,
+    userMessageId: `message:${index}`,
+    requestedAt: DateTime.makeUnsafe(at),
+    completedAt: status === "running" ? null : DateTime.makeUnsafe(at),
+  }));
+  const messages = history.map(({ scheduledTaskId }, index) => ({
+    id: `message:${index}`,
+    role: "user",
+    createdBy: "user",
+    ...(scheduledTaskId === undefined ? {} : { scheduledTaskId }),
+  }));
+  return {
+    // The service reads runs unfiltered, then only the messages it names.
+    getThreadRecords: (_threadId, _fields, filter) => {
+      const ids = filter?.messageIds;
+      return Effect.succeed(
+        (ids === undefined
+          ? { runs }
+          : {
+              messages: messages.filter((message) => ids.some((id) => id === message.id)),
+            }) as never,
+      );
+    },
+    getThreadShell: (id) =>
+      Effect.succeed({ id, projectId: "project-bots", archivedAt: null, deletedAt: null } as never),
+    sendToThread: (input) =>
+      Ref.update(sent, (all) => [...all, input.scheduledTaskId]).pipe(
+        Effect.as({ run: { id: "run:sent", status: "queued" } } as never),
+      ),
+  };
+};
+
+it.effect("a recurring task waits while the user talks in its bot's main thread, then runs", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-07-01T09:00:00.000Z"));
+    const sent = yield* Ref.make<ReadonlyArray<string | undefined>>([]);
+    yield* withService(
+      ({ service, runDue }) =>
+        Effect.gen(function* () {
+          const { task } = yield* service.upsert(
+            yield* taskInput("waits", { threadMode: "continue" }),
+          );
+          yield* TestClock.adjust("1 minute");
+          yield* runDue;
+          expect(yield* Ref.get(sent)).toEqual([]);
+          const [waiting] = (yield* service.list()).tasks;
+          expect(waiting).toMatchObject({
+            nextRunAt: "2026-07-01T09:02:30.000Z",
+            lastRunStatus: task.lastRunStatus,
+            runCount: 0,
+          });
+
+          // Ten minutes after the user's turn ended.
+          yield* TestClock.setTime(Date.parse("2026-07-01T09:10:31.000Z"));
+          yield* runDue;
+          expect(yield* Ref.get(sent)).toEqual([task.id]);
+        }),
+      {
+        bots: [bot(BOT_ID)],
+        threads: mainThreadWith([{ status: "completed", at: "2026-07-01T09:00:30.000Z" }], sent),
+      },
+    );
+  }),
+);
+
+it.effect("manual runs, one-time, new-thread and plain tasks do not wait for the user", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-07-01T09:00:00.000Z"));
+    const sent = yield* Ref.make<ReadonlyArray<string | undefined>>([]);
+    const launches = yield* Ref.make(0);
+    yield* withService(
+      ({ service, runDue }) =>
+        Effect.gen(function* () {
+          const { task: manual } = yield* service.upsert(
+            yield* taskInput("manual", {
+              threadMode: "continue",
+              schedule: { type: "interval", everyMs: 3_600_000 },
+            }),
+          );
+          yield* service.runNow({ id: manual.id });
+          const { task: once } = yield* service.upsert(
+            yield* taskInput("once", {
+              threadMode: "continue",
+              schedule: { type: "once", runAt: "2026-07-01T09:01:00.000Z" },
+            }),
+          );
+          yield* service.upsert(yield* taskInput("new-thread"));
+          const { task: plain } = yield* service.upsert(
+            yield* taskInput("plain", {
+              botId: null,
+              threadMode: "continue",
+              threadId: "thread:user",
+            }),
+          );
+          yield* TestClock.adjust("1 minute");
+          yield* runDue;
+          expect([...(yield* Ref.get(sent))].sort()).toEqual([manual.id, once.id, plain.id].sort());
+          expect(yield* Ref.get(launches)).toBe(1);
+        }),
+      {
+        bots: [bot(BOT_ID)],
+        threads: mainThreadWith([{ status: "running", at: "2026-07-01T09:00:00.000Z" }], sent),
+        launch: () =>
+          Ref.update(launches, (count) => count + 1).pipe(
+            Effect.as({ threadId: ThreadId.make("thread:bot-run") } as never),
+          ),
+      },
+    );
+  }),
+);
+
+it.effect("a task's own earlier run in the main thread does not make it wait", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-07-01T09:00:00.000Z"));
+    const sent = yield* Ref.make<ReadonlyArray<string | undefined>>([]);
+    yield* withService(
+      ({ service, runDue }) =>
+        Effect.gen(function* () {
+          const { task } = yield* service.upsert(
+            yield* taskInput("self", { threadMode: "continue" }),
+          );
+          yield* TestClock.adjust("1 minute");
+          yield* runDue;
+          expect(yield* Ref.get(sent)).toEqual([task.id]);
+        }),
+      {
+        bots: [bot(BOT_ID)],
+        threads: mainThreadWith(
+          [
+            {
+              status: "completed",
+              at: "2026-07-01T09:00:30.000Z",
+              scheduledTaskId: "scheduled-task:self",
+            },
+          ],
+          sent,
+        ),
+      },
+    );
+  }),
+);
+
+it.effect("a zero active window lets a main-thread task run while the user talks", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-07-01T09:00:00.000Z"));
+    const sent = yield* Ref.make<ReadonlyArray<string | undefined>>([]);
+    yield* withService(
+      ({ service, runDue }) =>
+        Effect.gen(function* () {
+          const { task } = yield* service.upsert(
+            yield* taskInput("no-wait", { threadMode: "continue" }),
+          );
+          yield* TestClock.adjust("1 minute");
+          yield* runDue;
+          expect(yield* Ref.get(sent)).toEqual([task.id]);
+        }),
+      {
+        bots: [bot(BOT_ID)],
+        threads: mainThreadWith([{ status: "running", at: "2026-07-01T09:00:30.000Z" }], sent),
+      },
+    ).pipe(
+      Effect.provideService(ScheduledTaskService.ScheduledTaskActiveYield, {
+        windowMs: 0,
+        retryDelayMs: 90_000,
+      }),
+    );
+  }),
 );
