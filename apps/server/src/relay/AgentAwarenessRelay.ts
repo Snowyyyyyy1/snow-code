@@ -10,6 +10,8 @@ import {
 } from "@t3tools/contracts";
 import {
   RelayApi,
+  RelayAgentActivityPublishRateLimitedError,
+  RelayAuthInvalidError,
   type RelayAgentActivityPublishProofPayload,
   type RelayAgentActivityState,
 } from "@t3tools/contracts/relay";
@@ -23,6 +25,7 @@ import { turnItemUpdateCanEndBackgroundWork } from "@t3tools/shared/orchestratio
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
 import { normalizeRelayIssuer, RELAY_ACTIVITY_PUBLISH_TYP } from "@t3tools/shared/relayJwt";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -32,6 +35,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -207,6 +211,8 @@ function resolveAgentActivityPublishingStartupState(input: {
 const RELAY_AGENT_ACTIVITY_DETAIL_MAX_LENGTH = 160;
 const REDACTED_RELAY_AGENT_FAILURE_DETAIL = "The agent run failed.";
 const RELAY_AGENT_ACTIVITY_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 16_000] as const;
+const isRelayAuthInvalidError = Schema.is(RelayAuthInvalidError);
+const isRelayPublishRateLimitedError = Schema.is(RelayAgentActivityPublishRateLimitedError);
 // Nothing else re-queues a thread when the network returns, so a lost terminal state is retried until it lands.
 const RELAY_AGENT_ACTIVITY_STEADY_RETRY_DELAY_MS = 60_000;
 
@@ -496,7 +502,36 @@ export const make = Effect.gen(function* () {
     Effect.forEach([...publishRetries.keys()], cancelPublishRetry, { discard: true }),
   );
   let schedulePublishRetry: (threadId: ThreadId) => Effect.Effect<void> = () => Effect.void;
+  // A not_authorized rejection is permanent for this credential; relinking stores a new one.
+  let rejectedEnvironmentCredential: string | undefined;
   let enqueueTopLevelPublish: (threadId: ThreadId) => Effect.Effect<void> = () => Effect.void;
+  // The relay limits publishes per environment, so a 429 pauses every thread. Threads that change
+  // during the pause publish their latest state once when it ends.
+  let publishPausedUntilMs = 0;
+  const pausedThreads = new Set<ThreadId>();
+  const pausePublishing = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    retryAfterSeconds: number,
+  ) {
+    pausedThreads.add(threadId);
+    yield* cancelPublishRetry(threadId);
+    const now = yield* Clock.currentTimeMillis;
+    if (now < publishPausedUntilMs) return;
+    publishPausedUntilMs = now + retryAfterSeconds * 1_000;
+    yield* Effect.logWarning("T3 Connect is rate limiting agent activity; pausing publishes", {
+      retryAfterSeconds,
+    });
+    yield* Effect.sleep(retryAfterSeconds * 1_000).pipe(
+      Effect.andThen(
+        Effect.suspend(() => {
+          const threads = [...pausedThreads];
+          pausedThreads.clear();
+          return Effect.forEach(threads, (id) => enqueueTopLevelPublish(id), { discard: true });
+        }),
+      ),
+      Effect.forkIn(scope),
+    );
+  });
   const resetPublishedConnection = Effect.gen(function* () {
     publishedRelayConfig = undefined;
     cachedRelayClient = undefined;
@@ -508,28 +543,40 @@ export const make = Effect.gen(function* () {
   const publishThreadUnsafe = Effect.fn("publishThreadUnsafe")(function* (threadId: ThreadId) {
     const publishAgentActivity = yield* readPublishAgentActivityEnabled;
     const relayConfig = publishAgentActivity ? yield* readRelayConfig : null;
+    const relayRejected =
+      relayConfig !== null && relayConfig.environmentCredential === rejectedEnvironmentCredential;
+    const activeRelayConfig = relayRejected ? null : relayConfig;
     // Phones without a T3 account register with this host directly; either path keeps publishing on.
     const directPushActive = yield* directPush.isActive;
-    if (!relayConfig && !directPushActive) {
+    if (!activeRelayConfig && !directPushActive) {
       yield* cancelPublishRetries;
-      yield* resetPublishedConnection;
+      if (!relayRejected) yield* resetPublishedConnection;
       yield* Effect.logDebug(
-        publishAgentActivity
-          ? "agent activity publish skipped; relay link credentials unavailable"
-          : "agent activity publish skipped; publication disabled",
+        relayRejected
+          ? "agent activity publish skipped; relay rejected this link"
+          : publishAgentActivity
+            ? "agent activity publish skipped; relay link credentials unavailable"
+            : "agent activity publish skipped; publication disabled",
         { threadId },
       );
       return;
     }
-    if (!relayConfig) {
-      if (publishedRelayConfig !== undefined) yield* resetPublishedConnection;
+    if (!activeRelayConfig) {
+      yield* cancelPublishRetries;
+      if (relayRejected) {
+        yield* Effect.logDebug("agent activity relay publish skipped; relay rejected this link", {
+          threadId,
+        });
+      } else if (publishedRelayConfig !== undefined) {
+        yield* resetPublishedConnection;
+      }
     } else if (
-      publishedRelayConfig?.url !== relayConfig.url ||
-      publishedRelayConfig.issuer !== relayConfig.issuer ||
-      publishedRelayConfig.environmentCredential !== relayConfig.environmentCredential
+      publishedRelayConfig?.url !== activeRelayConfig.url ||
+      publishedRelayConfig.issuer !== activeRelayConfig.issuer ||
+      publishedRelayConfig.environmentCredential !== activeRelayConfig.environmentCredential
     ) {
       yield* resetPublishedConnection;
-      publishedRelayConfig = relayConfig;
+      publishedRelayConfig = activeRelayConfig;
     }
     const environmentId = yield* serverEnvironment.getEnvironmentId;
 
@@ -538,16 +585,21 @@ export const make = Effect.gen(function* () {
       readonly state: RelayAgentActivityState | null;
       readonly reason: string;
     }) {
-      // Before the relay, so a relay failure and its retry cannot hold back a direct alert; the
-      // retry republishes the same phase, which direct push does not alert twice.
+      // Before the relay, so a relay failure, revocation, or 429 pause cannot hold back a direct
+      // alert; a later relay retry republishes the same phase, which direct push deduplicates.
       yield* directPush.publish(threadId, input.state);
-      if (!relayConfig) return;
+      if (!activeRelayConfig) return true;
+      if ((yield* Clock.currentTimeMillis) < publishPausedUntilMs) {
+        pausedThreads.add(threadId);
+        yield* cancelPublishRetry(threadId);
+        return false;
+      }
       if (cachedRelayClient === undefined) {
-        cachedRelayClient = yield* makeRelayClient(relayConfig);
+        cachedRelayClient = yield* makeRelayClient(activeRelayConfig);
       }
       const relayClient = cachedRelayClient;
       const proof = yield* makePublishProof({
-        relayIssuer: relayConfig.issuer,
+        relayIssuer: activeRelayConfig.issuer,
         environmentId,
         threadId,
         state: input.state,
@@ -582,6 +634,7 @@ export const make = Effect.gen(function* () {
         ok: response.ok,
         deliveries: deliveryStats(response.deliveries),
       });
+      return true;
     });
 
     // Read only this thread; full shell reads would make each activity event scale with all threads.
@@ -678,16 +731,18 @@ export const make = Effect.gen(function* () {
           : null;
       if (unsettled?.state?.phase === "completed") {
         const completion = unsettled.state;
-        yield* publishState({
+        const publishedToRelay = yield* publishState({
           projectId: unsettled.projectId,
           state: completion,
           reason: unsettled.reason,
         });
         heldCompletions.delete(threadId);
         publishConfirmDeadlines.set(threadId, nowMs + 5_000);
-        yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
-          new Map(publishedStates).set(threadId, agentAwarenessPublishIdentity(completion)),
-        );
+        if (publishedToRelay) {
+          yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
+            new Map(publishedStates).set(threadId, agentAwarenessPublishIdentity(completion)),
+          );
+        }
         yield* schedulePublishConfirm(threadId);
         return;
       }
@@ -717,7 +772,7 @@ export const make = Effect.gen(function* () {
       childAlert?.requestId === childRequestId
         ? { ...snapshot.state, updatedAt: childAlert.updatedAt }
         : snapshot.state;
-    yield* publishState({
+    const publishedToRelay = yield* publishState({
       projectId: snapshot.projectId,
       state,
       reason: snapshot.reason,
@@ -725,11 +780,13 @@ export const make = Effect.gen(function* () {
     if (state !== null && childRequestId !== undefined) {
       childAlertByThread.set(threadId, { requestId: childRequestId, updatedAt: state.updatedAt });
     }
-    publishConfirmDeadlines.delete(threadId);
-    heldCompletions.delete(threadId);
-    yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
-      new Map(publishedStates).set(threadId, publishIdentity),
-    );
+    if (publishedToRelay) {
+      publishConfirmDeadlines.delete(threadId);
+      heldCompletions.delete(threadId);
+      yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
+        new Map(publishedStates).set(threadId, publishIdentity),
+      );
+    }
   });
 
   const readAwarenessThread = (threadId: ThreadId) =>
@@ -806,10 +863,30 @@ export const make = Effect.gen(function* () {
       retry.timer = undefined;
       yield* Fiber.interrupt(timer);
     }
+    if ((yield* Clock.currentTimeMillis) < publishPausedUntilMs && !(yield* directPush.isActive)) {
+      pausedThreads.add(threadId);
+      return yield* cancelPublishRetry(threadId);
+    }
     yield* publishThreadUnsafe(threadId).pipe(
       Effect.tap(() => cancelPublishRetry(threadId)),
       Effect.catchCause((cause) => {
         if (Cause.hasInterruptsOnly(cause)) return Effect.void;
+        const error = Cause.findErrorOption(cause);
+        const rejectedCredential = publishedRelayConfig?.environmentCredential;
+        if (
+          rejectedCredential !== undefined &&
+          Option.isSome(error) &&
+          isRelayAuthInvalidError(error.value) &&
+          error.value.reason === "not_authorized"
+        ) {
+          rejectedEnvironmentCredential = rejectedCredential;
+          return Effect.logWarning(
+            "T3 Connect rejected this environment's link; agent activity publishing stops until it is linked again",
+          ).pipe(Effect.andThen(cancelPublishRetries));
+        }
+        if (Option.isSome(error) && isRelayPublishRateLimitedError(error.value)) {
+          return pausePublishing(threadId, error.value.retryAfterSeconds);
+        }
         return Effect.logWarning("agent activity publish failed", {
           threadId,
           cause: Cause.pretty(cause),
