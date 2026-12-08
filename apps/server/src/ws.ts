@@ -4854,6 +4854,9 @@ export const layer = Layer.unwrap(
               ? withE2eeSocket(socket, {
                   environmentId: e2eeEnvironmentId,
                   getDeviceKey: e2eeKeyStore.value.getDeviceKey,
+                  getDeviceKeyRecord: e2eeKeyStore.value.getDeviceKeyRecord,
+                  expectedSessionId: session.sessionId,
+                  registerActiveSocket: e2eeKeyStore.value.registerActiveSocket,
                   replayWindow: e2eeKeyStore.value.replayWindow,
                 })
               : socket;

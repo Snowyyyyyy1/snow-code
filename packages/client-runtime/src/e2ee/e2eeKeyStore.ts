@@ -35,15 +35,32 @@ export interface E2eeKeyBackingStore {
 
 const STORAGE_KEY_PREFIX = "snow.e2ee.v1.deviceKey.";
 
+export const E2EE_WS_REVOKED_CLOSE_CODE = 4410;
+
 export interface E2eeClientKeyStoreShape {
   readonly aead: E2eeAead;
   readonly get: (environmentId: string) => Effect.Effect<Option.Option<E2eeClientKey>>;
   readonly save: (key: E2eeClientKey) => Effect.Effect<void>;
   readonly remove: (environmentId: string) => Effect.Effect<void>;
+  readonly removeByOrigin: (origin: string) => Promise<void>;
   readonly bindOrigin: (origin: string, environmentId: string) => Effect.Effect<void>;
   readonly isOriginBound: (origin: string) => boolean;
   readonly resolveByOrigin: (origin: string) => Promise<E2eeClientKey | null>;
 }
+
+const keyRevokers = new WeakMap<E2eeClientKey, () => Promise<void>>();
+
+/**
+ * Deletes a previously stored client E2EE device key when the server reports it revoked
+ * (`401 unknown_device` or WS close `4410`), leaving origin binding intact so follow-up calls
+ * fail closed instead of downgrading to plaintext.
+ */
+export const revokeStoredClientKey = async (key: E2eeClientKey): Promise<void> => {
+  const revoke = keyRevokers.get(key);
+  if (revoke !== undefined) {
+    await revoke();
+  }
+};
 
 export class E2eeClientKeyStore extends Context.Service<
   E2eeClientKeyStore,
@@ -107,12 +124,23 @@ export const makeE2eeClientKeyStore = (
   const cache = new Map<string, E2eeClientKey>();
   const originToEnvironment = new Map<string, string>();
 
+  const evictKeyOnly = async (environmentId: string): Promise<void> => {
+    cache.delete(environmentId);
+    await Promise.resolve(storage.removeItem(`${STORAGE_KEY_PREFIX}${environmentId}`));
+  };
+
+  const trackKey = (key: E2eeClientKey): E2eeClientKey => {
+    keyRevokers.set(key, () => evictKeyOnly(key.environmentId));
+    return key;
+  };
+
   const loadEnvironmentKey = async (environmentId: string): Promise<E2eeClientKey | null> => {
     const cached = cache.get(environmentId);
     if (cached !== undefined) return cached;
     const raw = await storage.getItem(`${STORAGE_KEY_PREFIX}${environmentId}`);
     const decoded = decodePersisted(raw);
     if (decoded !== null) {
+      trackKey(decoded);
       cache.set(environmentId, decoded);
     }
     return decoded;
@@ -125,6 +153,7 @@ export const makeE2eeClientKeyStore = (
       return Option.fromNullishOr(found);
     }),
     save: Effect.fn("E2eeClientKeyStore.save")(function* (key: E2eeClientKey) {
+      trackKey(key);
       cache.set(key.environmentId, key);
       yield* Effect.promise(() =>
         Promise.resolve(
@@ -141,6 +170,11 @@ export const makeE2eeClientKeyStore = (
         Promise.resolve(storage.removeItem(`${STORAGE_KEY_PREFIX}${environmentId}`)),
       );
     }),
+    removeByOrigin: async (origin: string) => {
+      const envId = originToEnvironment.get(normalizeOrigin(origin));
+      if (envId === undefined) return;
+      await evictKeyOnly(envId);
+    },
     bindOrigin: Effect.fn("E2eeClientKeyStore.bindOrigin")(
       (origin: string, environmentId: string) =>
         Effect.sync(() => {

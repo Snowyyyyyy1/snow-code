@@ -4,6 +4,12 @@ import { whenRootNavigationReady } from "../../lib/rootNavigation";
 import { consumeAndroidLaunchIntent } from "../../native/androidLaunchIntent";
 import { setAndroidThreadOnScreen } from "./androidNotifications";
 import { foregroundNotificationBehavior } from "./foregroundNotificationBehavior";
+import {
+  handleNotificationActionResponse,
+  installNotificationActionCategories,
+  isAgentNotificationActionIdentifier,
+  retireNotificationFromPushData,
+} from "./notificationActions";
 import { routeAgentNotificationResponseOnce, threadDeepLinkOnScreen } from "./notificationPayload";
 import { consumeLastAgentNotificationResponse } from "./notificationResponseConsumer";
 
@@ -28,10 +34,34 @@ export function installAgentNotificationNavigation(navigate: (href: string) => v
       Promise.resolve(foregroundNotificationBehavior(notification, deepLinkOnScreen)),
   });
 
+  installNotificationActionCategories();
   const handleResponse = (response: Notifications.NotificationResponse): void => {
-    routeAgentNotificationResponseOnce({ handledResponseIds, response, navigate });
+    // Quick actions dispatch first; a default tap (or a failed dispatch) routes the deep link.
+    if (!isAgentNotificationActionIdentifier(response.actionIdentifier)) {
+      routeAgentNotificationResponseOnce({ handledResponseIds, response, navigate });
+      return;
+    }
+    void handleNotificationActionResponse(response)
+      .then((handled) => {
+        if (!handled && !disposed) {
+          routeAgentNotificationResponseOnce({ handledResponseIds, response, navigate });
+        }
+      })
+      .catch((error: unknown) => {
+        console.warn("[notifications] notification action failed", error);
+        if (!disposed) {
+          routeAgentNotificationResponseOnce({ handledResponseIds, response, navigate });
+        }
+      });
   };
   const subscription = Notifications.addNotificationResponseReceivedListener(handleResponse);
+  const receivedSubscription = Notifications.addNotificationReceivedListener((notification) => {
+    void retireNotificationFromPushData(notification.request.content.data).catch(
+      (error: unknown) => {
+        console.warn("[notifications] retire push handling failed", error);
+      },
+    );
+  });
   void consumeLastAgentNotificationResponse({
     getLastResponse: () => Notifications.getLastNotificationResponseAsync(),
     clearLastResponse: async () => {
@@ -51,6 +81,7 @@ export function installAgentNotificationNavigation(navigate: (href: string) => v
   return () => {
     disposed = true;
     subscription.remove();
+    receivedSubscription.remove();
     Notifications.setNotificationHandler(null);
   };
 }

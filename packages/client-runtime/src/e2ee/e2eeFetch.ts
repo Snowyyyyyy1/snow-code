@@ -20,7 +20,7 @@ import {
   utf8ToBytes,
 } from "@t3tools/shared/e2ee/protocol";
 
-import type { E2eeClientKey } from "./e2eeKeyStore.ts";
+import { revokeStoredClientKey, type E2eeClientKey } from "./e2eeKeyStore.ts";
 
 const PLAINTEXT_BYPASS_PATHS = new Set([
   "/.well-known/t3/environment",
@@ -32,6 +32,7 @@ const PLAINTEXT_BYPASS_PATHS = new Set([
 export interface CreateE2eeFetchOptions {
   readonly resolveKey: (origin: string) => Promise<E2eeClientKey | null> | E2eeClientKey | null;
   readonly isOriginBound?: (origin: string) => boolean;
+  readonly onDeviceKeyRevoked?: (origin: string, key: E2eeClientKey) => Promise<void> | void;
   readonly aead?: E2eeAead;
 }
 
@@ -216,6 +217,23 @@ export const createE2eeFetch = (
 
     const outerContentType = outerRes.headers.get("content-type")?.toLowerCase() ?? "";
     if (!outerContentType.startsWith(E2EE_HTTP_CONTENT_TYPE)) {
+      if (outerRes.status === 401) {
+        let errorCode: unknown;
+        try {
+          const parsed = (await outerRes.clone().json()) as { readonly code?: unknown };
+          errorCode = parsed?.code;
+        } catch {
+          errorCode = undefined;
+        }
+        if (errorCode === "unknown_device") {
+          await revokeStoredClientKey(key);
+          await options.onDeviceKeyRevoked?.(parsedUrl.origin, key);
+          throw new E2eeError(
+            "unknown_device",
+            `End-to-end encryption device key was revoked for ${parsedUrl.origin}. Pair this device again.`,
+          );
+        }
+      }
       return outerRes;
     }
 

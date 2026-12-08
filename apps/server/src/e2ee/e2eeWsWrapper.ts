@@ -9,13 +9,21 @@ import {
 } from "@t3tools/shared/e2ee/protocol";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Semaphore from "effect/Semaphore";
 import * as Socket from "effect/socket/Socket";
 
+import { E2EE_WS_REVOKED_CLOSE_CODE, type E2eeDeviceKeyRecord } from "./E2eeKeyStore.ts";
+
 export interface E2eeSocketServerDeps {
   readonly environmentId: string;
   readonly getDeviceKey: (deviceKeyIdB64u: string) => Effect.Effect<Option.Option<Uint8Array>>;
+  readonly getDeviceKeyRecord?: (
+    deviceKeyIdB64u: string,
+  ) => Effect.Effect<Option.Option<E2eeDeviceKeyRecord>>;
+  readonly expectedSessionId?: string;
+  readonly registerActiveSocket?: (deviceKeyIdB64u: string, close: () => void) => () => void;
   readonly replayWindow: ReplayWindow;
 }
 
@@ -32,7 +40,48 @@ const toWriteSocketError = (cause: unknown): Socket.SocketError =>
  */
 export function withE2eeSocket(socket: Socket.Socket, deps: E2eeSocketServerDeps): Socket.Socket {
   const channelDeferred = Deferred.makeUnsafe<E2eeWsChannel, Socket.SocketError>();
+  const revokedDeferred = Deferred.makeUnsafe<never, Socket.SocketError>();
   let activeChannel: E2eeWsChannel | undefined;
+  let unregisterActive: (() => void) | undefined;
+  let rawWriter: Effect.Success<typeof socket.writer> | undefined;
+
+  const unregister = () => {
+    unregisterActive?.();
+    unregisterActive = undefined;
+  };
+
+  const closeWithRevokedCode = (reason: string) => {
+    if (rawWriter === undefined) return;
+    void Effect.runPromise(
+      rawWriter
+        .write(new Socket.CloseEvent(E2EE_WS_REVOKED_CLOSE_CODE, reason))
+        .pipe(Effect.ignore),
+    );
+  };
+
+  const kickOnRevoke = () => {
+    unregister();
+    const error = new Socket.SocketError({
+      reason: new Socket.SocketCloseError({
+        code: E2EE_WS_REVOKED_CLOSE_CODE,
+        closeReason: "e2ee_device_revoked",
+      }),
+    });
+    Deferred.doneUnsafe(revokedDeferred, Exit.fail(error));
+    Deferred.doneUnsafe(channelDeferred, Exit.fail(error));
+    closeWithRevokedCode("e2ee_device_revoked");
+  };
+
+  const lookupDeviceKeyRecord = (deviceKeyIdB64u: string) =>
+    deps.getDeviceKeyRecord !== undefined
+      ? deps.getDeviceKeyRecord(deviceKeyIdB64u)
+      : deps
+          .getDeviceKey(deviceKeyIdB64u)
+          .pipe(
+            Effect.map(
+              Option.map((deviceKey): E2eeDeviceKeyRecord => ({ deviceKey, sessionId: null })),
+            ),
+          );
 
   const initChannel = Effect.fn("E2eeWsWrapper.initChannel")(
     function* (frame: Uint8Array) {
@@ -41,13 +90,23 @@ export function withE2eeSocket(socket: Socket.Socket, deps: E2eeSocketServerDeps
         catch: toReadSocketError,
       });
       const deviceKeyIdB64u = toBase64Url(parsed.deviceKeyId);
-      const deviceKeyOpt = yield* deps.getDeviceKey(deviceKeyIdB64u);
-      if (Option.isNone(deviceKeyOpt)) {
+      const recordOpt = yield* lookupDeviceKeyRecord(deviceKeyIdB64u);
+      if (Option.isNone(recordOpt)) {
+        closeWithRevokedCode("unknown_device");
         return yield* toReadSocketError(
           new E2eeError("unknown_device", "Unknown E2EE device key."),
         );
       }
-      const deviceKey = deviceKeyOpt.value;
+      const { deviceKey, sessionId: boundSessionId } = recordOpt.value;
+      if (
+        deps.expectedSessionId !== undefined &&
+        boundSessionId !== null &&
+        boundSessionId !== deps.expectedSessionId
+      ) {
+        return yield* toReadSocketError(
+          new E2eeError("auth_failed", "E2EE device key does not match this session."),
+        );
+      }
       yield* Effect.try({
         try: () => {
           verifyWsInitFrame({ parsed, deviceKey });
@@ -70,6 +129,10 @@ export function withE2eeSocket(socket: Socket.Socket, deps: E2eeSocketServerDeps
       });
       const channel = new E2eeWsChannel({ role: "server", ...keys });
       activeChannel = channel;
+      if (deps.registerActiveSocket !== undefined) {
+        unregister();
+        unregisterActive = deps.registerActiveSocket(deviceKeyIdB64u, kickOnRevoke);
+      }
       yield* Deferred.succeed(channelDeferred, channel);
       return channel;
     },
@@ -77,13 +140,19 @@ export function withE2eeSocket(socket: Socket.Socket, deps: E2eeSocketServerDeps
   );
 
   return Socket.make({
-    reader: Effect.map(socket.reader, (reader) => {
+    reader: Effect.gen(function* () {
+      const reader = yield* socket.reader;
+      const writer = yield* socket.writer;
+      rawWriter = writer;
+      yield* Effect.addFinalizer(() => Effect.sync(unregister));
       const pull: Effect.Effect<
         readonly [string | Uint8Array, ...(string | Uint8Array)[]],
         Socket.SocketError
       > = Effect.gen(function* () {
         while (true) {
-          const batch = yield* reader.pull;
+          const batch = yield* Effect.raceFirst(reader.pull, Deferred.await(revokedDeferred)).pipe(
+            Effect.tapError(() => Effect.sync(unregister)),
+          );
           const decrypted: Array<string> = [];
           for (const item of batch) {
             if (typeof item === "string") {
@@ -93,6 +162,7 @@ export function withE2eeSocket(socket: Socket.Socket, deps: E2eeSocketServerDeps
                   "Plaintext WebSocket text frame rejected on E2EE socket.",
                 ),
               );
+              unregister();
               yield* Deferred.fail(channelDeferred, err).pipe(Effect.ignore);
               return yield* err;
             }
@@ -118,6 +188,7 @@ export function withE2eeSocket(socket: Socket.Socket, deps: E2eeSocketServerDeps
       };
     }),
     writer: Effect.map(socket.writer, (writer) => {
+      rawWriter = writer;
       const writeLock = Semaphore.makeUnsafe(1);
       const sealBytes = Effect.fnUntraced(function* (
         channel: E2eeWsChannel,
@@ -131,6 +202,7 @@ export function withE2eeSocket(socket: Socket.Socket, deps: E2eeSocketServerDeps
       });
       const write = Effect.fnUntraced(function* (chunk: string | Uint8Array | Socket.CloseEvent) {
         if (chunk instanceof Socket.CloseEvent) {
+          unregister();
           return yield* writer.write(chunk);
         }
         const channel = yield* Deferred.await(channelDeferred);

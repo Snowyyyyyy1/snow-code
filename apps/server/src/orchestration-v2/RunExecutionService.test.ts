@@ -941,6 +941,7 @@ it.effect("gives a turn the identity of the bot its thread is tagged with", () =
     displayName: "Pip",
     persona: "A night owl.",
     rules: "",
+    mainThreadId: null,
   } as Bot;
   const goneBotId = BotId.make("33333333-3333-4333-8333-333333333333");
   return Effect.gen(function* () {

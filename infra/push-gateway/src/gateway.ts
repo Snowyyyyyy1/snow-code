@@ -30,6 +30,12 @@ import {
 import type { ApnsClient } from "./apnsClient.ts";
 import { sha256, type GatewayHost } from "./config.ts";
 import {
+  issueLiveActivityDeviceToken,
+  LIVE_ACTIVITY_DEVICE_TOKEN_PREFIX,
+  verifyLiveActivityDeviceToken,
+  type LiveActivityDeviceTokenClaims,
+} from "./deviceToken.ts";
+import {
   createLiveActivityHub,
   memoryLiveActivityDeviceStore,
   type LiveActivityDeviceStore,
@@ -110,19 +116,51 @@ export type GatewayRequestHandler = ((
   readonly sweepExpired: () => Promise<void>;
 };
 
-/** The host whose token this is, compared in constant time against every configured digest. */
+type AuthenticatedPrincipal =
+  | { readonly kind: "host"; readonly host: GatewayHost }
+  | {
+      readonly kind: "device";
+      readonly host: GatewayHost;
+      readonly claims: LiveActivityDeviceTokenClaims;
+    };
+
+type AuthenticateResult =
+  | { readonly ok: true; readonly principal: AuthenticatedPrincipal }
+  | { readonly ok: false; readonly error: "unauthorized" | "token-expired" };
+
+const HOST_TOKEN_PATTERN = /^[A-Za-z0-9_-]{20,200}$/;
+
+/** Authenticates either a host token or a scoped Live Activity device token (`lad1.*`). */
 function authenticate(
   hosts: ReadonlyArray<GatewayHost>,
   header: string | undefined,
-): GatewayHost | null {
-  const match = /^Bearer ([A-Za-z0-9_-]{20,200})$/.exec(header ?? "");
-  if (!match?.[1]) return null;
-  const digest = sha256(match[1]);
+  nowSeconds: number,
+): AuthenticateResult {
+  const match = /^Bearer (\S+)$/.exec(header ?? "");
+  const token = match?.[1];
+  if (!token) return { ok: false, error: "unauthorized" };
+  if (token.startsWith(LIVE_ACTIVITY_DEVICE_TOKEN_PREFIX)) {
+    const verified = verifyLiveActivityDeviceToken(hosts, token, nowSeconds);
+    if (!verified.ok) {
+      return {
+        ok: false,
+        error: verified.reason === "expired" ? "token-expired" : "unauthorized",
+      };
+    }
+    return {
+      ok: true,
+      principal: { kind: "device", host: verified.host, claims: verified.claims },
+    };
+  }
+  if (!HOST_TOKEN_PATTERN.test(token)) return { ok: false, error: "unauthorized" };
+  const digest = sha256(token);
   let found: GatewayHost | null = null;
   for (const host of hosts) {
     if (NodeCrypto.timingSafeEqual(host.tokenSha256, digest)) found = host;
   }
-  return found;
+  return found === null
+    ? { ok: false, error: "unauthorized" }
+    : { ok: true, principal: { kind: "host", host: found } };
 }
 
 function readBody(request: NodeHttp.IncomingMessage): Promise<string | null> {
@@ -216,7 +254,7 @@ export function createGatewayHandler(options: GatewayOptions): GatewayRequestHan
   });
 
   const handleLiveActivityDevice = async (
-    host: GatewayHost,
+    principal: AuthenticatedPrincipal,
     request: NodeHttp.IncomingMessage,
     response: NodeHttp.ServerResponse,
   ) => {
@@ -225,17 +263,38 @@ export function createGatewayHandler(options: GatewayOptions): GatewayRequestHan
     const decoded = decodeLiveActivityDeviceRequest(body);
     if (decoded._tag === "None") return sendJson(response, 400, { error: "bad-request" });
     const device = decoded.value;
+    if (
+      principal.kind === "device" &&
+      (device.deviceId !== principal.claims.deviceId ||
+        device.bundleId !== principal.claims.bundleId)
+    ) {
+      options.log({
+        ev: "live-activity-device-token-scope-refused",
+        host: principal.host.name,
+        deviceId: device.deviceId,
+        tokenDeviceId: principal.claims.deviceId,
+      });
+      return sendJson(response, 403, { error: "device-token-scope-mismatch" });
+    }
     if (!options.bundleIds.has(device.bundleId)) {
       return sendJson(response, 403, { error: "unknown-bundle-id" });
     }
-    const result = await liveActivityHub.registerDevice(host, device);
+    const result = await liveActivityHub.registerDevice(principal.host, device);
     if (!result.ok) {
       options.log({
         ev: "live-activity-device-refused",
-        host: host.name,
+        host: principal.host.name,
         deviceId: device.deviceId,
       });
       return sendJson(response, 403, { error: result.error });
+    }
+    if (principal.kind === "host" && device.enabled) {
+      const deviceToken = issueLiveActivityDeviceToken(principal.host, {
+        deviceId: device.deviceId,
+        bundleId: device.bundleId,
+        nowSeconds: nowSeconds(),
+      });
+      return sendJson(response, 200, { ok: true, deviceToken });
     }
     return sendJson(response, 200, { ok: true });
   };
@@ -298,20 +357,31 @@ export function createGatewayHandler(options: GatewayOptions): GatewayRequestHan
     if (request.method === "GET" && path === PUSH_GATEWAY_HEALTH_PATH) {
       return sendJson(response, 200, { ok: true });
     }
-    const route =
-      path === PUSH_GATEWAY_ALERTS_PATH
-        ? handleAlert
-        : path === PUSH_GATEWAY_LIVE_ACTIVITY_DEVICES_PATH
-          ? handleLiveActivityDevice
-          : path === PUSH_GATEWAY_LIVE_ACTIVITY_STATE_PATH
-            ? handleLiveActivityState
-            : null;
-    if (route === null) return sendJson(response, 404, { error: "not-found" });
+    const isKnownPostRoute =
+      path === PUSH_GATEWAY_ALERTS_PATH ||
+      path === PUSH_GATEWAY_LIVE_ACTIVITY_DEVICES_PATH ||
+      path === PUSH_GATEWAY_LIVE_ACTIVITY_STATE_PATH;
+    if (!isKnownPostRoute) return sendJson(response, 404, { error: "not-found" });
     if (request.method !== "POST") return sendJson(response, 405, { error: "method-not-allowed" });
-    const host = authenticate(options.hosts, request.headers.authorization);
-    if (host === null) return sendJson(response, 401, { error: "unauthorized" });
-    route(host, request, response).catch((error: unknown) => {
-      options.log({ ev: "handler-error", host: host.name, error: String(error) });
+    const auth = authenticate(options.hosts, request.headers.authorization, nowSeconds());
+    if (!auth.ok) return sendJson(response, 401, { error: auth.error });
+    if (auth.principal.kind === "device" && path !== PUSH_GATEWAY_LIVE_ACTIVITY_DEVICES_PATH) {
+      options.log({
+        ev: "device-token-route-refused",
+        host: auth.principal.host.name,
+        deviceId: auth.principal.claims.deviceId,
+        path,
+      });
+      return sendJson(response, 403, { error: "forbidden" });
+    }
+    const promise =
+      path === PUSH_GATEWAY_LIVE_ACTIVITY_DEVICES_PATH
+        ? handleLiveActivityDevice(auth.principal, request, response)
+        : path === PUSH_GATEWAY_ALERTS_PATH
+          ? handleAlert(auth.principal.host, request, response)
+          : handleLiveActivityState(auth.principal.host, request, response);
+    promise.catch((error: unknown) => {
+      options.log({ ev: "handler-error", host: auth.principal.host.name, error: String(error) });
       if (!response.headersSent) sendJson(response, 500, { error: "internal" });
     });
   };

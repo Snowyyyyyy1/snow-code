@@ -4,6 +4,9 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
+  type Bot,
+  BotId,
+  botThreadTag,
   EnvironmentId,
   MessageId,
   type ModelSelection,
@@ -48,6 +51,7 @@ import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
+import * as BotStore from "../bots/BotStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
@@ -532,8 +536,10 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly scopeCloseReached?: Deferred.Deferred<void>;
     readonly scopeCloseGate?: Deferred.Deferred<void>;
     readonly eventStreamsEnded?: Queue.Queue<ProviderSessionId>;
+    readonly driver?: ProviderDriverKind;
   } = {},
 ) {
+  const driver = options.driver ?? CODEX_DRIVER;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const countClose = Effect.addFinalizer(() =>
     Ref.update(state, (current) => ({
@@ -563,7 +569,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
   );
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: ProviderInstanceId.make("codex"),
-    driver: CODEX_DRIVER,
+    driver,
     getCapabilities: () => Effect.succeed(options.capabilities ?? CodexCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (input) =>
@@ -612,7 +618,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
 
         return {
           instanceId: ProviderInstanceId.make("codex"),
-          driver: CODEX_DRIVER,
+          driver,
           providerSessionId: input.providerSessionId,
           ...(options.normalizeThreadLoadModelSelection === undefined
             ? {}
@@ -752,6 +758,8 @@ function layerTest(input: {
   readonly projectServiceLayer?: Layer.Layer<ProjectService.ProjectService>;
   readonly installationGateLayer?: Layer.Layer<ProviderInstallationGate.ProviderInstallationGate>;
   readonly portDiscoveryLayer?: Layer.Layer<PortScanner.PortDiscovery>;
+  readonly driver?: ProviderDriverKind;
+  readonly botStoreLayer?: Layer.Layer<BotStore.BotStore>;
 }) {
   const layerConfiguredEventSink =
     input.flakyReleaseWrites !== undefined
@@ -814,6 +822,7 @@ function layerTest(input: {
       ...(input.eventStreamsEnded === undefined
         ? {}
         : { eventStreamsEnded: input.eventStreamsEnded }),
+      ...(input.driver === undefined ? {} : { driver: input.driver }),
     }).pipe(
       Effect.map((adapter) =>
         ProviderAdapterRegistry.layerSingle(
@@ -872,6 +881,7 @@ function layerTest(input: {
           ...(input.serverSettingsLayer === undefined ? [] : [input.serverSettingsLayer]),
           ...(input.projectServiceLayer === undefined ? [] : [input.projectServiceLayer]),
           ...(input.portDiscoveryLayer === undefined ? [] : [input.portDiscoveryLayer]),
+          ...(input.botStoreLayer === undefined ? [] : [input.botStoreLayer]),
         ),
       ),
     ),
@@ -1832,7 +1842,7 @@ it.effect(
 );
 
 it.effect.each([
-  { resume: "native resume", supportsNativeResume: true, minutes: 2 },
+  { resume: "native resume", supportsNativeResume: true, minutes: 20 },
   { resume: "no native resume", supportsNativeResume: false, minutes: 30 },
   {
     resume: "turn resume but no restart resume",
@@ -5523,5 +5533,163 @@ it.effect(
         ),
         Effect.scoped,
       );
+    }),
+);
+
+it.effect(
+  "uses tiered idle keepalive (20m standard, 60m ACP, 90m bot main thread) and reports open timing",
+  () =>
+    Effect.gen(function* () {
+      assert.isTrue(ProviderSessionManager.isAcpDriver("acpRegistry"));
+      assert.isTrue(ProviderSessionManager.isAcpDriver("antigravity"));
+      assert.isFalse(ProviderSessionManager.isAcpDriver("codex"));
+
+      assert.isTrue(
+        ProviderSessionManager.isHighFrequencyScheduledSchedule(
+          JSON.stringify({ type: "interval", everyMs: 30 * 60_000 }),
+        ),
+      );
+      assert.isTrue(
+        ProviderSessionManager.isHighFrequencyScheduledSchedule(
+          JSON.stringify({ type: "cron", expression: "*/15 * * * *" }),
+        ),
+      );
+      assert.isTrue(
+        ProviderSessionManager.isHighFrequencyScheduledSchedule(
+          JSON.stringify({ type: "webhook" }),
+        ),
+      );
+      assert.isFalse(
+        ProviderSessionManager.isHighFrequencyScheduledSchedule(
+          JSON.stringify({ type: "fixed_time", timeOfDay: "09:00" }),
+        ),
+      );
+      assert.isFalse(
+        ProviderSessionManager.isHighFrequencyScheduledSchedule(
+          JSON.stringify({ type: "cron", expression: "0 9 * * *" }),
+        ),
+      );
+
+      // 1. Standard native-resume session stays live past 19m and releases at 20m, and emits open timing.
+      const stdState = yield* Ref.make(emptyState);
+      const timings: Array<{
+        readonly reused: boolean;
+        readonly mcpMs: number;
+        readonly spawnMs: number;
+      }> = [];
+      yield* Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const threadId = ThreadId.make("thread:tiered-std");
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+          ],
+        });
+        const sessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* manager.open({
+          threadId,
+          providerSessionId: sessionId,
+          modelSelection,
+          runtimePolicy,
+          onOpenTiming: (t) => timings.push(t),
+        });
+        yield* manager.open({
+          threadId,
+          providerSessionId: sessionId,
+          modelSelection,
+          runtimePolicy,
+          onOpenTiming: (t) => timings.push(t),
+        });
+        assert.equal(timings.length, 2);
+        assert.isFalse(timings[0]!.reused);
+        assert.isTrue(timings[1]!.reused);
+
+        yield* TestClock.adjust("19 minutes");
+        assert.isTrue(yield* manager.isLive(sessionId));
+        yield* TestClock.adjust("1 minute");
+        assert.isFalse(yield* manager.isLive(sessionId));
+      }).pipe(Effect.provide(layerTest({ state: stdState })), Effect.scoped);
+
+      // 2. ACP engine session stays live past 59m and releases at 60m.
+      const acpState = yield* Ref.make(emptyState);
+      const acpDriver = ProviderDriverKind.make("antigravity");
+      yield* Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const threadId = ThreadId.make("thread:tiered-acp");
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+          ],
+        });
+        const sessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* manager.open({
+          threadId,
+          providerSessionId: sessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* TestClock.adjust("59 minutes");
+        assert.isTrue(yield* manager.isLive(sessionId));
+        yield* TestClock.adjust("1 minute");
+        assert.isFalse(yield* manager.isLive(sessionId));
+      }).pipe(Effect.provide(layerTest({ state: acpState, driver: acpDriver })), Effect.scoped);
+
+      // 3. Bot main thread stays live past 89m and releases at 90m.
+      const botState = yield* Ref.make(emptyState);
+      const botId = BotId.make("44444444-4444-4444-8444-444444444444");
+      const botMainThreadId = ThreadId.make("thread:tiered-bot-main");
+      const botStoreLayer = Layer.mock(BotStore.BotStore)({
+        get: (id) =>
+          Effect.succeed({
+            id,
+            displayName: "WarmBot",
+            mainThreadId: botMainThreadId,
+          } as Bot),
+      });
+      yield* Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const baseEvent = yield* makeThreadCreatedEvent({
+          idAllocator,
+          threadId: botMainThreadId,
+          now: yield* DateTime.now,
+        });
+        yield* eventSink.write({
+          events: [
+            {
+              ...baseEvent,
+              payload: {
+                ...baseEvent.payload,
+                tags: [botThreadTag(botId)],
+              },
+            },
+          ],
+        });
+        const sessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId: botMainThreadId,
+        });
+        yield* manager.open({
+          threadId: botMainThreadId,
+          providerSessionId: sessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* TestClock.adjust("89 minutes");
+        assert.isTrue(yield* manager.isLive(sessionId));
+        yield* TestClock.adjust("1 minute");
+        assert.isFalse(yield* manager.isLive(sessionId));
+      }).pipe(Effect.provide(layerTest({ state: botState, botStoreLayer })), Effect.scoped);
     }),
 );

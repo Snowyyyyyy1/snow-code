@@ -43,13 +43,13 @@ import * as RpcClientError from "effect/rpc/RpcClientError";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Socket from "effect/socket/Socket";
 
+import { E2EE_WS_REVOKED_CLOSE_CODE, revokeStoredClientKey } from "../e2ee/e2eeKeyStore.ts";
 import { withClientE2eeSocket } from "../e2ee/e2eeSocket.ts";
 import { makeWsRpcProtocolClient, PING_TIMEOUT, type WsRpcProtocolClient } from "./protocol.ts";
 import { NETWORK_BLOCKING_HINT, UNRESPONSIVE_HOST_HINT } from "../errors/network.ts";
 import type {
   ConnectionAttemptError,
   ConnectionTarget,
-  ConnectionTransientError,
   PreparedConnection,
 } from "../connection/model.ts";
 import {
@@ -269,7 +269,7 @@ const PING_TIMEOUT_SECONDS = Duration.toSeconds(PING_TIMEOUT);
 function mapSessionRpcError(
   error: InitialConfigError | ProbeError | ServerConfigSubscriptionError | ConnectionAttemptError,
   via: "relay" | "direct",
-  socketFailure: () => ConnectionTransientError,
+  socketFailure: () => ConnectionAttemptError,
 ): ConnectionAttemptError {
   switch (error._tag) {
     case "ConnectionBlockedError":
@@ -375,27 +375,35 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     });
 
     const connected = yield* Deferred.make<void>();
-    const disconnected = yield* Deferred.make<never, ConnectionTransientError>();
+    const disconnected = yield* Deferred.make<never, ConnectionAttemptError>();
     let pingTimedOut = false;
-    const socketFailure = () =>
-      new ConnectionTransientErrorClass({
-        reason: "transport",
-        // The network hint only fits a socket that never opened. Once it
-        // opened, the path worked, and a host that goes quiet is more
-        // often overloaded or asleep than blocked.
-        ...(!Deferred.isDoneUnsafe(connected)
-          ? translatableDetail(
-              msg`${{ host: connection.label }} could not establish a WebSocket connection.`,
-              ...(via === "relay" ? [NETWORK_BLOCKING_HINT] : []),
-            )
-          : pingTimedOut
-            ? translatableDetail(
-                msg`${{ host: connection.label }} stopped responding for ${{ seconds: String(PING_TIMEOUT_SECONDS) }}s.`,
-                UNRESPONSIVE_HOST_HINT,
-              )
-            : translatableDetail(msg`${{ host: connection.label }} disconnected.`)),
-        ...socketFailureLocation(via),
-      });
+    let e2eeDeviceRevoked = false;
+    const socketFailure = (): ConnectionAttemptError =>
+      e2eeDeviceRevoked
+        ? new ConnectionBlockedError({
+            reason: "authentication",
+            detail: "End-to-end encryption device key was revoked. Pair this device again.",
+            hop: "device",
+            via,
+          })
+        : new ConnectionTransientErrorClass({
+            reason: "transport",
+            // The network hint only fits a socket that never opened. Once it
+            // opened, the path worked, and a host that goes quiet is more
+            // often overloaded or asleep than blocked.
+            ...(!Deferred.isDoneUnsafe(connected)
+              ? translatableDetail(
+                  msg`${{ host: connection.label }} could not establish a WebSocket connection.`,
+                  ...(via === "relay" ? [NETWORK_BLOCKING_HINT] : []),
+                )
+              : pingTimedOut
+                ? translatableDetail(
+                    msg`${{ host: connection.label }} stopped responding for ${{ seconds: String(PING_TIMEOUT_SECONDS) }}s.`,
+                    UNRESPONSIVE_HOST_HINT,
+                  )
+                : translatableDetail(msg`${{ host: connection.label }} disconnected.`)),
+            ...socketFailureLocation(via),
+          });
     const mapRpcError = (error: Parameters<typeof mapSessionRpcError>[0]) =>
       mapSessionRpcError(error, via, socketFailure);
     let effectiveAckWindow = resolveAckWindow(connection.descriptor?.capabilities.wsAckWindow);
@@ -419,6 +427,15 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         inboundFrames += 1;
         awaitingReply = false;
       });
+      if (connection.e2ee !== undefined) {
+        const e2eeKey = connection.e2ee.key;
+        socket.addEventListener("close", (event) => {
+          if ((event as { readonly code?: number }).code === E2EE_WS_REVOKED_CLOSE_CODE) {
+            e2eeDeviceRevoked = true;
+            void revokeStoredClientKey(e2eeKey);
+          }
+        });
+      }
       return socket;
     };
     const socketUrl = new URL(connection.socketUrl);
@@ -434,7 +451,12 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         const rawSocket = yield* Effect.service(Socket.Socket);
         const encryptedSocket =
           connection.e2ee !== undefined
-            ? withClientE2eeSocket(rawSocket, connection.e2ee)
+            ? withClientE2eeSocket(rawSocket, {
+                ...connection.e2ee,
+                onDeviceKeyRevoked: () => {
+                  e2eeDeviceRevoked = true;
+                },
+              })
             : rawSocket;
         const socket = joinSocketFrameParts(encryptedSocket);
         return withIdleOnlyClientPings(socket, clock, {

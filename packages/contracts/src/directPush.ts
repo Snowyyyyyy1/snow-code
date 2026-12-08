@@ -9,6 +9,14 @@ import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 export const DirectPushApsEnvironment = Schema.Literals(["sandbox", "production"]);
 export type DirectPushApsEnvironment = typeof DirectPushApsEnvironment.Type;
 
+/**
+ * The notification category a host pins on an alert. `T3_APPROVAL` carries a pending runtime
+ * request the phone can answer with Allow/Deny actions; `T3_THREAD_REPLY` carries a thread the
+ * phone can answer with a quick-reply text action.
+ */
+export const DirectPushNotificationCategory = Schema.Literals(["T3_APPROVAL", "T3_THREAD_REPLY"]);
+export type DirectPushNotificationCategory = typeof DirectPushNotificationCategory.Type;
+
 /** An APNs device or Live Activity token is 32+ bytes, sent as hex (Live Activity tokens can exceed 100 bytes). */
 export const DirectPushDeviceToken = Schema.String.check(Schema.isPattern(/^[0-9a-fA-F]{64,512}$/));
 
@@ -35,7 +43,7 @@ export type DirectPushRegisterLiveActivityInput = typeof DirectPushRegisterLiveA
 
 export const DirectPushLiveActivityGatewayConfig = Schema.Struct({
   liveActivityDevicesUrl: TrimmedNonEmptyString.check(Schema.isMaxLength(2_000)),
-  bearerToken: TrimmedNonEmptyString.check(Schema.isMaxLength(512)),
+  bearerToken: TrimmedNonEmptyString.check(Schema.isMaxLength(1_024)),
 });
 export type DirectPushLiveActivityGatewayConfig = typeof DirectPushLiveActivityGatewayConfig.Type;
 

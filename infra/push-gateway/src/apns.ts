@@ -267,6 +267,9 @@ export function makeApnsLiveActivityRequest(input: {
 /**
  * Matches the T3 relay's push payload, so the app's foreground suppression and tap routing read
  * `body.deepLink` the same way for both delivery paths.
+ *
+ * `retire: true` sends a silent `content-available` push instead of an alert; the phone dismisses
+ * the delivered notification identified by the `apns-collapse-id` header.
  */
 export function makeApnsAlertRequest(input: {
   readonly deviceToken: string;
@@ -274,30 +277,49 @@ export function makeApnsAlertRequest(input: {
   readonly providerToken: string;
   readonly alert: ApnsAlert;
 }): ApnsAlertRequest {
-  const payload = {
-    aps: {
-      alert: {
-        title: truncate(input.alert.title, MAX_TITLE_LENGTH),
-        body: truncate(input.alert.body, MAX_BODY_LENGTH),
-      },
-      sound: "default",
-      "thread-id": `${input.alert.environmentId}/${input.alert.threadId}`,
-    },
-    // Expo exposes userInfo.body as notification.content.data for remote pushes.
-    body: {
-      environmentId: input.alert.environmentId,
-      threadId: input.alert.threadId,
-      deepLink: input.alert.deepLink,
-    },
-  };
+  const alert = input.alert;
+  const collapseId = alert.collapseId;
+  const retire = alert.retire === true && collapseId !== undefined;
+  const payload = retire
+    ? {
+        aps: { "content-available": 1 },
+        body: {
+          environmentId: alert.environmentId,
+          threadId: alert.threadId,
+          deepLink: alert.deepLink,
+          retire: true,
+          collapseId,
+        },
+      }
+    : {
+        aps: {
+          alert: {
+            title: truncate(alert.title, MAX_TITLE_LENGTH),
+            body: truncate(alert.body, MAX_BODY_LENGTH),
+          },
+          sound: "default",
+          "thread-id": `${alert.environmentId}/${alert.threadId}`,
+          ...(alert.category === undefined ? {} : { category: alert.category }),
+        },
+        // Expo exposes userInfo.body as notification.content.data for remote pushes.
+        body: {
+          environmentId: alert.environmentId,
+          threadId: alert.threadId,
+          deepLink: alert.deepLink,
+          ...(alert.category === undefined ? {} : { category: alert.category }),
+          ...(collapseId === undefined ? {} : { collapseId }),
+          ...(alert.requestId === undefined ? {} : { requestId: alert.requestId }),
+        },
+      };
   return {
     path: `/3/device/${input.deviceToken}`,
     headers: {
       authorization: `bearer ${input.providerToken}`,
-      "apns-push-type": "alert",
-      "apns-priority": "10",
+      "apns-push-type": retire ? "background" : "alert",
+      "apns-priority": retire ? "5" : "10",
       "apns-topic": input.bundleId,
       "content-type": "application/json",
+      ...(collapseId === undefined ? {} : { "apns-collapse-id": collapseId }),
     },
     body: JSON.stringify(payload),
   };
