@@ -5,8 +5,6 @@ final class HybridT3WebSocket: HybridT3WebSocketSpec, @unchecked Sendable {
   private let task: URLSessionWebSocketTask
   private let delegate: T3WebSocketDelegate?
   private let preconnected: T3PreconnectedWebSocket?
-  /// A pinned host's socket runs on its own session, whose delegate answers its TLS challenge.
-  private let pinnedSession: URLSession?
   private let queue = DispatchQueue(label: "com.t3tools.platform.websocket")
 
   // Accessed only on `queue`.
@@ -28,15 +26,11 @@ final class HybridT3WebSocket: HybridT3WebSocketSpec, @unchecked Sendable {
     else {
       throw RuntimeError("Invalid WebSocket URL: \(url)")
     }
-    let pinned = HostKeyPins.shared.isPinnedWebSocket(parsed)
-    // The startup preconnect trusts the system CAs, so a pinned host never takes it.
-    let reused =
-      pinned ? nil : T3StartupPrefetch.shared.takePreconnectedWebSocket(url: url, headers: headers)
+    let reused = T3StartupPrefetch.shared.takePreconnectedWebSocket(url: url, headers: headers)
     if let reused {
       self.task = reused.task
       self.delegate = nil
       self.preconnected = reused
-      self.pinnedSession = nil
       try super.init()
       if let state = reused.attach(owner: self) {
         if state.completed {
@@ -62,12 +56,7 @@ final class HybridT3WebSocket: HybridT3WebSocketSpec, @unchecked Sendable {
       request.setValue(value, forHTTPHeaderField: name)
     }
     let freshDelegate = T3WebSocketDelegate()
-    let session =
-      pinned
-      ? URLSession(configuration: .ephemeral, delegate: freshDelegate, delegateQueue: nil)
-      : T3StartupNetwork.session
-    self.pinnedSession = pinned ? session : nil
-    self.task = session.webSocketTask(with: request)
+    self.task = T3StartupNetwork.session.webSocketTask(with: request)
     self.task.maximumMessageSize = 16 * 1024 * 1024
     self.delegate = freshDelegate
     self.preconnected = nil
@@ -81,7 +70,6 @@ final class HybridT3WebSocket: HybridT3WebSocketSpec, @unchecked Sendable {
   deinit {
     receiveTask?.cancel()
     task.cancel(with: .goingAway, reason: nil)
-    pinnedSession?.invalidateAndCancel()
   }
 
   func send(data: Variant_ArrayBuffer_String) throws -> any Promise<Void> {
@@ -149,22 +137,11 @@ final class HybridT3WebSocket: HybridT3WebSocketSpec, @unchecked Sendable {
   }
 
   func didComplete(error: Error?) {
-    let message = failureMessage(error)
     queue.async {
       if self.receiveTask == nil {
-        self.finish(errorMessage: message)
+        self.finish(errorMessage: error?.localizedDescription)
       }
     }
-  }
-
-  /// A refused pin reads as a mismatch, which the app turns into a re-pair prompt.
-  private func failureMessage(_ error: Error?) -> String? {
-    if pinnedSession != nil,
-      (task.originalRequest?.url).map(HostKeyPins.shared.hasWebSocketMismatch) == true
-    {
-      return "host key mismatch"
-    }
-    return error?.localizedDescription
   }
 
   private func startReceiving() {
@@ -178,7 +155,7 @@ final class HybridT3WebSocket: HybridT3WebSocketSpec, @unchecked Sendable {
       } catch {
         let failure =
           task.closeCode == .invalid || task.closeCode == .abnormalClosure
-          ? self?.failureMessage(error) : nil
+          ? error.localizedDescription : nil
         self?.queue.async { [weak self] in self?.finish(errorMessage: failure) }
       }
     }
@@ -259,28 +236,6 @@ final class HybridT3WebSocket: HybridT3WebSocketSpec, @unchecked Sendable {
 
 private final class T3WebSocketDelegate: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
   weak var socket: HybridT3WebSocket?
-
-  /// Reached only on a pinned socket's own session: its host is accepted by its key alone.
-  func urlSession(
-    _ session: URLSession,
-    didReceive challenge: URLAuthenticationChallenge,
-    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
-  ) {
-    let (disposition, credential) = HostKeyPins.shared.answer(challenge)
-    completionHandler(disposition, credential)
-  }
-
-  /// A pinned host's upgrade must not be redirected to a host its pin does not cover.
-  func urlSession(
-    _ session: URLSession,
-    task: URLSessionTask,
-    willPerformHTTPRedirection response: HTTPURLResponse,
-    newRequest request: URLRequest,
-    completionHandler: @escaping (URLRequest?) -> Void
-  ) {
-    let pinned = (task.originalRequest?.url).map(HostKeyPins.shared.isPinnedWebSocket) == true
-    completionHandler(pinned ? nil : request)
-  }
 
   func urlSession(
     _ session: URLSession,

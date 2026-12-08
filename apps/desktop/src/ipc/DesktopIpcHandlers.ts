@@ -9,7 +9,6 @@ import {
 } from "./methods/appleSpeech.ts";
 import * as DesktopIpc from "./DesktopIpc.ts";
 import { installConnectionSignals } from "./methods/connectionSignals.ts";
-import { installHostKeyPins } from "./methods/hostKeyPins.ts";
 import { installNotificationBadge } from "./methods/notificationBadge.ts";
 import { getClientSettings, setClientSettings } from "./methods/clientSettings.ts";
 import { getConnectionCatalog, setConnectionCatalog } from "./methods/connectionCatalog.ts";
@@ -107,7 +106,6 @@ import { openIrohForwarder } from "./methods/iroh.ts";
 export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers")(function* () {
   const ipc = yield* DesktopIpc.DesktopIpc;
   yield* installNotificationBadge();
-  yield* installHostKeyPins();
   yield* installConnectionSignals();
   yield* PreviewIpc.installPreviewEventForwarding();
 

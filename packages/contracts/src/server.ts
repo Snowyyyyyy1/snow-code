@@ -1083,7 +1083,7 @@ export type VpsRelayBlocker = typeof VpsRelayBlocker.Type;
 export const VpsRelayEndpoint = Schema.Struct({
   /** `https://<host name>/`. */
   httpBaseUrl: TrimmedNonEmptyString,
-  hostKeyPin: HostKeyPin,
+  hostKeyPin: Schema.optionalKey(HostKeyPin),
 });
 export type VpsRelayEndpoint = typeof VpsRelayEndpoint.Type;
 

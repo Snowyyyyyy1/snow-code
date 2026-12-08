@@ -20,7 +20,6 @@ import { Atom, AsyncResult } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
-import { pinnedHostUrl } from "../native/hostKeyTransport";
 import { projectFaviconDatabaseCache } from "../lib/projectFaviconDatabaseCache";
 import { type AssetUrlState, deriveAssetUrlState } from "./asset-url-state";
 import { appAtomRegistry } from "./atom-registry";
@@ -43,7 +42,7 @@ export const projectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({
 
 function assetUrlStateFromResult(...input: Parameters<typeof sharedAssetUrlStateFromResult>) {
   const state = sharedAssetUrlStateFromResult(...input);
-  return state._tag === "Success" ? { ...state, url: pinnedHostUrl(state.url) } : state;
+  return state._tag === "Success" ? { ...state, url: state.url } : state;
 }
 
 const revisionedAssetUrl = makeRevisionedAssetUrlFamily(assetEnvironment.createUrl);

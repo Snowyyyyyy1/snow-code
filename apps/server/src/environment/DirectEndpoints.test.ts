@@ -2,7 +2,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId, type HostKeyPin } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts";
 import { it as effectIt } from "@effect/vitest";
 import type * as NodeOS from "node:os";
 import * as Effect from "effect/Effect";
@@ -30,7 +30,7 @@ vi.mock("node:os", async (importOriginal) => {
 import * as ServerConfig from "../config.ts";
 import * as DirectEndpoints from "./DirectEndpoints.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";
-import { resolveBoundEndpoints, resolvePinnedLanEndpoints } from "./DirectEndpoints.ts";
+import { resolveBoundEndpoints } from "./DirectEndpoints.ts";
 
 const INTERFACES: ReturnType<typeof NodeOS.networkInterfaces> = {
   lo0: [
@@ -103,34 +103,6 @@ const virtualInterface = (address: string, mac = "02:42:ac:11:00:01") => [
     cidr: `${address}/16`,
   },
 ];
-
-describe("resolvePinnedLanEndpoints", () => {
-  const hostKeyPin = `sha256/${"A".repeat(43)}` as HostKeyPin;
-
-  it("advertises the relay's LAN listener as https endpoints that carry its key", () => {
-    expect(
-      resolvePinnedLanEndpoints({
-        platform: "darwin",
-        pinned: { host: "0.0.0.0", port: 3774, hostKeyPin },
-        interfaces: INTERFACES,
-      }),
-    ).toEqual([
-      { kind: "lan", httpBaseUrl: "https://192.168.1.10:3774/", hostKeyPin },
-      { kind: "tailnet", httpBaseUrl: "https://100.101.102.103:3774/", hostKeyPin },
-    ]);
-  });
-
-  it("keeps only the tailnet address on a cloud VM, whose private network no client shares", () => {
-    expect(
-      resolvePinnedLanEndpoints({
-        platform: "linux",
-        pinned: { host: "0.0.0.0", port: 3774, hostKeyPin },
-        interfaces: INTERFACES,
-        onCloudVm: true,
-      }),
-    ).toEqual([{ kind: "tailnet", httpBaseUrl: "https://100.101.102.103:3774/", hostKeyPin }]);
-  });
-});
 
 describe("resolveBoundEndpoints", () => {
   it("lists every external IPv4 address for a wildcard bind, tagging the tailnet one", () => {

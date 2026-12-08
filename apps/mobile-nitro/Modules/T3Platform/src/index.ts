@@ -2,7 +2,6 @@ export {
   T3Platform,
   type AppBuild,
   type AppShortcutItem,
-  type HostKeyForwarder,
   type IncomingSharePayload,
   type NetworkPath,
   type PrefetchedHttpResponse,

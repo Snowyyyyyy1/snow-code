@@ -30,14 +30,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Socket from "effect/socket/Socket";
 
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
-import { guardHostKeyRequests } from "../hostKeys/hostKeyRequests.ts";
-import * as HostKeyPins from "../hostKeys/HostKeyPins.ts";
-import type { HostKeyPinLookup } from "../hostKeys/HostKeyPins.ts";
-import { HostKeyPinMismatchError, PinnedHttpsAgent } from "../hostKeys/pinnedTls.ts";
-import {
-  HOST_KEY_PIN_MISMATCH_CHANNEL,
-  PREVIEW_TUNNEL_ACCESS_REQUEST_CHANNEL,
-} from "../ipc/channels.ts";
+import { PREVIEW_TUNNEL_ACCESS_REQUEST_CHANNEL } from "../ipc/channels.ts";
 
 const ACCESS_TIMEOUT = "15 seconds";
 const PROBE_TIMEOUT = "3 seconds";
@@ -68,12 +61,21 @@ const isLoopbackName = (typed: string) => {
   );
 };
 
-const sendUnspecifiedToLocalhost = (url: URL): Electron.CallbackResponse => {
-  if (url.hostname !== "0.0.0.0" && url.hostname !== "[::]") return {};
+// `*://` matches only http and https, so WebSocket schemes are listed separately.
+const UNSPECIFIED_ADDRESS_URLS = ["http", "https", "ws", "wss"].flatMap((scheme) => [
+  `${scheme}://0.0.0.0/*`,
+  `${scheme}://[::]/*`,
+]);
+
+const sendUnspecifiedToLocalhost = (
+  details: Electron.OnBeforeRequestListenerDetails,
+  callback: (response: Electron.CallbackResponse) => void,
+) => {
+  const url = new URL(details.url);
   // A WebSocket handshake can't be redirected.
-  if (url.protocol === "ws:" || url.protocol === "wss:") return { cancel: true };
+  if (url.protocol === "ws:" || url.protocol === "wss:") return callback({ cancel: true });
   url.hostname = "localhost";
-  return { redirectURL: url.href };
+  callback({ redirectURL: url.toString() });
 };
 
 type SocksRequest = { readonly port: number } | { readonly refusal: number };
@@ -140,24 +142,13 @@ const isTunnelEndpoint = (tunnelUrl: string, port: number) => {
 /** Opens a connection to the destination; `ws` pauses its socket, so a slow page slows the tunnel. */
 /** Set by the environment's /api/preview/tunnel when it reached the port and nothing listens. */
 const PORT_REFUSED_HEADER = "x-t3-tunnel-port-refused";
-const isHostKeyPinMismatch = Schema.is(HostKeyPinMismatchError);
 
 const dialDestination = Effect.fn("LoopbackTunnel.dialDestination")(function* (
   tunnelUrl: string,
   port: number,
-  hostKeyPin: HostKeyPinLookup,
-  onMismatch: (error: HostKeyPinMismatchError) => void,
   onPortRefused?: () => void,
 ) {
-  if (hostKeyPin.state === "revoked") {
-    return yield* new Socket.SocketError({
-      reason: new Socket.SocketOpenError({
-        kind: "Unknown",
-        cause: "The pinned host key changed. Restart the desktop app.",
-      }),
-    });
-  }
-  if (hostKeyPin.state === "unpinned" && isTunnelEndpoint(tunnelUrl, port)) {
+  if (isTunnelEndpoint(tunnelUrl, port)) {
     const endpoint = yield* NodeSocket.makeNet({
       ...tunnelEndpoint(tunnelUrl),
       openTimeout: CONNECT_TIMEOUT,
@@ -165,24 +156,11 @@ const dialDestination = Effect.fn("LoopbackTunnel.dialDestination")(function* (
     return { pull: yield* Socket.readerBytes(endpoint), writer: yield* endpoint.writer };
   }
   const url = new URL(tunnelUrl);
-  if (hostKeyPin.state === "pinned" && url.protocol !== "wss:") {
-    return yield* new Socket.SocketError({
-      reason: new Socket.SocketOpenError({
-        kind: "Unknown",
-        cause: "Pinned preview requires wss.",
-      }),
-    });
-  }
   url.searchParams.set("port", String(port));
   const tunnel = yield* Effect.acquireRelease(
     Effect.sync(() => {
       // Closing before the handshake finishes emits an error after Socket's listeners are gone.
-      const tunnel = new NodeWS.WebSocket(
-        url,
-        hostKeyPin.state === "pinned" ? { agent: new PinnedHttpsAgent(hostKeyPin.pin) } : {},
-      ).on("error", (error) => {
-        if (isHostKeyPinMismatch(error)) onMismatch(error);
-      });
+      const tunnel = new NodeWS.WebSocket(url).on("error", () => undefined);
       if (onPortRefused) {
         tunnel.on("unexpected-response", (_request, response) => {
           if (response.headers[PORT_REFUSED_HEADER] !== undefined) onPortRefused();
@@ -363,29 +341,6 @@ const make = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const random = yield* SecureRandom.SecureRandom;
   const net = yield* NetService.NetService;
-  const hostKeyPins = yield* HostKeyPins.HostKeyPins;
-  const runFork = Effect.runForkWith(yield* Effect.context());
-  const dial = (tunnelUrl: string, port: number, onPortRefused?: () => void) => {
-    const url = new URL(tunnelUrl);
-    const origin = `https://${url.host}`;
-    const lookup = hostKeyPins.lookup(origin);
-    return dialDestination(
-      tunnelUrl,
-      port,
-      lookup,
-      (error) => {
-        if (lookup.state !== "pinned") return;
-        for (const mismatch of hostKeyPins.recordMismatch(
-          origin,
-          lookup.pin,
-          error.presentedKeyPin,
-        )) {
-          runFork(electronWindow.sendAll(HOST_KEY_PIN_MISMATCH_CHANNEL, mismatch));
-        }
-      },
-      onPortRefused,
-    );
-  };
   const listenerScope = yield* Effect.scope;
   const routing = yield* Semaphore.make(1);
   const forwarding = yield* Semaphore.make(1);
@@ -486,7 +441,7 @@ const make = Effect.gen(function* () {
         if ("refusal" in request) return yield* writer.write(socksReply(request.refusal));
         const tunnelUrl = yield* requestAccess(environmentId);
         if (tunnelUrl === null) return yield* writer.write(socksReply(REPLY_FAILURE));
-        const destination = yield* dial(tunnelUrl, request.port).pipe(Effect.option);
+        const destination = yield* dialDestination(tunnelUrl, request.port).pipe(Effect.option);
         if (Option.isNone(destination)) return yield* writer.write(socksReply(REPLY_FAILURE));
         yield* writer.write(socksReply(REPLY_SUCCEEDED));
         return yield* Effect.raceFirst(
@@ -513,7 +468,7 @@ const make = Effect.gen(function* () {
         if (!(yield* isOwnConnection())) return;
         const tunnelUrl = yield* requestAccess(environmentId);
         if (tunnelUrl === null) return;
-        const destination = yield* dial(tunnelUrl, port);
+        const destination = yield* dialDestination(tunnelUrl, port);
         return yield* Effect.raceFirst(
           pump(pull, destination.writer.writeAll),
           pump(destination.pull, writer.writeAll),
@@ -566,7 +521,7 @@ const make = Effect.gen(function* () {
         )
         .pipe(Effect.forkScoped);
       let portRefused = false;
-      const destination = yield* dial(
+      const destination = yield* dialDestination(
         tunnelUrl,
         (probe.address as NetAddress.InetAddress).port,
         () => {
@@ -720,11 +675,13 @@ const make = Effect.gen(function* () {
               },
         );
         // The bypass rules don't cover the unspecified address, so it would reach this machine.
-        guardHostKeyRequests(
-          session,
-          hostKeyPins,
-          port === null ? undefined : sendUnspecifiedToLocalhost,
-        );
+        if (port === null) session.webRequest.onBeforeRequest(null);
+        else {
+          session.webRequest.onBeforeRequest(
+            { urls: UNSPECIFIED_ADDRESS_URLS },
+            sendUnspecifiedToLocalhost,
+          );
+        }
         await session.closeAllConnections();
       },
       catch: (cause) => new LoopbackTunnelRouteError({ environmentId, cause }),

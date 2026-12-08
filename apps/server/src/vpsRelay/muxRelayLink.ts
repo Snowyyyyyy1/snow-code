@@ -25,9 +25,7 @@ import {
   type RelayLinkInput,
 } from "./relayLinkSupport.ts";
 import { displayClientAddress, tagRelayRoute } from "./relayRoute.ts";
-import { terminateRelayTls } from "./relayTls.ts";
 
-const NO_BYTES = new Uint8Array();
 const KEEPALIVE_MS = 10_000;
 const PING_INTERVAL_MS = 5_000;
 const DEAD_AFTER_MS = 15_000;
@@ -124,24 +122,16 @@ export const openMuxLink = (input: RelayLinkInput, handlers: MuxLinkHandlers): (
         if (Option.isNone(assignment) || assignment.value.serverName !== relay.hostName) {
           return stream.reset(VpsRelayMuxReset.Refused);
         }
-        if (assignment.value.mode === "raw-http") {
-          tagRelayRoute(stream, {
-            kind: "relay",
-            mode: "e2ee-http",
-            clientAddress: displayClientAddress(assignment.value.clientAddress),
-            keyExchange: undefined,
-          });
-          input.onClient(stream);
-          return;
+        if (assignment.value.mode !== "raw-http") {
+          return stream.reset(VpsRelayMuxReset.Refused);
         }
-        input.onClient(
-          terminateRelayTls({
-            raw: stream,
-            initial: NO_BYTES,
-            secureContext: input.secureContext,
-            clientAddress: assignment.value.clientAddress,
-          }),
-        );
+        tagRelayRoute(stream, {
+          kind: "relay",
+          mode: "e2ee-http",
+          clientAddress: displayClientAddress(assignment.value.clientAddress),
+          keyExchange: undefined,
+        });
+        input.onClient(stream);
       },
       onClose: () => {
         sessions.delete(session);

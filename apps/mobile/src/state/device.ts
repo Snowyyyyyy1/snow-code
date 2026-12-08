@@ -1,4 +1,3 @@
-import { pinnedHostUrl } from "../native/hostKeyTransport";
 import { createDeviceEnvironmentAtoms } from "@t3tools/client-runtime/state/device";
 import { resolveDeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
@@ -55,8 +54,8 @@ const deviceHubAccessAtom = Atom.family((environmentId: EnvironmentId) =>
           : resolveDeviceHubAccess({ prepared, hubBasePath: "/api/device-hub" }).pipe(
               Effect.map((access) => ({
                 ...access,
-                httpBase: pinnedHostUrl(access.httpBase),
-                wsBase: pinnedHostUrl(access.wsBase),
+                httpBase: access.httpBase,
+                wsBase: access.wsBase,
               })),
             );
       })

@@ -373,20 +373,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       ipcRenderer.removeListener(IpcChannels.UPDATE_STATE_CHANNEL, wrappedListener);
     };
   },
-  trustHostKeyPin: (input) => ipcRenderer.invoke(IpcChannels.TRUST_HOST_KEY_PIN_CHANNEL, input),
   openIrohForwarder: (input) => ipcRenderer.invoke(IpcChannels.OPEN_IROH_FORWARDER_CHANNEL, input),
-  onHostKeyPinMismatch: (listener) => {
-    const wrappedListener = (_event: Electron.IpcRendererEvent, mismatch: unknown) => {
-      if (typeof mismatch !== "object" || mismatch === null) return;
-      listener(mismatch as Parameters<typeof listener>[0]);
-    };
-
-    ipcRenderer.on(IpcChannels.HOST_KEY_PIN_MISMATCH_CHANNEL, wrappedListener);
-    return () => {
-      ipcRenderer.removeListener(IpcChannels.HOST_KEY_PIN_MISMATCH_CHANNEL, wrappedListener);
-    };
-  },
-  recheckHostKeyPins: () => ipcRenderer.invoke(IpcChannels.RECHECK_HOST_KEY_PINS_CHANNEL),
   onConnectionSignal: (listener) => {
     const wrappedListener = (_event: Electron.IpcRendererEvent, signal: unknown) => {
       if (signal === "resume" || signal === "unlock" || signal === "network-changed") {

@@ -1,11 +1,9 @@
-// @effect-diagnostics nodeBuiltinImport:off - builds the host's node:tls secure context.
+// @effect-diagnostics nodeBuiltinImport:off - passes raw Node streams to the HTTP server.
 import type * as NodeStream from "node:stream";
-import * as NodeTls from "node:tls";
 
 import {
   isVpsRelayCredential,
   type VpsRelayEndpoint,
-  type VpsRelayLan,
   type VpsRelayProblem,
   type VpsRelaySettings,
   type VpsRelayStatus,
@@ -16,27 +14,21 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as SessionStore from "../auth/SessionStore.ts";
-import * as ServerConfig from "../config.ts";
-import * as DirectEndpoints from "../environment/DirectEndpoints.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as WebhookDelivery from "../scheduledTasks/webhookDelivery.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import { drainHeldHooksOnce, makeHeldHooksClient } from "./heldHooks.ts";
-import { loadHostIdentity } from "./hostIdentity.ts";
 import { watchNetwork } from "./networkWatch.ts";
-import { listenPinnedLan } from "./pinnedLan.ts";
 import { connectRelayLink } from "./relayLink.ts";
 import { reconnectDelay } from "./relayLinkSupport.ts";
 import { createRelayQuic } from "./relayQuic.ts";
 import { resolveRelayQuicBinary } from "./relayQuicBinary.ts";
-import { isLoopbackHost } from "../startupAccess.ts";
 
 /** Held hooks poll on this cadence; a hooks-pending control message wakes the drain sooner. */
 const HELD_HOOKS_DELAY = Duration.seconds(30);
@@ -70,18 +62,14 @@ export const advertisedHttpBaseUrl = (relay: VpsRelaySettings): string => {
 };
 
 const make = Effect.gen(function* () {
-  const config = yield* ServerConfig.ServerConfig;
   const settings = yield* ServerSettingsService.ServerSettingsService;
   const policy = yield* ManagedPolicy.ManagedPolicy;
   const webhookDelivery = yield* WebhookDelivery.WebhookDelivery;
   const sink = yield* VpsRelayConnectionSink;
   const sessions = yield* SessionStore.SessionStore;
-  const directEndpoints = yield* DirectEndpoints.DirectEndpoints;
-  const path = yield* Path.Path;
   const statusRef = yield* SubscriptionRef.make<VpsRelayStatus | undefined>(undefined);
   const setStatus = (status: VpsRelayStatus | undefined) => SubscriptionRef.set(statusRef, status);
   const runSync = Effect.runSyncWith(yield* Effect.context<never>());
-  const identityDirectory = path.join(config.stateDir, "vps-relay");
   // A relay connection is remote, so a policy that keeps remote clients out keeps the relay off.
   // A `--lan` (private-network-only) listener does not: it limits who reaches the port, and the relay is
   // a separate entry the user turned on, as T3 Connect is beside `--lan`.
@@ -110,22 +98,9 @@ const make = Effect.gen(function* () {
     if (!isVpsRelayCredential(relay.secret)) {
       return yield* setStatus({ state: "failed", problem: "missing-secret" });
     }
-    const identity = yield* loadHostIdentity(identityDirectory, relay.hostName).pipe(
-      Effect.tapError((error) => Effect.logError("Could not load the relay host key", { error })),
-      Effect.option,
-    );
-    if (Option.isNone(identity)) {
-      return yield* setStatus({ state: "failed", problem: "host-key" });
-    }
     const endpoint: VpsRelayEndpoint = {
       httpBaseUrl: advertisedHttpBaseUrl(relay),
-      hostKeyPin: identity.value.pin,
     };
-    const secureContext = NodeTls.createSecureContext({
-      key: identity.value.privateKeyPem,
-      cert: identity.value.certificatePem,
-      minVersion: "TLSv1.3",
-    });
     // Clients outlive one control connection, but not the relay settings they came in under.
     const clients = new Set<NodeStream.Duplex>();
     yield* Effect.addFinalizer(() =>
@@ -138,32 +113,6 @@ const make = Effect.gen(function* () {
       socket.once("close", () => clients.delete(socket));
       sink.accept(socket);
     };
-    // A loopback-only server still serves the LAN here, but only over this pinned TLS.
-    const lan = relay.lanDirect
-      ? yield* listenPinnedLan({
-          host: isLoopbackHost(config.host) ? "0.0.0.0" : (config.host ?? "0.0.0.0"),
-          preferredPort: config.port === 0 ? 0 : config.port + 1,
-          secureContext,
-          onClient,
-        }).pipe(
-          Effect.tapError((error) =>
-            Effect.logWarning("Could not open the pinned LAN listener", { error }),
-          ),
-          Effect.option,
-        )
-      : Option.none();
-    if (Option.isSome(lan)) {
-      yield* Effect.acquireRelease(
-        directEndpoints.setPinnedLan({ ...lan.value, hostKeyPin: endpoint.hostKeyPin }),
-        () => directEndpoints.setPinnedLan(undefined),
-      );
-    }
-    const lanStatus: { readonly lan?: VpsRelayLan } = !relay.lanDirect
-      ? {}
-      : Option.match(lan, {
-          onNone: () => ({ lan: { state: "failed" } }),
-          onSome: ({ port }) => ({ lan: { state: "listening", port } }),
-        });
 
     // Held webhooks drain in delivery order: each is acked only after a definitive local
     // outcome, so a restart or a lost ack redelivers and the dedupe keys absorb it. The fiber
@@ -223,7 +172,6 @@ const make = Effect.gen(function* () {
           state: "connected",
           endpoint,
           poolSize: pool.poolSize,
-          ...lanStatus,
           transport: pool.transport,
           ...(quicActive ? { quic: true } : {}),
           ...(pool.problem === undefined ? {} : { problem: pool.problem }),
@@ -239,7 +187,6 @@ const make = Effect.gen(function* () {
         createRelayQuic({
           binary: executable,
           relay,
-          secureContext,
           onClient,
           onActiveChange: (active) => {
             quicActive = active;
@@ -252,7 +199,7 @@ const make = Effect.gen(function* () {
     });
     yield* Effect.addFinalizer(() => Effect.sync(() => quic?.close()));
 
-    yield* setStatus({ state: "connecting", endpoint, ...lanStatus });
+    yield* setStatus({ state: "connecting", endpoint });
     let attempt = 0;
     while (true) {
       const startedAt = yield* Clock.monotonicTimeNanos;
@@ -260,7 +207,6 @@ const make = Effect.gen(function* () {
       const disconnected = yield* Effect.flip(
         connectRelayLink({
           relay,
-          secureContext,
           networkChanges: network.subscribe,
           onClient,
           onHooksPending: () => Queue.offerUnsafe(hookWakes, undefined),
@@ -281,7 +227,7 @@ const make = Effect.gen(function* () {
           ? 1
           : attempt + 1;
       const { problem } = disconnected;
-      yield* setStatus({ state: "connecting", endpoint, problem, ...lanStatus });
+      yield* setStatus({ state: "connecting", endpoint, problem });
       yield* Effect.logWarning("The VPS relay connection closed; dialing again", {
         problem,
         attempt,

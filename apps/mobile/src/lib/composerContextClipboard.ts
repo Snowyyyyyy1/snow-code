@@ -1,4 +1,4 @@
-import { resolveMobileAssetUrl } from "../native/hostKeyTransport";
+import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { requireNativeModule } from "expo";
 import { msg } from "gt-react-native";
 import { m } from "../i18n/messages";
@@ -247,7 +247,7 @@ async function importAttachment(
   );
   if (result._tag === "Failure") throw squashAtomCommandFailure(result);
   checkAborted(signal);
-  const url = resolveMobileAssetUrl(connection.value.httpBaseUrl, result.value.relativeUrl);
+  const url = resolveAssetUrl(connection.value.httpBaseUrl, result.value.relativeUrl);
   if (!url) throw new Error(m(msg("Attachment URL unavailable")));
   const temporary = await downloadAttachmentForPreview({
     attachment: { name: record.name, mimeType: record.mimeType },

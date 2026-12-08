@@ -10,7 +10,6 @@ import * as Dpop from "../features/cloud/dpop";
 import * as ManagedRelayLayer from "../features/cloud/managedRelayLayer";
 import { resolveCloudPublicConfig } from "../features/cloud/publicConfig";
 import { mobileE2eeAead } from "../native/e2eeCrypto";
-import { fetchPinnedHost } from "../native/hostKeyTransport";
 import * as NativeWebSocket from "../native/nativeWebSocket";
 import * as Persistence from "../persistence/layer";
 import { disposeOnFoundationReplace, type FoundationHotModule } from "./foundation-fast-refresh";
@@ -31,7 +30,7 @@ const e2eeKeyStore = makeE2eeClientKeyStore(
   mobileE2eeAead,
 );
 const layerE2eeKeyStore = Layer.succeed(E2eeClientKeyStore, e2eeKeyStore);
-const layerHttpClient = layerRemoteHttpClient(fetchPinnedHost, {
+const layerHttpClient = layerRemoteHttpClient((input, init) => globalThis.fetch(input, init), {
   e2ee: {
     resolveKey: e2eeKeyStore.resolveByOrigin,
     aead: e2eeKeyStore.aead,

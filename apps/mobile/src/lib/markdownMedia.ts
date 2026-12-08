@@ -1,4 +1,3 @@
-import { pinnedHostUrl } from "../native/hostKeyTransport";
 import {
   classifyMarkdownImageSource,
   markdownImageSourceFragment,
@@ -136,7 +135,7 @@ export function resolveMarkdownMediaPreview(
 
   const target =
     media.access === "direct"
-      ? { uri: pinnedHostUrl(normalizeNativeMarkdownUrl(media.uri)) }
+      ? { uri: normalizeNativeMarkdownUrl(media.uri) }
       : {
           environmentId: input.environmentId,
           resource: media.resource,

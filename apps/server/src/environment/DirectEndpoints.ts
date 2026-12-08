@@ -1,4 +1,4 @@
-import type { HostKeyPin, ServerDirectEndpoint } from "@t3tools/contracts";
+import type { ServerDirectEndpoint } from "@t3tools/contracts";
 import {
   buildTailscaleHttpsBaseUrl,
   probeTailscaleHttpsEndpoint,
@@ -27,7 +27,6 @@ import {
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";
-import type { PinnedLanListener } from "../vpsRelay/pinnedLan.ts";
 import {
   isLoopbackHost,
   isPrivateNetworkAddress,
@@ -45,14 +44,8 @@ export class DirectEndpoints extends Context.Service<
   {
     readonly resolveAvailable: () => Effect.Effect<ReadonlyArray<ServerDirectEndpoint>>;
     readonly resolve: () => Effect.Effect<ReadonlyArray<ServerDirectEndpoint>>;
-    /** The VPS relay's LAN listener, advertised as https endpoints that carry its key. */
-    readonly setPinnedLan: (pinned: PinnedLan | undefined) => Effect.Effect<void>;
   }
 >()("t3/environment/DirectEndpoints") {}
-
-export interface PinnedLan extends PinnedLanListener {
-  readonly hostKeyPin: HostKeyPin;
-}
 
 // Credentials travel over HTTP; public IPs leak them and hostnames can resolve differently per client.
 // Wildcard binds stay IPv4: the private-network listener check accepts only IPv4 peers.
@@ -111,24 +104,6 @@ export function resolveBoundEndpoints(input: {
       kind: tailscaleAddresses.has(address) ? "tailnet" : "lan",
       httpBaseUrl: `http://${formatHostForUrl(address)}:${input.port}/`,
     }));
-}
-
-/** The pinned LAN listener's addresses, as https endpoints that name the key they present. */
-export function resolvePinnedLanEndpoints(input: {
-  readonly platform: NodeJS.Platform;
-  readonly pinned: PinnedLan;
-  readonly interfaces: NetworkInterfacesMap;
-  readonly onCloudVm?: boolean;
-  readonly isolatedBridges?: ReadonlySet<string>;
-}): ReadonlyArray<ServerDirectEndpoint> {
-  const { pinned, ...rest } = input;
-  return resolveBoundEndpoints({ ...rest, host: pinned.host, port: pinned.port }).map(
-    (endpoint) => ({
-      kind: endpoint.kind,
-      httpBaseUrl: endpoint.httpBaseUrl.replace(/^http:/, "https:"),
-      hostKeyPin: pinned.hostKeyPin,
-    }),
-  );
 }
 
 const SYSFS_NET = "/sys/class/net";
@@ -208,15 +183,12 @@ export const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   const fileSystem = yield* FileSystem.FileSystem;
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
-  // Only listeners on every interface the user did not ask for check whether
-  // they run in a cloud: the service default, which starts the check now so the
-  // first client does not wait for its timeout, and the relay's LAN listener.
-  const probeCloudVm = yield* Effect.cached(probeCloudMetadata);
-  const onCloudVm = config.privateNetworkOnly ? probeCloudVm : Effect.succeed(false);
+  const onCloudVm = config.privateNetworkOnly
+    ? yield* Effect.cached(probeCloudMetadata)
+    : Effect.succeed(false);
   yield* Effect.forkDetach(onCloudVm);
 
   const servedEndpoint = yield* Ref.make<Option.Option<string>>(Option.none());
-  const pinnedLan = yield* Ref.make<PinnedLan | undefined>(undefined);
   let boundCaptureSeq = 0;
   let latestBoundCapture: {
     readonly seq: number;
@@ -226,35 +198,20 @@ export const make = Effect.gen(function* () {
     const isCloudVm = yield* onCloudVm;
     const captureSeq = ++boundCaptureSeq;
     const interfaces = NodeOS.networkInterfaces();
-    const pinned = yield* Ref.get(pinnedLan);
     const isolatedBridges =
-      platform === "linux" &&
-      (isWildcardHost(config.host) || (pinned !== undefined && isWildcardHost(pinned.host)))
+      platform === "linux" && isWildcardHost(config.host)
         ? yield* readIsolatedLinuxBridges(Object.keys(interfaces)).pipe(
             Effect.provideService(FileSystem.FileSystem, fileSystem),
           )
         : undefined;
-    const bound = [
-      ...resolveBoundEndpoints({
-        platform,
-        host: config.host,
-        port: config.port,
-        interfaces,
-        onCloudVm: isCloudVm,
-        ...(isolatedBridges === undefined ? {} : { isolatedBridges }),
-      }),
-    ];
-    if (pinned !== undefined) {
-      bound.push(
-        ...resolvePinnedLanEndpoints({
-          platform,
-          pinned,
-          interfaces,
-          onCloudVm: yield* probeCloudVm,
-          ...(isolatedBridges === undefined ? {} : { isolatedBridges }),
-        }),
-      );
-    }
+    const bound = resolveBoundEndpoints({
+      platform,
+      host: config.host,
+      port: config.port,
+      interfaces,
+      onCloudVm: isCloudVm,
+      ...(isolatedBridges === undefined ? {} : { isolatedBridges }),
+    });
     const servedUrl = yield* Ref.get(servedEndpoint);
     // Order by interface capture time so a slower bridge check cannot regress a newer sample.
     const endpoints =
@@ -294,9 +251,6 @@ export const make = Effect.gen(function* () {
 
   return DirectEndpoints.of({
     resolveAvailable,
-    setPinnedLan: Effect.fn("DirectEndpoints.setPinnedLan")((pinned: PinnedLan | undefined) =>
-      Ref.set(pinnedLan, pinned),
-    ),
     resolve: Effect.fn("DirectEndpoints.resolve")(function () {
       return resolve;
     }),

@@ -12,14 +12,6 @@ export interface NetworkPath {
   readonly network: string;
 }
 
-/** A loopback origin that forwards to one pinned host, and the path token every request needs. */
-export interface HostKeyForwarder {
-  readonly forwarderOrigin: string;
-  readonly token: string;
-  /** A handshake under this pin already showed another key. */
-  readonly mismatch: boolean;
-}
-
 /** What the relay needs to know about this build to reach it with pushes. */
 export interface AppBuild {
   readonly bundleId: string;
@@ -153,21 +145,6 @@ export declare class T3Platform extends HybridObject {
 
   /** Calls `listener` with each network path change, including interface moves; `undefined` removes it. */
   setNetworkPathListener(listener: ((path: NetworkPath) => void) | undefined): void;
-
-  /**
-   * Pins the https `origin` to the SPKI `pin` and starts its loopback forwarder. TLS to a pinned
-   * origin checks only that key, never the system CAs. A new pin clears the old one's mismatch.
-   */
-  trustHostKey(origin: string, pin: string): Promise<HostKeyForwarder>;
-
-  /** Whether `origin` has a pin in the native registry, which outlives a JS reload. */
-  isHostKeyPinned(origin: string): boolean;
-
-  /** Whether a handshake with the pinned `origin` showed another key. */
-  hostKeyMismatch(origin: string): boolean;
-
-  /** The running forwarder of a pinned `origin`; `undefined` when unpinned or its listener is down. */
-  hostKeyForwarder(origin: string): HostKeyForwarder | undefined;
 
   /** Opens `url` with the system (Safari or the app that claims it); resolves whether it opened. */
   openURL(url: string): Promise<boolean>;

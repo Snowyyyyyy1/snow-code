@@ -8,7 +8,6 @@ import {
 import * as Effect from "effect/Effect";
 
 import * as MobileDatabase from "../persistence/mobile-database";
-import { pinnedHostUrl } from "../native/hostKeyTransport";
 
 const CACHE_KIND = "project-favicon";
 const CACHE_SCHEMA_VERSION = 1;
@@ -31,7 +30,7 @@ export async function downscaleProjectFavicon(
   image: { readonly url: string },
   signal: AbortSignal,
 ) {
-  const url = pinnedHostUrl(image.url);
+  const url = image.url;
   const [{ Image }, { File }] = await Promise.all([
     import("expo-image"),
     import("expo-file-system"),

@@ -13,8 +13,6 @@ let cxxSettings: [CXXSetting] = [
   .define("NDEBUG", .when(configuration: .release)),
   .disableWarning("nullability-extension"),
 ]
-// ios/T3PinnedForwarder.swift links to apps/mobile's forwarder (modules/t3-host-key) rather than
-// copying it, so the two apps cannot drift apart.
 let swiftSources = ["ios", "\(generated)/apple/swift"]
 let bridgeSources = ["c++", "T3Platform-Swift-Cxx-Bridge.cpp", "T3PlatformAutolinking.cpp"]
 // Handwritten C++ in cpp/ is shared with Android and compiles with the generated shared C++.

@@ -5,13 +5,13 @@ import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
-import type * as NodeTls from "node:tls";
+import type * as NodeStream from "node:stream";
 
 import type { VpsRelaySettings } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 
 import { decodeAssignment, readAssignmentLine } from "./relayLinkSupport.ts";
-import { terminateRelayTls } from "./relayTls.ts";
+import { displayClientAddress, tagRelayRoute } from "./relayRoute.ts";
 
 const ASSIGNMENT_TIMEOUT_MS = 10_000;
 const RESTART_BASE_MS = 5_000;
@@ -23,11 +23,10 @@ const HEALTHY_MS = 60_000;
 export interface RelayQuicInput {
   readonly binary: string;
   readonly relay: VpsRelaySettings;
-  readonly secureContext: NodeTls.SecureContext;
   /** Trust anchor for the relay's certificate, as PEM. Unset, the sidecar trusts the roots Node bundles. */
   readonly ca?: string;
-  /** A client's connection, before its TLS handshake, exactly as a pooled TCP stream delivers it. */
-  readonly onClient: (socket: NodeTls.TLSSocket) => void;
+  /** A client's connection, delivered as raw HTTP over the relay stream. */
+  readonly onClient: (socket: NodeStream.Duplex) => void;
   /** True while the relay holds this host's QUIC connection. */
   readonly onActiveChange: (active: boolean) => void;
   readonly log: (message: string, fields?: Readonly<Record<string, unknown>>) => void;
@@ -93,17 +92,21 @@ const openRelayQuic = (input: RelayQuicInput): (() => void) => {
       clearTimeout(timer);
       const assignment = decodeAssignment(line.toString("utf8"));
       // The relay speaks for the SNI it routed; a stream for another name is not ours.
-      if (Option.isNone(assignment) || assignment.value.serverName !== input.relay.hostName) {
+      if (
+        Option.isNone(assignment) ||
+        assignment.value.serverName !== input.relay.hostName ||
+        assignment.value.mode !== "raw-http"
+      ) {
         return socket.destroy();
       }
-      input.onClient(
-        terminateRelayTls({
-          raw: socket,
-          initial: rest,
-          secureContext: input.secureContext,
-          clientAddress: assignment.value.clientAddress,
-        }),
-      );
+      if (rest.length > 0) socket.unshift(rest);
+      tagRelayRoute(socket, {
+        kind: "relay",
+        mode: "e2ee-http",
+        clientAddress: displayClientAddress(assignment.value.clientAddress),
+        keyExchange: undefined,
+      });
+      input.onClient(socket);
     });
   });
 

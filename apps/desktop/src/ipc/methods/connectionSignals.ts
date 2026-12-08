@@ -9,7 +9,6 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as ElectronPowerMonitor from "../../electron/ElectronPowerMonitor.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
-import * as HostKeyPins from "../../hostKeys/HostKeyPins.ts";
 import { parseDefaultRoutes, watchDefaultRoute } from "../../network/defaultRouteWatch.ts";
 import { CONNECTION_SIGNAL_CHANNEL } from "../channels.ts";
 
@@ -36,7 +35,6 @@ export const installConnectionSignals = Effect.fn("desktop.ipc.installConnection
   function* () {
     const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
     const electronWindow = yield* ElectronWindow.ElectronWindow;
-    const pins = yield* HostKeyPins.HostKeyPins;
     const { platform } = yield* DesktopEnvironment.DesktopEnvironment;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const runFork = Effect.runForkWith(yield* Effect.context());
@@ -44,18 +42,6 @@ export const installConnectionSignals = Effect.fn("desktop.ipc.installConnection
     const send = Effect.fn("desktop.connectionSignals.send")(function* (
       signal: DesktopConnectionSignal,
     ) {
-      if (signal !== "unlock") {
-        const forgotten = pins.forgetRefusals();
-        if (forgotten > 0) {
-          yield* Effect.logInfo(
-            "The network changed; refused pinned hosts check their key again.",
-            {
-              signal,
-              hosts: forgotten,
-            },
-          );
-        }
-      }
       yield* electronWindow.sendAll(CONNECTION_SIGNAL_CHANNEL, signal);
     });
 

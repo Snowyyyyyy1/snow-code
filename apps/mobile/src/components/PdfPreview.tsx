@@ -5,7 +5,6 @@ import { WebView } from "react-native-webview";
 
 import { FilePreviewLoading, FilePreviewNotice } from "../features/files/FilePreviewFeedback";
 import { webViewDecelerationRate } from "../lib/webViewDecelerationRate";
-import { pinnedHostUrl } from "../native/hostKeyTransport";
 
 export function PdfPreview(props: { readonly uri: string }) {
   const gt = useGT();
@@ -14,7 +13,7 @@ export function PdfPreview(props: { readonly uri: string }) {
     <View className="flex-1 bg-card">
       {error ? <FilePreviewNotice title={gt`Could not load PDF`}>{error}</FilePreviewNotice> : null}
       <WebView
-        source={{ uri: pinnedHostUrl(props.uri) }}
+        source={{ uri: props.uri }}
         originWhitelist={["*"]}
         automaticallyAdjustContentInsets={false}
         decelerationRate={webViewDecelerationRate}

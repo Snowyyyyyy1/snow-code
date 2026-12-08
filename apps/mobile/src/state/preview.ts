@@ -1,4 +1,3 @@
-import { pinnedHostUrl } from "../native/hostKeyTransport";
 import { useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { PREVIEW_STREAM_BASE_PATH } from "@t3tools/client-runtime/preview/server-browser-stream";
@@ -210,8 +209,8 @@ const previewStreamAccessAtom = Atom.family((environmentId: EnvironmentId) =>
       }).pipe(
         Effect.map((access) => ({
           ...access,
-          httpBase: pinnedHostUrl(access.httpBase),
-          wsBase: pinnedHostUrl(access.wsBase),
+          httpBase: access.httpBase,
+          wsBase: access.wsBase,
         })),
       );
       // A recompute interrupts the wait, so only the newest retry resolves.

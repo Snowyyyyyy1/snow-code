@@ -1,7 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off -- shares raw Node socket types across the VPS relay link boundary.
 import type * as NodeNet from "node:net";
 import type * as NodeStream from "node:stream";
-import type * as NodeTls from "node:tls";
 
 import {
   VPS_RELAY_QUIC_HEADER,
@@ -62,7 +61,6 @@ export const reconnectDelay = (attempt: number): Duration.Duration =>
 
 export interface RelayLinkInput {
   readonly relay: VpsRelaySettings;
-  readonly secureContext: NodeTls.SecureContext;
   /** Trust anchor for the relay's own certificate. Unset, the system store decides; tests pass a private one. */
   readonly ca?: string;
   /** `open` counts live mux links, or idle pooled streams on the legacy transport. */

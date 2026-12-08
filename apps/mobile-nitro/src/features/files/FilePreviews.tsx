@@ -9,7 +9,6 @@ import { View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { platformFetch } from "../../platform/globals.ts";
-import { isPinnedForwarderUrl } from "../../platform/hostKeyTransport.ts";
 import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useAssetUrl } from "../../state/assets.ts";
@@ -53,26 +52,6 @@ export function FittedImage(props: { readonly url: string | null }) {
   );
 }
 
-/**
- * Shares the file at `url`. A pinned host's URL names this app's loopback forwarder, so its bytes
- * are shared instead: the link would not work elsewhere and would hand out the forwarder's token.
- */
-export function shareFileAt(url: string, name: string | undefined, resolve: MessageResolver): void {
-  if (!isPinnedForwarderUrl(url)) return shareUrl(url);
-  void (async () => {
-    const response = await platformFetch(url);
-    if (!response.ok)
-      throw new Error(resolve(msg("The file could not be loaded. Reconnect and try again.")));
-    const fileName = name ?? decodeURIComponent(new URL(url).pathname.split("/").pop() ?? "file");
-    await shareFile(new Uint8Array(await response.arrayBuffer()), fileName);
-  })().catch((error: unknown) =>
-    alert(
-      resolve(msg("Could not share file")),
-      error instanceof Error ? error.message : resolve(msg("Try again.")),
-    ),
-  );
-}
-
 /** A file this app cannot draw: it opens in Safari or the share sheet from its signed URL. */
 export function ExternalFilePreview(props: {
   readonly url: string | null;
@@ -97,20 +76,16 @@ export function ExternalFilePreview(props: {
       <ListMessage icon={props.icon} title={props.title} detail={props.detail} />
       {url === null ? null : (
         <View layout={{ flexDirection: "row", gap: 12 }}>
-          {isPinnedForwarderUrl(url) ? null : (
-            <Button
-              label={
-                Platform.OS === "android" ? m(msg("Open in Browser")) : m(msg("Open in Safari"))
-              }
-              icon="safari"
-              tone="primary"
-              onPress={() => openUrl(url)}
-            />
-          )}
+          <Button
+            label={Platform.OS === "android" ? m(msg("Open in Browser")) : m(msg("Open in Safari"))}
+            icon="safari"
+            tone="primary"
+            onPress={() => openUrl(url)}
+          />
           <Button
             label={m(msg("Share"))}
             icon="square.and.arrow.up"
-            onPress={() => shareFileAt(url, props.title, m)}
+            onPress={() => shareUrl(url)}
           />
         </View>
       )}
@@ -350,22 +325,18 @@ export function urlMenuItems(url: string | null, resolve: MessageResolver, media
       icon: "square.and.arrow.up",
       onPress: () => {
         if (isVideo && media !== undefined) void shareMediaUrl(url, media, resolve);
-        else shareFileAt(url, media?.name, resolve);
+        else shareUrl(url);
       },
     },
-    ...(isPinnedForwarderUrl(url)
-      ? []
-      : [
-          {
-            id: "open",
-            title:
-              Platform.OS === "android"
-                ? resolve(msg("Open in Browser"))
-                : resolve(msg("Open in Safari")),
-            icon: "safari",
-            onPress: () => openUrl(url),
-          },
-        ]),
+    {
+      id: "open",
+      title:
+        Platform.OS === "android"
+          ? resolve(msg("Open in Browser"))
+          : resolve(msg("Open in Safari")),
+      icon: "safari",
+      onPress: () => openUrl(url),
+    },
   ];
 }
 

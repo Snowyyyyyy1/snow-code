@@ -1,4 +1,3 @@
-import { pinnedHostUrl } from "../../native/hostKeyTransport";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { resolveMobileMarkdownMediaSource } from "../../lib/markdownMediaSource";
@@ -155,7 +154,7 @@ export function FileMarkdownPreview(props: {
               type: "media",
               name: media.name,
               mimeType: media.mimeType,
-              uri: pinnedHostUrl(normalizeNativeMarkdownUrl(media.uri)),
+              uri: normalizeNativeMarkdownUrl(media.uri),
               actionsSource: preview?.source.actionsSource,
             }}
             thumbnailVisible
@@ -164,7 +163,7 @@ export function FileMarkdownPreview(props: {
       }
       return (
         <ThreadMarkdownImageView
-          uri={pinnedHostUrl(normalizeNativeMarkdownUrl(media.uri))}
+          uri={normalizeNativeMarkdownUrl(media.uri)}
           sourceKey={media.uri}
           unavailable={false}
           alt={image.alt}

@@ -23,7 +23,6 @@ import * as Runtime from "../lib/runtime";
 import * as MobileStorage from "../persistence/mobile-storage";
 import { appAtomRegistry } from "../state/atom-registry";
 import { mobileApplicationActiveWakeup } from "./app-state-wakeups";
-import { layerHostKeyPinTrust } from "./host-key-pin-trust";
 import { layerReconnectLog } from "./reconnect-log-store";
 import { layerIrohTransport } from "./iroh-transport";
 import * as EnvironmentOwnedDataCleanup from "./environment-owned-data-cleanup";
@@ -235,7 +234,6 @@ type ConnectionPlatformLayerSource =
   | typeof layerConnectivity
   | typeof layerWakeups
   | typeof layerProvidedCapabilities
-  | typeof layerHostKeyPinTrust
   | typeof layerReconnectLog
   | typeof layerIrohTransport
   | typeof layerPlatformConnectionSource
@@ -251,7 +249,6 @@ export const layer: Layer.Layer<
   layerConnectivity,
   layerWakeups,
   layerProvidedCapabilities,
-  layerHostKeyPinTrust,
   layerReconnectLog,
   layerIrohTransport,
   layerPlatformConnectionSource,

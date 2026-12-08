@@ -2,7 +2,6 @@ import {
   type AuthEnvironmentScope,
   AuthStandardClientScopes,
   ExecutionEnvironmentDescriptor,
-  type HostKeyPin,
   ORCHESTRATION_PROTOCOL_VERSION,
   PortSchema,
 } from "@t3tools/contracts";
@@ -12,11 +11,7 @@ import { formatHostForUrl, isWildcardHost } from "@t3tools/shared/hostClassifica
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import { generatePairingSecret } from "@t3tools/shared/e2ee/handshake";
 import { toBase64Url } from "@t3tools/shared/e2ee/protocol";
-import {
-  buildPairingAppLink,
-  setE2eePairingSecretOnUrl,
-  setHostKeyPinOnUrl,
-} from "@t3tools/shared/remote";
+import { buildPairingAppLink, setE2eePairingSecretOnUrl } from "@t3tools/shared/remote";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 import {
   buildTailscaleHttpsBaseUrl,
@@ -34,7 +29,6 @@ import * as Result from "effect/Result";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Path from "effect/Path";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import { Command, Flag, GlobalFlag } from "effect/cli";
@@ -47,9 +41,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { resolveBaseDir } from "../os-jank.ts";
-import * as PeerTransport from "../peer/PeerTransport.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { loadHostIdentity } from "../vpsRelay/hostIdentity.ts";
 import { advertisedHttpBaseUrl } from "../vpsRelay/VpsRelay.ts";
 import {
   type PersistedServerRuntimeState,
@@ -240,15 +232,6 @@ export class VpsRelayWrongEnvironmentError extends Schema.TaggedError<VpsRelayWr
   }
 }
 
-export class VpsRelayHostKeyMismatchError extends Schema.TaggedError<VpsRelayHostKeyMismatchError>()(
-  "VpsRelayHostKeyMismatchError",
-  { baseUrl: Schema.String },
-) {
-  override get message(): string {
-    return `The VPS relay endpoint ${this.baseUrl} presented a different host key. Do not pair through it; check the relay host mapping and this host's VPS relay settings.`;
-  }
-}
-
 const resolveDirectPairingBaseUrl = (
   state: PersistedServerRuntimeState,
   platform: NodeJS.Platform,
@@ -313,9 +296,9 @@ const formatPairOutput = (input: {
 
 type EnvironmentProbeResult =
   | { readonly _tag: "descriptor"; readonly descriptor: ExecutionEnvironmentDescriptor }
+  | { readonly _tag: "e2ee-required" }
   | { readonly _tag: "unreachable" }
-  | { readonly _tag: "not-a-t3-server" }
-  | { readonly _tag: "host-key-mismatch" };
+  | { readonly _tag: "not-a-t3-server" };
 
 const probeEnvironmentDescriptorWithClient = Effect.fnUntraced(function* (
   client: HttpClient.HttpClient,
@@ -335,6 +318,9 @@ const probeEnvironmentDescriptorWithClient = Effect.fnUntraced(function* (
   ) {
     return { _tag: "unreachable" } as const;
   }
+  if (response.success.status === 426) {
+    return { _tag: "e2ee-required" } as const;
+  }
   const descriptor = yield* HttpClientResponse.filterStatusOk(response.success).pipe(
     Effect.flatMap(HttpClientResponse.schemaBodyJson(ExecutionEnvironmentDescriptor)),
     Effect.result,
@@ -351,19 +337,6 @@ const probeEnvironmentDescriptor: (
   const client = yield* HttpClient.HttpClient;
   return yield* probeEnvironmentDescriptorWithClient(client, baseUrl, () => ({
     _tag: "unreachable",
-  }));
-});
-
-const probePinnedEnvironmentDescriptor: (
-  baseUrl: string,
-  hostKeyPin: HostKeyPin,
-) => Effect.Effect<EnvironmentProbeResult, never, HttpClient.HttpClient> = Effect.fn(
-  "pair.probePinnedEnvironmentDescriptor",
-)(function* (baseUrl: string, hostKeyPin: HostKeyPin) {
-  const fallback = yield* HttpClient.HttpClient;
-  const client = yield* PeerTransport.httpClientFor(fallback, new URL(baseUrl).origin, hostKeyPin);
-  return yield* probeEnvironmentDescriptorWithClient(client, baseUrl, (error) => ({
-    _tag: PeerTransport.isPinMismatch(error) ? "host-key-mismatch" : "unreachable",
   }));
 });
 
@@ -611,26 +584,21 @@ const resolveRelayPairingBase = Effect.fn("pair.resolveRelayPairingBase")(functi
     return yield* new VpsRelayNotEnabledError();
   }
 
-  const path = yield* Path.Path;
-  const identity = yield* loadHostIdentity(
-    path.join(input.config.stateDir, "vps-relay"),
-    relay.hostName,
-  );
   const baseUrl = advertisedHttpBaseUrl(relay);
-  const probed = yield* probePinnedEnvironmentDescriptor(baseUrl, identity.pin);
-  if (probed._tag === "host-key-mismatch") {
-    return yield* new VpsRelayHostKeyMismatchError({ baseUrl });
-  }
+  const probed = yield* probeEnvironmentDescriptor(baseUrl);
   if (probed._tag === "unreachable") {
     return yield* new VpsRelayNotConnectedError({ baseUrl });
   }
   if (probed._tag === "not-a-t3-server") {
     return yield* new VpsRelayNotT3ServerError({ baseUrl });
   }
-  if (probed.descriptor.environmentId !== input.target.descriptor.environmentId) {
+  if (
+    probed._tag === "descriptor" &&
+    probed.descriptor.environmentId !== input.target.descriptor.environmentId
+  ) {
     return yield* new VpsRelayWrongEnvironmentError({ baseUrl });
   }
-  return { baseUrl, hostKeyPin: identity.pin };
+  return { baseUrl };
 });
 
 const mintPairingLink = Effect.fn("pair.mintPairingLink")(function* (input: {
@@ -744,7 +712,6 @@ export const pairCommand = Command.make("pair", {
 
       const notes: Array<string> = [];
       let pairingBaseUrl: string;
-      let hostKeyPin: HostKeyPin | undefined;
       if (flags.tailscale) {
         // Serve stays on after this command exits, so refuse before turning it on.
         if (!ManagedLimits.allowsRemoteClients(policy)) {
@@ -768,7 +735,6 @@ export const pairCommand = Command.make("pair", {
         }
         const resolved = yield* resolveRelayPairingBase({ target, config, policy });
         pairingBaseUrl = resolved.baseUrl;
-        hostKeyPin = resolved.hostKeyPin;
       } else {
         pairingBaseUrl = resolveDirectPairingBaseUrl(target.state, yield* HostProcess.Platform);
         if (isLoopbackHost(new URL(pairingBaseUrl).hostname)) {
@@ -806,16 +772,12 @@ export const pairCommand = Command.make("pair", {
         new URL(buildPairingUrl(pairingBaseUrl, issued.credential)),
         issued.e2eePairingSecret,
       ).toString();
-      const outputPairingUrl =
-        hostKeyPin === undefined
-          ? pairingUrl
-          : setHostKeyPinOnUrl(new URL(pairingUrl), hostKeyPin).toString();
 
       yield* Console.log(
         formatPairOutput({
           serverLabel: target.descriptor.label,
           origin: target.state.origin,
-          pairingUrl: outputPairingUrl,
+          pairingUrl,
           token: issued.credential,
           expiresAt: issued.expiresAt,
           notes,

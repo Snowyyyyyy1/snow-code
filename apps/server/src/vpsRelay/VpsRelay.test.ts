@@ -1,6 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - checks that the LAN listener's port really closes.
-import * as NodeNet from "node:net";
-
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { AuthSessionId, type AuthClientSession, type VpsRelayStatus } from "@t3tools/contracts";
@@ -14,7 +11,6 @@ import * as Stream from "effect/Stream";
 
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
-import * as DirectEndpoints from "../environment/DirectEndpoints.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as WebhookDelivery from "../scheduledTasks/webhookDelivery.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -35,12 +31,9 @@ const RELAY = {
   secret: "relay-test-secret",
 };
 
-type PinnedLanCall = Parameters<DirectEndpoints.DirectEndpoints["Service"]["setPinnedLan"]>[0];
-
 const relayLayer = (input: {
   readonly settings: Parameters<typeof ServerSettings.layerTest>[0];
   readonly policy?: Parameters<typeof ManagedPolicy.layerTest>[0];
-  readonly pinnedLan?: Ref.Ref<ReadonlyArray<PinnedLanCall>>;
 }) =>
   VpsRelay.layer.pipe(
     Layer.provideMerge(
@@ -60,12 +53,6 @@ const relayLayer = (input: {
           listActive: () => Effect.succeed([]),
         }),
         Layer.succeed(VpsRelay.VpsRelayConnectionSink, { accept: () => {} }),
-        Layer.mock(DirectEndpoints.DirectEndpoints)({
-          setPinnedLan: (pinned) =>
-            input.pinnedLan === undefined
-              ? Effect.void
-              : Ref.update(input.pinnedLan, (calls) => [...calls, pinned]),
-        }),
       ).pipe(Layer.provideMerge(NodeServices.layer)),
     ),
   );
@@ -84,73 +71,24 @@ it.live("runs the relay on a private-network-only server, as T3 Connect runs bes
   }).pipe(Effect.provide(relayLayer({ settings: { vpsRelay: { ...RELAY, secret: "" } } }))),
 );
 
-it.live("a policy without remote clients keeps the relay and its LAN listener off", () =>
+it.live("a policy without remote clients keeps the relay off", () =>
   Effect.gen(function* () {
-    const pinnedLan = yield* Ref.make<ReadonlyArray<PinnedLanCall>>([]);
-    yield* Effect.gen(function* () {
-      expect(yield* nextStatus((status) => status !== undefined)).toEqual({
-        state: "blocked",
-        blockedBy: "managed-policy",
-      });
-    }).pipe(
-      Effect.provide(
-        relayLayer({
-          settings: { vpsRelay: { ...RELAY, lanDirect: true } },
-          policy: {
-            schemaVersion: 1,
-            organization: "Example Corp",
-            limits: { clients: ["desktop", "local-browser"] },
-          },
-          pinnedLan,
-        }),
-      ),
-    );
-    expect(yield* Ref.get(pinnedLan)).toEqual([]);
-  }),
-);
-
-it.live("opens no LAN port while LAN direct is off", () =>
-  Effect.gen(function* () {
-    const pinnedLan = yield* Ref.make<ReadonlyArray<PinnedLanCall>>([]);
-    yield* Effect.gen(function* () {
-      const status = yield* nextStatus((status) => status?.state === "connecting");
-      expect(status !== undefined && "lan" in status).toBe(false);
-    }).pipe(Effect.provide(relayLayer({ settings: { vpsRelay: RELAY }, pinnedLan })));
-    expect(yield* Ref.get(pinnedLan)).toEqual([]);
-  }),
-);
-
-it.live("reports the LAN listener while LAN direct is on, and closes it with the relay", () =>
-  Effect.gen(function* () {
-    const pinnedLan = yield* Ref.make<ReadonlyArray<PinnedLanCall>>([]);
-    yield* Effect.gen(function* () {
-      const status = yield* nextStatus((status) => status?.state === "connecting");
-      const opened = (yield* Ref.get(pinnedLan))[0];
-      expect(status?.state === "connecting" && status.lan).toEqual({
-        state: "listening",
-        port: opened?.port,
-      });
-      expect(opened?.hostKeyPin).toBe(
-        status?.state === "connecting" ? status.endpoint.hostKeyPin : undefined,
-      );
-    }).pipe(
-      Effect.provide(
-        relayLayer({ settings: { vpsRelay: { ...RELAY, lanDirect: true } }, pinnedLan }),
-      ),
-    );
-    const [opened, ...rest] = yield* Ref.get(pinnedLan);
-    expect(rest).toEqual([undefined]);
-    // The port is closed again, not only unadvertised.
-    const refused = yield* Effect.callback<boolean>((resume) => {
-      const socket = NodeNet.connect(opened?.port ?? 0, "127.0.0.1");
-      socket.once("connect", () => {
-        socket.destroy();
-        resume(Effect.succeed(false));
-      });
-      socket.once("error", () => resume(Effect.succeed(true)));
+    expect(yield* nextStatus((status) => status !== undefined)).toEqual({
+      state: "blocked",
+      blockedBy: "managed-policy",
     });
-    expect(refused).toBe(true);
-  }),
+  }).pipe(
+    Effect.provide(
+      relayLayer({
+        settings: { vpsRelay: RELAY },
+        policy: {
+          schemaVersion: 1,
+          organization: "Example Corp",
+          limits: { clients: ["desktop", "local-browser"] },
+        },
+      }),
+    ),
+  ),
 );
 
 it("advertises the relay listener port on the host pairing URL", () => {
@@ -210,7 +148,6 @@ it.live("turning the relay off revokes only the sessions paired through it", () 
               Ref.update(revoked, (ids) => [...ids, sessionId]).pipe(Effect.as(true)),
           }),
           Layer.succeed(VpsRelay.VpsRelayConnectionSink, { accept: () => {} }),
-          Layer.mock(DirectEndpoints.DirectEndpoints)({ setPinnedLan: () => Effect.void }),
         ).pipe(Layer.provideMerge(NodeServices.layer)),
       ),
     );

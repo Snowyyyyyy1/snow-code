@@ -263,15 +263,6 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     AndroidDeviceSignals.networkPathListener = listener
   }
 
-  override fun trustHostKey(origin: String, pin: String): Promise<HostKeyForwarder> =
-    Promise.async { HostKeyTrust.trust(origin, pin) }
-
-  override fun isHostKeyPinned(origin: String): Boolean = HostKeyTrust.isPinned(origin)
-
-  override fun hostKeyMismatch(origin: String): Boolean = HostKeyTrust.hasMismatch(origin)
-
-  override fun hostKeyForwarder(origin: String): HostKeyForwarder? = HostKeyTrust.forwarder(origin)
-
   override fun openURL(url: String): Promise<Boolean> =
     Promise.async {
       try {

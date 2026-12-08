@@ -19,12 +19,6 @@ vi.mock("expo-image", () => ({
     getCachePathAsync: native.path,
   },
 }));
-vi.mock("../native/hostKeyTransport", () => ({
-  pinnedHostUrl: (url: string) =>
-    url.startsWith("https://remote/")
-      ? url.replace("https://remote/", "http://127.0.0.1:12345/token/")
-      : url,
-}));
 vi.mock("expo-file-system", () => ({
   File: class {
     size = 24_000;
@@ -59,16 +53,5 @@ describe("mobile project icon thumbnails", () => {
     expect(native.remove).toHaveBeenCalledTimes(2);
     for (const call of native.load.mock.results)
       expect((await call.value).release).toHaveBeenCalledOnce();
-  });
-
-  it("loads and keys the thumbnail through the pinned loopback URL", async () => {
-    await downscaleProjectFavicon(image, new AbortController().signal);
-    expect(native.load).toHaveBeenCalledWith(
-      "http://127.0.0.1:12345/token/icon.png",
-      expect.objectContaining({ maxWidth: 96 }),
-    );
-    expect(native.write.mock.calls[0]?.[1]).toBe(
-      "t3-favicon-thumbnail:96:http://127.0.0.1:12345/token/icon.png",
-    );
   });
 });

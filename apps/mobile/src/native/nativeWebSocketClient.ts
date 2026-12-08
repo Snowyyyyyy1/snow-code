@@ -2,8 +2,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Socket from "effect/socket/Socket";
 
-import { isPinnedSocket } from "./hostKeyTransport";
-
 type EventType = "open" | "message" | "error" | "close";
 
 interface NativeEvents {
@@ -178,11 +176,7 @@ export class Sockets {
   }
 }
 
-/** React Native's own WebSocket (CFStream on iOS) cannot check a host key, so a pinned origin never reaches it. */
 function platformWebSocket(url: string, options?: string | Array<string>): Socket.WebSocketLike {
-  if (isPinnedSocket(url)) {
-    throw new Error("This app build cannot check the host key on this connection.");
-  }
   return new globalThis.WebSocket(url, options);
 }
 

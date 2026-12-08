@@ -1,4 +1,4 @@
-import { resolveMobileAssetUrl } from "../../native/hostKeyTransport";
+import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import * as Dialog from "../../components/ui/Dialog";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -53,9 +53,7 @@ export function useFileChipShare(
       );
       if (request.signal.aborted) return;
       const url =
-        result._tag === "Success"
-          ? resolveMobileAssetUrl(httpBaseUrl, result.value.relativeUrl)
-          : null;
+        result._tag === "Success" ? resolveAssetUrl(httpBaseUrl, result.value.relativeUrl) : null;
       if (url === null) throw new Error(gt`The file could not be loaded. Reconnect and try again.`);
       if (mode === "save-to-library") {
         const file = await downloadAttachmentForPreview({

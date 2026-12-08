@@ -3,7 +3,7 @@ import * as NodeFS from "node:fs";
 import type * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import * as NodeTls from "node:tls";
+import type * as NodeStream from "node:stream";
 
 import { it } from "@effect/vitest";
 import type { VpsRelaySettings } from "@t3tools/contracts";
@@ -97,8 +97,6 @@ lines.on("line", (line) => {
   return script;
 };
 
-const secureContext = NodeTls.createSecureContext({});
-
 it.live("runs the sidecar with the relay's address and secret, and tracks its connection", () =>
   Effect.gen(function* () {
     const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "relay-quic-test-"));
@@ -106,14 +104,13 @@ it.live("runs the sidecar with the relay's address and secret, and tracks its co
     const streamsFile = NodePath.join(directory, "streams");
     const changes: Array<boolean> = [];
     const active = yield* Deferred.make<void>();
-    const clients: Array<NodeTls.TLSSocket> = [];
+    const clients: Array<NodeStream.Duplex> = [];
     const arrivals = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
     const warnings: Array<string> = [];
 
     const quic = createRelayQuic({
       binary: writeFakeSidecar(directory),
       relay,
-      secureContext,
       ca: "-----BEGIN CERTIFICATE-----\nca\n-----END CERTIFICATE-----\n",
       onClient: (socket) => {
         socket.on("error", () => {});
@@ -148,19 +145,20 @@ it.live("runs the sidecar with the relay's address and secret, and tracks its co
     // A stream for this host reaches onClient as a relay-tagged TLS socket.
     NodeFS.writeFileSync(
       streamsFile,
-      `${JSON.stringify({ streamId: "s1", serverName: relay.hostName, clientAddress: "8.8.8.8" })}\n`,
+      `${JSON.stringify({ streamId: "s1", serverName: relay.hostName, clientAddress: "8.8.8.8", mode: "raw-http" })}\n`,
     );
     yield* Deferred.await(arrivals[0]!).pipe(Effect.timeout("10 seconds"));
     expect(clients).toHaveLength(1);
     expect(relayRouteOf(clients[0])).toMatchObject({ kind: "relay", clientAddress: "8.8.8.8" });
+    clients[0]?.destroy();
 
     // A stream for another name never reaches the app. The stand-in sends the next stream only
     // after the app closed this one, so the second arrival proves the first was refused.
     NodeFS.writeFileSync(
       streamsFile,
       [
-        { streamId: "s2", serverName: "other.example.com", clientAddress: null },
-        { streamId: "s3", serverName: relay.hostName, clientAddress: "9.9.9.9" },
+        { streamId: "s2", serverName: "other.example.com", clientAddress: null, mode: "raw-http" },
+        { streamId: "s3", serverName: relay.hostName, clientAddress: "9.9.9.9", mode: "raw-http" },
       ]
         .map((assignment) => `${JSON.stringify(assignment)}\n`)
         .join(""),
@@ -196,7 +194,6 @@ it.live("starts nothing until the relay offers QUIC, and again when it offers it
     const quic = createRelayQuic({
       binary: writeFakeSidecar(directory),
       relay,
-      secureContext,
       onClient: (socket) => socket.destroy(),
       onActiveChange: (next) => {
         changes.push(next);
@@ -231,7 +228,6 @@ it.live("keeps the bridge quiet when the binary cannot start", () =>
     const quic = createRelayQuic({
       binary: "/nonexistent/snw-relay-quic",
       relay,
-      secureContext,
       onClient: (socket) => socket.destroy(),
       onActiveChange: (next) => changes.push(next),
       log: () => {},
@@ -253,7 +249,6 @@ it.live("logs a socket it cannot listen on instead of crashing the server", () =
     const quic = createRelayQuic({
       binary: "/nonexistent/snw-relay-quic",
       relay,
-      secureContext,
       onClient: (socket) => socket.destroy(),
       onActiveChange: () => {},
       log: () => {},
@@ -305,7 +300,6 @@ it.live("tells a running sidecar about a network change on its stdin", () =>
     const quic = createRelayQuic({
       binary: writeFakeSidecar(directory),
       relay,
-      secureContext,
       onClient: (socket) => socket.destroy(),
       onActiveChange: (next) => {
         if (next) Deferred.doneUnsafe(active, Effect.void);

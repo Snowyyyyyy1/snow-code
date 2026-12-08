@@ -26,8 +26,7 @@ import { ImageGalleryView } from "../../ui/ImageGalleryView.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { shareFile } from "../../ui/uikit.ts";
-import { shareFileAt } from "./FilePreviews.tsx";
+import { shareFile, shareUrl } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { Markdown } from "../markdown/Markdown.tsx";
 import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
@@ -41,7 +40,6 @@ import {
   zipFolderLabel,
   type ZipEntry,
 } from "./zipTree.ts";
-import { platformFetch } from "../../platform/globals.ts";
 
 export function isZipFile(file: { readonly name: string; readonly mimeType?: string }) {
   const mime = file.mimeType?.split(";", 1)[0]?.trim().toLowerCase();
@@ -199,7 +197,7 @@ function ZipArchiveSession(props: {
         sizeBytes,
       });
       if (sizeBytes > props.limit) return tooLarge(sizeBytes);
-      const response = await platformFetch(url, { signal: abort.signal });
+      const response = await fetch(url, { signal: abort.signal });
       const headerSize = filePreviewResponseSize(response);
       const knownSize = headerSize ?? (sizeBytes > 0 ? sizeBytes : undefined);
       if (response.status === 413 || (headerSize ?? 0) > props.limit) {
@@ -390,7 +388,7 @@ function ZipArchiveSession(props: {
             <Button
               label={m(msg("Save ZIP"))}
               tone={state.retry || state.canLoadAnyway ? "secondary" : "primary"}
-              onPress={() => shareFileAt(props.url!, props.name, m)}
+              onPress={() => shareUrl(props.url!)}
             />
           ) : null}
         </View>

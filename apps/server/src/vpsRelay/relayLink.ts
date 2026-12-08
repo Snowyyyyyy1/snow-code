@@ -28,7 +28,7 @@ import {
   readAssignmentLine,
   type RelayLinkInput,
 } from "./relayLinkSupport.ts";
-import { terminateRelayTls } from "./relayTls.ts";
+import { displayClientAddress, tagRelayRoute } from "./relayRoute.ts";
 
 export class VpsRelayDisconnectedError extends Schema.TaggedError<VpsRelayDisconnectedError>()(
   "VpsRelayDisconnectedError",
@@ -139,20 +139,24 @@ const openPoolLink = (
         socket.off("close", onIdleClose);
         idle.delete(socket);
         const assignment = decodeAssignment(line.toString("utf8"));
-        if (Option.isNone(assignment) || assignment.value.serverName !== relay.hostName) {
+        if (
+          Option.isNone(assignment) ||
+          assignment.value.serverName !== relay.hostName ||
+          assignment.value.mode !== "raw-http"
+        ) {
           socket.destroy();
           return retryPool("protocol");
         }
         reportPool();
         fill();
-        input.onClient(
-          terminateRelayTls({
-            raw: socket,
-            initial: rest,
-            secureContext: input.secureContext,
-            clientAddress: assignment.value.clientAddress,
-          }),
-        );
+        if (rest.length > 0) socket.unshift(rest);
+        tagRelayRoute(socket, {
+          kind: "relay",
+          mode: "e2ee-http",
+          clientAddress: displayClientAddress(assignment.value.clientAddress),
+          keyExchange: undefined,
+        });
+        input.onClient(socket);
       },
       head,
     );

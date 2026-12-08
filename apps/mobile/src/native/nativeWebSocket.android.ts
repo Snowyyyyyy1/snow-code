@@ -1,13 +1,3 @@
-import { requireOptionalNativeModule } from "expo";
+import { layerPlatformWebSocket } from "./nativeWebSocketClient";
 
-import { isPinnedSocket } from "./hostKeyTransport";
-import {
-  layerFromModule,
-  layerPlatformWebSocket,
-  type NativeModule,
-} from "./nativeWebSocketClient";
-
-const native = requireOptionalNativeModule<NativeModule>("T3HostKey");
-
-export const layer =
-  native === null ? layerPlatformWebSocket : layerFromModule(native, isPinnedSocket);
+export const layer = layerPlatformWebSocket;

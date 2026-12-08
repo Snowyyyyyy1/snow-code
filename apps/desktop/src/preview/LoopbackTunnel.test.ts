@@ -19,7 +19,6 @@ import * as Stream from "effect/Stream";
 
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as LoopbackTunnel from "./LoopbackTunnel.ts";
-import * as HostKeyPins from "../hostKeys/HostKeyPins.ts";
 
 const addressPort = (server: NodeNet.Server | NodeWS.WebSocketServer) =>
   (server.address() as NodeNet.AddressInfo).port;
@@ -116,7 +115,6 @@ const makeTunnel = (
             host ?? Layer.empty,
             SecureRandom.layerWebCrypto,
             NetService.layer,
-            HostKeyPins.layer,
           ),
         ),
         Layer.provide(NodeServices.layer),

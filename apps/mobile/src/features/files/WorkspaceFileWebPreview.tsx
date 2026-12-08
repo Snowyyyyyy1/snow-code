@@ -14,30 +14,6 @@ import { useHardwareBack } from "../../lib/backHandler";
 import { isPdfPreviewUri } from "../../lib/pdfPreview";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 import { useContentTopInset } from "../../components/ui/useBarInset";
-import { pinnedHostUrl } from "../../native/hostKeyTransport";
-
-/** Rewrite through the pinning forwarder, or null when the pinned route is down: fail closed. */
-function rewritePinnedPreviewUrl(url: string): string | null {
-  try {
-    return pinnedHostUrl(url);
-  } catch {
-    return null;
-  }
-}
-
-function PinnedRouteUnavailable(props: { readonly inset: number }) {
-  const gt = useGT();
-  return (
-    <View
-      className="flex-1 items-center justify-center bg-card px-6"
-      style={{ paddingTop: props.inset }}
-    >
-      <Text className="text-center text-sm text-foreground-muted">
-        {gt`The pinned connection to this environment is not ready yet. Reopen the environment to try again.`}
-      </Text>
-    </View>
-  );
-}
 
 export function WorkspaceFileWebPreview(props: { readonly uri: string | null }) {
   const gt = useGT();
@@ -50,7 +26,6 @@ export function WorkspaceFileWebPreview(props: { readonly uri: string | null }) 
 function DocumentWebPreview(props: { readonly uri: string }) {
   const headerInset = useContentTopInset();
   const gt = useGT();
-  const [documentUri, setDocumentUri] = useState(props.uri);
   const [loadProgress, setLoadProgress] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [linkedPdf, setLinkedPdf] = useState<string | null>(null);
@@ -61,16 +36,12 @@ function DocumentWebPreview(props: { readonly uri: string }) {
   });
 
   if (isPdfPreviewUri(props.uri)) {
-    const pdfUri = rewritePinnedPreviewUrl(props.uri);
-    if (pdfUri === null) return <PinnedRouteUnavailable inset={headerInset} />;
     return (
       <View className="flex-1" style={{ paddingTop: headerInset }}>
-        <PdfPreview uri={pdfUri} />
+        <PdfPreview uri={props.uri} />
       </View>
     );
   }
-
-  const sourceUri = rewritePinnedPreviewUrl(documentUri);
 
   return (
     <View className="relative flex-1 bg-card">
@@ -87,58 +58,45 @@ function DocumentWebPreview(props: { readonly uri: string }) {
         </View>
       ) : null}
       <View className="flex-1" style={linkedPdf ? { display: "none" } : undefined}>
-        {sourceUri === null ? (
-          <PinnedRouteUnavailable inset={headerInset} />
-        ) : (
-          <WebView
-            source={{ uri: sourceUri }}
-            // react-native-webview defaults to "never", which starts the page under the header.
-            contentInsetAdjustmentBehavior="automatic"
-            decelerationRate={webViewDecelerationRate}
-            originWhitelist={["*"]}
-            allowsBackForwardNavigationGestures
-            allowsFullscreenVideo
-            allowsInlineMediaPlayback
-            setSupportMultipleWindows={false}
-            onShouldStartLoadWithRequest={(request) => {
-              const rewritten = rewritePinnedPreviewUrl(request.url);
-              if (rewritten === null) return false;
-              if (request.isTopFrame !== false && isPdfPreviewUri(request.url)) {
-                setLinkedPdf(rewritten);
-                return false;
-              }
-              if (rewritten !== request.url) {
-                // An absolute URL of the pinned host would load under system CA trust alone.
-                // Top-frame navigations reload through the forwarder; subframes cannot be
-                // rewritten here, so they are blocked rather than allowed to bypass the pin.
-                if (request.isTopFrame !== false) setDocumentUri(request.url);
-                return false;
-              }
-              return true;
-            }}
-            startInLoadingState
-            onLoadProgress={(event) => {
-              setLoadProgress(event.nativeEvent.progress);
-            }}
-            onLoadStart={() => {
-              setLoadProgress(0.05);
-              setLoadError(null);
-            }}
-            onLoadEnd={() => {
-              setLoadProgress(0);
-            }}
-            onError={(event) => {
-              setLoadProgress(0);
-              setLoadError(event.nativeEvent.description || gt`The file could not be rendered.`);
-            }}
-            renderLoading={() => (
-              <View className="absolute inset-0 items-center justify-center bg-card">
-                <AppActivityIndicator />
-              </View>
-            )}
-            style={{ flex: 1, backgroundColor: "transparent" }}
-          />
-        )}
+        <WebView
+          source={{ uri: props.uri }}
+          // react-native-webview defaults to "never", which starts the page under the header.
+          contentInsetAdjustmentBehavior="automatic"
+          decelerationRate={webViewDecelerationRate}
+          originWhitelist={["*"]}
+          allowsBackForwardNavigationGestures
+          allowsFullscreenVideo
+          allowsInlineMediaPlayback
+          setSupportMultipleWindows={false}
+          onShouldStartLoadWithRequest={(request) => {
+            if (request.isTopFrame !== false && isPdfPreviewUri(request.url)) {
+              setLinkedPdf(request.url);
+              return false;
+            }
+            return true;
+          }}
+          startInLoadingState
+          onLoadProgress={(event) => {
+            setLoadProgress(event.nativeEvent.progress);
+          }}
+          onLoadStart={() => {
+            setLoadProgress(0.05);
+            setLoadError(null);
+          }}
+          onLoadEnd={() => {
+            setLoadProgress(0);
+          }}
+          onError={(event) => {
+            setLoadProgress(0);
+            setLoadError(event.nativeEvent.description || gt`The file could not be rendered.`);
+          }}
+          renderLoading={() => (
+            <View className="absolute inset-0 items-center justify-center bg-card">
+              <AppActivityIndicator />
+            </View>
+          )}
+          style={{ flex: 1, backgroundColor: "transparent" }}
+        />
         <View pointerEvents="box-none" className="absolute inset-x-0" style={{ top: headerInset }}>
           {loadProgress > 0 && loadProgress < 1 ? <LoadingStrip progress={loadProgress} /> : null}
           {loadError ? (
