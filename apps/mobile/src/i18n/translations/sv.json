@@ -171,8 +171,8 @@
       "count",
       "plural",
       {
-        "one": [["count"], " behöver uppmärksamhet"],
-        "other": [["count"], " behöver uppmärksamhet"]
+        "one": [["count"], " kräver uppmärksamhet"],
+        "other": [["count"], " kräver uppmärksamhet"]
       }
     ]
   ],
@@ -3803,8 +3803,10 @@
   "9df6e76c54408bf3": "Återuppta kön",
   "5ac735f4140f3a07": ["Kunde inte skicka köat meddelande. ", ["reason"]],
   "6d49600afc9dede2": "Inga meddelanden väntar i kön.",
+  "d2fa1fa8992ed8cb": "Köad rapport",
   "509a461bc24d0107": "Bilagor",
   "7ac271fd763812bc": "Köat meddelande",
+  "2e405cb85fc6d890": [["label"], " rapporterade"],
   "202218c66cf95127": "Skickat av T3 Code",
   "79dc8f0e03d92a29": "Redigeras",
   "a4a5a4c55a65e00d": ["Åtgärder för köat meddelande ", ["number"]],
@@ -4061,6 +4063,12 @@
   "c2998382ff71411f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
   "e9500a8df9584e76": "Nuvarande mapp",
   "6984eaf8ef935d1e": "Flytta tråd",
+  "02c6300fb3903555": "Startad tråd",
+  "1224229073582ae8": "Körs",
+  "7651613693f7e54f": "Väntar på bekräftelse",
+  "eb5bce78abde47ee": "Misslyckades",
+  "812980f120cfbae6": "Inaktiv",
+  "673ad2a44921941d": ["Startade ", ["title"]],
   "bb39394924cd6ba0": "Kunde inte läsa in arbetet. Tryck för att försöka igen.",
   "db44555e00604086": ["Har arbetat i ", ["duration"]],
   "946012c2d263ccd3": "Tänker",
@@ -13158,9 +13166,10 @@
   "de47f523169f904e": "Välj källa för citatet",
   "5d8e9eaa0b66771c": "Den här texten förekommer flera gånger. Välj det avsnitt du markerade.",
   "24c1aec317862a40": ["Förekomst ", ["index"], " av ", ["count"]],
-  "38b9653646d9f760": [["label"], ": ", ["summary"]],
+  "c17731a37441e33c": [["label"], " rapporterade: ", ["summary"]],
   "852568b9d5341ccc": "Dubbeltryck för att dölja meddelandet.",
   "b78b10cdc142d34b": "Dubbeltryck för att visa meddelandet.",
+  "f6b383e105919f88": ["Öppna ", ["title"], ", ", ["status"]],
   "ea335a9d9bd63e36": ["Automatisering: ", ["summary"]],
   "1594d4e86e1d316e": "Dubbeltryck för att dölja prompten.",
   "11758500a6495dbb": "Dubbeltryck för att visa prompten.",

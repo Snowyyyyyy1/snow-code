@@ -9184,6 +9184,63 @@
   "325a9bafb5220516": "Remembering",
   "55bb7d8e71c3d10d": "Consulting",
   "66bca6cda01cb81d": "Handing off",
+  "d2bb89227a613ff8": ["Bot glance for ", ["name"]],
+  "4697cd521ea5af24": "Bot glance",
+  "4a4f474fd09e90fd": ["Moving to ", ["machine"]],
+  "3364ff84ea3e9686": ["Running on ", ["machine"]],
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " running"],
+        "other": [["count"], " running"]
+      }
+    ]
+  ],
+  "6d57d44e56da252c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " needs attention"],
+        "other": [["count"], " need attention"]
+      }
+    ]
+  ],
+  "1224229073582ae8": "Running",
+  "7651613693f7e54f": "Waiting for confirmation",
+  "eb5bce78abde47ee": "Failed",
+  "812980f120cfbae6": "Idle",
+  "a47b852425d1385a": "Merged",
+  "bcdbd67c1aa33eca": "Closed",
+  "5fff69737b24d87d": "Draft",
+  "c25af012d8b60677": "Open",
+  "b51f8e87e82a372b": ["Open pull request #", ["number"]],
+  "4896fffa83f78cdc": "Running on this computer",
+  "86dd6a1ecfe09899": "Recent dispatched threads",
+  "b90550a32174c0b0": "No dispatched threads yet.",
+  "325276a3fe4e9d12": "Linked pull requests",
+  "53780dd4725a8c1d": "Recent outputs",
+  "3378b7f1f5f2d6ad": [
+    "#",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ·",
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "4cf273104947baa0": "No linked pull requests or finished outputs yet.",
   "ada603a773c08be1": ["This bot runs on ", ["machine"], " now"],
   "0c3f2c86715e8b7c": ["Keep ", ["name"], " on this computer?"],
   "d90790be1ab5da21": ["The move to ", ["machine"], " stops here."],
@@ -10356,17 +10413,17 @@
   "6b837ae5c11a4055": ["Queued message ", ["position"], " of ", ["total"], ", not sent"],
   "6c0182b471cc57c5": ["Start a turn with this message (", ["shortcut"], ")"],
   "26b4f468ec940d81": ["Skip compaction and send this message (", ["shortcut"], ")"],
-  "bba3fea528c14d4f": ["Move this command to the front of the queue (", ["shortcut"], ")"],
   "a2ec16acb81847b5": ["Send into the current turn (", ["shortcut"], ")"],
   "4c6daf4dc3fc84a8": "Start a turn with this message",
   "181c55b9cc91f9b9": "Skip compaction and send this message",
-  "145ee126152c5479": "Move this command to the front of the queue",
   "e22cc8c6ea3fcab1": "Send into the current turn",
+  "2dc9aa6d357cd5bd": "Remove queued message",
+  "bba3fea528c14d4f": ["Move this command to the front of the queue (", ["shortcut"], ")"],
+  "145ee126152c5479": "Move this command to the front of the queue",
   "916d94493a523a44": "Cancel editing queued message",
   "a9c0add2f73225a3": ["Edit in the composer (", ["shortcut"], ")"],
   "36a859115a6595f4": "Edit in the composer",
   "d636ea8968d17cf4": "Edit queued message",
-  "2dc9aa6d357cd5bd": "Remove queued message",
   "c40dd083ef2241c1": "Show fewer",
   "a65ef296dab81f1b": [
     [
@@ -10378,14 +10435,22 @@
       }
     ]
   ],
-  "5d10a3131a8d5949": "Automation",
   "5582011065039481": "Agent",
+  "5d10a3131a8d5949": "Automation",
   "d506b798402041ab": "Send now",
+  "49414ffb9aed57ab": "Remove from queue",
   "0a390286be34ef82": "Saving",
   "aa48b4d278b7fae5": "Editing in the composer",
-  "49414ffb9aed57ab": "Remove from queue",
-  "de5c52c3f47ff209": "Sent by T3 Code",
+  "ba841e0c2a805986": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " reported"
+  ],
+  "3c6c746fd9d96b14": "Queued",
   "ded43a280aed9f20": "Open thread",
+  "de5c52c3f47ff209": "Sent by T3 Code",
   "7635dd64bbbe10ec": "Open automation",
   "a5f0bcfda41e0b8c": "Resume reading",
   "945aec5c9eb93728": "Pause reading",
@@ -10783,7 +10848,6 @@
   "de15a761c845d969": "Previous match",
   "0a64b8e3c2f85eed": "Next match",
   "a5c773ea160bd33a": "Close find",
-  "4a4f474fd09e90fd": ["Moving to ", ["machine"]],
   "735861fe5a3126ac": ["Continues on ", ["machine"]],
   "54636ba8f7b5d514": "This thread was moved here over a limited link",
   "e12d120334726a46": [
@@ -10953,9 +11017,23 @@
   "cf13d3cec58613fb": "No project",
   "7ac4455553fe632a": "Continue",
   "dbdefddd97dbdbac": "Move thread",
+  "02c6300fb3903555": "Dispatched thread",
+  "8ecb601325fea12b": ["Open ", ["title"]],
   "2eb5dc55455e0d27": "(empty response)",
   "afe99176d9110617": "Fork from this response",
   "11fc20f20336b19a": "Reply to this response",
+  "660458216ed7ae3a": [
+    "Dispatched",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
   "f6958f38dc87c712": "Fork from this response",
   "72f8e14b1246d224": "Reply to this response",
   "b4d65967585aebbc": ["Jump to message: ", ["text"]],
@@ -11023,7 +11101,6 @@
   "1879b8ed43369156": "Usage limit reached.",
   "f6d3932712b66fe8": [["label"], ", tool call failed"],
   "e294915783acc627": "Tool call failed",
-  "8ecb601325fea12b": ["Open ", ["title"]],
   "bbe34284050132a0": "Open created thread",
   "8fb2556815ae2a75": "Open subagent thread",
   "d75cf9ecf4f0be12": [
@@ -15418,10 +15495,6 @@
     ["providerName"],
     "."
   ],
-  "c25af012d8b60677": "Open",
-  "5fff69737b24d87d": "Draft",
-  "bcdbd67c1aa33eca": "Closed",
-  "a47b852425d1385a": "Merged",
   "1b604ba15b1939c0": "Open on host",
   "90affb45e8855742": ["Open on ", ["host"]],
   "3e8600bbd366d3b6": "Copy link",
@@ -15472,16 +15545,6 @@
       {
         "one": [["count"], " awaiting action"],
         "other": [["count"], " awaiting action"]
-      }
-    ]
-  ],
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " running"],
-        "other": [["count"], " running"]
       }
     ]
   ],

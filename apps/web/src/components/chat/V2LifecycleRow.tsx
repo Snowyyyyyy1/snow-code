@@ -50,7 +50,6 @@ import {
   ArrowRightIcon,
   EraserIcon,
   GitForkIcon,
-  MessageSquareIcon,
 } from "lucide-react";
 
 import { Tooltip, TooltipTrigger } from "../ui/tooltip";
@@ -71,6 +70,7 @@ import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { subagentResumedSince } from "./V2LifecycleRow.logic";
 import { Button, InlineButton } from "../ui/button";
 import { SnowMark } from "../SnowMark";
+import { BotStartedTaskRow } from "./TimelineAssistantRows";
 
 export type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
 
@@ -131,27 +131,12 @@ export function V2LifecycleRow(props: {
   if (item.type === "thread_created") {
     if (props.resourceSummary) {
       return (
-        <div
-          data-v2-item-type={item.type}
-          className="flex min-w-0 items-center gap-3 rounded-lg border border-border/60 p-3"
-        >
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted/60">
-            <MessageSquareIcon className="size-4 text-secondary-label" aria-hidden />
-          </span>
-          <span className="min-w-0 flex-1 truncate text-sm font-medium">
-            {item.title ?? gt`Created thread`}
-          </span>
-          <Button
-            size="xs"
-            variant="outline"
-            aria-label={
-              item.title != null ? gt`Open ${{ title: item.title }}` : gt`Open created thread`
-            }
-            onClick={() => props.onOpenThread(item.targetThreadId)}
-          >
-            <T>Open chat</T>
-          </Button>
-        </div>
+        <BotStartedTaskRow
+          environmentId={props.environmentId}
+          targetThreadId={item.targetThreadId}
+          fallbackTitle={item.title}
+          onOpenThread={props.onOpenThread}
+        />
       );
     }
     return (

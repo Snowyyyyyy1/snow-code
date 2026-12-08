@@ -838,14 +838,22 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           ) : null}
           {notifiedSubagentThreadId ? (
             <InlineButton
-              aria-label={gt`Open subagent thread`}
+              aria-label={
+                item?.type === "notification" && item.source.kind === "system"
+                  ? gt`Open thread`
+                  : gt`Open subagent thread`
+              }
               onClick={(event) => {
                 event.stopPropagation();
                 ctx.onOpenThread(notifiedSubagentThreadId);
               }}
               onKeyDown={stopRowToggle}
             >
-              <T>Open subagent</T>
+              {item?.type === "notification" && item.source.kind === "system" ? (
+                <T>Open thread</T>
+              ) : (
+                <T>Open subagent</T>
+              )}
             </InlineButton>
           ) : null}
           {showFailedIndicator &&

@@ -104,7 +104,7 @@ const make = Effect.gen(function* () {
         messageId: MessageId.make(`message:bot-thread-report:${key}`),
         text,
         notification: {
-          source: { kind: "system" },
+          source: { kind: "system", childThreadId: child.thread.id },
           outcome:
             run.status === "completed"
               ? "completed"

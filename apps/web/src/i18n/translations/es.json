@@ -9325,6 +9325,63 @@
   "325a9bafb5220516": "Guardando en memoria",
   "55bb7d8e71c3d10d": "Consultando",
   "66bca6cda01cb81d": "Delegando",
+  "d2bb89227a613ff8": ["Resumen del bot ", ["name"]],
+  "4697cd521ea5af24": "Resumen del bot",
+  "4a4f474fd09e90fd": ["Moviendo a ", ["machine"]],
+  "3364ff84ea3e9686": ["Ejecutándose en ", ["machine"]],
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " en ejecución"],
+        "other": [["count"], " en ejecución"]
+      }
+    ]
+  ],
+  "6d57d44e56da252c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " requiere atención"],
+        "other": [["count"], " requieren atención"]
+      }
+    ]
+  ],
+  "1224229073582ae8": "En ejecución",
+  "7651613693f7e54f": "Esperando confirmación",
+  "eb5bce78abde47ee": "Con error",
+  "812980f120cfbae6": "Inactivo",
+  "a47b852425d1385a": "Fusionada",
+  "bcdbd67c1aa33eca": "Cerrada",
+  "5fff69737b24d87d": "Borrador",
+  "c25af012d8b60677": "Abierta",
+  "b51f8e87e82a372b": ["Abrir pull request #", ["number"]],
+  "4896fffa83f78cdc": "Ejecutándose en este equipo",
+  "86dd6a1ecfe09899": "Hilos enviados recientes",
+  "b90550a32174c0b0": "Aún no hay hilos enviados.",
+  "325276a3fe4e9d12": "Pull requests vinculados",
+  "53780dd4725a8c1d": "Resultados recientes",
+  "3378b7f1f5f2d6ad": [
+    "#",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ·",
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "4cf273104947baa0": "Aún no hay pull requests vinculados ni resultados finalizados.",
   "ada603a773c08be1": ["Este bot se ejecuta ahora en ", ["machine"]],
   "0c3f2c86715e8b7c": ["¿Mantener a ", ["name"], " en este equipo?"],
   "d90790be1ab5da21": ["El traslado a ", ["machine"], " se detiene aquí."],
@@ -10519,17 +10576,17 @@
   "6b837ae5c11a4055": ["Mensaje en cola ", ["position"], " de ", ["total"], ", sin enviar"],
   "6c0182b471cc57c5": ["Iniciar un turno con este mensaje (", ["shortcut"], ")"],
   "26b4f468ec940d81": ["Omitir la compactación y enviar este mensaje (", ["shortcut"], ")"],
-  "bba3fea528c14d4f": ["Mover este comando al principio de la cola (", ["shortcut"], ")"],
   "a2ec16acb81847b5": ["Enviar al turno actual (", ["shortcut"], ")"],
   "4c6daf4dc3fc84a8": "Iniciar un turno con este mensaje",
   "181c55b9cc91f9b9": "Omitir la compactación y enviar este mensaje",
-  "145ee126152c5479": "Mover este comando al principio de la cola",
   "e22cc8c6ea3fcab1": "Enviar al turno actual",
+  "2dc9aa6d357cd5bd": "Quitar mensaje en cola",
+  "bba3fea528c14d4f": ["Mover este comando al principio de la cola (", ["shortcut"], ")"],
+  "145ee126152c5479": "Mover este comando al principio de la cola",
   "916d94493a523a44": "Cancelar la edición del mensaje en cola",
   "a9c0add2f73225a3": ["Editar en el cuadro de mensaje (", ["shortcut"], ")"],
   "36a859115a6595f4": "Editar en el cuadro de mensaje",
   "d636ea8968d17cf4": "Editar mensaje en cola",
-  "2dc9aa6d357cd5bd": "Quitar mensaje en cola",
   "c40dd083ef2241c1": "Mostrar menos",
   "a65ef296dab81f1b": [
     [
@@ -10541,14 +10598,22 @@
       }
     ]
   ],
-  "5d10a3131a8d5949": "Automatización",
   "5582011065039481": "Agente",
+  "5d10a3131a8d5949": "Automatización",
   "d506b798402041ab": "Enviar ahora",
+  "49414ffb9aed57ab": "Quitar de la cola",
   "0a390286be34ef82": "Guardando",
   "aa48b4d278b7fae5": "Editando en el cuadro de mensaje",
-  "49414ffb9aed57ab": "Quitar de la cola",
-  "de5c52c3f47ff209": "Enviado por T3 Code",
+  "ba841e0c2a805986": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " informó"
+  ],
+  "3c6c746fd9d96b14": "En cola",
   "ded43a280aed9f20": "Abrir hilo",
+  "de5c52c3f47ff209": "Enviado por T3 Code",
   "7635dd64bbbe10ec": "Abrir automatización",
   "a5f0bcfda41e0b8c": "Reanudar lectura",
   "945aec5c9eb93728": "Pausar la lectura",
@@ -10946,7 +11011,6 @@
   "de15a761c845d969": "Coincidencia anterior",
   "0a64b8e3c2f85eed": "Coincidencia siguiente",
   "a5c773ea160bd33a": "Cerrar búsqueda",
-  "4a4f474fd09e90fd": ["Moviendo a ", ["machine"]],
   "735861fe5a3126ac": ["Continúa en ", ["machine"]],
   "54636ba8f7b5d514": "Este hilo se movió aquí a través de un vínculo limitado",
   "e12d120334726a46": [
@@ -11116,9 +11180,23 @@
   "cf13d3cec58613fb": "Sin proyecto",
   "7ac4455553fe632a": "Continuar",
   "dbdefddd97dbdbac": "Mover hilo",
+  "02c6300fb3903555": "Hilo enviado",
+  "8ecb601325fea12b": ["Abrir ", ["title"]],
   "2eb5dc55455e0d27": "(respuesta vacía)",
   "afe99176d9110617": "Bifurcar desde esta respuesta",
   "11fc20f20336b19a": "Responder a esta respuesta",
+  "660458216ed7ae3a": [
+    "Enviado",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
   "f6958f38dc87c712": "Bifurcar desde esta respuesta",
   "72f8e14b1246d224": "Responder a esta respuesta",
   "b4d65967585aebbc": ["Ir al mensaje: ", ["text"]],
@@ -11190,7 +11268,6 @@
   "1879b8ed43369156": "Se alcanzó el límite de uso.",
   "f6d3932712b66fe8": [["label"], ", falló la llamada a herramienta"],
   "e294915783acc627": "Falló la llamada a herramienta",
-  "8ecb601325fea12b": ["Abrir ", ["title"]],
   "bbe34284050132a0": "Abrir el hilo creado",
   "8fb2556815ae2a75": "Abrir el hilo del subagente",
   "d75cf9ecf4f0be12": [
@@ -15611,10 +15688,6 @@
     ["providerName"],
     "."
   ],
-  "c25af012d8b60677": "Abierta",
-  "5fff69737b24d87d": "Borrador",
-  "bcdbd67c1aa33eca": "Cerrada",
-  "a47b852425d1385a": "Fusionada",
   "1b604ba15b1939c0": "Abrir en el host",
   "90affb45e8855742": ["Abrir en ", ["host"]],
   "3e8600bbd366d3b6": "Copiar enlace",
@@ -15665,16 +15738,6 @@
       {
         "one": [["count"], " pendiente de acción"],
         "other": [["count"], " pendientes de acción"]
-      }
-    ]
-  ],
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " en ejecución"],
-        "other": [["count"], " en ejecución"]
       }
     ]
   ],

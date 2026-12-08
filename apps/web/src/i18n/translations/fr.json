@@ -9391,6 +9391,63 @@
   "325a9bafb5220516": "Mémorise",
   "55bb7d8e71c3d10d": "Consulte",
   "66bca6cda01cb81d": "Passe la main",
+  "d2bb89227a613ff8": ["Aperçu du bot ", ["name"]],
+  "4697cd521ea5af24": "Aperçu du bot",
+  "4a4f474fd09e90fd": ["Déplacement vers ", ["machine"]],
+  "3364ff84ea3e9686": ["Exécuté sur ", ["machine"]],
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " en cours"],
+        "other": [["count"], " en cours"]
+      }
+    ]
+  ],
+  "6d57d44e56da252c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " requiert votre attention"],
+        "other": [["count"], " requièrent votre attention"]
+      }
+    ]
+  ],
+  "1224229073582ae8": "En cours",
+  "7651613693f7e54f": "En attente de confirmation",
+  "eb5bce78abde47ee": "Échec",
+  "812980f120cfbae6": "Inactif",
+  "a47b852425d1385a": "Fusionnée",
+  "bcdbd67c1aa33eca": "Fermée",
+  "5fff69737b24d87d": "Brouillon",
+  "c25af012d8b60677": "Ouverte",
+  "b51f8e87e82a372b": ["Ouvrir la pull request #", ["number"]],
+  "4896fffa83f78cdc": "Exécuté sur cet ordinateur",
+  "86dd6a1ecfe09899": "Fils lancés récemment",
+  "b90550a32174c0b0": "Aucun fil lancé pour le moment.",
+  "325276a3fe4e9d12": "Pull requests liées",
+  "53780dd4725a8c1d": "Résultats récents",
+  "3378b7f1f5f2d6ad": [
+    "#",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ·",
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "4cf273104947baa0": "Aucune pull request liée ni résultat terminé pour le moment.",
   "ada603a773c08be1": ["Ce bot tourne désormais sur ", ["machine"]],
   "0c3f2c86715e8b7c": ["Garder ", ["name"], " sur cet ordinateur ?"],
   "d90790be1ab5da21": ["Le déplacement vers ", ["machine"], " s’arrête ici."],
@@ -10607,17 +10664,17 @@
   ],
   "6c0182b471cc57c5": ["Démarrer un tour avec ce message (", ["shortcut"], ")"],
   "26b4f468ec940d81": ["Passer le compactage et envoyer ce message (", ["shortcut"], ")"],
-  "bba3fea528c14d4f": ["Placer cette commande en tête de la file d’attente (", ["shortcut"], ")"],
   "a2ec16acb81847b5": ["Envoyer dans le tour en cours (", ["shortcut"], ")"],
   "4c6daf4dc3fc84a8": "Démarrer un tour avec ce message",
   "181c55b9cc91f9b9": "Passer le compactage et envoyer ce message",
-  "145ee126152c5479": "Placer cette commande en tête de la file d’attente",
   "e22cc8c6ea3fcab1": "Envoyer dans le tour en cours",
+  "2dc9aa6d357cd5bd": "Retirer le message de la file d’attente",
+  "bba3fea528c14d4f": ["Placer cette commande en tête de la file d’attente (", ["shortcut"], ")"],
+  "145ee126152c5479": "Placer cette commande en tête de la file d’attente",
   "916d94493a523a44": "Annuler la modification du message en file d’attente",
   "a9c0add2f73225a3": ["Modifier dans la zone de saisie (", ["shortcut"], ")"],
   "36a859115a6595f4": "Modifier dans la zone de saisie",
   "d636ea8968d17cf4": "Modifier le message en file d’attente",
-  "2dc9aa6d357cd5bd": "Retirer le message de la file d’attente",
   "c40dd083ef2241c1": "Afficher moins",
   "a65ef296dab81f1b": [
     [
@@ -10629,14 +10686,22 @@
       }
     ]
   ],
-  "5d10a3131a8d5949": "Automatisation",
   "5582011065039481": "Agent",
+  "5d10a3131a8d5949": "Automatisation",
   "d506b798402041ab": "Envoyer maintenant",
+  "49414ffb9aed57ab": "Retirer de la file d’attente",
   "0a390286be34ef82": "Enregistrement",
   "aa48b4d278b7fae5": "Modification dans la zone de saisie",
-  "49414ffb9aed57ab": "Retirer de la file d’attente",
-  "de5c52c3f47ff209": "Envoyé par T3 Code",
+  "ba841e0c2a805986": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " a rapporté"
+  ],
+  "3c6c746fd9d96b14": "En attente",
   "ded43a280aed9f20": "Ouvrir le fil",
+  "de5c52c3f47ff209": "Envoyé par T3 Code",
   "7635dd64bbbe10ec": "Ouvrir l’automatisation",
   "a5f0bcfda41e0b8c": "Reprendre la lecture",
   "945aec5c9eb93728": "Mettre la lecture en pause",
@@ -11034,7 +11099,6 @@
   "de15a761c845d969": "Résultat précédent",
   "0a64b8e3c2f85eed": "Résultat suivant",
   "a5c773ea160bd33a": "Fermer la recherche",
-  "4a4f474fd09e90fd": ["Déplacement vers ", ["machine"]],
   "735861fe5a3126ac": ["Se poursuit sur ", ["machine"]],
   "54636ba8f7b5d514": "Ce fil a été déplacé ici via un lien limité",
   "e12d120334726a46": [
@@ -11208,9 +11272,23 @@
   "cf13d3cec58613fb": "Aucun projet",
   "7ac4455553fe632a": "Continuer",
   "dbdefddd97dbdbac": "Déplacer le fil",
+  "02c6300fb3903555": "Fil lancé",
+  "8ecb601325fea12b": ["Ouvrir ", ["title"]],
   "2eb5dc55455e0d27": "(réponse vide)",
   "afe99176d9110617": "Créer un fork depuis cette réponse",
   "11fc20f20336b19a": "Répondre à cette réponse",
+  "660458216ed7ae3a": [
+    "Lancé",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
   "f6958f38dc87c712": "Créer un fork depuis cette réponse",
   "72f8e14b1246d224": "Répondre à cette réponse",
   "b4d65967585aebbc": ["Aller au message : ", ["text"]],
@@ -11278,7 +11356,6 @@
   "1879b8ed43369156": "Limite d’utilisation atteinte.",
   "f6d3932712b66fe8": [["label"], ", échec de l’appel d’outil"],
   "e294915783acc627": "Échec de l’appel d’outil",
-  "8ecb601325fea12b": ["Ouvrir ", ["title"]],
   "bbe34284050132a0": "Ouvrir le fil créé",
   "8fb2556815ae2a75": "Ouvrir le fil du sous-agent",
   "d75cf9ecf4f0be12": [
@@ -15699,10 +15776,6 @@
     ["providerName"],
     "."
   ],
-  "c25af012d8b60677": "Ouverte",
-  "5fff69737b24d87d": "Brouillon",
-  "bcdbd67c1aa33eca": "Fermée",
-  "a47b852425d1385a": "Fusionnée",
   "1b604ba15b1939c0": "Ouvrir sur l’hôte",
   "90affb45e8855742": ["Ouvrir sur ", ["host"]],
   "3e8600bbd366d3b6": "Copier le lien",
@@ -15753,16 +15826,6 @@
       {
         "one": [["count"], " en attente d’action"],
         "other": [["count"], " en attente d’action"]
-      }
-    ]
-  ],
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " en cours"],
-        "other": [["count"], " en cours"]
       }
     ]
   ],

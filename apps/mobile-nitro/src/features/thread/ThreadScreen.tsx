@@ -1,5 +1,10 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
+  collectDispatchedThreadsByRun,
+  type DispatchedThreadTask,
+} from "@t3tools/client-runtime/bots";
+import { isIncomingAgentReport } from "@t3tools/client-runtime/user-message";
+import {
   resolveThreadWorkingStartedAt,
   threadRuntimeCanArchive,
 } from "@t3tools/client-runtime/state/models";
@@ -176,6 +181,7 @@ import { resolveWorktreeSetupAnchorIndex } from "./worktreeSetupState.ts";
 // every native view (markdown text views included) on the main thread.
 const ENTRY_CELL_TYPES = [
   "user-message",
+  "incoming-agent-report",
   "assistant-message",
   "run-fold",
   "thinking",
@@ -190,7 +196,11 @@ type EntryCellType = (typeof ENTRY_CELL_TYPES)[number];
 function entryCellType(entry: TimelineRow["entry"]): EntryCellType {
   switch (entry.type) {
     case "message":
-      return entry.message.role === "user" ? "user-message" : "assistant-message";
+      return entry.message.role === "user"
+        ? isIncomingAgentReport(entry.message)
+          ? "incoming-agent-report"
+          : "user-message"
+        : "assistant-message";
     case "run-fold":
     case "thinking":
     case "work-toggle":
@@ -216,12 +226,27 @@ const renderEntry = ({ item }: { readonly item: { readonly data: TimelineRow } }
   <TimelineEntry row={item.data} />
 );
 
+const sameDispatchedThreads = (
+  left: ReadonlyArray<DispatchedThreadTask> | undefined,
+  right: ReadonlyArray<DispatchedThreadTask> | undefined,
+) =>
+  left === right ||
+  (left !== undefined &&
+    right !== undefined &&
+    left.length === right.length &&
+    left.every(
+      (task, index) =>
+        task.targetThreadId === right[index]?.targetThreadId &&
+        task.fallbackTitle === right[index]?.fallbackTitle,
+    ));
+
 const sameEntryRow = (
   left: { readonly data: TimelineRow },
   right: { readonly data: TimelineRow },
 ) =>
   left.data.entry === right.data.entry &&
   left.data.showAssistantMeta === right.data.showAssistantMeta &&
+  sameDispatchedThreads(left.data.dispatchedThreads, right.data.dispatchedThreads) &&
   left.data.compactionActive === right.data.compactionActive &&
   left.data.foldLoadFailed === right.data.foldLoadFailed &&
   left.data.worktreeSetupFold?.snapshot === right.data.worktreeSetupFold?.snapshot &&
@@ -1086,6 +1111,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     foldExpansion.syncPresentedFolds(presented);
     const unsettledRunId = threadFeedRunIsUnsettled(latestRun) ? latestRun.runId : null;
     const failedRunIds = failedFeedRunIds(feed, latestRun);
+    const dispatchedThreadsByRun = collectDispatchedThreadsByRun(items);
     const lastAnswerByRun = new Map<RunId, string>();
     for (const entry of feed) {
       if (entry.type === "message" && entry.message.role === "assistant" && entry.message.runId)
@@ -1121,6 +1147,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         unsettledRunId !== null &&
         entry.runId === unsettledRunId &&
         entry.activities[0]?.projectedItem.item.status === "running";
+      const dispatchedThreads =
+        showAssistantMeta && message.runId ? dispatchedThreadsByRun.get(message.runId) : undefined;
       return {
         type: entryCellType(entry),
         key: entry.id,
@@ -1128,6 +1156,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           entry,
           expandedRowIds: expandedIdsForEntry(entry, expandedRows),
           showAssistantMeta,
+          ...(dispatchedThreads && dispatchedThreads.length > 0 ? { dispatchedThreads } : {}),
           compactionActive,
           foldLoadFailed: isRunFoldLoadFailed(entry, failedAnchorsByRun),
           ...(entry.id === setupFoldRowId ? { worktreeSetupFold: worktreeSetupProps } : {}),

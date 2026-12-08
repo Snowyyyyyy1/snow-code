@@ -227,6 +227,7 @@ import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
 import { isAutomaticCompletionRun, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
+import { planIncomingAgentReportBatch } from "./AgentReportBatching.ts";
 import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
 import {
   endOrphanedNativeSubagent,
@@ -3393,9 +3394,67 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           queueDelivery,
         ),
       };
+      const orderedQueuedRuns = queuedRunsInDeliveryOrder(projection);
+      const messagesById = new Map(projection.messages.map((message) => [message.id, message]));
+      const senderTitles = new Map<ThreadId, string>();
+      if (options?.queuedRunId === undefined && legacyQueuedTurnItem === undefined) {
+        const senderThreadIds = new Set<ThreadId>();
+        for (const candidateRun of orderedQueuedRuns) {
+          const candidateMessage = messagesById.get(candidateRun.userMessageId);
+          if (
+            candidateMessage?.createdBy === "agent" &&
+            candidateMessage.senderThreadId !== undefined
+          ) {
+            senderThreadIds.add(candidateMessage.senderThreadId);
+          }
+        }
+        for (const senderThreadId of senderThreadIds) {
+          const senderShell = yield* projectionStore
+            .getThreadShell(senderThreadId)
+            .pipe(Effect.orElseSucceed(() => null));
+          const title = senderShell?.title.trim();
+          if (title) senderTitles.set(senderThreadId, title);
+        }
+      }
+      const coalescedAgentBatch =
+        options?.queuedRunId === undefined && legacyQueuedTurnItem === undefined
+          ? planIncomingAgentReportBatch({
+              orderedQueuedRuns,
+              headRunId: queuedRun.id,
+              messagesById,
+              resolveModelSelection: (candidate) => queuedRunModelSelection(projection, candidate),
+              resolveSenderLabel: (message) =>
+                (message.senderThreadId !== undefined
+                  ? senderTitles.get(message.senderThreadId)
+                  : undefined) ??
+                message.linkedSender?.title.trim() ??
+                String(message.senderThreadId ?? ""),
+            })
+          : null;
+      const effectiveQueuedMessage =
+        coalescedAgentBatch === null
+          ? queuedMessage
+          : { ...queuedMessage, text: coalescedAgentBatch.mergedText, updatedAt: now };
+      const coalescedAgentBatchEvents: ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">> =
+        coalescedAgentBatch === null
+          ? []
+          : [
+              {
+                type: "message.updated" as const,
+                threadId,
+                runId: queuedRun.id,
+                nodeId: rootNodeId,
+                providerInstanceId: queuedRun.providerInstanceId,
+                occurredAt: now,
+                payload: effectiveQueuedMessage,
+              },
+              ...coalescedAgentBatch.absorbedRuns.flatMap((absorbedRun) =>
+                queuedRunCancellationEvents(projection, absorbedRun, now),
+              ),
+            ];
       const userTurnItem: OrchestrationV2TurnItem = {
         ...(legacyQueuedTurnItem ?? {
-          id: idAllocator.derive.userTurnItem({ messageId: queuedMessage.id }),
+          id: idAllocator.derive.userTurnItem({ messageId: effectiveQueuedMessage.id }),
           threadId,
           runId: queuedRun.id,
           nodeId: rootNodeId,
@@ -3407,24 +3466,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           status: "completed",
           title: null,
           type: "user_message",
-          messageId: queuedMessage.id,
-          text: queuedMessage.text,
-          attachments: queuedMessage.attachments,
-          ...(queuedMessage.context ? { context: queuedMessage.context } : {}),
-          createdBy: queuedMessage.createdBy,
-          creationSource: queuedMessage.creationSource,
-          ...(queuedMessage.scheduledTaskId === undefined
+          messageId: effectiveQueuedMessage.id,
+          text: effectiveQueuedMessage.text,
+          attachments: effectiveQueuedMessage.attachments,
+          ...(effectiveQueuedMessage.context ? { context: effectiveQueuedMessage.context } : {}),
+          createdBy: effectiveQueuedMessage.createdBy,
+          creationSource: effectiveQueuedMessage.creationSource,
+          ...(effectiveQueuedMessage.scheduledTaskId === undefined
             ? {}
-            : { scheduledTaskId: queuedMessage.scheduledTaskId }),
-          ...(queuedMessage.senderThreadId === undefined
+            : { scheduledTaskId: effectiveQueuedMessage.scheduledTaskId }),
+          ...(effectiveQueuedMessage.senderThreadId === undefined
             ? {}
-            : { senderThreadId: queuedMessage.senderThreadId }),
-          ...(queuedMessage.linkedSender === undefined
+            : { senderThreadId: effectiveQueuedMessage.senderThreadId }),
+          ...(effectiveQueuedMessage.linkedSender === undefined
             ? {}
-            : { linkedSender: queuedMessage.linkedSender }),
-          ...(queuedMessage.idleCompaction === undefined
+            : { linkedSender: effectiveQueuedMessage.linkedSender }),
+          ...(effectiveQueuedMessage.idleCompaction === undefined
             ? {}
-            : { idleCompaction: queuedMessage.idleCompaction }),
+            : { idleCompaction: effectiveQueuedMessage.idleCompaction }),
         }),
         ...(freshContext ? { freshContext: true } : {}),
         providerThreadId: queuedProviderThread.id,
@@ -3635,6 +3694,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             },
           })),
           ...executionIdentityEvents,
+          ...coalescedAgentBatchEvents,
           {
             type: "provider-thread.updated",
             threadId,
@@ -3651,8 +3711,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             occurredAt: now,
             payload: notificationTurnItem(
               userTurnItem,
-              queuedMessage,
-              yield* notificationTasks(threadId, queuedMessage, projection.subagents),
+              effectiveQueuedMessage,
+              yield* notificationTasks(threadId, effectiveQueuedMessage, projection.subagents),
             ),
           },
           {

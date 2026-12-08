@@ -8,6 +8,8 @@ import {
   botThreadTag,
   type ModelSelection,
   ProviderInstanceId,
+  RunId,
+  ThreadId,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -36,6 +38,7 @@ import {
   botSwitchBlockedByWork,
   botToDraft,
   botUpdateFromDraft,
+  collectDispatchedThreadsByRun,
   DEFAULT_BOT_AVATAR,
   emptyBotDraft,
   emptyBotMemoryDraft,
@@ -44,6 +47,7 @@ import {
   moveModelChainEntry,
   newBotMemorySlug,
   parseAllowlistItems,
+  resolveDispatchedThreadLiveStatus,
   sortBots,
   threadBot,
   threadFollowUpBehavior,
@@ -539,5 +543,77 @@ describe("botHomeOffline", () => {
 describe("parseAllowlistItems", () => {
   it("parses and deduplicates allowlist entries", () => {
     expect(parseAllowlistItems("github, linear\ngithub,  ")).toEqual(["github", "linear"]);
+  });
+});
+
+describe("dispatched thread live status helpers", () => {
+  const baseShell = {
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    pendingSubagentRequest: null,
+    pendingGuestMessageCount: 0,
+    runtime: null,
+    remoteWorking: false,
+  };
+
+  it("maps thread shell state to running, needs_attention, failed, or idle", () => {
+    expect(resolveDispatchedThreadLiveStatus(null)).toBe("idle");
+    expect(resolveDispatchedThreadLiveStatus(baseShell)).toBe("idle");
+    expect(
+      resolveDispatchedThreadLiveStatus({
+        ...baseShell,
+        runtime: {
+          status: "running",
+          activeRunId: RunId.make("run:1"),
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          providerName: null,
+          lastError: null,
+          updatedAt: "2026-12-08T00:00:00.000Z",
+        },
+      }),
+    ).toBe("running");
+    expect(
+      resolveDispatchedThreadLiveStatus({
+        ...baseShell,
+        hasPendingApprovals: true,
+        runtime: {
+          status: "running",
+          activeRunId: RunId.make("run:1"),
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          providerName: null,
+          lastError: null,
+          updatedAt: "2026-12-08T00:00:00.000Z",
+        },
+      }),
+    ).toBe("needs_attention");
+    expect(
+      resolveDispatchedThreadLiveStatus({
+        ...baseShell,
+        runtime: {
+          status: "failed",
+          activeRunId: null,
+          providerInstanceId: ProviderInstanceId.make("codex"),
+          providerName: null,
+          lastError: "boom",
+          updatedAt: "2026-12-08T00:00:00.000Z",
+        },
+      }),
+    ).toBe("failed");
+  });
+
+  it("collects and deduplicates thread_created items per run", () => {
+    const runId = RunId.make("run:dispatch");
+    const first = ThreadId.make("thread:child-1");
+    const second = ThreadId.make("thread:child-2");
+    const byRun = collectDispatchedThreadsByRun([
+      { item: { type: "thread_created", runId, targetThreadId: first, title: "Fix auth" } },
+      { item: { type: "thread_created", runId, targetThreadId: first, title: "Fix auth" } },
+      { item: { type: "thread_created", runId, targetThreadId: second, title: null } },
+      { item: { type: "assistant_message", runId } },
+    ]);
+    expect(byRun.get(runId)).toEqual([
+      { targetThreadId: first, fallbackTitle: "Fix auth" },
+      { targetThreadId: second, fallbackTitle: null },
+    ]);
   });
 });
