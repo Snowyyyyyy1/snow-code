@@ -1021,11 +1021,15 @@ describe("bot awareness projectTitle formatting", () => {
   );
 
   it.effect(
-    "formats Bot child threads (bot: and bot-dispatched:) with a project as '<displayName> · <projectTitle>' and passes botId",
+    "formats Bot child threads as '<displayName> · <projectTitle>' and passes botId only for bot: conversation threads",
     () =>
       Effect.gen(function* () {
         const bot = makeBot({ mainThreadId: SECOND_THREAD_ID });
-        for (const tag of [botThreadTag(bot.id), botDispatchedTag(bot.id)]) {
+        const cases = [
+          { tag: botThreadTag(bot.id), expectedBotId: bot.id },
+          { tag: botDispatchedTag(bot.id), expectedBotId: undefined },
+        ] as const;
+        for (const { tag, expectedBotId } of cases) {
           const { relay, publications, directPublications } = yield* makeTestRelay({
             directPushActive: true,
             projectTitle: "Snow Code",
@@ -1035,30 +1039,32 @@ describe("bot awareness projectTitle formatting", () => {
           yield* relay.publishThread(THREAD_ID);
           assert.equal(publications[0]?.state?.projectTitle, "Lumi · Snow Code");
           assert.equal(directPublications[0]?.projectTitle, "Lumi · Snow Code");
-          assert.equal(publications[0]?.state?.botId, bot.id);
-          assert.equal(directPublications[0]?.botId, bot.id);
+          assert.equal(publications[0]?.state?.botId, expectedBotId);
+          assert.equal(directPublications[0]?.botId, expectedBotId);
         }
       }),
   );
 
-  it.effect("formats Bot child thread without a real project as '<displayName>'", () =>
-    Effect.gen(function* () {
-      const bot = makeBot({ mainThreadId: SECOND_THREAD_ID });
-      for (const projectTitle of ["No project", "   "]) {
-        const { relay, publications, directPublications } = yield* makeTestRelay({
-          directPushActive: true,
-          projectTitle,
-          bots: new Map([[bot.id, bot]]),
-          readShell: () =>
-            Effect.succeed(shell({ id: THREAD_ID, tags: [botDispatchedTag(bot.id)] })),
-        });
-        yield* relay.publishThread(THREAD_ID);
-        assert.equal(publications[0]?.state?.projectTitle, "Lumi");
-        assert.equal(directPublications[0]?.projectTitle, "Lumi");
-        assert.equal(publications[0]?.state?.botId, bot.id);
-        assert.equal(directPublications[0]?.botId, bot.id);
-      }
-    }),
+  it.effect(
+    "formats Bot-dispatched thread without a real project as '<displayName>' without botId",
+    () =>
+      Effect.gen(function* () {
+        const bot = makeBot({ mainThreadId: SECOND_THREAD_ID });
+        for (const projectTitle of ["No project", "   "]) {
+          const { relay, publications, directPublications } = yield* makeTestRelay({
+            directPushActive: true,
+            projectTitle,
+            bots: new Map([[bot.id, bot]]),
+            readShell: () =>
+              Effect.succeed(shell({ id: THREAD_ID, tags: [botDispatchedTag(bot.id)] })),
+          });
+          yield* relay.publishThread(THREAD_ID);
+          assert.equal(publications[0]?.state?.projectTitle, "Lumi");
+          assert.equal(directPublications[0]?.projectTitle, "Lumi");
+          assert.equal(publications[0]?.state?.botId, undefined);
+          assert.equal(directPublications[0]?.botId, undefined);
+        }
+      }),
   );
 
   it.effect("leaves ordinary non-Bot threads and missing Bot references unchanged", () =>

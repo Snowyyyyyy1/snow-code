@@ -353,6 +353,11 @@ private struct AgentActivityCompactRow: View {
   let isLuminanceReduced: Bool
 
   var body: some View {
+    let trimmedProject = row.projectTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+    let showProjectTitle =
+      !trimmedProject.isEmpty
+      && trimmedProject.lowercased()
+        != row.threadTitle.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     HStack(spacing: 7) {
       if let avatar = WidgetAppGroup.botAvatarImage(for: row.botId) {
         Image(uiImage: avatar)
@@ -364,10 +369,12 @@ private struct AgentActivityCompactRow: View {
         .font(.system(size: 13, weight: .semibold))
         .foregroundStyle(.primary)
         .lineLimit(1)
-      Text(row.projectTitle)
-        .font(.system(size: 11))
-        .foregroundStyle(.secondary)
-        .lineLimit(1)
+      if showProjectTitle {
+        Text(row.projectTitle)
+          .font(.system(size: 11))
+          .foregroundStyle(.secondary)
+          .lineLimit(1)
+      }
       Spacer(minLength: 8)
       Text(row.status)
         .font(.system(size: 11, weight: .semibold))
