@@ -33,6 +33,7 @@ import {
   type DraftComposerImageAttachment,
 } from "./composerImages";
 import { imageMimeType } from "@t3tools/shared/image";
+import { e2eeFetch, isE2eeOrigin } from "./e2eeFetch";
 import { uuidv4 } from "./uuid";
 import {
   attachmentUploadError,
@@ -247,20 +248,33 @@ async function uploadFileBytes(
       }, UPLOAD_STALL_CHECK_MS);
     };
     armStallCheck();
-    let result: Awaited<ReturnType<typeof file.upload>>;
+    let status: number;
     try {
-      result = await file.upload(url, {
-        httpMethod: "POST",
-        uploadType: UploadType.BINARY_CONTENT,
-        headers: { "Content-Type": composerAttachmentWireMimeType(attachment) },
-        signal,
-        // Native events carry Int64 counts, which expo-modules-jsi delivers as BigInt despite the `number` type.
-        onProgress: ({ bytesSent, totalBytes }) => {
-          armStallCheck();
-          const total = Number(totalBytes);
-          if (total > 0) onProgress?.(Number(bytesSent) / total);
-        },
-      });
+      if (isE2eeOrigin(url)) {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const response = await e2eeFetch(url, {
+          method: "POST",
+          headers: { "Content-Type": composerAttachmentWireMimeType(attachment) },
+          body: bytes,
+          signal,
+        });
+        status = response.status;
+        onProgress?.(1);
+      } else {
+        const result = await file.upload(url, {
+          httpMethod: "POST",
+          uploadType: UploadType.BINARY_CONTENT,
+          headers: { "Content-Type": composerAttachmentWireMimeType(attachment) },
+          signal,
+          // Native events carry Int64 counts, which expo-modules-jsi delivers as BigInt despite the `number` type.
+          onProgress: ({ bytesSent, totalBytes }) => {
+            armStallCheck();
+            const total = Number(totalBytes);
+            if (total > 0) onProgress?.(Number(bytesSent) / total);
+          },
+        });
+        status = result.status;
+      }
     } catch (cause) {
       if (!signal.aborted && file.exists) {
         onTransportFailure?.();
@@ -269,11 +283,9 @@ async function uploadFileBytes(
     } finally {
       clearTimeout(stallTimer);
     }
-    if (result.status < 200 || result.status >= 300) {
+    if (status < 200 || status >= 300) {
       throw new Error(
-        m(
-          msg`Upload failed for '${{ name: attachment.name }}' (${{ status: String(result.status) }}).`,
-        ),
+        m(msg`Upload failed for '${{ name: attachment.name }}' (${{ status: String(status) }}).`),
       );
     }
   } finally {

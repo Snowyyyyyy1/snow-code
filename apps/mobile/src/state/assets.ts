@@ -15,11 +15,14 @@ import { m } from "../i18n/messages";
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Atom, AsyncResult } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { assetImageCacheKey } from "../lib/assetImageSource";
+import { isE2eeAssetUrl, resolveE2eeAssetUri } from "../lib/e2eeAssetCache";
 import { projectFaviconDatabaseCache } from "../lib/projectFaviconDatabaseCache";
 import { type AssetUrlState, deriveAssetUrlState } from "./asset-url-state";
 import { appAtomRegistry } from "./atom-registry";
@@ -46,6 +49,65 @@ function assetUrlStateFromResult(...input: Parameters<typeof sharedAssetUrlState
 }
 
 const revisionedAssetUrl = makeRevisionedAssetUrlFamily(assetEnvironment.createUrl);
+
+interface E2eeCachedAssetKey {
+  readonly url: string;
+  readonly cacheKey: string | undefined;
+}
+
+const e2eeCachedAssetAtom = Atom.family((key: E2eeCachedAssetKey) =>
+  Atom.make(
+    Effect.tryPromise({
+      try: (signal) =>
+        resolveE2eeAssetUri(key.url, {
+          ...(key.cacheKey !== undefined ? { cacheKey: key.cacheKey } : {}),
+          signal,
+        }),
+      catch: (cause) =>
+        new AssetUrlUnavailableError({
+          message: errorDisplayMessage(cause, m) ?? m(msg("The attachment is unavailable.")),
+          cause,
+        }),
+    }),
+  ).pipe(Atom.withLabel("e2ee-cached-asset")),
+);
+
+const noE2eeCachedAssetAtom = Atom.make(
+  AsyncResult.initial<string, AssetUrlUnavailableError>(),
+).pipe(Atom.withLabel("e2ee-cached-asset:none"));
+
+function shouldCacheE2eeAssetResource(resource: AssetResource | null): boolean {
+  if (resource === null) return false;
+  if ("disposition" in resource && resource.disposition === "attachment") return false;
+  if (
+    resource._tag === "attachment" &&
+    resource.mimeType?.split(";", 1)[0]?.trim().toLowerCase() === "text/html"
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/** Resolves an E2EE `/api/assets/*` URL to a cached local `file://` URI; non-E2EE URIs pass through immediately. */
+export function useResolvedE2eeAssetUri(
+  uri: string | null,
+  cacheKey?: string,
+): { readonly uri: string | null; readonly loading: boolean; readonly error: unknown } {
+  const needsE2eeCache = uri !== null && isE2eeAssetUrl(uri);
+  const result = useAtomValue(
+    needsE2eeCache ? e2eeCachedAssetAtom({ url: uri, cacheKey }) : noE2eeCachedAssetAtom,
+  );
+  if (!needsE2eeCache) return { uri, loading: false, error: null };
+  if (AsyncResult.isSuccess(result)) return { uri: result.value, loading: false, error: null };
+  if (AsyncResult.isFailure(result)) {
+    return {
+      uri: null,
+      loading: false,
+      error: Option.getOrElse(AsyncResult.error(result), () => new Error("Could not load asset.")),
+    };
+  }
+  return { uri: null, loading: true, error: null };
+}
 
 /**
  * Pass `revision` for a host file whose bytes can change under the same path; each new
@@ -86,10 +148,33 @@ export function useAssetUrlState(
       result,
       preparedConnection._tag === "Some" ? preparedConnection.value.httpBaseUrl : null,
     );
-  return deriveAssetUrlState({
+  const derived = deriveAssetUrlState({
     connectionPhase,
     shared: shared._tag === "Failure" && result.waiting ? { _tag: "Loading" } : shared,
   });
+  const needsE2eeCache =
+    derived._tag === "Success" &&
+    shouldCacheE2eeAssetResource(resource) &&
+    isE2eeAssetUrl(derived.url);
+  const e2eeCached = useAtomValue(
+    needsE2eeCache
+      ? e2eeCachedAssetAtom({
+          url: derived.url,
+          cacheKey:
+            environmentId !== null && resource !== null
+              ? assetImageCacheKey(environmentId, resource, derived.fileRevision)
+              : undefined,
+        })
+      : noE2eeCachedAssetAtom,
+  );
+  if (!needsE2eeCache) return derived;
+  if (AsyncResult.isSuccess(e2eeCached)) {
+    return { ...derived, url: e2eeCached.value };
+  }
+  if (AsyncResult.isFailure(e2eeCached)) {
+    return { _tag: "Failure", reason: "failed" };
+  }
+  return { _tag: "Loading" };
 }
 
 export function useAssetUrl(

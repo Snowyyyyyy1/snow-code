@@ -38,6 +38,7 @@ export interface E2eeClientKeyStoreShape {
   readonly save: (key: E2eeClientKey) => Effect.Effect<void>;
   readonly remove: (environmentId: string) => Effect.Effect<void>;
   readonly bindOrigin: (origin: string, environmentId: string) => Effect.Effect<void>;
+  readonly isOriginBound: (origin: string) => boolean;
   readonly resolveByOrigin: (origin: string) => Promise<E2eeClientKey | null>;
 }
 
@@ -140,6 +141,7 @@ export const makeE2eeClientKeyStore = (
           originToEnvironment.set(normalizeOrigin(origin), environmentId);
         }),
     ),
+    isOriginBound: (origin: string) => originToEnvironment.has(normalizeOrigin(origin)),
     resolveByOrigin: async (origin: string) => {
       const envId = originToEnvironment.get(normalizeOrigin(origin));
       if (envId === undefined) return null;

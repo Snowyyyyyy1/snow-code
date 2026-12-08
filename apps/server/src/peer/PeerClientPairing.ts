@@ -132,7 +132,13 @@ const makeIssuer = Effect.gen(function* () {
           label: `Link · via ${via}`,
         })
         .pipe(Effect.catchTags({ ManagedPolicyRefusedError: refusedByPolicy }));
-      return { credential: issued.credential, expiresAt: issued.expiresAt };
+      return {
+        credential: issued.credential,
+        expiresAt: issued.expiresAt,
+        ...(issued.e2eePairingSecret !== undefined
+          ? { e2eePairingSecret: issued.e2eePairingSecret }
+          : {}),
+      };
     }
     // Never more than the client holds where it asked, nor more than a pairing code grants.
     const scopes = AuthStandardClientScopes.filter((scope) => request.scopes.includes(scope));
@@ -150,7 +156,13 @@ const makeIssuer = Effect.gen(function* () {
         label: `${clientLabel} · via ${via}`,
       })
       .pipe(Effect.catchTags({ ManagedPolicyRefusedError: refusedByPolicy }));
-    return { credential: issued.credential, expiresAt: issued.expiresAt };
+    return {
+      credential: issued.credential,
+      expiresAt: issued.expiresAt,
+      ...(issued.e2eePairingSecret !== undefined
+        ? { e2eePairingSecret: issued.e2eePairingSecret }
+        : {}),
+    };
   });
 
   return PeerClientPairingIssuer.of({ issue });
@@ -260,6 +272,9 @@ const make = Effect.gen(function* () {
           ...(peer.hostKeyPin === undefined ? {} : { hostKeyPin: peer.hostKeyPin }),
           credential: issued.credential,
           expiresAt: issued.expiresAt,
+          ...(issued.e2eePairingSecret !== undefined
+            ? { e2eePairingSecret: issued.e2eePairingSecret }
+            : {}),
         })),
         // No cause is logged or returned: a response this version cannot read may hold the credential.
         Effect.catch((error) => {

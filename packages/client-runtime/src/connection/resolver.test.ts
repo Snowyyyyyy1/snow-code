@@ -14,13 +14,16 @@ import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import {
   BearerConnectionCredential,
+  BearerConnectionProfile,
   type ConnectionCatalogEntry,
   SshConnectionProfile,
   type ConnectionCredential,
   type ConnectionProfile,
 } from "./catalog.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
+import { layerMemoryE2eeKeyStore } from "../e2ee/e2eeKeyStore.ts";
 import {
+  BearerConnectionTarget,
   ConnectionTransientError,
   PrimaryConnectionTarget,
   SshConnectionTarget,
@@ -356,6 +359,63 @@ describe("ConnectionResolver", () => {
           );
         }
         expect(yield* permissions.get(entry)).toBe(scenario === "changed" ? "off" : "read-write");
+      }),
+  );
+
+  it.effect(
+    "fails closed with ConnectionBlockedError when profile.e2ee is set but K_dev is missing",
+    () =>
+      Effect.gen(function* () {
+        let authorizedCalled = false;
+        const target = new BearerConnectionTarget({
+          environmentId: ENVIRONMENT_ID,
+          label: "Encrypted Host",
+          connectionId: "bearer-e2ee-1",
+        });
+        const profile = new BearerConnectionProfile({
+          connectionId: target.connectionId,
+          environmentId: ENVIRONMENT_ID,
+          label: "Encrypted Host",
+          httpBaseUrl: ENDPOINT.httpBaseUrl,
+          wsBaseUrl: ENDPOINT.wsBaseUrl,
+          e2ee: {
+            version: 1,
+            deviceKeyId: "missing-device-key-id",
+          },
+        });
+        const layerBroker = yield* makeDependencies({
+          profiles: [profile],
+          credentials: [[target.connectionId, new BearerConnectionCredential({ token: "secret" })]],
+          authorizeBearer: () => {
+            authorizedCalled = true;
+            return Effect.die("must not authorize plaintext when E2EE key is missing");
+          },
+        });
+
+        const brokerWithEmptyKeyStore = yield* ConnectionResolver.ConnectionResolver.pipe(
+          Effect.provide(Layer.merge(layerBroker, layerMemoryE2eeKeyStore())),
+        );
+        const missingKeyError = yield* Effect.flip(
+          brokerWithEmptyKeyStore.prepare(catalogEntry(target, Option.some(profile))),
+        );
+        expect(missingKeyError).toMatchObject({
+          _tag: "ConnectionBlockedError",
+          reason: "authentication",
+        });
+        expect(missingKeyError.message).toContain("Pair this device again");
+        expect(authorizedCalled).toBe(false);
+
+        const brokerWithoutKeyStore = yield* ConnectionResolver.ConnectionResolver.pipe(
+          Effect.provide(layerBroker),
+        );
+        const missingStoreError = yield* Effect.flip(
+          brokerWithoutKeyStore.prepare(catalogEntry(target, Option.some(profile))),
+        );
+        expect(missingStoreError).toMatchObject({
+          _tag: "ConnectionBlockedError",
+          reason: "authentication",
+        });
+        expect(authorizedCalled).toBe(false);
       }),
   );
 });

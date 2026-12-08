@@ -12,7 +12,7 @@ import {
   type HtmlRenderTheme,
 } from "@t3tools/shared/htmlRender";
 import { T, useGT } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Platform, Pressable, View, type ColorValue } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 
@@ -20,6 +20,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { AppText as Text } from "../../components/ui/AppText";
 import { mobileHtmlRenderTheme } from "../../lib/htmlRenderTheme";
+import { e2eeFetch, isE2eeOrigin } from "../../lib/e2eeFetch";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -107,10 +108,37 @@ export function HtmlRenderWebView(props: {
   const [loaded, setLoaded] = useState(false);
   const [overflow, setOverflow] = useState(NO_OVERFLOW);
   const [preview, setPreview] = useState<FilePreviewSource | null>(null);
+  const isE2ee = isE2eeOrigin(props.uri);
+  const [e2eeHtml, setE2eeHtml] = useState<{ readonly uri: string; readonly html: string } | null>(
+    null,
+  );
   const webView = useRef<WebView<object>>(null);
   const crashes = useRef(0);
   const shownTheme = useRef<HtmlRenderTheme | null>(null);
-  const source = { uri: props.uri + htmlRenderThemeFragment(initialTheme) };
+  const onLoadError = useEffectEvent(() => props.onLoadError?.());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches and decrypts E2EE HTML content for the WebView
+  useEffect(() => {
+    if (!isE2ee) return;
+    const controller = new AbortController();
+    void (async () => {
+      const response = await e2eeFetch(props.uri, { signal: controller.signal });
+      if (!response.ok) throw new Error(`HTML render fetch failed (${response.status}).`);
+      const html = await response.text();
+      if (!controller.signal.aborted) {
+        setE2eeHtml({ uri: props.uri, html });
+      }
+    })().catch(() => {
+      if (!controller.signal.aborted) onLoadError();
+    });
+    return () => controller.abort();
+  }, [isE2ee, props.uri]);
+  const baseUrl = props.uri + htmlRenderThemeFragment(initialTheme);
+  const resolvedHtml = isE2ee && e2eeHtml?.uri === props.uri ? e2eeHtml.html : null;
+  const source = isE2ee
+    ? resolvedHtml === null
+      ? null
+      : { html: resolvedHtml, baseUrl }
+    : { uri: baseUrl };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- posts theme changes into the already loaded WebView
   useEffect(() => {
     if (shownTheme.current === null || shownTheme.current === theme) return;
@@ -141,56 +169,59 @@ export function HtmlRenderWebView(props: {
             }
       }
     >
-      <WebView<object>
-        key={generation}
-        ref={webView}
-        source={source}
-        accessibilityLabel={props.title}
-        style={{ flex: 1, backgroundColor: "transparent" }}
-        allowsInlineMediaPlayback
-        contentInsetAdjustmentBehavior={props.nested ? "never" : "automatic"}
-        bounces={!props.nested}
-        showsVerticalScrollIndicator={!props.nested}
-        showsHorizontalScrollIndicator={!props.nested}
-        scrollEnabled={scrollable}
-        decelerationRate={webViewDecelerationRate}
-        // Android's patched WebView always keeps horizontal drags. Only pages
-        // with vertical overflow hold vertical drags until they reach an edge.
-        nestedScrollEnabled={props.nested && overflow.y}
-        overScrollMode={props.nested ? "never" : "always"}
-        onShouldStartLoadWithRequest={(request) =>
-          request.isTopFrame === false ||
-          withoutFragment(request.url) === withoutFragment(props.uri)
-        }
-        onOpenWindow={(event) => {
-          const url = event.nativeEvent.targetUrl;
-          if (/^https?:/i.test(url)) void openLink(url);
-        }}
-        onLoadEnd={() => {
-          setLoaded(true);
-          shownTheme.current = theme;
-          if (theme !== initialTheme) postTheme(webView.current, theme);
-        }}
-        onError={props.onLoadError}
-        onHttpError={props.onLoadError}
-        onContentProcessDidTerminate={restart}
-        onRenderProcessGone={restart}
-        injectedJavaScript={
-          props.nested
-            ? OVERFLOW_SCRIPT + HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
-            : HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
-        }
-        onMessage={(event: WebViewMessageEvent) => {
-          const message = parseMessage(event.nativeEvent.data);
-          const image = imagePreviewSource(message);
-          if (image !== null) {
-            setPreview(image);
-            return;
+      {source !== null ? (
+        <WebView<object>
+          key={generation}
+          ref={webView}
+          source={source}
+          accessibilityLabel={props.title}
+          style={{ flex: 1, backgroundColor: "transparent" }}
+          allowsInlineMediaPlayback
+          contentInsetAdjustmentBehavior={props.nested ? "never" : "automatic"}
+          bounces={!props.nested}
+          showsVerticalScrollIndicator={!props.nested}
+          showsHorizontalScrollIndicator={!props.nested}
+          scrollEnabled={scrollable}
+          decelerationRate={webViewDecelerationRate}
+          // Android's patched WebView always keeps horizontal drags. Only pages
+          // with vertical overflow hold vertical drags until they reach an edge.
+          nestedScrollEnabled={props.nested && overflow.y}
+          overScrollMode={props.nested ? "never" : "always"}
+          onShouldStartLoadWithRequest={(request) =>
+            request.isTopFrame === false ||
+            (isE2ee && request.url === "about:blank") ||
+            withoutFragment(request.url) === withoutFragment(props.uri)
           }
-          const next = props.nested ? readOverflowMessage(message) : null;
-          if (next !== null) setOverflow(next);
-        }}
-      />
+          onOpenWindow={(event) => {
+            const url = event.nativeEvent.targetUrl;
+            if (/^https?:/i.test(url)) void openLink(url);
+          }}
+          onLoadEnd={() => {
+            setLoaded(true);
+            shownTheme.current = theme;
+            if (isE2ee || theme !== initialTheme) postTheme(webView.current, theme);
+          }}
+          onError={props.onLoadError}
+          onHttpError={props.onLoadError}
+          onContentProcessDidTerminate={restart}
+          onRenderProcessGone={restart}
+          injectedJavaScript={
+            props.nested
+              ? OVERFLOW_SCRIPT + HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
+              : HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT
+          }
+          onMessage={(event: WebViewMessageEvent) => {
+            const message = parseMessage(event.nativeEvent.data);
+            const image = imagePreviewSource(message);
+            if (image !== null) {
+              setPreview(image);
+              return;
+            }
+            const next = props.nested ? readOverflowMessage(message) : null;
+            if (next !== null) setOverflow(next);
+          }}
+        />
+      ) : null}
       <FilePreviewModal source={preview} onRequestClose={() => setPreview(null)} />
       {loaded ? null : (
         <View pointerEvents="none" className="absolute inset-0 items-center justify-center">

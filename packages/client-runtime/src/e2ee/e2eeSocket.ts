@@ -8,6 +8,7 @@ import {
   utf8ToBytes,
 } from "@t3tools/shared/e2ee/protocol";
 import * as Effect from "effect/Effect";
+import * as Semaphore from "effect/Semaphore";
 import * as Socket from "effect/socket/Socket";
 
 import type { E2eeClientKey } from "./e2eeKeyStore.ts";
@@ -85,6 +86,7 @@ export function withClientE2eeSocket(
       };
     }),
     writer: Effect.map(socket.writer, (writer) => {
+      const writeLock = Semaphore.makeUnsafe(1);
       const sealBytes = Effect.fnUntraced(function* (chunk: string | Uint8Array) {
         const plaintext = typeof chunk === "string" ? utf8ToBytes(chunk) : chunk;
         return yield* Effect.tryPromise({
@@ -94,27 +96,38 @@ export function withClientE2eeSocket(
       });
       const write = Effect.fnUntraced(function* (chunk: string | Uint8Array | Socket.CloseEvent) {
         if (chunk instanceof Socket.CloseEvent) {
-          return yield* writer.write(chunk);
+          return yield* writeLock.withPermits(1)(writer.write(chunk));
         }
-        const sealed = yield* sealBytes(chunk);
-        if (!initSent) {
-          initSent = true;
-          yield* writer.writeAll([initFrame, sealed]);
-          return;
-        }
-        yield* writer.write(sealed);
+        return yield* writeLock.withPermits(1)(
+          Effect.gen(function* () {
+            const sealed = yield* sealBytes(chunk);
+            if (!initSent) {
+              initSent = true;
+              yield* writer.writeAll([initFrame, sealed]);
+              return;
+            }
+            yield* writer.write(sealed);
+          }),
+        );
       });
       const writeAll = Effect.fnUntraced(function* (chunks: ReadonlyArray<string | Uint8Array>) {
         if (chunks.length === 0) return;
-        const frames: Array<Uint8Array> = [];
-        if (!initSent) {
-          initSent = true;
-          frames.push(initFrame);
-        }
-        for (const chunk of chunks) {
-          frames.push(yield* sealBytes(chunk));
-        }
-        yield* writer.writeAll(frames as [Uint8Array, ...Uint8Array[]]);
+        return yield* writeLock.withPermits(1)(
+          Effect.gen(function* () {
+            const frames: Array<Uint8Array> = [];
+            const includeInit = !initSent;
+            if (includeInit) {
+              frames.push(initFrame);
+            }
+            for (const chunk of chunks) {
+              frames.push(yield* sealBytes(chunk));
+            }
+            if (includeInit) {
+              initSent = true;
+            }
+            yield* writer.writeAll(frames as [Uint8Array, ...Uint8Array[]]);
+          }),
+        );
       });
       return { write, writeAll };
     }),

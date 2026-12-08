@@ -34,7 +34,9 @@ import { PdfPreview } from "../../components/PdfPreview";
 import { m } from "../../i18n/messages";
 import { downloadAndShareAttachment } from "../../lib/attachmentDownload";
 import { removeDocumentPickerCacheFiles } from "../../lib/composerImages";
+import { e2eeFetch, isE2eeOrigin } from "../../lib/e2eeFetch";
 import { beginForegroundHandoff } from "../../lib/foreground-handoff";
+import { uuidv4 } from "../../lib/uuid";
 import { usePreviewStreamAccess } from "../../state/preview";
 import { previewPromptText } from "./previewPromptText";
 
@@ -72,8 +74,45 @@ type NativeStreamBridge = {
   readonly pdfUri?: string | null;
 };
 
+async function encodeMultipartFiles(
+  assets: ReadonlyArray<{
+    readonly uri: string;
+    readonly name: string;
+    readonly mimeType?: string;
+  }>,
+): Promise<{ readonly boundary: string; readonly body: ArrayBuffer }> {
+  const { File } = await import("expo-file-system");
+  const boundary = `----T3E2eeUpload${uuidv4().replace(/-/g, "")}`;
+  const encoder = new TextEncoder();
+  const chunks: Array<Uint8Array> = [];
+  for (const asset of assets) {
+    const safeName = asset.name.replace(/["\r\n]/g, "_");
+    const contentType = asset.mimeType ?? "application/octet-stream";
+    chunks.push(
+      encoder.encode(
+        `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${safeName}"\r\nContent-Type: ${contentType}\r\n\r\n`,
+      ),
+    );
+    chunks.push(new Uint8Array(await new File(asset.uri).arrayBuffer()));
+    chunks.push(encoder.encode("\r\n"));
+  }
+  chunks.push(encoder.encode(`--${boundary}--\r\n`));
+  const total = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);
+  const body = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { boundary, body: body.buffer };
+}
+
 async function sendFilesToPage(chooser: PreviewStreamFileChooser, pick: boolean) {
-  const body = new FormData();
+  const pickedAssets: Array<{
+    readonly uri: string;
+    readonly name: string;
+    readonly mimeType?: string;
+  }> = [];
   const stagedUris: string[] = [];
   if (pick) {
     const { getDocumentAsync } = await import("expo-document-picker");
@@ -86,19 +125,38 @@ async function sendFilesToPage(chooser: PreviewStreamFileChooser, pick: boolean)
     }
     for (const asset of result.canceled ? [] : result.assets) {
       stagedUris.push(asset.uri);
-      body.append("file", {
+      pickedAssets.push({
         uri: asset.uri,
         name: asset.name,
-        type: asset.mimeType ?? "application/octet-stream",
-      } as unknown as Blob);
+        ...(asset.mimeType ? { mimeType: asset.mimeType } : {}),
+      });
     }
   }
   try {
-    const response = await fetch(chooser.uploadUrl, {
-      method: "POST",
-      body,
-      credentials: chooser.credentials ? "include" : "omit",
-    });
+    let response: Response;
+    if (isE2eeOrigin(chooser.uploadUrl)) {
+      const { boundary, body } = await encodeMultipartFiles(pickedAssets);
+      response = await e2eeFetch(chooser.uploadUrl, {
+        method: "POST",
+        headers: { "Content-Type": `multipart/form-data; boundary=${boundary}` },
+        body,
+        credentials: chooser.credentials ? "include" : "omit",
+      });
+    } else {
+      const body = new FormData();
+      for (const asset of pickedAssets) {
+        body.append("file", {
+          uri: asset.uri,
+          name: asset.name,
+          type: asset.mimeType ?? "application/octet-stream",
+        } as unknown as Blob);
+      }
+      response = await fetch(chooser.uploadUrl, {
+        method: "POST",
+        body,
+        credentials: chooser.credentials ? "include" : "omit",
+      });
+    }
     if (!response.ok) throw new Error((await response.text()) || m(msg("The upload was refused.")));
   } finally {
     await removeDocumentPickerCacheFiles(stagedUris);

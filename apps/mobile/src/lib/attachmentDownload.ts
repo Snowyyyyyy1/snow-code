@@ -4,6 +4,7 @@ import type { SharingOptions } from "expo-sharing";
 import { msg } from "gt-react-native";
 
 import { m } from "../i18n/messages";
+import { e2eeFetch, isE2eeOrigin } from "./e2eeFetch";
 import { beginForegroundHandoff } from "./foreground-handoff";
 import { uuidv4 } from "./uuid";
 
@@ -188,6 +189,25 @@ export function nativeViewerErrorMessage(cause: unknown): string {
     : m(msg("The file could not be opened. Check the connection and try again."));
 }
 
+async function downloadUrlToFile(
+  url: string,
+  file: InstanceType<typeof import("expo-file-system").File>,
+  signal: AbortSignal,
+): Promise<void> {
+  if (isE2eeOrigin(url)) {
+    const response = await e2eeFetch(url, { signal });
+    if (!response.ok) {
+      throw new Error(`Attachment download failed (${response.status}).`);
+    }
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    file.create();
+    await file.write(bytes);
+    return;
+  }
+  const { File } = await import("expo-file-system");
+  await File.downloadFileAsync(url, file, { signal });
+}
+
 export async function openAttachmentInViewer(input: {
   readonly uri: string;
   readonly attachment: AttachmentFileMetadata;
@@ -201,7 +221,7 @@ export async function openAttachmentInViewer(input: {
     if (/^(file|content):/.test(input.uri)) {
       await new File(input.uri).copy(cached.file);
     } else {
-      await File.downloadFileAsync(input.uri, cached.file, { signal: input.signal });
+      await downloadUrlToFile(input.uri, cached.file, input.signal);
     }
     if (input.signal.aborted) return;
     const endHandoff = beginForegroundHandoff();
@@ -229,7 +249,6 @@ export async function downloadAttachmentForPreview(input: {
   readonly allowInlineImage?: boolean;
 }): Promise<AttachmentPreviewFile | null> {
   if (input.signal.aborted) return null;
-  const { File } = await import("expo-file-system");
   const cached = await createCachedAttachmentFile(input.attachment);
   try {
     if (input.signal.aborted) {
@@ -254,7 +273,7 @@ export async function downloadAttachmentForPreview(input: {
         await cached.file.write(Uint8Array.from(bytes));
       }
     } else {
-      await File.downloadFileAsync(input.url, cached.file, { signal: input.signal });
+      await downloadUrlToFile(input.url, cached.file, input.signal);
     }
     if (input.signal.aborted) {
       cached.preview.dispose();

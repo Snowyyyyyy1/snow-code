@@ -156,12 +156,26 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
     }
     yield* trustHostKey(profile.httpBaseUrl, profile.hostKeyPin);
     let e2ee: PreparedConnection["e2ee"];
-    if (profile.e2ee !== undefined && Option.isSome(e2eeKeyStore)) {
-      const storedKey = yield* e2eeKeyStore.value.get(target.environmentId);
-      if (Option.isSome(storedKey)) {
-        yield* e2eeKeyStore.value.bindOrigin(profile.httpBaseUrl, target.environmentId);
-        e2ee = { key: storedKey.value, aead: e2eeKeyStore.value.aead };
+    if (profile.e2ee !== undefined) {
+      if (Option.isNone(e2eeKeyStore)) {
+        return yield* new ConnectionBlockedError({
+          reason: "authentication",
+          hop: "device",
+          detail:
+            "This connection requires end-to-end encryption, but the device key store is unavailable. Pair this device again.",
+        });
       }
+      const storedKey = yield* e2eeKeyStore.value.get(target.environmentId);
+      if (Option.isNone(storedKey)) {
+        return yield* new ConnectionBlockedError({
+          reason: "authentication",
+          hop: "device",
+          detail:
+            "End-to-end encryption key is missing for this environment. Pair this device again.",
+        });
+      }
+      yield* e2eeKeyStore.value.bindOrigin(profile.httpBaseUrl, target.environmentId);
+      e2ee = { key: storedKey.value, aead: e2eeKeyStore.value.aead };
     }
     if (profile.authorization === "t3-connect") {
       const authorized = yield* remote.authorizeDpop({

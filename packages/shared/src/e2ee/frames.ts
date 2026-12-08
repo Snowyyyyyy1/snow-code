@@ -206,6 +206,8 @@ export const openWsFrame = async (input: {
 export class E2eeWsChannel {
   private sendSeq = 0n;
   private recvSeq = 0n;
+  private sealQueue: Promise<void> = Promise.resolve();
+  private openQueue: Promise<void> = Promise.resolve();
   private readonly sendKey: Uint8Array;
   private readonly recvKey: Uint8Array;
   private readonly sendDirection: E2eeDirection;
@@ -235,33 +237,44 @@ export class E2eeWsChannel {
     this.aead = input.aead ?? webCryptoAead;
   }
 
-  async seal(
-    plaintext: Uint8Array,
-    options?: { readonly compressed?: boolean },
-  ): Promise<Uint8Array> {
-    const seq = this.sendSeq;
-    this.sendSeq += 1n;
-    return sealWsFrame({
-      key: this.sendKey,
-      direction: this.sendDirection,
-      seq,
-      connIdHash: this.connIdHash,
-      plaintext,
-      ...(options?.compressed ? { compressed: true } : {}),
-      aead: this.aead,
+  seal(plaintext: Uint8Array, options?: { readonly compressed?: boolean }): Promise<Uint8Array> {
+    const run = this.sealQueue.then(async () => {
+      const seq = this.sendSeq;
+      this.sendSeq += 1n;
+      return sealWsFrame({
+        key: this.sendKey,
+        direction: this.sendDirection,
+        seq,
+        connIdHash: this.connIdHash,
+        plaintext,
+        ...(options?.compressed ? { compressed: true } : {}),
+        aead: this.aead,
+      });
     });
+    this.sealQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
   }
 
-  async open(frame: Uint8Array): Promise<OpenedWsFrame> {
-    const opened = await openWsFrame({
-      key: this.recvKey,
-      expectedDirection: this.recvDirection,
-      expectedSeq: this.recvSeq,
-      connIdHash: this.connIdHash,
-      frame,
-      aead: this.aead,
+  open(frame: Uint8Array): Promise<OpenedWsFrame> {
+    const run = this.openQueue.then(async () => {
+      const opened = await openWsFrame({
+        key: this.recvKey,
+        expectedDirection: this.recvDirection,
+        expectedSeq: this.recvSeq,
+        connIdHash: this.connIdHash,
+        frame,
+        aead: this.aead,
+      });
+      this.recvSeq += 1n;
+      return opened;
     });
-    this.recvSeq += 1n;
-    return opened;
+    this.openQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
   }
 }

@@ -44,6 +44,7 @@ import {
   writeGeneratedAttachmentFile,
 } from "../../lib/attachmentDownload";
 import { attachmentDocumentPresentation } from "../../lib/attachmentDocumentPresentation";
+import { e2eeFetch, isE2eeOrigin } from "../../lib/e2eeFetch";
 import {
   createComposerFileAttachment,
   removePersistedComposerAttachmentFile,
@@ -229,7 +230,9 @@ function useZipArchive(input: {
         return openArchive(await file.arrayBuffer(), abort.signal);
       }
       downloadUrl = (await refresh()) ?? uri;
-      const response = await fetch(downloadUrl, { signal: abort.signal });
+      const response = await (isE2eeOrigin(downloadUrl) ? e2eeFetch : fetch)(downloadUrl, {
+        signal: abort.signal,
+      });
       const headerSize = filePreviewResponseSize(response);
       if (response.status === 413 || (headerSize ?? 0) > limit) {
         void response.body?.cancel().catch(() => undefined);
@@ -241,18 +244,24 @@ function useZipArchive(input: {
           },
         });
       }
-      if (!response.ok || !response.body) throw new ZipFailureError({ failure: NETWORK });
-      const bytes = await readArchiveBody(response.body, limit, (receivedBytes) =>
-        setState({
-          status: "loading",
-          receivedBytes,
-          timeLeft: zipDownloadTimeLeft({
+      if (!response.ok) throw new ZipFailureError({ failure: NETWORK });
+      let bytes: ArrayBuffer;
+      if (response.body) {
+        bytes = await readArchiveBody(response.body, limit, (receivedBytes) =>
+          setState({
+            status: "loading",
             receivedBytes,
-            totalBytes: sizeBytes,
-            elapsedMs: Date.now() - startedAt,
+            timeLeft: zipDownloadTimeLeft({
+              receivedBytes,
+              totalBytes: sizeBytes,
+              elapsedMs: Date.now() - startedAt,
+            }),
           }),
-        }),
-      );
+        );
+      } else {
+        bytes = await response.arrayBuffer();
+        if (bytes.byteLength > limit) throw new ZipFailureError({ failure: TOO_LARGE });
+      }
       abort.signal.throwIfAborted();
       return openArchive(bytes, abort.signal);
     })()
@@ -264,7 +273,11 @@ function useZipArchive(input: {
         const failure = isZipFailureError(cause) ? cause.failure : NETWORK;
         setState({ status: "failed", failure });
         if (failure.canLoadAnyway && failure.sizeBytes === undefined) {
-          void readFilePreviewSize(downloadUrl, abort.signal, fetch).then((size) => {
+          void readFilePreviewSize(
+            downloadUrl,
+            abort.signal,
+            isE2eeOrigin(downloadUrl) ? e2eeFetch : fetch,
+          ).then((size) => {
             if (!abort.signal.aborted && size !== undefined)
               setState({ status: "failed", failure: { ...failure, sizeBytes: size } });
           });
