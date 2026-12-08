@@ -167,6 +167,7 @@ function toAggregateRow(state: PushGatewayLiveActivityThreadState): LiveActivity
   return {
     environmentId: state.environmentId,
     threadId: state.threadId,
+    ...(state.botId === undefined ? {} : { botId: state.botId }),
     projectTitle: truncateText(state.projectTitle, MAX_SUMMARY_TEXT_LENGTH),
     threadTitle: truncateText(state.threadTitle, MAX_SUMMARY_TEXT_LENGTH),
     modelTitle: truncateText(state.modelTitle, MAX_SUMMARY_TEXT_LENGTH),

@@ -93,6 +93,7 @@ function toGatewayThreadState(state: RelayAgentActivityState): PushGatewayLiveAc
   return {
     environmentId: state.environmentId,
     threadId: state.threadId,
+    ...(state.botId === undefined ? {} : { botId: state.botId }),
     projectTitle: state.projectTitle,
     threadTitle: state.threadTitle,
     modelTitle: state.modelTitle,
@@ -107,6 +108,7 @@ function liveActivityStateSignature(state: RelayAgentActivityState | null): stri
   if (state === null) return "null";
   return JSON.stringify({
     environmentId: state.environmentId,
+    botId: state.botId ?? null,
     projectTitle: state.projectTitle,
     threadTitle: state.threadTitle,
     modelTitle: state.modelTitle,

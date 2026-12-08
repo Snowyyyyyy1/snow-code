@@ -335,7 +335,7 @@ const waitingApprovalId = (thread: AgentAwarenessThread | null) =>
 
 const NO_PROJECT_TITLE = "No project";
 
-type AwarenessBot = Pick<Bot, "displayName" | "avatar" | "mainThreadId">;
+type AwarenessBot = Pick<Bot, "id" | "displayName" | "avatar" | "mainThreadId">;
 
 function formatAwarenessProjectTitle(input: {
   readonly thread: Pick<AgentAwarenessThread, "id">;
@@ -347,8 +347,7 @@ function formatAwarenessProjectTitle(input: {
     return input.project.title;
   }
   if (input.thread.id === bot.mainThreadId) {
-    const emoji = bot.avatar.kind === "emoji" ? bot.avatar.emoji.trim() : "";
-    return emoji ? `${emoji} ${bot.displayName}` : bot.displayName;
+    return bot.displayName;
   }
   const projectTitle = input.project.title.trim();
   if (projectTitle && projectTitle !== NO_PROJECT_TITLE) {
@@ -388,6 +387,7 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
   }
   const awarenessInput = {
     environmentId: input.environmentId,
+    ...(input.bot === null ? {} : { botId: input.bot.id }),
     project: {
       title: formatAwarenessProjectTitle({
         thread: input.thread.value,

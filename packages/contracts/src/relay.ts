@@ -134,6 +134,7 @@ export type RelayDeviceUnregistrationParams = typeof RelayDeviceUnregistrationPa
 export const RelayAgentActivityState = Schema.Struct({
   environmentId: EnvironmentId,
   threadId: ThreadId,
+  botId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
   projectTitle: TrimmedNonEmptyString,
   threadTitle: TrimmedNonEmptyString,
   phase: RelayAgentAwarenessPhase,
@@ -148,6 +149,7 @@ export type RelayAgentActivityState = typeof RelayAgentActivityState.Type;
 export const RelayAgentActivityAggregateRow = Schema.Struct({
   environmentId: EnvironmentId,
   threadId: ThreadId,
+  botId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
   projectTitle: TrimmedNonEmptyString,
   threadTitle: TrimmedNonEmptyString,
   modelTitle: TrimmedNonEmptyString,

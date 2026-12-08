@@ -10,8 +10,8 @@ struct AgentActivityLiveActivity: Widget {
       let model = AgentActivityLiveModel(context: context)
       return DynamicIsland {
         DynamicIslandExpandedRegion(.leading) {
-          HStack(spacing: 5) {
-            T3MarkLogo(height: 15, color: model.tint(for: .dark, monochrome: false))
+          HStack(spacing: 6) {
+            T3MarkLogo(height: 18, color: model.tint(for: .dark, monochrome: false))
             Text(model.allDone || context.isStale ? model.activeLabel : "\(model.activeCount)")
               .font(.system(size: 13, weight: .bold))
               .foregroundStyle(model.tint(for: .dark, monochrome: false))
@@ -35,7 +35,7 @@ struct AgentActivityLiveActivity: Widget {
           .widgetURL(model.deepLinkURL)
         }
       } compactLeading: {
-        T3MarkLogo(height: 14, color: model.tint(for: .dark, monochrome: false))
+        T3MarkLogo(height: 17, color: model.tint(for: .dark, monochrome: false))
           .widgetURL(model.deepLinkURL)
       } compactTrailing: {
         if model.showCompactGlyph {
@@ -65,7 +65,7 @@ struct AgentActivityLiveActivity: Widget {
             )
             .widgetURL(model.deepLinkURL)
         } else {
-          T3MarkLogo(height: 13, color: model.tint(for: .dark, monochrome: false))
+          T3MarkLogo(height: 15, color: model.tint(for: .dark, monochrome: false))
             .widgetURL(model.deepLinkURL)
         }
       }
@@ -264,7 +264,7 @@ private struct AgentActivityMediumBanner: View {
     VStack(alignment: .leading, spacing: 6) {
       ZStack {
         HStack(spacing: 0) {
-          T3MarkLogo(height: 13, color: .primary)
+          T3MarkLogo(height: 16, color: .primary)
           Spacer(minLength: 0)
         }
         HStack(spacing: 6) {
@@ -313,7 +313,7 @@ private struct AgentActivitySmallBanner: View {
     )
     VStack(alignment: .leading, spacing: 5) {
       HStack(spacing: 7) {
-        T3MarkLogo(height: 14, color: .primary)
+        T3MarkLogo(height: 16, color: .primary)
         Text(model.attentionRows.isEmpty ? model.activeLabel : model.summary)
           .font(.system(size: 13, weight: .bold))
           .foregroundStyle(headerColor)
@@ -354,6 +354,12 @@ private struct AgentActivityCompactRow: View {
 
   var body: some View {
     HStack(spacing: 7) {
+      if let avatar = WidgetAppGroup.botAvatarImage(for: row.botId) {
+        Image(uiImage: avatar)
+          .resizable()
+          .aspectRatio(contentMode: .fit)
+          .frame(width: 20, height: 20)
+      }
       Text(row.threadTitle)
         .font(.system(size: 13, weight: .semibold))
         .foregroundStyle(.primary)

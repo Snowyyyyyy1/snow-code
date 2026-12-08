@@ -45,6 +45,7 @@ export type PushGatewayLiveActivityDeviceResult = typeof PushGatewayLiveActivity
 export const PushGatewayLiveActivityThreadState = Schema.Struct({
   environmentId: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
   threadId: TrimmedNonEmptyString.check(Schema.isMaxLength(500)),
+  botId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
   projectTitle: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
   threadTitle: TrimmedNonEmptyString.check(Schema.isMaxLength(500)),
   modelTitle: Schema.String.check(Schema.isMaxLength(200)),

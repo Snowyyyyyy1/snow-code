@@ -80,6 +80,7 @@ export type ApnsAlertRequest = ApnsRequest;
 export interface LiveActivityAggregateRow {
   readonly environmentId: string;
   readonly threadId: string;
+  readonly botId?: string;
   readonly projectTitle: string;
   readonly threadTitle: string;
   readonly modelTitle: string;

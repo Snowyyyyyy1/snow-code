@@ -68,7 +68,7 @@ index 4c474bb2730376c8e182159c096a6031da4864de..f4e2464de5fe0583cd0e893ee4639648
      /**
       * A Boolean value that indicates whether the display or environment currently requires reduced luminance.
       *
-@@ -98,6 +104,10 @@ export type LiveActivityEnvironment = {
+@@ -98,6 +104,12 @@ export type LiveActivityEnvironment = {
       * @platform ios
       */
      colorScheme: 'light' | 'dark';
@@ -76,6 +76,8 @@ index 4c474bb2730376c8e182159c096a6031da4864de..f4e2464de5fe0583cd0e893ee4639648
 +    widgetRenderingMode?: WidgetRenderingMode;
 +    /** Whether the presentation OS supports Liquid Glass. @platform iOS 26+ */
 +    isLiquidGlassAvailable?: boolean;
++    /** File URLs of cached bot avatar PNGs inside the shared App Group directory, keyed by botId. */
++    botAvatarUris?: Record<string, string>;
      /**
       * Whether the activity is displayed in a context with reduced luminance.
       * @platform iOS 16+
@@ -119,7 +121,7 @@ diff --git a/ios/Widgets/Utils.swift b/ios/Widgets/Utils.swift
 index 76b2199c2d3f879463fed5d2bd49038b0428a2e7..6cb52c3de4ad9696bc0c51ad62401cce96f405e7 100644
 --- a/ios/Widgets/Utils.swift
 +++ b/ios/Widgets/Utils.swift
-@@ -125,6 +125,10 @@ func getLiveActivityEnvironment(for environment: EnvironmentValues, in context:
+@@ -125,6 +125,32 @@ func getLiveActivityEnvironment(for environment: EnvironmentValues, in context:
      "isStale": context.isStale
    ]
  
@@ -127,6 +129,28 @@ index 76b2199c2d3f879463fed5d2bd49038b0428a2e7..6cb52c3de4ad9696bc0c51ad62401cce
 +    env["isLiquidGlassAvailable"] = true
 +  }
 +  env["widgetRenderingMode"] = environment.widgetRenderingMode.description
++  if let appGroupIdentifier = WidgetsStorage.appGroupIdentifier,
++     let containerUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier) {
++    let avatarsDir = containerUrl
++      .appendingPathComponent("ExpoWidgets", isDirectory: true)
++      .appendingPathComponent("bot-avatars", isDirectory: true)
++    if let urls = try? FileManager.default.contentsOfDirectory(
++      at: avatarsDir,
++      includingPropertiesForKeys: nil,
++      options: [.skipsHiddenFiles]
++    ) {
++      var botAvatarUris: [String: String] = [:]
++      for url in urls where url.pathExtension.lowercased() == "png" {
++        let key = url.deletingPathExtension().lastPathComponent
++        if !key.isEmpty {
++          botAvatarUris[key] = url.absoluteString
++        }
++      }
++      if !botAvatarUris.isEmpty {
++        env["botAvatarUris"] = botAvatarUris
++      }
++    }
++  }
    if #available(iOS 18.0, *) {
      env["isActivityUpdateReduced"] = environment.isActivityUpdateReduced
      env["activityFamily"] = "\(environment.activityFamily)"
@@ -293,7 +317,7 @@ index 690d0695c726dd4f260ba3aeb4edb82b9a72cd39..dc700b6f9320406ae567da5f25f88358
    /**
     * A Boolean value that indicates whether the display or environment currently requires reduced luminance.
     *
-@@ -112,6 +118,10 @@ export type LiveActivityEnvironment = {
+@@ -112,6 +118,12 @@ export type LiveActivityEnvironment = {
     * @platform ios
     */
    colorScheme: 'light' | 'dark';
@@ -301,6 +325,8 @@ index 690d0695c726dd4f260ba3aeb4edb82b9a72cd39..dc700b6f9320406ae567da5f25f88358
 +  widgetRenderingMode?: WidgetRenderingMode;
 +  /** Whether the presentation OS supports Liquid Glass. @platform iOS 26+ */
 +  isLiquidGlassAvailable?: boolean;
++  /** File URLs of cached bot avatar PNGs inside the shared App Group directory, keyed by botId. */
++  botAvatarUris?: Record<string, string>;
    /**
     * Whether the activity is displayed in a context with reduced luminance.
     * @platform iOS 16+

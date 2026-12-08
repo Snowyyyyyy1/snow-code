@@ -470,4 +470,28 @@ describe("push gateway live activities", () => {
     expect(gateway.sent).toHaveLength(3);
     expect(parseLiveActivityProps(gateway.sent[2]?.request).event).toBe("start");
   });
+
+  it("forwards optional botId into Live Activity aggregate rows", async () => {
+    const gateway = await startGateway(() => ({ status: 200, reason: null }));
+    await gateway.postPath(PUSH_GATEWAY_LIVE_ACTIVITY_DEVICES_PATH, MBP_TOKEN, {
+      deviceId: "iphone-bot",
+      bundleId: "moe.snw.snowcode",
+      apsEnvironment: "sandbox",
+      enabled: true,
+      pushToStartToken: PUSH_TO_START_TOKEN,
+    });
+    await gateway.postPath(PUSH_GATEWAY_LIVE_ACTIVITY_STATE_PATH, MBP_TOKEN, {
+      environmentId: "env-mbp",
+      threadId: "thread-bot",
+      state: threadState({
+        threadId: "thread-bot",
+        botId: "00000000-0000-4000-8000-000000000001",
+        projectTitle: "Lumi",
+        phase: "running",
+      }),
+    });
+    const delivered = parseLiveActivityProps(gateway.sent[0]?.request);
+    expect(delivered.props?.activities[0]?.botId).toBe("00000000-0000-4000-8000-000000000001");
+    expect(delivered.props?.activities[0]?.projectTitle).toBe("Lumi");
+  });
 });
