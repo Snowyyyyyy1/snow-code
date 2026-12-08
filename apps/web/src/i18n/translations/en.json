@@ -1730,6 +1730,26 @@
       }
     ]
   ],
+  "84b62d969ad8102a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Used computer controls ", ["count"], " time"],
+        "other": ["Used computer controls ", ["count"], " times"]
+      }
+    ]
+  ],
+  "3367ba3a1439e17b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to use computer controls ", ["count"], " time"],
+        "other": ["Tried to use computer controls ", ["count"], " times"]
+      }
+    ]
+  ],
   "44ffe89f0d8b4186": [
     [
       "count",
@@ -5688,6 +5708,8 @@
   "e302d19ce54a659b": "Open a device in the Device panel",
   "23556f5bd5185c9e": "Take a screenshot of the device",
   "0cc9f1ce3cd262ed": "Close a device",
+  "4539a9a7c5359287": "List computer use tools",
+  "acad7825886d02b0": "Use desktop computer controls",
   "db33e42cde6e999b": "Run a scheduled task",
   "98523561eba124b7": "Manage queued messages",
   "d2979ed0d123c217": "Handle pending questions",
@@ -17362,6 +17384,8 @@
   "d157682b994030ef": "Responsive",
   "9f35421f6edb658c": "Your default browser",
   "351355c7f6227ad5": "Custom",
+  "f6000f71c73b475d": "Always",
+  "30744965b7824336": "Off",
   "daf626d7e9b8f321": "Tab size for you and agents. Fill fits the panel; other sizes show the device toolbar.",
   "5a4923b4bc6f78a1": "Reset default browser viewport to default",
   "4af5c9dc0ff277e5": "Default browser viewport",
@@ -17423,6 +17447,25 @@
   "973682dea38b30bc": "Open Privacy & Security → Full Disk Access manually.",
   "6ab3d09cfcebe160": "Browsing",
   "b67fe984ae0fbbf8": "Recordings",
+  "9ba1de58c13047f6": "Connect to an environment to inspect local Cua Driver availability.",
+  "9d845dd1d35bbf2d": "cua-driver was not detected on this host. Install CuaDriver.app or add cua-driver to PATH.",
+  "1822121adda85174": "cua-driver detected on this host.",
+  "a8ea2a4feb08fe8a": "Allow agents in this project to drive local desktop apps via Cua Driver in background no-focus mode. Applies when the agent session next starts.",
+  "440feaacc9418074": "Allow agents to drive local desktop apps via Cua Driver in background no-focus mode when cua-driver is installed. Projects can override it.",
+  "db1e08461795dfad": "Reset agent computer use to default",
+  "e76ec9375e6d5841": "Agent computer use",
+  "a76bde096c2c03f5": "Background no-focus mode runs by default without adding a display. On demand creates a virtual display only for isolated GUI tests or when asked, and removes it when done.",
+  "d19b0e1397b54251": "Reset virtual display mode to default",
+  "f5725d0be15a36f1": "Virtual display mode",
+  "aebc54bee4a0dd62": "Local Cua Driver",
+  "2389b59a41f0e0ba": ["Installed v", ["version"]],
+  "693ea2b78c273b2a": "Installed",
+  "cfafd884b573c6d9": "Daemon running",
+  "972a93b134c2a49a": "Daemon stopped",
+  "c33b3758e15affdc": "Accessibility granted",
+  "162e2bb21ab61019": "Accessibility off",
+  "9bb1526f0cab0a89": "Screen Recording granted",
+  "bb262089a7e30594": "Screen Recording off",
   "fedb5397301d3392": "Fill panel",
   "2fdc83ad8b55eb11": "Responsive",
   "cf05007f2ba8ad42": "Rotate",
@@ -17613,7 +17656,6 @@
   "fdcca0534c6be5cc": "Condition",
   "4ca899fc9f087a9e": "Group",
   "a8719ef28bc70f35": "When",
-  "f6000f71c73b475d": "Always",
   "43f352fb68f0096a": "When expression",
   "9ccdc3db777ed5db": ["Edit shortcut for ", ["command"], ": ", ["shortcut"]],
   "5cc061b32f25fe0a": "Unassigned",
@@ -20474,7 +20516,6 @@
   "a086e2c3cf2cb8b4": "Keep this project's worktrees until you delete them manually.",
   "aefb897336d83a00": "Use these rules for this project.",
   "4b79ca149209a529": "Use each machine's worktree cleanup settings.",
-  "30744965b7824336": "Off",
   "7d8ffe2859155d11": "Custom",
   "152b32038c047f5d": "Delete worktrees with deleted threads",
   "b56e53355a6f79d5": "Remove unused worktrees when active or archived threads are deleted. Worktrees with local changes are kept.",
@@ -21584,6 +21625,9 @@
   "81aca3de1b2118ca": "device hosts ssh remote mac mini identity key connection eas expo cloud simlock pool gateway local simulators",
   "13af20be1cca2a7e": "Agents can use devices",
   "6acc981c55b72099": "allow simulator emulator ios android drive tools sessions",
+  "29505eb9e7e1d5d7": "Agents can control desktop apps",
+  "fd56a29eb9028bac": "cua driver computer use desktop gui background automation",
+  "f46ef40d895f385e": "cua agent_display virtual screen monitor on demand always off",
   "d619bbb1d51bb16b": "Use devices",
   "3b5beae9541e613b": "device hub simulator emulator ios android install start version",
   "1b2f5a8deec6762f": "simulator support xcode android studio sdk avd runtime",

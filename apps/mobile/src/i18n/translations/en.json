@@ -6309,6 +6309,26 @@
       }
     ]
   ],
+  "84b62d969ad8102a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Used computer controls ", ["count"], " time"],
+        "other": ["Used computer controls ", ["count"], " times"]
+      }
+    ]
+  ],
+  "3367ba3a1439e17b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to use computer controls ", ["count"], " time"],
+        "other": ["Tried to use computer controls ", ["count"], " times"]
+      }
+    ]
+  ],
   "44ffe89f0d8b4186": [
     [
       "count",
@@ -10207,6 +10227,8 @@
   "e302d19ce54a659b": "Open a device in the Device panel",
   "23556f5bd5185c9e": "Take a screenshot of the device",
   "0cc9f1ce3cd262ed": "Close a device",
+  "4539a9a7c5359287": "List computer use tools",
+  "acad7825886d02b0": "Use desktop computer controls",
   "db33e42cde6e999b": "Run a scheduled task",
   "98523561eba124b7": "Manage queued messages",
   "d2979ed0d123c217": "Handle pending questions",

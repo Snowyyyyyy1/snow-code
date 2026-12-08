@@ -1755,6 +1755,26 @@
       }
     ]
   ],
+  "84b62d969ad8102a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Använde datorkontroller ", ["count"], " gång"],
+        "other": ["Använde datorkontroller ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "3367ba3a1439e17b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte använda datorkontroller ", ["count"], " gång"],
+        "other": ["Försökte använda datorkontroller ", ["count"], " gånger"]
+      }
+    ]
+  ],
   "44ffe89f0d8b4186": [
     [
       "count",
@@ -5752,6 +5772,8 @@
   "e302d19ce54a659b": "Öppna en enhet i enhetspanelen",
   "23556f5bd5185c9e": "Ta en skärmbild av enheten",
   "0cc9f1ce3cd262ed": "Stäng en enhet",
+  "4539a9a7c5359287": "Lista verktyg för datorstyrning",
+  "acad7825886d02b0": "Använd skrivbordsstyrning",
   "db33e42cde6e999b": "Kör en schemalagd uppgift",
   "98523561eba124b7": "Hantera köade meddelanden",
   "d2979ed0d123c217": "Hantera väntande frågor",
@@ -17480,6 +17502,8 @@
   "d157682b994030ef": "Responsiv",
   "9f35421f6edb658c": "Din standardwebbläsare",
   "351355c7f6227ad5": "Anpassad",
+  "f6000f71c73b475d": "Alltid",
+  "30744965b7824336": "Av",
   "daf626d7e9b8f321": "Flikstorlek för dig och agenter. Fyll anpassas till panelen; andra storlekar visar enhetsverktygsfältet.",
   "5a4923b4bc6f78a1": "Återställ webbläsarens standardvisningsområde till standard",
   "4af5c9dc0ff277e5": "Standardvisningsyta för webbläsaren",
@@ -17541,6 +17565,25 @@
   "973682dea38b30bc": "Öppna Integritet och säkerhet → Full skivåtkomst manuellt.",
   "6ab3d09cfcebe160": "Surfning",
   "b67fe984ae0fbbf8": "Inspelningar",
+  "9ba1de58c13047f6": "Anslut till en miljö för att kontrollera lokal Cua Driver-status.",
+  "9d845dd1d35bbf2d": "cua-driver hittades inte på denna värd. Installera CuaDriver.app eller lägg till cua-driver i PATH.",
+  "1822121adda85174": "cua-driver hittades på denna värd.",
+  "a8ea2a4feb08fe8a": "Låt agenter i detta projekt styra lokala skrivbordsappar via Cua Driver i bakgrunden utan att stjäla fokus. Gäller från nästa agentsession.",
+  "440feaacc9418074": "Låt agenter styra lokala skrivbordsappar via Cua Driver i bakgrunden utan att stjäla fokus när cua-driver är installerat. Projekt kan åsidosätta detta.",
+  "db1e08461795dfad": "Återställ agentens datorstyrning till standard",
+  "e76ec9375e6d5841": "Datorstyrning för agenter",
+  "a76bde096c2c03f5": "Bakgrundsläge utan fokus körs som standard utan extra skärm. Vid behov skapar en virtuell skärm endast för isolerade GUI-tester eller på begäran och tar bort den efteråt.",
+  "d19b0e1397b54251": "Återställ virtuellt skärmläge till standard",
+  "f5725d0be15a36f1": "Virtuellt skärmläge",
+  "aebc54bee4a0dd62": "Lokal Cua Driver",
+  "2389b59a41f0e0ba": ["Installerad v", ["version"]],
+  "693ea2b78c273b2a": "Installerad",
+  "cfafd884b573c6d9": "Daemon körs",
+  "972a93b134c2a49a": "Daemon stoppad",
+  "c33b3758e15affdc": "Hjälpmedel beviljat",
+  "162e2bb21ab61019": "Hjälpmedel av",
+  "9bb1526f0cab0a89": "Skärminspelning beviljad",
+  "bb262089a7e30594": "Skärminspelning av",
   "fedb5397301d3392": "Fyll panelen",
   "2fdc83ad8b55eb11": "Responsiv",
   "cf05007f2ba8ad42": "Rotera",
@@ -17731,7 +17774,6 @@
   "fdcca0534c6be5cc": "Villkor",
   "4ca899fc9f087a9e": "Grupp",
   "a8719ef28bc70f35": "När",
-  "f6000f71c73b475d": "Alltid",
   "43f352fb68f0096a": "När-uttryck",
   "9ccdc3db777ed5db": ["Redigera kortkommando för ", ["command"], ": ", ["shortcut"]],
   "5cc061b32f25fe0a": "Ej tilldelat",
@@ -20598,7 +20640,6 @@
   "a086e2c3cf2cb8b4": "Behåll projektets worktrees tills du tar bort dem manuellt.",
   "aefb897336d83a00": "Använd de här reglerna för projektet.",
   "4b79ca149209a529": "Använd varje dators inställningar för rensning av worktrees.",
-  "30744965b7824336": "Av",
   "7d8ffe2859155d11": "Anpassat",
   "152b32038c047f5d": "Ta bort worktrees med borttagna trådar",
   "b56e53355a6f79d5": "Ta bort oanvända worktrees när aktiva eller arkiverade trådar tas bort. Worktrees med lokala ändringar behålls.",
@@ -21737,6 +21778,9 @@
   "81aca3de1b2118ca": "enhetsvärdar ssh fjärr mac mini identitet nyckel anslutning eas expo moln simlock pool gateway lokala simulatorer",
   "13af20be1cca2a7e": "Agenter kan använda enheter",
   "6acc981c55b72099": "tillåt simulator emulator ios android styr verktyg sessioner",
+  "29505eb9e7e1d5d7": "Agenter kan styra skrivbordsappar",
+  "fd56a29eb9028bac": "cua driver computer use skrivbord gui bakgrund automatisering",
+  "f46ef40d895f385e": "cua agent_display virtuell skärm bildskärm vid behov alltid av",
   "d619bbb1d51bb16b": "Använd enheter",
   "3b5beae9541e613b": "enhetshubb simulator emulator ios android installera starta version",
   "1b2f5a8deec6762f": "simulatorstöd xcode android studio sdk avd körmiljö",

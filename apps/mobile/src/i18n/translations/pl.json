@@ -6830,6 +6830,30 @@
       }
     ]
   ],
+  "84b62d969ad8102a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Użyto sterowania komputerem ", ["count"], " raz"],
+        "few": ["Użyto sterowania komputerem ", ["count"], " razy"],
+        "many": ["Użyto sterowania komputerem ", ["count"], " razy"],
+        "other": ["Użyto sterowania komputerem ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "3367ba3a1439e17b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano użyć sterowania komputerem ", ["count"], " raz"],
+        "few": ["Próbowano użyć sterowania komputerem ", ["count"], " razy"],
+        "many": ["Próbowano użyć sterowania komputerem ", ["count"], " razy"],
+        "other": ["Próbowano użyć sterowania komputerem ", ["count"], " razy"]
+      }
+    ]
+  ],
   "44ffe89f0d8b4186": [
     [
       "count",
@@ -11161,6 +11185,8 @@
   "e302d19ce54a659b": "Otwórz urządzenie w panelu Device",
   "23556f5bd5185c9e": "Wykonaj zrzut ekranu urządzenia",
   "0cc9f1ce3cd262ed": "Zamknij urządzenie",
+  "4539a9a7c5359287": "Wyświetl narzędzia sterowania komputerem",
+  "acad7825886d02b0": "Użyj sterowania pulpitem",
   "db33e42cde6e999b": "Uruchom zaplanowane zadanie",
   "98523561eba124b7": "Zarządzaj wiadomościami w kolejce",
   "d2979ed0d123c217": "Obsłuż oczekujące pytania",

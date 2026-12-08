@@ -1265,6 +1265,22 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("allow simulator emulator ios android drive tools sessions")],
   },
   {
+    id: "agent-computer-use",
+    title: msg("Agents can control desktop apps"),
+    to: "/settings/devices",
+    targetId: "computer-use",
+    scope: "project-defaults",
+    searchTerms: [msg("cua driver computer use desktop gui background automation")],
+  },
+  {
+    id: "computer-use-virtual-display",
+    title: msg("Virtual display mode"),
+    to: "/settings/devices",
+    targetId: "computer-use",
+    scope: "environment",
+    searchTerms: [msg("cua agent_display virtual screen monitor on demand always off")],
+  },
+  {
     id: "device-hub",
     title: msg("Use devices"),
     to: "/settings/devices",

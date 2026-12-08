@@ -1760,6 +1760,26 @@
       }
     ]
   ],
+  "84b62d969ad8102a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Controles do computador usados ", ["count"], " vez"],
+        "other": ["Controles do computador usados ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "3367ba3a1439e17b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentativa de usar controles do computador ", ["count"], " vez"],
+        "other": ["Tentativa de usar controles do computador ", ["count"], " vezes"]
+      }
+    ]
+  ],
   "44ffe89f0d8b4186": [
     [
       "count",
@@ -5791,6 +5811,8 @@
   "e302d19ce54a659b": "Abrir um dispositivo no painel Dispositivo",
   "23556f5bd5185c9e": "Fazer uma captura de tela do dispositivo",
   "0cc9f1ce3cd262ed": "Fechar um dispositivo",
+  "4539a9a7c5359287": "Listar ferramentas de controle do computador",
+  "acad7825886d02b0": "Usar controles de desktop",
   "db33e42cde6e999b": "Executar uma tarefa agendada",
   "98523561eba124b7": "Gerenciar mensagens na fila",
   "d2979ed0d123c217": "Tratar perguntas pendentes",
@@ -17611,6 +17633,8 @@
   "d157682b994030ef": "Responsivo",
   "9f35421f6edb658c": "Seu navegador padrão",
   "351355c7f6227ad5": "Personalizado",
+  "f6000f71c73b475d": "Sempre",
+  "30744965b7824336": "Desativado",
   "daf626d7e9b8f321": "Tamanho da aba para você e para os agentes. Preencher ocupa o painel; os outros tamanhos mostram a barra de dispositivo.",
   "5a4923b4bc6f78a1": "Redefinir a janela de visualização padrão do navegador para o padrão",
   "4af5c9dc0ff277e5": "Viewport padrão do navegador",
@@ -17672,6 +17696,25 @@
   "973682dea38b30bc": "Abra Privacidade e Segurança → Acesso Total ao Disco manualmente.",
   "6ab3d09cfcebe160": "Navegação",
   "b67fe984ae0fbbf8": "Gravações",
+  "9ba1de58c13047f6": "Conecte-se a um ambiente para verificar a disponibilidade local do Cua Driver.",
+  "9d845dd1d35bbf2d": "cua-driver não foi detectado neste host. Instale o CuaDriver.app ou adicione cua-driver ao PATH.",
+  "1822121adda85174": "cua-driver detectado neste host.",
+  "a8ea2a4feb08fe8a": "Permitir que agentes neste projeto controlem apps locais via Cua Driver em segundo plano sem roubar o foco. Aplica-se na próxima sessão.",
+  "440feaacc9418074": "Permitir que agentes controlem apps locais via Cua Driver em segundo plano sem roubar o foco quando cua-driver estiver instalado. Projetos podem substituir isso.",
+  "db1e08461795dfad": "Redefinir controle do computador para padrão",
+  "e76ec9375e6d5841": "Controle do computador por agentes",
+  "a76bde096c2c03f5": "O modo em segundo plano sem foco roda por padrão sem criar telas extras. Sob demanda cria uma tela virtual apenas para testes GUI isolados ou quando solicitado e a remove ao terminar.",
+  "d19b0e1397b54251": "Redefinir modo de tela virtual para padrão",
+  "f5725d0be15a36f1": "Modo de tela virtual",
+  "aebc54bee4a0dd62": "Cua Driver local",
+  "2389b59a41f0e0ba": ["Instalado v", ["version"]],
+  "693ea2b78c273b2a": "Instalado",
+  "cfafd884b573c6d9": "Daemon em execução",
+  "972a93b134c2a49a": "Daemon parado",
+  "c33b3758e15affdc": "Acessibilidade concedida",
+  "162e2bb21ab61019": "Acessibilidade desativada",
+  "9bb1526f0cab0a89": "Gravação de tela concedida",
+  "bb262089a7e30594": "Gravação de tela desativada",
   "fedb5397301d3392": "Preencher painel",
   "2fdc83ad8b55eb11": "Responsivo",
   "cf05007f2ba8ad42": "Girar",
@@ -17862,7 +17905,6 @@
   "fdcca0534c6be5cc": "Condição",
   "4ca899fc9f087a9e": "Grupo",
   "a8719ef28bc70f35": "Quando",
-  "f6000f71c73b475d": "Sempre",
   "43f352fb68f0096a": "Expressão when",
   "9ccdc3db777ed5db": ["Editar atalho de ", ["command"], ": ", ["shortcut"]],
   "5cc061b32f25fe0a": "Não atribuído",
@@ -20737,7 +20779,6 @@
   "a086e2c3cf2cb8b4": "Mantém os worktrees deste projeto até você excluí-los manualmente.",
   "aefb897336d83a00": "Usa estas regras neste projeto.",
   "4b79ca149209a529": "Usa as configurações de limpeza de worktrees de cada máquina.",
-  "30744965b7824336": "Desativado",
   "7d8ffe2859155d11": "Personalizado",
   "152b32038c047f5d": "Excluir worktrees de threads excluídas",
   "b56e53355a6f79d5": "Remove worktrees sem uso quando threads ativas ou arquivadas são excluídas. Worktrees com alterações locais são mantidos.",
@@ -21880,6 +21921,9 @@
   "81aca3de1b2118ca": "dispositivo hosts ssh remoto mac mini identidade chave conexão eas expo nuvem simlock pool gateway simuladores locais",
   "13af20be1cca2a7e": "Agentes podem usar dispositivos",
   "6acc981c55b72099": "permitir simulador emulador ios android controlar ferramentas sessões",
+  "29505eb9e7e1d5d7": "Agentes podem controlar apps de desktop",
+  "fd56a29eb9028bac": "cua driver computer use desktop gui segundo plano automação",
+  "f46ef40d895f385e": "cua agent_display tela virtual monitor sob demanda sempre desativado",
   "d619bbb1d51bb16b": "Usar dispositivos",
   "3b5beae9541e613b": "dispositivo hub simulador emulador ios android instalar iniciar versão",
   "1b2f5a8deec6762f": "simulador suporte xcode android studio sdk avd runtime",

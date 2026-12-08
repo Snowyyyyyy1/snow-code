@@ -6393,6 +6393,26 @@
       }
     ]
   ],
+  "84b62d969ad8102a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Controles do computador usados ", ["count"], " vez"],
+        "other": ["Controles do computador usados ", ["count"], " vezes"]
+      }
+    ]
+  ],
+  "3367ba3a1439e17b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentativa de usar controles do computador ", ["count"], " vez"],
+        "other": ["Tentativa de usar controles do computador ", ["count"], " vezes"]
+      }
+    ]
+  ],
   "44ffe89f0d8b4186": [
     [
       "count",
@@ -10364,6 +10384,8 @@
   "e302d19ce54a659b": "Abrir um dispositivo no painel Dispositivo",
   "23556f5bd5185c9e": "Fazer uma captura de tela do dispositivo",
   "0cc9f1ce3cd262ed": "Fechar um dispositivo",
+  "4539a9a7c5359287": "Listar ferramentas de controle do computador",
+  "acad7825886d02b0": "Usar controles de desktop",
   "db33e42cde6e999b": "Executar uma tarefa agendada",
   "98523561eba124b7": "Gerenciar mensagens na fila",
   "d2979ed0d123c217": "Tratar perguntas pendentes",

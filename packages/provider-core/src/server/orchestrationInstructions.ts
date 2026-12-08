@@ -94,6 +94,13 @@ export const T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH = deviceToolInstr
   ` Load them with ToolSearch \`select:${T3_CODE_DEVICE_TOOLS.map((tool) => `mcp__t3-code__${tool}`).join(",")}\`.`,
 );
 
+/** Computer-use guidance for sessions holding the `computer` capability (<= 450 bytes). */
+export const T3_CODE_COMPUTER_TOOL_INSTRUCTIONS = `## Snow Code computer use
+
+Drive local GUI apps via \`computer_list_tools\` and \`computer_call\` (never \`osascript\`/\`cliclick\`). Stay in background no-focus mode by default; never create a virtual display automatically. Call \`agent_display\` (\`create\`/\`remove\`) only for isolated multi-step GUI tests or when the user asks, and remove it when done.`;
+
+export const T3_CODE_COMPUTER_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH = `${T3_CODE_COMPUTER_TOOL_INSTRUCTIONS} Load via ToolSearch \`select:mcp__t3-code__computer_list_tools,mcp__t3-code__computer_call\`.`;
+
 const T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS =
   "Deferred T3 tools: only core orchestration tools, `tool_search`, and `tool_call` are declared directly. For any T3 tool not declared directly (including `delegate_task` if omitted, or optional tools like `preview_*`, `device_*`, `html_preview`, `html_render`, `t3_thread_*`, `t3_project_*`, `t3_worktree_*`, pull requests, `schedule_task`, `request_secret`, to-dos (`list_todos`, `save_todo`, `complete_todo`), etc.), call `tool_search` to get its schema and `tool_call({ name, arguments })` to run it.";
 
@@ -113,6 +120,7 @@ export interface T3AcpInstructionState {
   readonly interactionMode: ProviderInteractionMode;
   readonly hasT3Mcp: boolean;
   readonly hasDeviceTools: boolean;
+  readonly hasComputerTools?: boolean | undefined;
   readonly toolExposure?: McpToolExposureMode | undefined;
   readonly botIdentity?: string | undefined;
 }
@@ -129,6 +137,7 @@ export function t3AcpPromptWithInstructions(input: {
     input.previousState?.interactionMode === input.state.interactionMode &&
     input.previousState.hasT3Mcp === input.state.hasT3Mcp &&
     input.previousState.hasDeviceTools === input.state.hasDeviceTools &&
+    (input.previousState.hasComputerTools === true) === (input.state.hasComputerTools === true) &&
     input.previousState.toolExposure === input.state.toolExposure &&
     input.previousState.botIdentity === input.state.botIdentity
   ) {
@@ -142,6 +151,7 @@ export function t3AcpPromptWithInstructions(input: {
       ? [
           T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim(),
           ...(input.state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
+          ...(input.state.hasComputerTools ? [T3_CODE_COMPUTER_TOOL_INSTRUCTIONS] : []),
           t3CodeOrchestrationInstructions({
             botMainThreadHandoff: isBotMainThreadHandoffIdentity(input.state.botIdentity),
           }).trim(),
@@ -156,11 +166,19 @@ export function t3AcpPromptWithInstructions(input: {
   return `<t3_code_instructions>\n${instructions.join("\n\n")}\n</t3_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
 }
 
-const orchestrationInstructions = (hasDeviceTools: boolean, botMainThreadHandoff = false) => {
+const orchestrationInstructions = (
+  hasDeviceTools: boolean,
+  botMainThreadHandoff = false,
+  hasComputerTools = false,
+) => {
   const base = botMainThreadHandoff
     ? t3CodeOrchestrationInstructions({ botMainThreadHandoff: true })
     : T3_CODE_ORCHESTRATION_INSTRUCTIONS;
-  return hasDeviceTools ? `${base}\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS}\n` : base;
+  const extras = [
+    ...(hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
+    ...(hasComputerTools ? [T3_CODE_COMPUTER_TOOL_INSTRUCTIONS] : []),
+  ];
+  return extras.length > 0 ? `${base}\n${extras.join("\n\n")}\n` : base;
 };
 
 function prependT3OrchestrationInstructions(prompt: string, instructions: string): string {
@@ -172,8 +190,10 @@ export function t3OrchestrationPrompt(input: {
   readonly prompt: string;
   readonly hasT3Mcp: boolean;
   readonly hasDeviceTools: boolean;
+  readonly hasComputerTools?: boolean | undefined;
   readonly orchestrationDelivered: boolean;
   readonly deviceInstructionsDelivered: boolean;
+  readonly computerInstructionsDelivered?: boolean | undefined;
   readonly botIdentity?: string | undefined;
   /** Guidance for this provider's own tools, sent until `providerInstructionsDelivered`. */
   readonly providerInstructions?: string;
@@ -185,10 +205,17 @@ export function t3OrchestrationPrompt(input: {
       ? orchestrationInstructions(
           input.hasDeviceTools,
           isBotMainThreadHandoffIdentity(input.botIdentity),
+          input.hasComputerTools === true,
         )
-      : input.hasDeviceTools && !input.deviceInstructionsDelivered
-        ? T3_CODE_DEVICE_TOOL_INSTRUCTIONS
-        : undefined,
+      : undefined,
+    input.orchestrationDelivered && input.hasDeviceTools && !input.deviceInstructionsDelivered
+      ? T3_CODE_DEVICE_TOOL_INSTRUCTIONS
+      : undefined,
+    input.orchestrationDelivered &&
+    input.hasComputerTools === true &&
+    !input.computerInstructionsDelivered
+      ? T3_CODE_COMPUTER_TOOL_INSTRUCTIONS
+      : undefined,
     input.providerInstructionsDelivered === true ? undefined : input.providerInstructions,
   ].flatMap((part) => (part === undefined ? [] : [part.trim()]));
   return instructions.length === 0
@@ -200,8 +227,13 @@ export function t3OrchestrationSystemPrompt(
   hasT3Mcp: boolean,
   hasDeviceTools: boolean,
   botIdentity?: string,
+  hasComputerTools = false,
 ): string | undefined {
   return hasT3Mcp
-    ? orchestrationInstructions(hasDeviceTools, isBotMainThreadHandoffIdentity(botIdentity))
+    ? orchestrationInstructions(
+        hasDeviceTools,
+        isBotMainThreadHandoffIdentity(botIdentity),
+        hasComputerTools,
+      )
     : undefined;
 }

@@ -129,6 +129,7 @@ import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
 import { ServerConfig } from "../../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { isBotMainThreadHandoffIdentity } from "@t3tools/provider-core/server/orchestrationInstructions";
+import * as DestructiveGuard from "../../bots/destructiveGuard.ts";
 import {
   buildCodexAdditionalContext,
   buildCodexBotIdentityContext,
@@ -959,6 +960,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     readonly hasT3Mcp?: boolean;
     readonly browserToolsAvailable?: boolean;
     readonly deviceToolsAvailable?: boolean;
+    readonly computerToolsAvailable?: boolean;
     readonly subscriptionSharing?: boolean;
     readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
     readonly botIdentity?: string;
@@ -1019,6 +1021,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
             {
               browser: input.browserToolsAvailable ?? true,
               device: input.deviceToolsAvailable ?? false,
+              computer: input.computerToolsAvailable ?? false,
               nativeSubagents: input.subscriptionSharing !== true,
               botMainThreadHandoff: isBotMainThreadHandoffIdentity(input.botIdentity),
             },
@@ -6653,6 +6656,33 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 payload,
               );
             }
+            const codexMcpSession = yield* mcpSessions.read(context.input.threadId);
+            const destructiveDecision = DestructiveGuard.checkToolCallDestructiveGuard({
+              context: DestructiveGuard.destructiveGuardContextFromTurn({
+                threadTags: context.input.appThread.tags,
+                isSubagent: context.input.appThread.lineage.relationshipToParent === "subagent",
+                hasBotTools: codexMcpSession?.tools?.bot !== undefined,
+                messageId: context.input.message.messageId,
+                messageText: context.input.message.text,
+              }),
+              requestKind: "command",
+              command: codexCommandApprovalPrompt(payload),
+              evalOptions: {
+                cwd: payload.cwd ?? context.input.runtimePolicy.cwd,
+                workspaceRoot: context.input.runtimePolicy.cwd,
+              },
+            });
+            if (destructiveDecision.blocked) {
+              yield* Effect.logWarning("orchestration-v2.codex-destructive-guard-blocked", {
+                threadId: context.input.threadId,
+                ruleId: destructiveDecision.ruleId,
+                matchedSegment: destructiveDecision.matchedSegment,
+                reason: DestructiveGuard.formatDestructiveGuardMessage(destructiveDecision),
+              });
+              return {
+                decision: "decline",
+              } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
+            }
             const botRule = yield* botToolRule(context.input.threadId, "command");
             if (botRule === "deny") {
               return {
@@ -8499,6 +8529,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               hasT3Mcp: mcpSession !== undefined,
               browserToolsAvailable: mcpSession?.browserToolsAvailable ?? true,
               deviceToolsAvailable: mcpSession?.capabilities?.has("device") ?? false,
+              computerToolsAvailable: mcpSession?.capabilities?.has("computer") ?? false,
               subscriptionSharing: adapterOptions.resolveRuntime !== undefined,
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
               ...(turnInput.botIdentity === undefined

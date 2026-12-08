@@ -665,6 +665,7 @@ export const layerExecutor: Layer.Layer<
               [
                 resourceCleanup.cleanupTerminals(effect.threadId),
                 resourceCleanup.cleanupDevices(effect.threadId),
+                resourceCleanup.cleanupComputerUse(effect.threadId),
               ],
               (cleanup) => cleanup,
             ).pipe(

@@ -2037,6 +2037,30 @@
       }
     ]
   ],
+  "84b62d969ad8102a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Użyto sterowania komputerem ", ["count"], " raz"],
+        "few": ["Użyto sterowania komputerem ", ["count"], " razy"],
+        "many": ["Użyto sterowania komputerem ", ["count"], " razy"],
+        "other": ["Użyto sterowania komputerem ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "3367ba3a1439e17b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano użyć sterowania komputerem ", ["count"], " raz"],
+        "few": ["Próbowano użyć sterowania komputerem ", ["count"], " razy"],
+        "many": ["Próbowano użyć sterowania komputerem ", ["count"], " razy"],
+        "other": ["Próbowano użyć sterowania komputerem ", ["count"], " razy"]
+      }
+    ]
+  ],
   "44ffe89f0d8b4186": [
     [
       "count",
@@ -6492,6 +6516,8 @@
   "e302d19ce54a659b": "Otwórz urządzenie w panelu Device",
   "23556f5bd5185c9e": "Wykonaj zrzut ekranu urządzenia",
   "0cc9f1ce3cd262ed": "Zamknij urządzenie",
+  "4539a9a7c5359287": "Wyświetl narzędzia sterowania komputerem",
+  "acad7825886d02b0": "Użyj sterowania pulpitem",
   "db33e42cde6e999b": "Uruchom zaplanowane zadanie",
   "98523561eba124b7": "Zarządzaj wiadomościami w kolejce",
   "d2979ed0d123c217": "Obsłuż oczekujące pytania",
@@ -18981,6 +19007,8 @@
   "d157682b994030ef": "Responsywny",
   "9f35421f6edb658c": "Twoja domyślna przeglądarka",
   "351355c7f6227ad5": "Niestandardowy",
+  "f6000f71c73b475d": "Zawsze",
+  "30744965b7824336": "Wyłączone",
   "daf626d7e9b8f321": "Rozmiar karty dla Ciebie i agentów. Wypełnij dopasowuje rozmiar do panelu; inne rozmiary pokazują pasek narzędzi urządzenia.",
   "5a4923b4bc6f78a1": "Resetuj viewport domyślnej przeglądarki do wartości domyślnej",
   "4af5c9dc0ff277e5": "Domyślny viewport przeglądarki",
@@ -19042,6 +19070,25 @@
   "973682dea38b30bc": "Otwórz ręcznie sekcję Prywatność i bezpieczeństwo → Pełny dostęp do dysku.",
   "6ab3d09cfcebe160": "Przeglądanie",
   "b67fe984ae0fbbf8": "Nagrania",
+  "9ba1de58c13047f6": "Połącz się ze środowiskiem, aby sprawdzić dostępność lokalnego Cua Driver.",
+  "9d845dd1d35bbf2d": "Nie wykryto cua-driver na tym hoście. Zainstaluj CuaDriver.app lub dodaj cua-driver do PATH.",
+  "1822121adda85174": "Wykryto cua-driver na tym hoście.",
+  "a8ea2a4feb08fe8a": "Pozwalaj agentom w tym projekcie sterować lokalnymi aplikacjami przez Cua Driver w tle bez przejmowania fokusu. Zacznie działać w następnej sesji.",
+  "440feaacc9418074": "Pozwalaj agentom sterować lokalnymi aplikacjami przez Cua Driver w tle bez przejmowania fokusu, gdy zainstalowano cua-driver. Projekty mogą to nadpisać.",
+  "db1e08461795dfad": "Przywróć domyślne sterowanie komputerem przez agenta",
+  "e76ec9375e6d5841": "Sterowanie komputerem przez agenta",
+  "a76bde096c2c03f5": "Domyślnie działa tryb w tle bez przejmowania fokusu i bez dodatkowego ekranu. Tryb na żądanie tworzy wirtualny ekran tylko do izolowanych testów GUI lub na prośbę, a potem go usuwa.",
+  "d19b0e1397b54251": "Przywróć domyślny tryb ekranu wirtualnego",
+  "f5725d0be15a36f1": "Tryb ekranu wirtualnego",
+  "aebc54bee4a0dd62": "Lokalny Cua Driver",
+  "2389b59a41f0e0ba": ["Zainstalowano v", ["version"]],
+  "693ea2b78c273b2a": "Zainstalowano",
+  "cfafd884b573c6d9": "Daemon działa",
+  "972a93b134c2a49a": "Daemon zatrzymany",
+  "c33b3758e15affdc": "Dostępność przyznana",
+  "162e2bb21ab61019": "Dostępność wyłączona",
+  "9bb1526f0cab0a89": "Nagrywanie ekranu przyznane",
+  "bb262089a7e30594": "Nagrywanie ekranu wyłączone",
   "fedb5397301d3392": "Wypełnij panel",
   "2fdc83ad8b55eb11": "Responsywny",
   "cf05007f2ba8ad42": "Obróć",
@@ -19232,7 +19279,6 @@
   "fdcca0534c6be5cc": "Warunek",
   "4ca899fc9f087a9e": "Grupa",
   "a8719ef28bc70f35": "Kiedy",
-  "f6000f71c73b475d": "Zawsze",
   "43f352fb68f0096a": "Wyrażenie warunkowe",
   "9ccdc3db777ed5db": ["Edytuj skrót dla ", ["command"], ": ", ["shortcut"]],
   "5cc061b32f25fe0a": "Nieprzypisany",
@@ -22167,7 +22213,6 @@
   "a086e2c3cf2cb8b4": "Zachowuj worktree tego projektu, dopóki nie usuniesz ich ręcznie.",
   "aefb897336d83a00": "Użyj tych reguł dla tego projektu.",
   "4b79ca149209a529": "Użyj ustawień czyszczenia worktree każdego komputera.",
-  "30744965b7824336": "Wyłączone",
   "7d8ffe2859155d11": "Niestandardowe",
   "152b32038c047f5d": "Usuwaj worktree z usuniętymi wątkami",
   "b56e53355a6f79d5": "Usuwaj nieużywane worktree po usunięciu aktywnych lub zarchiwizowanych wątków. Worktree z lokalnymi zmianami są zachowywane.",
@@ -23342,6 +23387,9 @@
   "81aca3de1b2118ca": "hosty urządzeń ssh zdalny mac mini tożsamość klucz połączenie eas expo cloud simlock pula brama lokalne symulatory",
   "13af20be1cca2a7e": "Agenci mogą używać urządzeń",
   "6acc981c55b72099": "zezwól symulator emulator ios android sterowanie narzędzia sesje",
+  "29505eb9e7e1d5d7": "Agenci mogą sterować aplikacjami pulpitu",
+  "fd56a29eb9028bac": "cua driver computer use pulpit gui tło automatyzacja",
+  "f46ef40d895f385e": "cua agent_display wirtualny ekran monitor na żądanie zawsze wyłączony",
   "d619bbb1d51bb16b": "Używanie urządzeń",
   "3b5beae9541e613b": "centrum urządzeń symulator emulator ios android instalacja start wersja",
   "1b2f5a8deec6762f": "wsparcie symulatora xcode android studio sdk avd środowisko uruchomieniowe",

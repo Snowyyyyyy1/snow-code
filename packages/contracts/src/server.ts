@@ -1140,6 +1140,18 @@ export const ServerFeatureFlags = Schema.Struct({
 });
 export type ServerFeatureFlags = typeof ServerFeatureFlags.Type;
 
+export const ComputerUseDriverStatus = Schema.Struct({
+  available: Schema.Boolean,
+  binaryPath: Schema.NullOr(Schema.String),
+  version: Schema.NullOr(Schema.String),
+  daemonRunning: Schema.Boolean,
+  accessibility: Schema.NullOr(Schema.Boolean),
+  screenRecording: Schema.NullOr(Schema.Boolean),
+  checkedAt: IsoDateTime,
+  error: Schema.optionalKey(Schema.String),
+});
+export type ComputerUseDriverStatus = typeof ComputerUseDriverStatus.Type;
+
 export const ServerConfig = Schema.Struct({
   environment: ExecutionEnvironmentDescriptor,
   auth: ServerAuthDescriptor,
@@ -1158,6 +1170,8 @@ export const ServerConfig = Schema.Struct({
   vpsRelay: Schema.optionalKey(VpsRelayStatus),
   /** Absent while direct connections are off or on servers without them. */
   irohDirect: Schema.optionalKey(IrohDirectStatus),
+  /** Local Cua Driver availability and read-only permission status; absent on older servers. */
+  computerUse: Schema.optionalKey(ComputerUseDriverStatus),
   observability: ServerObservability,
   settings: ServerSettings,
   /** Present when an administrator's policy file manages this environment. */

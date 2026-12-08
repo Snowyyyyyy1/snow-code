@@ -76,6 +76,8 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
   ["Open a device in the Device panel", msg("Open a device in the Device panel")],
   ["Take a screenshot of the device", msg("Take a screenshot of the device")],
   ["Close a device", msg("Close a device")],
+  ["List computer use tools", msg("List computer use tools")],
+  ["Use desktop computer controls", msg("Use desktop computer controls")],
   ["Run a scheduled task", msg("Run a scheduled task")],
   ["Manage queued messages", msg("Manage queued messages")],
   ["Handle pending questions", msg("Handle pending questions")],
