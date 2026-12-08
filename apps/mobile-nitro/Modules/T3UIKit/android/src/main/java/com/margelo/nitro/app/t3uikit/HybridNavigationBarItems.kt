@@ -354,10 +354,10 @@ private constructor(
         setColorFilter(palette.headerFg)
         scaleType = ImageView.ScaleType.FIT_CENTER
       }
-      row.addView(mark, LinearLayout.LayoutParams(dp(context, 25f), dp(context, 15f)))
+      row.addView(mark, LinearLayout.LayoutParams(dp(context, 15f), dp(context, 15f)))
     }
     val codeLabel = TextView(context).apply {
-      text = "Code"
+      text = "Snow Code"
       setTextColor(palette.headerMuted)
       setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
       typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)

@@ -3,9 +3,14 @@ import { getI18nCache, getI18nConfig, type I18nCache, type I18nConfig } from "gt
 const INSTALLED = Symbol.for("snow-code.product-name-substitution");
 
 // Upstream copy names the CLI as `t3`, `t3 <command>`, and `npx t3@<tag>`; only code spans change.
+// Bare uppercase `T3` refers to the app itself unless naming T3 Connect, T3 Chat, T3 Account, or the T3 home directory.
 export const substituteProductCopy = (value: string) =>
   value
     .replace(/T3([ -])Code/g, "Snow$1Code")
+    .replace(
+      /(?<![A-Za-z0-9_])T3(?![A-Za-z0-9_]|[- ]?(?:Connect|Chat|Account|account|Konto|home|Home|主目录|账户|帐户|アカウント|계정|Cuenta|cuenta|Compte|compte|Conta|conta|Конто|аккаунт|учетн|учётн))/g,
+      "Snow Code",
+    )
     .replace(/npx t3@/g, "npx @snowyy/snw@")
     .replace(/`t3(?=[\s`])/g, "`snw");
 
