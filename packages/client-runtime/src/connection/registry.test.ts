@@ -37,6 +37,7 @@ import {
 } from "./catalog.ts";
 import * as Connectivity from "./connectivity.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
+import * as E2eeKeyStore from "../e2ee/e2eeKeyStore.ts";
 import * as ConnectionDriver from "./driver.ts";
 import type { RouteCheck } from "./driver.ts";
 import { connectionRouteId, connectionRouteKind, connectionRoutes } from "./routes.ts";
@@ -2115,5 +2116,45 @@ describe("EnvironmentRegistry routes", () => {
           expect(yield* Ref.get(harness.storedPinned)).toEqual(new Set());
         }).pipe(Effect.provide(harness.layer), Effect.scoped);
       }),
+  );
+
+  it.effect("clears the environment's E2EE device key and origin binding on removal", () =>
+    Effect.gen(function* () {
+      const e2eeLayer = E2eeKeyStore.layerMemoryE2eeKeyStore();
+      const harness = yield* makeHarness([TARGET, SECOND_TARGET]);
+      const layer = harness.layer.pipe(Layer.provideMerge(e2eeLayer));
+
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        const keyStore = yield* E2eeKeyStore.E2eeClientKeyStore;
+
+        yield* keyStore.save({
+          environmentId: TARGET.environmentId,
+          deviceKeyId: new Uint8Array(16).fill(1),
+          deviceKeyIdB64u: "AQEBAQEBAQEBAQEBAQEBAQ",
+          deviceKey: new Uint8Array(32).fill(2),
+        });
+        yield* keyStore.bindOrigin("https://first.relay.example.com", TARGET.environmentId);
+
+        yield* keyStore.save({
+          environmentId: SECOND_TARGET.environmentId,
+          deviceKeyId: new Uint8Array(16).fill(3),
+          deviceKeyIdB64u: "AwMDAwMDAwMDAwMDAwMDAw",
+          deviceKey: new Uint8Array(32).fill(4),
+        });
+        yield* keyStore.bindOrigin("https://second.relay.example.com", SECOND_TARGET.environmentId);
+
+        yield* registry.remove(TARGET.environmentId);
+
+        expect(Option.isNone(yield* keyStore.get(TARGET.environmentId))).toBe(true);
+        expect(
+          yield* Effect.promise(() => keyStore.resolveByOrigin("https://first.relay.example.com")),
+        ).toBeNull();
+        expect(Option.isSome(yield* keyStore.get(SECOND_TARGET.environmentId))).toBe(true);
+        expect(
+          yield* Effect.promise(() => keyStore.resolveByOrigin("https://second.relay.example.com")),
+        ).not.toBeNull();
+      }).pipe(Effect.provide(layer), Effect.scoped);
+    }),
   );
 });

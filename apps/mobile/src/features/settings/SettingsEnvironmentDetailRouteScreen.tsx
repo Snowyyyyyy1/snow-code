@@ -462,6 +462,14 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 </SettingsSection>
               </>
             ) : null}
+            <SettingsSection>
+              <SettingsActionRow
+                icon="trash"
+                label={gt`Remove environment`}
+                tone="danger"
+                onPress={() => connections.onRemoveEnvironmentPress(environmentId)}
+              />
+            </SettingsSection>
           </>
         )}
       </ScreenScrollView>

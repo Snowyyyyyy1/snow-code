@@ -28,6 +28,7 @@ import {
 } from "./catalog.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
 import * as ConnectionProfileStore from "./profileStore.ts";
+import * as E2eeKeyStore from "../e2ee/e2eeKeyStore.ts";
 import * as Connectivity from "./connectivity.ts";
 import type {
   ConnectionAttemptError,
@@ -251,6 +252,18 @@ export const make = Effect.gen(function* () {
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
   const irohTransport = yield* Effect.serviceOption(ClientCapabilities.IrohTransport);
   const hostKeyPinTrust = yield* Effect.serviceOption(ClientCapabilities.HostKeyPinTrust);
+  const e2eeKeyStore = yield* Effect.serviceOption(E2eeKeyStore.E2eeClientKeyStore);
+  const clearE2eeKey = (environmentId: EnvironmentId) =>
+    Option.isSome(e2eeKeyStore)
+      ? e2eeKeyStore.value.remove(environmentId).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not clear E2EE device key after removal.", {
+              environmentId,
+              cause,
+            }),
+          ),
+        )
+      : Effect.void;
   const persistedTargets = yield* storage.list;
   const disabledEnvironmentIds = new Set(yield* storage.listDisabled);
   const initialPinnedEnvironmentIds = new Set(yield* storage.listPinned);
@@ -889,6 +902,7 @@ export const make = Effect.gen(function* () {
                 ),
               ),
               ownedDataCleanup.clear(environmentId),
+              clearE2eeKey(environmentId),
             ],
             { concurrency: "unbounded", discard: true },
           );
@@ -970,6 +984,7 @@ export const make = Effect.gen(function* () {
           ),
         ),
         ownedDataCleanup.clear(environmentId),
+        clearE2eeKey(environmentId),
       ],
       { concurrency: "unbounded", discard: true },
     );
