@@ -2,6 +2,7 @@ import { webCryptoAead, type E2eeAead } from "@t3tools/shared/e2ee/crypto";
 import {
   E2EE_AES_KEY_BYTES,
   E2EE_DEVICE_KEY_ID_BYTES,
+  type E2eeHandshakeSuite,
   fromBase64Url,
   toBase64Url,
 } from "@t3tools/shared/e2ee/protocol";
@@ -15,6 +16,7 @@ export interface E2eeClientKey {
   readonly deviceKeyId: Uint8Array;
   readonly deviceKeyIdB64u: string;
   readonly deviceKey: Uint8Array;
+  readonly suite?: E2eeHandshakeSuite;
 }
 
 export interface PersistedE2eeDeviceKey {
@@ -22,6 +24,7 @@ export interface PersistedE2eeDeviceKey {
   readonly environmentId: string;
   readonly deviceKeyId: string;
   readonly deviceKeyB64u: string;
+  readonly suite?: E2eeHandshakeSuite;
 }
 
 export interface E2eeKeyBackingStore {
@@ -75,11 +78,13 @@ const decodePersisted = (raw: string | null): E2eeClientKey | null => {
     ) {
       return null;
     }
+    const suite: E2eeHandshakeSuite = parsed.suite === "v2-pq" ? "v2-pq" : "v1";
     return {
       environmentId: parsed.environmentId,
       deviceKeyId,
       deviceKeyIdB64u: parsed.deviceKeyId,
       deviceKey,
+      suite,
     };
   } catch {
     return null;
@@ -92,6 +97,7 @@ const encodePersisted = (key: E2eeClientKey): string =>
     environmentId: key.environmentId,
     deviceKeyId: key.deviceKeyIdB64u,
     deviceKeyB64u: toBase64Url(key.deviceKey),
+    ...(key.suite !== undefined ? { suite: key.suite } : {}),
   } satisfies PersistedE2eeDeviceKey);
 
 export const makeE2eeClientKeyStore = (

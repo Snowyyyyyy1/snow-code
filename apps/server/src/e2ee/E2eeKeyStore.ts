@@ -2,6 +2,7 @@ import { sha256 } from "@t3tools/shared/e2ee/crypto";
 import {
   E2EE_DEVICE_KEY_ID_BYTES,
   E2EE_PAIRING_SECRET_BYTES,
+  type E2eeHandshakeSuite,
   ReplayWindow,
   fromBase64Url,
   toBase64Url,
@@ -24,9 +25,13 @@ export interface E2eeKeyStoreShape {
   readonly saveDeviceKey: (input: {
     readonly deviceKeyId: string;
     readonly deviceKey: Uint8Array;
+    readonly suite?: E2eeHandshakeSuite;
     readonly sessionId?: string | null;
   }) => Effect.Effect<void>;
   readonly getDeviceKey: (deviceKeyId: string) => Effect.Effect<Option.Option<Uint8Array>>;
+  readonly getDeviceKeySuite: (
+    deviceKeyId: string,
+  ) => Effect.Effect<Option.Option<E2eeHandshakeSuite>>;
   readonly bindSession: (deviceKeyId: string, sessionId: string) => Effect.Effect<void>;
   readonly revokeDeviceKey: (deviceKeyId: string) => Effect.Effect<void>;
   readonly revokeBySessionId: (sessionId: string) => Effect.Effect<void>;
@@ -43,6 +48,7 @@ export interface E2eeInterceptorRuntime {
   readonly saveDeviceKey: (input: {
     readonly deviceKeyId: string;
     readonly deviceKey: Uint8Array;
+    readonly suite?: E2eeHandshakeSuite;
     readonly sessionId?: string | null;
   }) => Promise<void>;
   readonly getDeviceKey: (deviceKeyId: string) => Promise<Uint8Array | null>;
@@ -97,11 +103,15 @@ const make = Effect.gen(function* () {
     CREATE TABLE IF NOT EXISTS snow_e2ee_device_keys (
       device_key_id TEXT PRIMARY KEY NOT NULL,
       device_key_b64u TEXT NOT NULL,
+      suite TEXT NOT NULL DEFAULT 'v1',
       session_id TEXT,
       created_at TEXT NOT NULL,
       last_used_at TEXT
     ) WITHOUT ROWID
   `;
+  yield* sql`
+    ALTER TABLE snow_e2ee_device_keys ADD COLUMN suite TEXT NOT NULL DEFAULT 'v1'
+  `.pipe(Effect.ignore);
   yield* sql`
     CREATE INDEX IF NOT EXISTS idx_snow_e2ee_device_keys_session_id
     ON snow_e2ee_device_keys (session_id)
@@ -161,6 +171,7 @@ const make = Effect.gen(function* () {
   const saveDeviceKey = Effect.fn("E2eeKeyStore.saveDeviceKey")(function* (input: {
     readonly deviceKeyId: string;
     readonly deviceKey: Uint8Array;
+    readonly suite?: E2eeHandshakeSuite;
     readonly sessionId?: string | null;
   }) {
     if (fromBase64Url(input.deviceKeyId).byteLength !== E2EE_DEVICE_KEY_ID_BYTES) {
@@ -168,17 +179,20 @@ const make = Effect.gen(function* () {
     }
     const nowIso = DateTime.formatIso(yield* DateTime.now);
     const keyB64u = toBase64Url(input.deviceKey);
+    const suite: E2eeHandshakeSuite = input.suite ?? "v1";
     const sessionId = input.sessionId ?? null;
     yield* sql`
       INSERT OR REPLACE INTO snow_e2ee_device_keys (
         device_key_id,
         device_key_b64u,
+        suite,
         session_id,
         created_at,
         last_used_at
       ) VALUES (
         ${input.deviceKeyId},
         ${keyB64u},
+        ${suite},
         ${sessionId},
         ${nowIso},
         ${nowIso}
@@ -195,6 +209,19 @@ const make = Effect.gen(function* () {
     const row = rows[0];
     if (!row) return Option.none<Uint8Array>();
     return Option.some(fromBase64Url(row.device_key_b64u));
+  });
+
+  const getDeviceKeySuite = Effect.fn("E2eeKeyStore.getDeviceKeySuite")(function* (
+    deviceKeyId: string,
+  ) {
+    const rows = yield* sql<{ readonly suite: string | null }>`
+      SELECT suite
+      FROM snow_e2ee_device_keys
+      WHERE device_key_id = ${deviceKeyId}
+    `.pipe(Effect.orDie);
+    const row = rows[0];
+    if (!row) return Option.none<E2eeHandshakeSuite>();
+    return Option.some<E2eeHandshakeSuite>(row.suite === "v2-pq" ? "v2-pq" : "v1");
   });
 
   const bindSession = Effect.fn("E2eeKeyStore.bindSession")(function* (
@@ -231,6 +258,7 @@ const make = Effect.gen(function* () {
     consumePairingSecret,
     saveDeviceKey,
     getDeviceKey,
+    getDeviceKeySuite,
     bindSession,
     revokeDeviceKey,
     revokeBySessionId,

@@ -197,6 +197,7 @@ export interface PreparedConnection {
   readonly e2ee?: {
     readonly key: E2eeClientKey;
     readonly aead?: E2eeAead;
+    readonly cipherSuite?: string;
   };
 }
 

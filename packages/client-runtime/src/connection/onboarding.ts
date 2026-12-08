@@ -144,7 +144,9 @@ export const preparePairingRegistration = Effect.fn(
   }
   const connectionId = bearerConnectionId(descriptor.environmentId, target.httpBaseUrl);
   const e2eeKeyStore = yield* Effect.serviceOption(E2eeKeyStore.E2eeClientKeyStore);
-  let e2eeProfile: { readonly version: 1; readonly deviceKeyId: string } | undefined;
+  let e2eeProfile:
+    | { readonly version: 1; readonly deviceKeyId: string; readonly suite?: "v1" | "v2-pq" }
+    | undefined;
   if (target.e2eePairingSecret !== undefined && Option.isSome(e2eeKeyStore)) {
     const derived = yield* Effect.tryPromise({
       try: () =>
@@ -165,7 +167,11 @@ export const preparePairingRegistration = Effect.fn(
     });
     yield* e2eeKeyStore.value.save(derived);
     yield* e2eeKeyStore.value.bindOrigin(target.httpBaseUrl, descriptor.environmentId);
-    e2eeProfile = { version: 1, deviceKeyId: derived.deviceKeyIdB64u };
+    e2eeProfile = {
+      version: 1,
+      deviceKeyId: derived.deviceKeyIdB64u,
+      ...(derived.suite !== undefined ? { suite: derived.suite } : {}),
+    };
   }
   const route = {
     target: new BearerConnectionTarget({

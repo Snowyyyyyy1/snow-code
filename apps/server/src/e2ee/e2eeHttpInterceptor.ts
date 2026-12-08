@@ -46,7 +46,7 @@ const E2EE_CORS_ALLOWED_HEADERS = [...browserApiCorsAllowedHeaders, E2EE_HTTP_HE
 const E2EE_CORS_EXPOSED_HEADERS = browserApiCorsExposedHeaders.join(", ");
 const RESPONSE_PROXY_HIGH_WATER_MARK = E2EE_HTTP_MAX_CHUNK_PLAINTEXT_BYTES * 4;
 
-const HANDSHAKE_MAX_BODY_BYTES = 4_096;
+const HANDSHAKE_MAX_BODY_BYTES = 8_192;
 const HANDSHAKE_RATE_LIMIT_WINDOW_MS = 60_000;
 const HANDSHAKE_RATE_LIMIT_MAX = 10;
 
@@ -617,6 +617,7 @@ const handleHandshake = async (
     await runtime.saveDeviceKey({
       deviceKeyId: derived.deviceKeyIdB64u,
       deviceKey: derived.deviceKey,
+      suite: derived.suite,
     });
     writeJson(res, 200, response as unknown as Record<string, unknown>, corsHeaders);
   } catch (error) {

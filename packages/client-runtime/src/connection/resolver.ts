@@ -22,6 +22,7 @@ import {
   SshConnectionProfile,
 } from "./catalog.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
+import { formatE2eeCipherSuite } from "@t3tools/shared/e2ee/protocol";
 import * as E2eeKeyStore from "../e2ee/e2eeKeyStore.ts";
 import { trustHostKey } from "./hostKeyTrust.ts";
 import {
@@ -175,7 +176,12 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
         });
       }
       yield* e2eeKeyStore.value.bindOrigin(profile.httpBaseUrl, target.environmentId);
-      e2ee = { key: storedKey.value, aead: e2eeKeyStore.value.aead };
+      const suite = storedKey.value.suite ?? profile.e2ee.suite ?? "v1";
+      e2ee = {
+        key: storedKey.value,
+        aead: e2eeKeyStore.value.aead,
+        cipherSuite: formatE2eeCipherSuite(suite),
+      };
     }
     if (profile.authorization === "t3-connect") {
       const authorized = yield* remote.authorizeDpop({

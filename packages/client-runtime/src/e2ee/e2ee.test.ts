@@ -146,6 +146,7 @@ describe("client-runtime E2EE layer", () => {
           const loaded = yield* store.get(environmentId);
           expect(Option.isSome(loaded)).toBe(true);
           expect(Option.getOrThrow(loaded).deviceKey).toEqual(derivedKey.deviceKey);
+          expect(Option.getOrThrow(loaded).suite).toBe("v2-pq");
 
           // 2. Wrapped fetch tunnels 200 KiB body via /_e2ee/v1/http
           const e2eeFetch = createE2eeFetch(mockServerFetch, {

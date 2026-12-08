@@ -41,6 +41,7 @@ export class BearerConnectionProfile extends Schema.TaggedClass<BearerConnection
       Schema.Struct({
         version: Schema.Literal(1),
         deviceKeyId: Schema.String,
+        suite: Schema.optionalKey(Schema.Literals(["v1", "v2-pq"])),
       }),
     ),
   },

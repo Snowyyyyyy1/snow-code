@@ -182,6 +182,7 @@ const E2eeCredential = Schema.fromJsonString(
       environmentId: Schema.NonEmptyString,
       deviceKeyIdB64u: Schema.NonEmptyString,
       deviceKeyB64u: Schema.NonEmptyString,
+      suite: Schema.optionalKey(Schema.Literals(["v1", "v2-pq"])),
     }),
     hostKeyPin: Schema.optionalKey(HostKeyPin),
   }),
@@ -425,6 +426,7 @@ const make = Effect.gen(function* () {
                         deviceKeyId: fromBase64Url(decoded.e2ee.deviceKeyIdB64u),
                         deviceKeyIdB64u: decoded.e2ee.deviceKeyIdB64u,
                         deviceKey: fromBase64Url(decoded.e2ee.deviceKeyB64u),
+                        ...(decoded.e2ee.suite === undefined ? {} : { suite: decoded.e2ee.suite }),
                       },
                     }),
                     catch: () => "Invalid E2EE peer credential",
@@ -872,6 +874,7 @@ const make = Effect.gen(function* () {
               environmentId: e2ee.environmentId,
               deviceKeyIdB64u: e2ee.deviceKeyIdB64u,
               deviceKeyB64u: toBase64Url(e2ee.deviceKey),
+              ...(e2ee.suite === undefined ? {} : { suite: e2ee.suite }),
             },
             ...(pin === undefined ? {} : { hostKeyPin: pin }),
           }).pipe(Effect.catch(failStorage))
