@@ -52,7 +52,16 @@ const HANDSHAKE_RATE_LIMIT_MAX = 10;
 
 const PLAINTEXT_RELAY_GET_WHITELIST = new Set(["/.well-known/t3/environment", "/healthz"]);
 
-const syntheticRequests = new WeakSet<NodeHttp.IncomingMessage>();
+const syntheticRequestDeviceKeyIds = new WeakMap<NodeHttp.IncomingMessage, string>();
+
+/**
+ * Returns the authenticated E2EE `deviceKeyIdB64u` for a decrypted synthetic inner HTTP request.
+ * Keyed by the IncomingMessage object reference so callers cannot spoof it via HTTP headers.
+ */
+export const e2eeDeviceKeyIdFromRequestSource = (source: unknown): string | undefined => {
+  if (typeof source !== "object" || source === null) return undefined;
+  return syntheticRequestDeviceKeyIds.get(source as NodeHttp.IncomingMessage);
+};
 
 const buildCorsHeaders = (
   req: NodeHttp.IncomingMessage,
@@ -184,6 +193,7 @@ const normalizeHeaders = (
 const createSyntheticRequest = (
   outerReq: NodeHttp.IncomingMessage,
   innerHeader: E2eeHttpRequestHeader,
+  deviceKeyIdB64u: string,
 ): { readonly req: NodeHttp.IncomingMessage; readonly bodyStream: NodeStream.PassThrough } => {
   const bodyStream = new NodeStream.PassThrough();
   const req = bodyStream as unknown as NodeHttp.IncomingMessage & {
@@ -239,7 +249,7 @@ const createSyntheticRequest = (
   bodyStream.once("end", () => {
     req.complete = true;
   });
-  syntheticRequests.add(req);
+  syntheticRequestDeviceKeyIds.set(req, deviceKeyIdB64u);
   return { req, bodyStream };
 };
 
@@ -780,7 +790,7 @@ const handleEncryptedHttpTunnel = async (
       for (const decoded of decodedChunks) {
         if (decoded.isHeader) {
           const innerHeader = parseHttpHeaderJson<E2eeHttpRequestHeader>(decoded.plaintext);
-          synthetic = createSyntheticRequest(req, innerHeader);
+          synthetic = createSyntheticRequest(req, innerHeader, parsedHeader.deviceKeyIdB64u);
           innerRes = createEncryptedResponseProxy({
             outerRes: res,
             socket: req.socket,
@@ -906,7 +916,7 @@ export function attachE2eeHttpInterceptor<T extends NodeHttp.Server>(
     }
     const req = args[0] as NodeHttp.IncomingMessage;
     const res = args[1] as NodeHttp.ServerResponse;
-    if (syntheticRequests.has(req)) {
+    if (syntheticRequestDeviceKeyIds.has(req)) {
       return Reflect.apply(originalEmit, server, [event, ...args]);
     }
 
