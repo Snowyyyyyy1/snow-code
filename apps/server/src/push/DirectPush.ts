@@ -147,6 +147,19 @@ export class DirectPush extends Context.Service<
   }
 >()("t3/push/DirectPush") {}
 
+/** The alert a phone still shows: one per thread, replaced by the next alert's collapse id. */
+interface OutstandingAlert {
+  readonly collapseId: string;
+  /** Set when the alert answers a pending runtime request; resolved elsewhere retires it. */
+  readonly requestId: string | null;
+  readonly environmentId: string;
+  readonly deepLink: string;
+  readonly sentAtMs: number;
+}
+
+const approvalCollapseId = (requestId: string) => `req:${requestId}`;
+const threadCollapseId = (threadId: string) => `thread:${threadId}`;
+
 const make = Effect.gen(function* () {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const httpClient = yield* HttpClient.HttpClient;
@@ -157,6 +170,7 @@ const make = Effect.gen(function* () {
   const lastLiveActivitySigByThread = new Map<ThreadId, string>();
   const environmentIdByThread = new Map<ThreadId, string>();
   const activeLiveActivityThreads = new Map<ThreadId, RelayAgentActivityState>();
+  const outstandingAlertByThread = new Map<ThreadId, OutstandingAlert>();
 
   let devices: ReadonlyArray<StoredDevice> | null = null;
   let liveActivityDevices: ReadonlyArray<StoredLiveActivityDevice> | null = null;
@@ -542,7 +556,94 @@ const make = Effect.gen(function* () {
           );
     const latest = shell?.latestVisibleMessage;
     const replyText = latest?.role === "assistant" ? latest.text : null;
-    return directPushAlertFor({ ...alertInput, botName, replyText });
+    const alert = directPushAlertFor({ ...alertInput, botName, replyText });
+    if (alert === null) return null;
+    // Pin the lock-screen action category and a stable collapse id the phone can dismiss by.
+    const phase = alertInput.state?.phase;
+    const requestId = shell?.pendingRuntimeRequest?.id ?? null;
+    if (phase === "waiting_for_approval") {
+      return {
+        ...alert,
+        category: "T3_APPROVAL" as const,
+        collapseId: requestId !== null ? approvalCollapseId(requestId) : threadCollapseId(threadId),
+        ...(requestId !== null ? { requestId } : {}),
+      };
+    }
+    return {
+      ...alert,
+      category: "T3_THREAD_REPLY" as const,
+      collapseId:
+        phase === "waiting_for_input" && requestId !== null
+          ? approvalCollapseId(requestId)
+          : threadCollapseId(threadId),
+      ...(phase === "waiting_for_input" && requestId !== null ? { requestId } : {}),
+    };
+  });
+
+  /**
+   * Silent `content-available` send asking phones to drop the outstanding alert: the request was
+   * answered, the thread was read or replied to on another surface, or a new alert replaces it.
+   * Best effort by design — the phone's own dismiss also clears it.
+   */
+  const retireReadMobileNotifications = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    outstanding: OutstandingAlert,
+  ) {
+    const target = yield* loadGateway(false);
+    if (target === null) return;
+    const registered = yield* loadDevices.pipe(Effect.orElseSucceed(() => []));
+    if (registered.length === 0) return;
+    const retireAlert: PushGatewayAlert = {
+      title: "",
+      body: "",
+      environmentId: outstanding.environmentId,
+      threadId,
+      deepLink: outstanding.deepLink,
+      collapseId: outstanding.collapseId,
+      retire: true,
+    };
+    yield* Effect.forEach(
+      registered,
+      (device) =>
+        deliver(target, device, retireAlert).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("direct push retire failed", {
+              deviceId: device.deviceId,
+              collapseId: outstanding.collapseId,
+              error: error.message,
+            }),
+          ),
+        ),
+      { concurrency: 4, discard: true },
+    );
+    yield* Effect.logInfo("direct push alert retired", {
+      threadId,
+      collapseId: outstanding.collapseId,
+      deviceCount: registered.length,
+    });
+  });
+
+  /** Retires the still-shown alert once its request closed or the thread moved past it elsewhere. */
+  const retireStaleOutstanding = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    outstanding: OutstandingAlert,
+    replaceWithCollapseId?: string,
+  ) {
+    const shell = yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
+    const epochMs = (value: Schema.Schema.Type<typeof Schema.DateTimeUtc> | null | undefined) =>
+      value == null ? null : DateTime.toEpochMillis(value);
+    const visitedAfterSent =
+      (epochMs(shell?.lastVisitedAt) ?? 0) > outstanding.sentAtMs ||
+      (epochMs(shell?.latestUserAuthoredMessageAt) ?? 0) > outstanding.sentAtMs;
+    const requestGone =
+      outstanding.requestId !== null &&
+      (shell?.pendingRuntimeRequest?.id ?? null) !== outstanding.requestId;
+    const replaced =
+      replaceWithCollapseId !== undefined && replaceWithCollapseId !== outstanding.collapseId;
+    if (!visitedAfterSent && !requestGone && !replaced) return false;
+    outstandingAlertByThread.delete(threadId);
+    yield* retireReadMobileNotifications(threadId, outstanding);
+    return true;
   });
 
   const reportLiveActivityState = Effect.fnUntraced(function* (
@@ -637,11 +738,20 @@ const make = Effect.gen(function* () {
         replyText: null,
       };
       // Cheap check first: only a real phase change reads the thread and the bot.
-      if (directPushAlertFor(alertInput) === null) return;
+      const staleOutstanding = outstandingAlertByThread.get(threadId);
+      if (directPushAlertFor(alertInput) === null) {
+        if (staleOutstanding !== undefined) {
+          yield* retireStaleOutstanding(threadId, staleOutstanding);
+        }
+        return;
+      }
       const registered = yield* loadDevices.pipe(Effect.orElseSucceed(() => []));
       if (target === null || registered.length === 0) return;
       const alert = yield* enrichAlert(threadId, alertInput);
       if (alert === null) return;
+      if (staleOutstanding !== undefined) {
+        yield* retireStaleOutstanding(threadId, staleOutstanding, alert.collapseId);
+      }
       yield* Effect.forEach(
         registered,
         (device) =>
@@ -657,6 +767,15 @@ const make = Effect.gen(function* () {
           ),
         { concurrency: 4, discard: true },
       );
+      if (alert.collapseId !== undefined) {
+        outstandingAlertByThread.set(threadId, {
+          collapseId: alert.collapseId,
+          requestId: alert.requestId ?? null,
+          environmentId: alert.environmentId,
+          deepLink: alert.deepLink,
+          sentAtMs: alertInput.nowMs,
+        });
+      }
     },
   );
 

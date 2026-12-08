@@ -114,6 +114,9 @@ function shouldPublishAgentAwarenessEvent(
     case "subagent.updated":
     case "provider-thread.updated":
       return true;
+    // A visit on another surface retires the thread's unread phone alert; it changes no state.
+    case "thread.visited":
+      return true;
     // Unsettling must not re-alert a dismissed result.
     case "thread.unsettled":
     case "thread.guest-share-updated":
@@ -126,7 +129,6 @@ function shouldPublishAgentAwarenessEvent(
     case "thread.active-reordered":
     case "thread.tags-updated":
     case "thread.tool-overrides-updated":
-    case "thread.visited":
     case "thread.visit-recorded":
     case "thread.marked-unread":
     case "thread.runtime-mode-updated":
@@ -713,6 +715,9 @@ export const make = Effect.gen(function* () {
       // A held completion settled after an earlier clear still has to alert.
       !(snapshot.state === null && heldCompletions.has(threadId))
     ) {
+      // The relay dedupes, but direct push still runs its retire check so a visit or an answer
+      // elsewhere can drop the phone's unread alert.
+      yield* directPush.publish(threadId, snapshot.state);
       // Clear moot deadlines so later transient nulls cannot skip their deferral window.
       publishConfirmDeadlines.delete(threadId);
       heldCompletions.delete(threadId);

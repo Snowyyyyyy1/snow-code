@@ -15,9 +15,20 @@ const readyQueue = vi.hoisted(() => [] as Array<() => void>);
 
 vi.mock("expo-notifications", () => ({
   setNotificationHandler: vi.fn(),
+  setNotificationCategoryAsync: vi.fn(() => Promise.resolve()),
   addNotificationResponseReceivedListener: vi.fn(() => ({ remove: vi.fn() })),
+  addNotificationReceivedListener: vi.fn(() => ({ remove: vi.fn() })),
+  dismissNotificationAsync: vi.fn(() => Promise.resolve()),
   getLastNotificationResponseAsync: vi.fn(),
   clearLastNotificationResponseAsync: vi.fn(),
+}));
+vi.mock("expo-crypto", () => ({ randomUUID: vi.fn(() => "uuid-1") }));
+vi.mock("react-native", () => ({ Platform: { OS: "ios" } }));
+vi.mock("../../lib/runtime", () => ({ runtime: { runPromise: vi.fn() } }));
+vi.mock("../../state/atom-registry", () => ({ appAtomRegistry: { get: vi.fn() } }));
+vi.mock("../../state/threads", () => ({
+  environmentThreadShells: { threadShellsAtom: Symbol("shells") },
+  threadEnvironment: { respondToApproval: {}, startTurn: {} },
 }));
 vi.mock("../../lib/rootNavigation", () => ({
   whenRootNavigationReady: (callback: () => void) => {

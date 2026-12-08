@@ -1,7 +1,11 @@
 import * as Schema from "effect/Schema";
 
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { DirectPushApsEnvironment, DirectPushDeviceToken } from "./directPush.ts";
+import {
+  DirectPushApsEnvironment,
+  DirectPushDeviceToken,
+  DirectPushNotificationCategory,
+} from "./directPush.ts";
 
 /**
  * Wire contract between a Snow Code host and the push gateway (`infra/push-gateway`).
@@ -76,6 +80,23 @@ export const PushGatewayAlert = Schema.Struct({
   environmentId: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
   threadId: TrimmedNonEmptyString.check(Schema.isMaxLength(500)),
   deepLink: TrimmedNonEmptyString.check(Schema.isMaxLength(2_000)),
+  /**
+   * iOS notification category (`aps.category`) for lock-screen actions. Absent on servers that
+   * predate quick actions; the phone then only offers the default tap.
+   */
+  category: Schema.optional(DirectPushNotificationCategory),
+  /**
+   * Stable APNs `apns-collapse-id`: `req:<runtimeRequestId>` for a pending request, else
+   * `thread:<threadId>`. The phone dismisses the delivered notification by this id.
+   */
+  collapseId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(700))),
+  /** The pending runtime request an approval alert answers. */
+  requestId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
+  /**
+   * Silent (`content-available: 1`) send asking the phone to dismiss `collapseId`: the request was
+   * answered or the thread was read on another surface. Title and body stay empty.
+   */
+  retire: Schema.optional(Schema.Boolean),
 });
 export type PushGatewayAlert = typeof PushGatewayAlert.Type;
 

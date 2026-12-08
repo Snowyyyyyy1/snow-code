@@ -84,6 +84,91 @@ describe("APNs alert request", () => {
       body: { environmentId: "env-1", threadId: "thread-1", deepLink: "/threads/env-1/thread-1" },
     });
   });
+
+  it("pins the action category, collapse id, and request id on the APNs request", () => {
+    const request = makeApnsAlertRequest({
+      deviceToken: "ab".repeat(32),
+      bundleId: "moe.snw.snowcode",
+      providerToken: "provider-token",
+      alert: {
+        title: "Fix the login bug",
+        body: "Approval needed · Snow Code",
+        environmentId: "env-1",
+        threadId: "thread-1",
+        deepLink: "/threads/env-1/thread-1",
+        category: "T3_APPROVAL",
+        collapseId: "req:req-1",
+        requestId: "req-1",
+      },
+    });
+    expect(request.headers["apns-push-type"]).toBe("alert");
+    expect(request.headers["apns-priority"]).toBe("10");
+    expect(request.headers["apns-collapse-id"]).toBe("req:req-1");
+    expect(JSON.parse(request.body)).toEqual({
+      aps: {
+        alert: { title: "Fix the login bug", body: "Approval needed · Snow Code" },
+        sound: "default",
+        "thread-id": "env-1/thread-1",
+        category: "T3_APPROVAL",
+      },
+      body: {
+        environmentId: "env-1",
+        threadId: "thread-1",
+        deepLink: "/threads/env-1/thread-1",
+        category: "T3_APPROVAL",
+        collapseId: "req:req-1",
+        requestId: "req-1",
+      },
+    });
+  });
+
+  it("sends a retire as a silent background push carrying the collapse id", () => {
+    const request = makeApnsAlertRequest({
+      deviceToken: "ab".repeat(32),
+      bundleId: "moe.snw.snowcode",
+      providerToken: "provider-token",
+      alert: {
+        title: "",
+        body: "",
+        environmentId: "env-1",
+        threadId: "thread-1",
+        deepLink: "/threads/env-1/thread-1",
+        collapseId: "req:req-1",
+        retire: true,
+      },
+    });
+    expect(request.headers["apns-push-type"]).toBe("background");
+    expect(request.headers["apns-priority"]).toBe("5");
+    expect(request.headers["apns-collapse-id"]).toBe("req:req-1");
+    expect(JSON.parse(request.body)).toEqual({
+      aps: { "content-available": 1 },
+      body: {
+        environmentId: "env-1",
+        threadId: "thread-1",
+        deepLink: "/threads/env-1/thread-1",
+        retire: true,
+        collapseId: "req:req-1",
+      },
+    });
+  });
+
+  it("ignores retire without a collapse id and sends a normal alert", () => {
+    const request = makeApnsAlertRequest({
+      deviceToken: "ab".repeat(32),
+      bundleId: "moe.snw.snowcode",
+      providerToken: "provider-token",
+      alert: {
+        title: "Done",
+        body: "Agent finished",
+        environmentId: "env-1",
+        threadId: "thread-1",
+        deepLink: "/threads/env-1/thread-1",
+        retire: true,
+      },
+    });
+    expect(request.headers["apns-push-type"]).toBe("alert");
+    expect(request.headers["apns-collapse-id"]).toBeUndefined();
+  });
 });
 
 describe("APNs response classification", () => {

@@ -4,12 +4,14 @@ import {
   BotId,
   botThreadTag,
   EnvironmentId,
+  RuntimeRequestId,
   ThreadId,
   type OrchestrationV2ThreadShell,
   type PushGatewayAlertRequest,
   type PushGatewayAlertResult,
 } from "@t3tools/contracts";
 import type { RelayAgentActivityState } from "@t3tools/contracts/relay";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -65,7 +67,9 @@ function makeHarness(options: {
   readonly dropFirst?: number;
   readonly respond: (body: PushGatewayAlertRequest) => PushGatewayAlertResult;
   readonly respondLiveActivityDevice?: (body: unknown) => unknown;
-  readonly shell?: Partial<OrchestrationV2ThreadShell>;
+  readonly shell?:
+    | Partial<OrchestrationV2ThreadShell>
+    | (() => Partial<OrchestrationV2ThreadShell> | null);
 }) {
   const stored = new Map<string, Uint8Array>(
     options.withGateway === false
@@ -117,7 +121,11 @@ function makeHarness(options: {
         Layer.succeed(HttpClient.HttpClient)(gateway),
         Layer.mock(ThreadManagement.ThreadManagementService)({
           getThreadShell: () =>
-            Effect.succeed((options.shell ?? null) as OrchestrationV2ThreadShell | null),
+            Effect.succeed(
+              (typeof options.shell === "function"
+                ? options.shell()
+                : (options.shell ?? null)) as OrchestrationV2ThreadShell | null,
+            ),
         }),
         Layer.mock(BotStore.BotStore)({
           get: () => Effect.succeed({ displayName: "Lumi" } as never),
@@ -181,6 +189,8 @@ describe("DirectPush", () => {
             environmentId: "env-1",
             threadId: "thread-1",
             deepLink: "/threads/env-1/thread-1",
+            category: "T3_APPROVAL",
+            collapseId: "thread:thread-1",
           },
         });
         assert.deepEqual(
@@ -193,6 +203,80 @@ describe("DirectPush", () => {
       }).pipe(Effect.provide(harness.layer));
     },
   );
+
+  it.effect(
+    "tags approval alerts for lock-screen actions and retires them once the request is answered elsewhere",
+    () => {
+      let pendingRuntimeRequest: OrchestrationV2ThreadShell["pendingRuntimeRequest"] = {
+        id: RuntimeRequestId.make("req-1"),
+        kind: "permission",
+        createdAt: DateTime.makeUnsafe(0),
+      };
+      const harness = makeHarness({
+        respond: delivered,
+        shell: () => ({ pendingRuntimeRequest }),
+      });
+      return Effect.gen(function* () {
+        const push = yield* DirectPush.DirectPush;
+        yield* push.registerDevice(register(TOKEN_A, "sandbox"));
+        yield* push.publish(THREAD_ID, state("running"));
+        yield* push.publish(THREAD_ID, state("waiting_for_approval"));
+        assert.equal(harness.sent.length, 1);
+        assert.deepEqual(harness.sent[0]?.body.alert, {
+          title: "Fix the login bug",
+          body: "Approval needed · Snow Code",
+          environmentId: "env-1",
+          threadId: "thread-1",
+          deepLink: "/threads/env-1/thread-1",
+          category: "T3_APPROVAL",
+          collapseId: "req:req-1",
+          requestId: "req-1",
+        });
+
+        // Answered on another surface: the pending request clears and the alert is retired.
+        pendingRuntimeRequest = null;
+        yield* push.publish(THREAD_ID, state("running"));
+        assert.equal(harness.sent.length, 2);
+        assert.deepEqual(harness.sent[1]?.body.alert, {
+          title: "",
+          body: "",
+          environmentId: "env-1",
+          threadId: "thread-1",
+          deepLink: "/threads/env-1/thread-1",
+          collapseId: "req:req-1",
+          retire: true,
+        });
+
+        // Nothing left outstanding: further publishes send nothing.
+        yield* push.publish(THREAD_ID, state("running"));
+        assert.equal(harness.sent.length, 2);
+      }).pipe(Effect.provide(harness.layer));
+    },
+  );
+
+  it.effect("retires a delivered reply alert when the thread is read on another surface", () => {
+    let lastVisitedAt: OrchestrationV2ThreadShell["lastVisitedAt"] = null;
+    const harness = makeHarness({
+      respond: delivered,
+      shell: () => ({ lastVisitedAt }),
+    });
+    return Effect.gen(function* () {
+      const push = yield* DirectPush.DirectPush;
+      yield* push.registerDevice(register(TOKEN_A, "sandbox"));
+      yield* push.publish(THREAD_ID, state("running"));
+      yield* push.publish(THREAD_ID, state("completed"));
+      assert.equal(harness.sent.length, 1);
+      assert.equal(harness.sent[0]?.body.alert.category, "T3_THREAD_REPLY");
+      assert.equal(harness.sent[0]?.body.alert.collapseId, "thread:thread-1");
+
+      // A desktop visit after the alert was sent retires it silently.
+      lastVisitedAt = DateTime.makeUnsafe(60_000);
+      yield* push.publish(THREAD_ID, state("completed"));
+      assert.equal(harness.sent.length, 2);
+      assert.equal(harness.sent[1]?.body.alert.retire, true);
+      assert.equal(harness.sent[1]?.body.alert.collapseId, "thread:thread-1");
+    }).pipe(Effect.provide(harness.layer));
+  });
 
   it.effect("keeps the APNs environment the gateway found for a development build", () => {
     const harness = makeHarness({
