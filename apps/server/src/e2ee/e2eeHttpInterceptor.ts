@@ -439,6 +439,20 @@ const createEncryptedResponseProxy = (input: {
       headers.set(lower, Array.isArray(value) ? value.map(String) : String(value));
       return proxy;
     },
+    appendHeader(name: string, value: number | string | ReadonlyArray<string>) {
+      const lower = name.toLowerCase();
+      const incoming = Array.isArray(value) ? value.map(String) : [String(value)];
+      const existing = headers.get(lower);
+      if (existing === undefined) {
+        headers.set(lower, incoming.length === 1 ? incoming[0]! : incoming);
+      } else {
+        const merged = Array.isArray(existing)
+          ? [...existing, ...incoming]
+          : [existing, ...incoming];
+        headers.set(lower, merged);
+      }
+      return proxy;
+    },
     getHeader(name: string) {
       return headers.get(name.toLowerCase());
     },
@@ -462,11 +476,30 @@ const createEncryptedResponseProxy = (input: {
       maybeHeaders?: NodeHttp.OutgoingHttpHeaders | NodeHttp.OutgoingHttpHeader[],
     ) {
       statusCode = code;
+      // Effect's NodeHttpServer calls writeHead(status, undefined, headers) when statusText is unset.
       const headerArg =
         typeof reasonOrHeaders === "string"
           ? ((statusMessage = reasonOrHeaders), maybeHeaders)
-          : reasonOrHeaders;
-      if (headerArg && !Array.isArray(headerArg)) {
+          : (reasonOrHeaders ?? maybeHeaders);
+      if (Array.isArray(headerArg)) {
+        const grouped = new Map<string, Array<string>>();
+        for (let idx = 0; idx + 1 < headerArg.length; idx += 2) {
+          const name = headerArg[idx];
+          const value = headerArg[idx + 1];
+          if (typeof name !== "string" || value === undefined) continue;
+          const lower = name.toLowerCase();
+          const list = grouped.get(lower) ?? [];
+          if (Array.isArray(value)) {
+            list.push(...value.map(String));
+          } else {
+            list.push(String(value));
+          }
+          grouped.set(lower, list);
+        }
+        for (const [k, list] of grouped) {
+          headers.set(k, list.length === 1 ? list[0]! : list);
+        }
+      } else if (headerArg) {
         for (const [k, v] of Object.entries(headerArg)) {
           if (v !== undefined) proxy.setHeader(k, v);
         }

@@ -1210,5 +1210,119 @@ describe("E2EE Phase 1 end-to-end integration", () => {
         expect(decrypted.toSorted()).toEqual(payloads.toSorted());
       }),
     );
+
+    it.effect(
+      "preserves response headers across writeHead(status, undefined, headers) and flat header arrays",
+      () =>
+        Effect.gen(function* () {
+          const keyStore = yield* E2eeKeyStore.E2eeKeyStore;
+          const bridge = E2eeKeyStore.createE2eeHttpBridge();
+          yield* E2eeKeyStore.bindHttpBridge(bridge, ENVIRONMENT_ID);
+          const deviceKey = randomBytes(32);
+          const deviceKeyId = randomBytes(16);
+          yield* keyStore.saveDeviceKey({
+            deviceKeyId: toBase64Url(deviceKeyId),
+            deviceKey,
+          });
+
+          const server = attachE2eeHttpInterceptor(
+            NodeHttp.createServer((req, res) => {
+              if (req.url === "/mcp-init") {
+                res.writeHead(200, undefined, {
+                  "content-type": "application/json",
+                  "mcp-session-id": "sess-e2ee-123",
+                  "x-t3-session-expires-at": "2027-01-01T00:00:00.000Z",
+                });
+                res.end(JSON.stringify({ ok: true }));
+                return;
+              }
+              if (req.url === "/with-reason") {
+                res.writeHead(201, "Created", { "x-reason-header": "yes" });
+                res.end("created");
+                return;
+              }
+              if (req.url === "/flat-headers") {
+                res.appendHeader("x-appended", "one");
+                res.appendHeader("x-appended", "two");
+                res.writeHead(200, undefined, [
+                  "mcp-session-id",
+                  "sess-array-456",
+                  "set-cookie",
+                  "a=1",
+                  "set-cookie",
+                  "b=2",
+                ]);
+                res.end("ok");
+              }
+            }),
+            bridge,
+          );
+
+          yield* Effect.promise(
+            () => new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve())),
+          );
+          const port = (server.address() as NodeNet.AddressInfo).port;
+
+          const sendEncrypted = async (path: string) => {
+            const reqNonce = randomBytes(16);
+            const { requestKey, responseKey } = deriveHttpRequestKeys({
+              deviceKey,
+              deviceKeyId,
+              environmentId: ENVIRONMENT_ID,
+              reqNonce,
+            });
+            const cipherBody = await encryptHttpMessage({
+              key: requestKey,
+              reqNonce,
+              direction: E2eeDirection.ClientToServer,
+              header: { method: "POST", path, headers: {} },
+            });
+            const res = await httpRequest({
+              port,
+              method: "POST",
+              path: E2EE_HTTP_TUNNEL_PATH,
+              headers: {
+                "content-type": E2EE_HTTP_CONTENT_TYPE,
+                [E2EE_HTTP_HEADER]: formatE2eeHttpHeader({
+                  deviceKey,
+                  deviceKeyId,
+                  reqNonce,
+                }),
+              },
+              body: cipherBody,
+            });
+            expect(res.status).toBe(200);
+            return decryptHttpMessage<E2eeHttpResponseHeader>({
+              key: responseKey,
+              reqNonce,
+              direction: E2eeDirection.ServerToClient,
+              ciphertext: new Uint8Array(res.body),
+            });
+          };
+
+          try {
+            const mcpRes = yield* Effect.promise(() => sendEncrypted("/mcp-init"));
+            expect(mcpRes.header.status).toBe(200);
+            expect(mcpRes.header.headers["mcp-session-id"]).toBe("sess-e2ee-123");
+            expect(mcpRes.header.headers["content-type"]).toBe("application/json");
+            expect(mcpRes.header.headers["x-t3-session-expires-at"]).toBe(
+              "2027-01-01T00:00:00.000Z",
+            );
+
+            const reasonRes = yield* Effect.promise(() => sendEncrypted("/with-reason"));
+            expect(reasonRes.header.status).toBe(201);
+            expect(reasonRes.header.statusText).toBe("Created");
+            expect(reasonRes.header.headers["x-reason-header"]).toBe("yes");
+
+            const arrayRes = yield* Effect.promise(() => sendEncrypted("/flat-headers"));
+            expect(arrayRes.header.status).toBe(200);
+            expect(arrayRes.header.headers["mcp-session-id"]).toBe("sess-array-456");
+            expect(arrayRes.header.headers["set-cookie"]).toEqual(["a=1", "b=2"]);
+            expect(arrayRes.header.headers["x-appended"]).toEqual(["one", "two"]);
+          } finally {
+            server.close();
+          }
+        }),
+    );
   });
 });
