@@ -220,7 +220,7 @@ function execute(command: unknown, value: unknown) {
       notes: null,
       projectId: null,
       day: input.day ?? "",
-      isTodo: true,
+      isTodo: false,
       remindAt: null,
       reminderFiredAt: null,
       completedAt: null,
@@ -405,10 +405,40 @@ describe("TodosPage outline editing", () => {
 
     await userEvent.keyboard("{Control>}{Enter}{/Control}");
     await vi.waitFor(() =>
+      expect(testState.todos.find(({ todo }) => todo.text === "Second")?.todo.isTodo).toBe(true),
+    );
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    await vi.waitFor(() =>
       expect(
         testState.todos.find(({ todo }) => todo.text === "Second")?.todo.completedAt,
       ).not.toBeNull(),
     );
+  });
+
+  it("creates plain notes by default and converts typed checkbox syntax into a to-do", async () => {
+    resetState();
+    await using screen = await render(<TodosPage />, { router: "/todos" });
+
+    await addLine(screen as never, "Plain note");
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(rowEls(screen.container)).toHaveLength(2));
+    expect(testState.todos.find(({ todo }) => todo.text === "Plain note")?.todo.isTodo).toBe(false);
+    expect(rowEls(screen.container)[0]?.querySelector('[role="checkbox"]')).toBeNull();
+    expect(testState.todos.every(({ todo }) => !todo.isTodo)).toBe(true);
+
+    await userEvent.keyboard("[[ ] ");
+    await vi.waitFor(() =>
+      expect(testState.todos.some(({ todo }) => todo.text === "" && todo.isTodo)).toBe(true),
+    );
+    expect(readEditableText(activeEditors(screen.container)[0]!)).toBe("");
+    await userEvent.keyboard("Task from syntax");
+    expect(readEditableText(activeEditors(screen.container)[0]!)).toBe("Task from syntax");
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => {
+      const converted = testState.todos.find(({ todo }) => todo.text === "Task from syntax");
+      expect(converted?.todo.isTodo).toBe(true);
+    });
+    expect(rowEls(screen.container)[1]?.querySelector('[role="checkbox"]')).not.toBeNull();
   });
 
   it("renders inactive rows as pure DOM, keeps active row frameless without gray highlight, and activates at clicked character", async () => {

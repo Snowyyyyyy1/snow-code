@@ -771,6 +771,7 @@ export function TodayWorkspace(props: { readonly mode: "page" | "pinned" }) {
             parentId: zoom?.id ?? null,
             projectId: projectFilter?.projectId ?? null,
             day,
+            isTodo: false,
           },
         },
       ],
@@ -1507,6 +1508,22 @@ export function TodayWorkspace(props: { readonly mode: "page" | "pinned" }) {
                                 upsert: { id: target.todo.id, isTodo: false },
                               },
                             ])
+                          }
+                          onTaskSyntax={(target, text, completed, caret) =>
+                            commitChanges(
+                              [
+                                {
+                                  environmentId: target.environmentId,
+                                  upsert: {
+                                    id: target.todo.id,
+                                    text,
+                                    isTodo: true,
+                                    completed,
+                                  },
+                                },
+                              ],
+                              { focus: { key: target.key, caret } },
+                            )
                           }
                           onPaste={handlePaste}
                           onHistory={runHistory}

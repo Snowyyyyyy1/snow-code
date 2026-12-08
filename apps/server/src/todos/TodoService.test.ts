@@ -35,10 +35,10 @@ const failureReason = <A, E extends { readonly reason: string }>(exit: Exit.Exit
 /** a > b > c, and d at the top level after a. */
 const seedTree = Effect.gen(function* () {
   const todos = yield* TodoService.TodoService;
-  yield* todos.upsert({ id: a, day, text: "plan the trip" });
-  yield* todos.upsert({ id: b, parentId: a, text: "book flights" });
-  yield* todos.upsert({ id: c, parentId: b, text: "compare prices" });
-  yield* todos.upsert({ id: d, day, text: "pack" });
+  yield* todos.upsert({ id: a, day, text: "plan the trip", isTodo: true });
+  yield* todos.upsert({ id: b, parentId: a, text: "book flights", isTodo: true });
+  yield* todos.upsert({ id: c, parentId: b, text: "compare prices", isTodo: true });
+  yield* todos.upsert({ id: d, day, text: "pack", isTodo: true });
   return todos;
 });
 
@@ -128,6 +128,17 @@ it.effect("moves a line with everything under it to another day, last on that da
     assert.strictEqual(outdented.day, tomorrow);
     const indented = yield* todos.upsert({ id: c, parentId: d });
     assert.strictEqual(indented.day, day);
+  }).pipe(Effect.provide(layerMemory)),
+);
+
+it.effect("creates a plain note unless the caller explicitly asks for a to-do", () =>
+  Effect.gen(function* () {
+    const todos = yield* TodoService.TodoService;
+    const plain = yield* todos.upsert({ id: a, day, text: "plain note" });
+    const task = yield* todos.upsert({ id: b, day, text: "explicit task", isTodo: true });
+    assert.isFalse(plain.isTodo);
+    assert.strictEqual(plain.completedAt, null);
+    assert.isTrue(task.isTodo);
   }).pipe(Effect.provide(layerMemory)),
 );
 
@@ -400,16 +411,24 @@ it.effect(
       const todos = yield* TodoService.TodoService;
       const thread = ThreadId.make("thread-1");
       const other = ThreadId.make("thread-2");
-      yield* todos.upsert({ id: a, day, text: "auto", threadId: thread });
-      yield* todos.upsert({ id: b, day, text: "manual", threadId: thread, autoComplete: false });
+      yield* todos.upsert({ id: a, day, text: "auto", threadId: thread, isTodo: true });
+      yield* todos.upsert({
+        id: b,
+        day,
+        text: "manual",
+        threadId: thread,
+        autoComplete: false,
+        isTodo: true,
+      });
       yield* todos.upsert({
         id: c,
         day,
         text: "checked by hand",
         threadId: thread,
         completed: true,
+        isTodo: true,
       });
-      yield* todos.upsert({ id: d, day, text: "another thread", threadId: other });
+      yield* todos.upsert({ id: d, day, text: "another thread", threadId: other, isTodo: true });
       const state = () =>
         todos.list.pipe(
           Effect.map((list) =>
@@ -499,13 +518,20 @@ it.effect("fires a due reminder once, again after a new time, and never for done
     const todos = yield* TodoService.TodoService;
     const inMinutes = (minutes: number) =>
       DateTime.now.pipe(Effect.map((now) => DateTime.formatIso(DateTime.add(now, { minutes }))));
-    yield* todos.upsert({ id: a, day, text: "call back", remindAt: yield* inMinutes(1) });
+    yield* todos.upsert({
+      id: a,
+      day,
+      text: "call back",
+      remindAt: yield* inMinutes(1),
+      isTodo: true,
+    });
     yield* todos.upsert({
       id: b,
       day,
       text: "done already",
       remindAt: yield* inMinutes(1),
       completed: true,
+      isTodo: true,
     });
     const fired = () =>
       todos.list.pipe(

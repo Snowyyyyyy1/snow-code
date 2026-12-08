@@ -623,3 +623,56 @@ describe("Lody-style outline keyboard behavior", () => {
     expect(resolveOutlineKey({ ...base, key: "ArrowDown" })).toBe("focusNext");
   });
 });
+
+describe("plain-first todo creation", () => {
+  it("keeps Enter on a plain line plain while Enter on a to-do inherits its task state", () => {
+    const plainTodos = [scoped("plain", { text: "note", isTodo: false, orderKey: "b" })];
+    const plainRows = outline(plainTodos);
+    const plainPlan = planOutlineCommand(
+      "split",
+      plainRows[0]!.key,
+      commandOptions(plainRows, plainTodos, "note", 4),
+    );
+    expect(plainPlan.changes.at(-1)).toMatchObject({
+      upsert: { id: TodoId.make("new"), isTodo: false },
+    });
+
+    const taskTodos = [scoped("task", { text: "task", isTodo: true, orderKey: "b" })];
+    const taskRows = outline(taskTodos);
+    const taskPlan = planOutlineCommand(
+      "split",
+      taskRows[0]!.key,
+      commandOptions(taskRows, taskTodos, "task", 4),
+    );
+    expect(taskPlan.changes.at(-1)).toMatchObject({
+      upsert: { id: TodoId.make("new"), isTodo: true },
+    });
+  });
+
+  it("creates menu-added children as plain lines", () => {
+    const todos = [scoped("parent", { text: "parent", isTodo: true })];
+    const rows = outline(todos);
+    const plan = planAddChild(rows[0]!.key, {
+      rows,
+      todos,
+      newId: () => TodoId.make("new"),
+      text: "parent",
+      day,
+    });
+    expect(plan.changes[0]).toMatchObject({
+      upsert: { id: TodoId.make("new"), isTodo: false },
+    });
+  });
+
+  it("predicts a newly created line as plain unless isTodo is explicitly true", () => {
+    const entries = pendingFor(
+      {
+        environmentId,
+        upsert: { id: TodoId.make("new"), text: "", parentId: null, day },
+      },
+      [],
+      "2026-12-04T12:00:00.000Z",
+    );
+    expect(entries[0]?.[1]?.todo.isTodo).toBe(false);
+  });
+});

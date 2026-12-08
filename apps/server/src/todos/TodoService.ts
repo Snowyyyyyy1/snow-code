@@ -292,7 +292,7 @@ const make = Effect.gen(function* () {
         return yield* new TodoError({ reason: "order-key-exhausted", todoId: input.id });
       }
 
-      const isTodo = input.isTodo ?? current?.isTodo ?? true;
+      const isTodo = input.isTodo ?? current?.isTodo ?? false;
       const wasCompleted = current !== undefined && current.completedAt !== null;
       const completion = !(isTodo && (input.completed ?? wasCompleted))
         ? { completedAt: null, completedBy: null }

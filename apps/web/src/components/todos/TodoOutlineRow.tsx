@@ -242,6 +242,7 @@ function TodoOutlineRowImpl(props: {
   readonly onCopyItemLink: (row: OutlineRow) => void;
   readonly onCopyItem: (row: OutlineRow) => void;
   readonly onMakePlain: (row: OutlineRow) => void;
+  readonly onTaskSyntax: (row: OutlineRow, text: string, completed: boolean, caret: number) => void;
   /** The picked thread replaces `@query` inline; caret lands right after the inserted chip. */
   readonly onMentionPick: (
     row: OutlineRow,
@@ -439,6 +440,24 @@ function TodoOutlineRowImpl(props: {
     const sel = getSelectionOffsets(editable);
     const editorCaret = sel?.start ?? todoEditorLength(next);
     const rawCaret = todoEditorOffsetToRawOffset(next, editorCaret);
+    const taskPrefix = /^\[([ xX]?)\]\s+/.exec(next);
+    if (!row.todo.isTodo && taskPrefix !== null) {
+      const stripped = next.slice(taskPrefix[0].length);
+      const nextCaret = Math.max(0, rawCaret - taskPrefix[0].length);
+      setDraftValue(null);
+      draftUndoRef.current = [];
+      draftRedoRef.current = [];
+      const nextHosts = syncEditableDom(editable, stripped);
+      updateChipHosts(nextHosts);
+      syncActiveLinkHighlights(editable);
+      setCaretOffset(
+        editable,
+        Math.min(todoRawOffsetToEditorOffset(stripped, nextCaret), todoEditorLength(stripped)),
+      );
+      setMention(null);
+      props.onTaskSyntax(row, stripped, /x/i.test(taskPrefix[1] ?? ""), nextCaret);
+      return;
+    }
     const previous = draftRef.current ?? row.todo.text;
     if (next !== previous) {
       // oxlint-disable-next-line react/purity -- typing undo groups use wall-clock idle time in the input event path.
