@@ -25,6 +25,8 @@ import {
   type DpopFailureReason as DpopFailureReasonType,
   mcpClientScopes,
 } from "@t3tools/contracts";
+import { generatePairingSecret } from "@t3tools/shared/e2ee/handshake";
+import { toBase64Url } from "@t3tools/shared/e2ee/protocol";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
 import * as Context from "effect/Context";
@@ -42,6 +44,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerConfig from "../config.ts";
+import * as E2eeKeyStore from "../e2ee/E2eeKeyStore.ts";
 import * as EnvironmentAuthPolicy from "./EnvironmentAuthPolicy.ts";
 import * as PairingGrantStore from "./PairingGrantStore.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
@@ -72,6 +75,7 @@ export interface IssuedPairingLink {
   readonly label?: string;
   readonly createdAt: DateTime.Utc;
   readonly expiresAt: DateTime.Utc;
+  readonly e2eePairingSecret?: string;
 }
 
 export interface IssuedBearerSession {
@@ -829,6 +833,7 @@ export const make = Effect.gen(function* () {
   const descriptor = yield* policy.getDescriptor();
   const config = yield* ServerConfig.ServerConfig;
   const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
+  const e2eeKeyStore = yield* Effect.serviceOption(E2eeKeyStore.E2eeKeyStore);
   const devAuth = resolveReusableDevAuth(config);
 
   const authenticateToken = (
@@ -1219,6 +1224,9 @@ export const make = Effect.gen(function* () {
     credential: issued.credential,
     ...(issued.label ? { label: issued.label } : {}),
     expiresAt: issued.expiresAt,
+    ...(issued.e2eePairingSecret !== undefined
+      ? { e2eePairingSecret: issued.e2eePairingSecret }
+      : {}),
   });
 
   const issuePairingLink = Effect.fn("EnvironmentAuth.issuePairingLink")(
@@ -1234,6 +1242,17 @@ export const make = Effect.gen(function* () {
         ...(input?.mcpApproval ? { mcpApproval: input.mcpApproval } : {}),
         ...(input?.requiresConnectApproval ? { requiresConnectApproval: true } : {}),
       });
+      const expiresAt = DateTime.toUtc(issued.expiresAt);
+      let e2eePairingSecret: string | undefined;
+      if (Option.isSome(e2eeKeyStore)) {
+        const pairingSecret = generatePairingSecret();
+        yield* e2eeKeyStore.value.storePairingSecret({
+          pairingToken: issued.credential,
+          pairingSecret,
+          expiresAt: DateTime.formatIso(expiresAt),
+        });
+        e2eePairingSecret = toBase64Url(pairingSecret);
+      }
       return {
         id: issued.id,
         credential: issued.credential,
@@ -1241,7 +1260,8 @@ export const make = Effect.gen(function* () {
         subject: input?.subject ?? "one-time-token",
         ...(issued.label ? { label: issued.label } : {}),
         createdAt: DateTime.toUtc(createdAt),
-        expiresAt: DateTime.toUtc(issued.expiresAt),
+        expiresAt,
+        ...(e2eePairingSecret !== undefined ? { e2eePairingSecret } : {}),
       } satisfies IssuedPairingLink;
     },
     Effect.mapError((cause) => new ServerAuthPairingLinkCreationError({ cause })),
@@ -1872,6 +1892,7 @@ export const layer = Layer.effect(EnvironmentAuth, make).pipe(
   Layer.provideMerge(PairingGrantStore.layer),
   Layer.provideMerge(SessionStore.layer),
   Layer.provideMerge(EnvironmentAuthPolicy.layer),
+  Layer.provideMerge(E2eeKeyStore.layer),
 );
 
 const layerStorage = Layer.mergeAll(ServerSecretStore.layer, SqlitePersistence.layerCliConfig);

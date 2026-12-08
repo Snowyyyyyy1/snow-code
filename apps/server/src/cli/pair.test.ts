@@ -809,10 +809,16 @@ describe("auth pairing create --base-url", () => {
       );
       const issued = JSON.parse(output) as {
         readonly credential: string;
+        readonly e2eePairingSecret?: string;
         readonly pairUrl: string;
       };
 
-      assert.equal(issued.pairUrl, `${new URL(baseUrl).origin}/pair#token=${issued.credential}`);
+      assert.isString(issued.e2eePairingSecret);
+      assert.isNotEmpty(issued.e2eePairingSecret);
+      assert.equal(
+        issued.pairUrl,
+        `${new URL(baseUrl).origin}/pair#token=${issued.credential}&ek=${issued.e2eePairingSecret}`,
+      );
     }),
   );
 });

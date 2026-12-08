@@ -23,13 +23,28 @@ import {
   E2EE_HTTP_HEADER,
   E2EE_HTTP_MAX_CHUNK_PLAINTEXT_BYTES,
   E2EE_HTTP_TUNNEL_PATH,
+  E2EE_WS_QUERY_PARAM,
   E2eeDirection,
   E2eeError,
   utf8ToBytes,
 } from "@t3tools/shared/e2ee/protocol";
 
+import {
+  browserApiCorsAllowedHeaders,
+  browserApiCorsAllowedMethods,
+  browserApiCorsExposedHeaders,
+} from "../httpCors.ts";
 import { relayRouteOf } from "../vpsRelay/relayRoute.ts";
 import type { E2eeHttpBridgeShape, E2eeInterceptorRuntime } from "./E2eeKeyStore.ts";
+
+export interface E2eeHttpInterceptorOptions {
+  readonly devAllowedOrigins?: ReadonlySet<string>;
+}
+
+const E2EE_CORS_ALLOWED_METHODS = browserApiCorsAllowedMethods.join(", ");
+const E2EE_CORS_ALLOWED_HEADERS = [...browserApiCorsAllowedHeaders, E2EE_HTTP_HEADER].join(", ");
+const E2EE_CORS_EXPOSED_HEADERS = browserApiCorsExposedHeaders.join(", ");
+const RESPONSE_PROXY_HIGH_WATER_MARK = E2EE_HTTP_MAX_CHUNK_PLAINTEXT_BYTES * 4;
 
 const HANDSHAKE_MAX_BODY_BYTES = 4_096;
 const HANDSHAKE_RATE_LIMIT_WINDOW_MS = 60_000;
@@ -39,14 +54,51 @@ const PLAINTEXT_RELAY_GET_WHITELIST = new Set(["/.well-known/t3/environment", "/
 
 const syntheticRequests = new WeakSet<NodeHttp.IncomingMessage>();
 
+const buildCorsHeaders = (
+  req: NodeHttp.IncomingMessage,
+  devAllowedOrigins?: ReadonlySet<string>,
+): Record<string, string> => {
+  const origin = typeof req.headers.origin === "string" ? req.headers.origin : undefined;
+  if (origin !== undefined && devAllowedOrigins?.has(origin) === true) {
+    return {
+      "access-control-allow-origin": origin,
+      "access-control-allow-credentials": "true",
+      "access-control-expose-headers": E2EE_CORS_EXPOSED_HEADERS,
+      vary: "Origin",
+    };
+  }
+  return {
+    "access-control-allow-origin": "*",
+    "access-control-expose-headers": E2EE_CORS_EXPOSED_HEADERS,
+    ...(devAllowedOrigins !== undefined ? { vary: "Origin" } : {}),
+  };
+};
+
+const writePreflight = (
+  req: NodeHttp.IncomingMessage,
+  res: NodeHttp.ServerResponse,
+  devAllowedOrigins?: ReadonlySet<string>,
+): void => {
+  if (res.headersSent || res.writableEnded) return;
+  res.writeHead(204, {
+    ...buildCorsHeaders(req, devAllowedOrigins),
+    "access-control-allow-methods": E2EE_CORS_ALLOWED_METHODS,
+    "access-control-allow-headers": E2EE_CORS_ALLOWED_HEADERS,
+    "access-control-max-age": "600",
+  });
+  res.end();
+};
+
 const writeJson = (
   res: NodeHttp.ServerResponse,
   status: number,
   body: Readonly<Record<string, unknown>>,
+  extraHeaders?: Readonly<Record<string, string>>,
 ): void => {
   if (res.headersSent || res.writableEnded) return;
   const payload = Buffer.from(JSON.stringify(body), "utf8");
   res.writeHead(status, {
+    ...extraHeaders,
     "content-type": "application/json; charset=utf-8",
     "content-length": String(payload.byteLength),
     "cache-control": "no-store",
@@ -196,8 +248,9 @@ const createEncryptedResponseProxy = (input: {
   readonly socket: NodeHttp.IncomingMessage["socket"];
   readonly responseKey: Uint8Array;
   readonly reqNonce: Uint8Array;
+  readonly corsHeaders: Readonly<Record<string, string>>;
 }): NodeHttp.ServerResponse => {
-  const { outerRes, socket, responseKey, reqNonce } = input;
+  const { outerRes, socket, responseKey, reqNonce, corsHeaders } = input;
   const emitter = new NodeEvents.EventEmitter();
   const headers = new Map<string, string | Array<string>>();
 
@@ -205,16 +258,87 @@ const createEncryptedResponseProxy = (input: {
   let statusMessage = "";
   let headersSent = false;
   let writableEnded = false;
+  let destroyed = false;
+  let backpressured = false;
+  let pendingBytes = 0;
   let chunkIdx = 0;
   let outerStarted = false;
   let writeChain: Promise<void> = Promise.resolve();
 
+  const cleanupOuterListeners = () => {
+    outerRes.off("drain", onOuterDrain);
+    outerRes.off("close", onOuterClose);
+    outerRes.off("error", onOuterError);
+  };
+
+  const maybeEmitDrain = () => {
+    if (
+      backpressured &&
+      !destroyed &&
+      !writableEnded &&
+      !outerRes.writableNeedDrain &&
+      pendingBytes < RESPONSE_PROXY_HIGH_WATER_MARK
+    ) {
+      backpressured = false;
+      emitter.emit("drain");
+    }
+  };
+
+  const markDestroyed = (error?: Error) => {
+    if (destroyed) return;
+    destroyed = true;
+    backpressured = false;
+    cleanupOuterListeners();
+    if (error && emitter.listenerCount("error") > 0) {
+      emitter.emit("error", error);
+    }
+    emitter.emit("close");
+  };
+
+  const onOuterDrain = () => {
+    maybeEmitDrain();
+  };
+
+  const onOuterClose = () => {
+    if (!outerRes.writableFinished) {
+      markDestroyed();
+    } else {
+      cleanupOuterListeners();
+    }
+  };
+
+  const onOuterError = (error: Error) => {
+    markDestroyed(error);
+  };
+
+  outerRes.on("drain", onOuterDrain);
+  outerRes.once("close", onOuterClose);
+  outerRes.once("error", onOuterError);
+
   const ensureOuterStarted = () => {
-    if (outerStarted) return;
+    if (outerStarted || destroyed || outerRes.destroyed || outerRes.writableEnded) return;
     outerStarted = true;
     outerRes.writeHead(200, {
+      ...corsHeaders,
       "content-type": E2EE_HTTP_CONTENT_TYPE,
       "cache-control": "no-store",
+    });
+  };
+
+  const waitForOuterDrain = (): Promise<void> => {
+    if (destroyed || outerRes.destroyed || outerRes.writableEnded) {
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      const done = () => {
+        outerRes.off("drain", done);
+        outerRes.off("close", done);
+        outerRes.off("error", done);
+        resolve();
+      };
+      outerRes.once("drain", done);
+      outerRes.once("close", done);
+      outerRes.once("error", done);
     });
   };
 
@@ -223,6 +347,7 @@ const createEncryptedResponseProxy = (input: {
     isHeader: boolean,
     isFinal: boolean,
   ): Promise<void> => {
+    if (destroyed || outerRes.destroyed || outerRes.writableEnded) return;
     const idx = chunkIdx;
     chunkIdx += 1;
     const framed = await encodeHttpChunk({
@@ -234,9 +359,10 @@ const createEncryptedResponseProxy = (input: {
       isFinal,
       plaintext,
     });
+    if (destroyed || outerRes.destroyed || outerRes.writableEnded) return;
     ensureOuterStarted();
     if (!outerRes.write(framed)) {
-      await new Promise<void>((resolve) => outerRes.once("drain", resolve));
+      await waitForOuterDrain();
     }
   };
 
@@ -255,17 +381,25 @@ const createEncryptedResponseProxy = (input: {
 
   const enqueueBodyBuffer = (data: Buffer): void => {
     if (data.byteLength === 0) return;
+    pendingBytes += data.byteLength;
     writeChain = writeChain.then(async () => {
-      if (!headersSent) {
-        headersSent = true;
-        await writeEncryptedChunk(buildHeaderBytes(), true, false);
-      }
-      let offset = 0;
-      while (offset < data.byteLength) {
-        const end = Math.min(data.byteLength, offset + E2EE_HTTP_MAX_CHUNK_PLAINTEXT_BYTES);
-        const slice = data.subarray(offset, end);
-        offset = end;
-        await writeEncryptedChunk(slice, false, false);
+      try {
+        if (destroyed || outerRes.destroyed || outerRes.writableEnded) return;
+        if (!headersSent) {
+          headersSent = true;
+          await writeEncryptedChunk(buildHeaderBytes(), true, false);
+        }
+        let offset = 0;
+        while (offset < data.byteLength) {
+          if (destroyed || outerRes.destroyed || outerRes.writableEnded) return;
+          const end = Math.min(data.byteLength, offset + E2EE_HTTP_MAX_CHUNK_PLAINTEXT_BYTES);
+          const slice = data.subarray(offset, end);
+          offset = end;
+          await writeEncryptedChunk(slice, false, false);
+        }
+      } finally {
+        pendingBytes = Math.max(0, pendingBytes - data.byteLength);
+        maybeEmitDrain();
       }
     });
   };
@@ -291,6 +425,9 @@ const createEncryptedResponseProxy = (input: {
     },
     get writableFinished() {
       return outerRes.writableFinished;
+    },
+    get destroyed() {
+      return destroyed;
     },
     get finished() {
       return writableEnded;
@@ -338,6 +475,7 @@ const createEncryptedResponseProxy = (input: {
     },
     flushHeaders() {
       writeChain = writeChain.then(async () => {
+        if (destroyed || outerRes.destroyed || outerRes.writableEnded) return;
         if (!headersSent) {
           headersSent = true;
           await writeEncryptedChunk(buildHeaderBytes(), true, false);
@@ -351,6 +489,10 @@ const createEncryptedResponseProxy = (input: {
     ) {
       const encoding = typeof encodingOrCb === "string" ? encodingOrCb : "utf8";
       const callback = typeof encodingOrCb === "function" ? encodingOrCb : cb;
+      if (destroyed || writableEnded) {
+        callback?.(new Error("Cannot write after E2EE response proxy closed."));
+        return false;
+      }
       const buf = typeof chunk === "string" ? Buffer.from(chunk, encoding) : Buffer.from(chunk);
       enqueueBodyBuffer(buf);
       if (callback) {
@@ -359,6 +501,10 @@ const createEncryptedResponseProxy = (input: {
           (error: Error) => callback(error),
         );
       }
+      if (outerRes.writableNeedDrain || pendingBytes >= RESPONSE_PROXY_HIGH_WATER_MARK) {
+        backpressured = true;
+        return false;
+      }
       return true;
     },
     end(
@@ -366,7 +512,7 @@ const createEncryptedResponseProxy = (input: {
       encodingOrCb?: BufferEncoding | (() => void),
       cb?: () => void,
     ) {
-      if (writableEnded) return proxy;
+      if (writableEnded || destroyed) return proxy;
       writableEnded = true;
       if (typeof chunkOrCb === "string" || chunkOrCb instanceof Uint8Array) {
         const encoding = typeof encodingOrCb === "string" ? encodingOrCb : "utf8";
@@ -382,27 +528,33 @@ const createEncryptedResponseProxy = (input: {
             : cb;
       writeChain = writeChain
         .then(async () => {
+          if (destroyed || outerRes.destroyed || outerRes.writableEnded) return;
           if (!headersSent) {
             headersSent = true;
             await writeEncryptedChunk(buildHeaderBytes(), true, true);
           } else {
             await writeEncryptedChunk(new Uint8Array(0), false, true);
           }
+          if (destroyed || outerRes.destroyed || outerRes.writableEnded) return;
+          cleanupOuterListeners();
           outerRes.end();
           emitter.emit("finish");
           emitter.emit("close");
           callback?.();
         })
         .catch((error) => {
-          emitter.emit("error", error);
-          if (!outerRes.writableEnded) outerRes.destroy(error as Error);
+          markDestroyed(error as Error);
+          if (!outerRes.writableEnded && !outerRes.destroyed) outerRes.destroy(error as Error);
         });
       return proxy;
     },
     cork() {},
     uncork() {},
     destroy(error?: Error) {
-      outerRes.destroy(error);
+      markDestroyed(error);
+      if (!outerRes.destroyed && !outerRes.writableEnded) {
+        outerRes.destroy(error);
+      }
       return proxy;
     },
   });
@@ -415,10 +567,16 @@ const handleHandshake = async (
   res: NodeHttp.ServerResponse,
   runtime: E2eeInterceptorRuntime,
   allowHandshake: (key: string) => boolean,
+  corsHeaders: Readonly<Record<string, string>>,
 ): Promise<void> => {
   const peerKey = relayRouteOf(req.socket)?.clientAddress ?? req.socket.remoteAddress ?? "unknown";
   if (!allowHandshake(peerKey)) {
-    writeJson(res, 429, { code: "rate_limited", message: "Too many E2EE handshake attempts." });
+    writeJson(
+      res,
+      429,
+      { code: "rate_limited", message: "Too many E2EE handshake attempts." },
+      corsHeaders,
+    );
     return;
   }
   try {
@@ -430,15 +588,25 @@ const handleHandshake = async (
       typeof parsed.clientNonce !== "string" ||
       typeof parsed.clientProof !== "string"
     ) {
-      writeJson(res, 400, { code: "invalid_format", message: "Malformed E2EE handshake payload." });
+      writeJson(
+        res,
+        400,
+        { code: "invalid_format", message: "Malformed E2EE handshake payload." },
+        corsHeaders,
+      );
       return;
     }
     const pairingSecret = await runtime.consumePairingSecret(parsed.pairingToken);
     if (pairingSecret === null) {
-      writeJson(res, 401, {
-        code: "invalid_pairing_token",
-        message: "Pairing token is unknown, expired, or already used.",
-      });
+      writeJson(
+        res,
+        401,
+        {
+          code: "invalid_pairing_token",
+          message: "Pairing token is unknown, expired, or already used.",
+        },
+        corsHeaders,
+      );
       return;
     }
     const { response, derived } = respondServerHandshake({
@@ -450,14 +618,19 @@ const handleHandshake = async (
       deviceKeyId: derived.deviceKeyIdB64u,
       deviceKey: derived.deviceKey,
     });
-    writeJson(res, 200, response as unknown as Record<string, unknown>);
+    writeJson(res, 200, response as unknown as Record<string, unknown>, corsHeaders);
   } catch (error) {
     if (error instanceof E2eeError) {
       const status = error.code === "auth_failed" ? 401 : 400;
-      writeJson(res, status, { code: error.code, message: error.message });
+      writeJson(res, status, { code: error.code, message: error.message }, corsHeaders);
       return;
     }
-    writeJson(res, 400, { code: "invalid_format", message: "Invalid E2EE handshake request." });
+    writeJson(
+      res,
+      400,
+      { code: "invalid_format", message: "Invalid E2EE handshake request." },
+      corsHeaders,
+    );
   }
 };
 
@@ -466,10 +639,16 @@ const handleEncryptedHttpTunnel = async (
   res: NodeHttp.ServerResponse,
   runtime: E2eeInterceptorRuntime,
   dispatchInner: (innerReq: NodeHttp.IncomingMessage, innerRes: NodeHttp.ServerResponse) => void,
+  corsHeaders: Readonly<Record<string, string>>,
 ): Promise<void> => {
   const headerValue = req.headers[E2EE_HTTP_HEADER];
   if (typeof headerValue !== "string") {
-    writeJson(res, 401, { code: "missing_e2ee_header", message: "Missing X-Snow-E2EE header." });
+    writeJson(
+      res,
+      401,
+      { code: "missing_e2ee_header", message: "Missing X-Snow-E2EE header." },
+      corsHeaders,
+    );
     return;
   }
 
@@ -478,13 +657,18 @@ const handleEncryptedHttpTunnel = async (
     parsedHeader = parseE2eeHttpHeader(headerValue);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Invalid X-Snow-E2EE header.";
-    writeJson(res, 400, { code: "invalid_format", message });
+    writeJson(res, 400, { code: "invalid_format", message }, corsHeaders);
     return;
   }
 
   const deviceKey = await runtime.getDeviceKey(parsedHeader.deviceKeyIdB64u);
   if (deviceKey === null) {
-    writeJson(res, 401, { code: "unknown_device", message: "Unknown E2EE device key." });
+    writeJson(
+      res,
+      401,
+      { code: "unknown_device", message: "Unknown E2EE device key." },
+      corsHeaders,
+    );
     return;
   }
 
@@ -496,10 +680,15 @@ const handleEncryptedHttpTunnel = async (
     );
   } catch (error) {
     if (error instanceof E2eeError) {
-      writeJson(res, 401, { code: error.code, message: error.message });
+      writeJson(res, 401, { code: error.code, message: error.message }, corsHeaders);
       return;
     }
-    writeJson(res, 401, { code: "auth_failed", message: "E2EE header verification failed." });
+    writeJson(
+      res,
+      401,
+      { code: "auth_failed", message: "E2EE header verification failed." },
+      corsHeaders,
+    );
     return;
   }
 
@@ -519,9 +708,38 @@ const handleEncryptedHttpTunnel = async (
   let synthetic:
     | { readonly req: NodeHttp.IncomingMessage; readonly bodyStream: NodeStream.PassThrough }
     | undefined;
+  let innerRes: NodeHttp.ServerResponse | undefined;
+
+  const abortInner = () => {
+    if (synthetic && !synthetic.bodyStream.destroyed) {
+      synthetic.req.aborted = true;
+      synthetic.req.emit("aborted");
+      synthetic.bodyStream.destroy();
+    }
+    if (innerRes && !innerRes.destroyed) {
+      innerRes.destroy();
+    }
+  };
+
+  const onOuterResClose = () => {
+    if (!res.writableFinished) {
+      abortInner();
+    }
+    req.off("close", onOuterReqClose);
+  };
+
+  const onOuterReqClose = () => {
+    if (!req.complete && !res.writableFinished) {
+      abortInner();
+    }
+  };
+
+  res.once("close", onOuterResClose);
+  req.once("close", onOuterReqClose);
 
   try {
     for await (const rawChunk of req) {
+      if (res.destroyed) break;
       const piece =
         rawChunk instanceof Uint8Array ? rawChunk : Buffer.from(rawChunk as string, "utf8");
       const decodedChunks = await decoder.push(piece);
@@ -529,39 +747,70 @@ const handleEncryptedHttpTunnel = async (
         if (decoded.isHeader) {
           const innerHeader = parseHttpHeaderJson<E2eeHttpRequestHeader>(decoded.plaintext);
           synthetic = createSyntheticRequest(req, innerHeader);
-          const innerRes = createEncryptedResponseProxy({
+          innerRes = createEncryptedResponseProxy({
             outerRes: res,
             socket: req.socket,
             responseKey,
             reqNonce: parsedHeader.reqNonce,
+            corsHeaders,
           });
           dispatchInner(synthetic.req, innerRes);
         } else if (synthetic !== undefined && decoded.plaintext.byteLength > 0) {
+          if (synthetic.bodyStream.destroyed) break;
           if (!synthetic.bodyStream.write(decoded.plaintext)) {
-            await new Promise<void>((resolve) => synthetic!.bodyStream.once("drain", resolve));
+            await new Promise<void>((resolve) => {
+              const stream = synthetic!.bodyStream;
+              if (stream.destroyed) {
+                resolve();
+                return;
+              }
+              const done = () => {
+                stream.off("drain", done);
+                stream.off("close", done);
+                stream.off("error", done);
+                resolve();
+              };
+              stream.once("drain", done);
+              stream.once("close", done);
+              stream.once("error", done);
+            });
           }
         }
       }
     }
+    if (res.destroyed) {
+      abortInner();
+      return;
+    }
     decoder.finish();
     if (!synthetic) {
-      writeJson(res, 400, {
-        code: "invalid_format",
-        message: "Missing E2EE request header chunk.",
-      });
+      writeJson(
+        res,
+        400,
+        {
+          code: "invalid_format",
+          message: "Missing E2EE request header chunk.",
+        },
+        corsHeaders,
+      );
       return;
     }
     synthetic.bodyStream.end();
   } catch (error) {
-    if (synthetic) {
+    if (synthetic && !synthetic.bodyStream.destroyed) {
       synthetic.bodyStream.destroy(error as Error);
     }
     if (!res.headersSent && !res.writableEnded) {
       if (error instanceof E2eeError) {
         const status = error.code === "auth_failed" || error.code === "replay" ? 401 : 400;
-        writeJson(res, status, { code: error.code, message: error.message });
+        writeJson(res, status, { code: error.code, message: error.message }, corsHeaders);
       } else {
-        writeJson(res, 400, { code: "invalid_format", message: "Failed to decrypt E2EE request." });
+        writeJson(
+          res,
+          400,
+          { code: "invalid_format", message: "Failed to decrypt E2EE request." },
+          corsHeaders,
+        );
       }
     } else if (!res.writableEnded) {
       res.destroy(error as Error);
@@ -572,6 +821,7 @@ const handleEncryptedHttpTunnel = async (
 export function attachE2eeHttpInterceptor<T extends NodeHttp.Server>(
   server: T,
   bridge: E2eeHttpBridgeShape,
+  options?: E2eeHttpInterceptorOptions,
 ): T {
   const allowHandshake = createRateLimiter();
   const originalEmit = server.emit.bind(server);
@@ -581,6 +831,42 @@ export function attachE2eeHttpInterceptor<T extends NodeHttp.Server>(
   };
 
   server.emit = ((event: string | symbol, ...args: Array<unknown>) => {
+    if (event === "upgrade") {
+      const req = args[0] as NodeHttp.IncomingMessage;
+      const socket = args[1] as NodeStream.Duplex;
+      const route = relayRouteOf(req.socket) ?? relayRouteOf(socket);
+      if (route?.mode === "e2ee-http") {
+        let allowed = false;
+        try {
+          const parsedUrl = new URL(req.url ?? "/", "http://localhost");
+          allowed =
+            parsedUrl.pathname === "/ws" && parsedUrl.searchParams.get(E2EE_WS_QUERY_PARAM) === "1";
+        } catch {
+          allowed = false;
+        }
+        if (!allowed) {
+          const body = JSON.stringify({
+            code: "e2ee_required",
+            message: "Application-layer E2EE is required over this relay route.",
+          });
+          if (!socket.destroyed && socket.writable) {
+            socket.end(
+              `HTTP/1.1 426 Upgrade Required\r\n` +
+                `Content-Type: application/json; charset=utf-8\r\n` +
+                `Content-Length: ${String(Buffer.byteLength(body, "utf8"))}\r\n` +
+                `Cache-Control: no-store\r\n` +
+                `Connection: close\r\n\r\n` +
+                body,
+            );
+          } else if (!socket.destroyed) {
+            socket.destroy();
+          }
+          return true;
+        }
+      }
+      return Reflect.apply(originalEmit, server, [event, ...args]);
+    }
+
     if (event !== "request") {
       return Reflect.apply(originalEmit, server, [event, ...args]);
     }
@@ -593,23 +879,43 @@ export function attachE2eeHttpInterceptor<T extends NodeHttp.Server>(
     const pathname = (req.url ?? "/").split("?", 1)[0] ?? "/";
     const method = (req.method ?? "GET").toUpperCase();
 
+    if (
+      method === "OPTIONS" &&
+      (pathname === E2EE_HANDSHAKE_PATH || pathname === E2EE_HTTP_TUNNEL_PATH)
+    ) {
+      writePreflight(req, res, options?.devAllowedOrigins);
+      return true;
+    }
+
+    const corsHeaders = buildCorsHeaders(req, options?.devAllowedOrigins);
+
     if (method === "POST" && pathname === E2EE_HANDSHAKE_PATH) {
       const runtime = bridge.getRuntime();
       if (!runtime) {
-        writeJson(res, 503, { code: "e2ee_not_ready", message: "E2EE runtime is starting." });
+        writeJson(
+          res,
+          503,
+          { code: "e2ee_not_ready", message: "E2EE runtime is starting." },
+          corsHeaders,
+        );
         return true;
       }
-      void handleHandshake(req, res, runtime, allowHandshake);
+      void handleHandshake(req, res, runtime, allowHandshake, corsHeaders);
       return true;
     }
 
     if (method === "POST" && pathname === E2EE_HTTP_TUNNEL_PATH) {
       const runtime = bridge.getRuntime();
       if (!runtime) {
-        writeJson(res, 503, { code: "e2ee_not_ready", message: "E2EE runtime is starting." });
+        writeJson(
+          res,
+          503,
+          { code: "e2ee_not_ready", message: "E2EE runtime is starting." },
+          corsHeaders,
+        );
         return true;
       }
-      void handleEncryptedHttpTunnel(req, res, runtime, dispatchInner);
+      void handleEncryptedHttpTunnel(req, res, runtime, dispatchInner, corsHeaders);
       return true;
     }
 
@@ -617,10 +923,15 @@ export function attachE2eeHttpInterceptor<T extends NodeHttp.Server>(
     if (route?.mode === "e2ee-http") {
       const allowedPlaintext = method === "GET" && PLAINTEXT_RELAY_GET_WHITELIST.has(pathname);
       if (!allowedPlaintext) {
-        writeJson(res, 426, {
-          code: "e2ee_required",
-          message: "Application-layer E2EE is required over this relay route.",
-        });
+        writeJson(
+          res,
+          426,
+          {
+            code: "e2ee_required",
+            message: "Application-layer E2EE is required over this relay route.",
+          },
+          corsHeaders,
+        );
         return true;
       }
     }

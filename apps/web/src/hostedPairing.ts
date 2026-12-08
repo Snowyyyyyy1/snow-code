@@ -1,6 +1,10 @@
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 
-import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@t3tools/shared/remote";
+import {
+  getPairingTokenFromUrl,
+  setE2eePairingSecretOnUrl,
+  setPairingTokenOnUrl,
+} from "@t3tools/shared/remote";
 import { T3_CLOUD_ENABLED } from "@t3tools/shared/t3Cloud";
 
 import { readPrimaryEnvironmentTarget } from "./environments/primary/target";
@@ -93,6 +97,7 @@ export function buildHostedPairingUrl(input: {
   readonly host: string;
   readonly token: string;
   readonly label?: string | null;
+  readonly e2eePairingSecret?: string | null;
 }): string | null {
   const hostedAppUrl = configuredHostedAppUrl();
   if (hostedAppUrl === null) return null;
@@ -104,7 +109,12 @@ export function buildHostedPairingUrl(input: {
     url.searchParams.set("label", label);
   }
 
-  return setPairingTokenOnUrl(url, input.token).toString();
+  const withToken = setPairingTokenOnUrl(url, input.token);
+  return (
+    input.e2eePairingSecret
+      ? setE2eePairingSecretOnUrl(withToken, input.e2eePairingSecret)
+      : withToken
+  ).toString();
 }
 
 export function buildHostedChannelSelectionUrl(input: {

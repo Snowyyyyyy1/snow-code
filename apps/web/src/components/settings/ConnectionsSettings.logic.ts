@@ -6,6 +6,7 @@ import { msg, plural, part as gtPart } from "gt-react";
 import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls";
 import {
   getPairingTokenFromUrl,
+  setE2eePairingSecretOnUrl,
   setHostKeyPinOnUrl,
   setPairingTokenOnUrl,
 } from "@t3tools/shared/remote";
@@ -483,30 +484,37 @@ export function relayPairingEndpoint(
 export function resolveAdvertisedEndpointPairingUrl(
   endpoint: AdvertisedEndpoint,
   credential: string,
+  e2eePairingSecret?: string,
 ): string {
   if (endpoint.hostKeyPin !== undefined) {
-    const pairingUrl = new URL(resolveDesktopPairingUrl(endpoint.httpBaseUrl, credential));
+    const pairingUrl = new URL(
+      resolveDesktopPairingUrl(endpoint.httpBaseUrl, credential, e2eePairingSecret),
+    );
     return setHostKeyPinOnUrl(pairingUrl, endpoint.hostKeyPin).toString();
   }
   if (endpoint.compatibility.hostedHttpsApp === "compatible") {
     return (
-      resolveHostedPairingUrl(endpoint.httpBaseUrl, credential) ??
-      resolveDesktopPairingUrl(endpoint.httpBaseUrl, credential)
+      resolveHostedPairingUrl(endpoint.httpBaseUrl, credential, e2eePairingSecret) ??
+      resolveDesktopPairingUrl(endpoint.httpBaseUrl, credential, e2eePairingSecret)
     );
   }
-  return resolveDesktopPairingUrl(endpoint.httpBaseUrl, credential);
+  return resolveDesktopPairingUrl(endpoint.httpBaseUrl, credential, e2eePairingSecret);
 }
 
 export function resolveCurrentOriginPairingUrl(
   credential: string,
   currentHref: string = window.location.href,
+  e2eePairingSecret?: string,
 ): string | null {
   const url = new URL("/pair", currentHref);
   // The packaged desktop window loads from snowcode://app, which no other device can open.
   if ((url.protocol !== "http:" && url.protocol !== "https:") || isLoopbackHostname(url.hostname)) {
     return null;
   }
-  return setPairingTokenOnUrl(url, credential).toString();
+  const withToken = setPairingTokenOnUrl(url, credential);
+  return (
+    e2eePairingSecret ? setE2eePairingSecretOnUrl(withToken, e2eePairingSecret) : withToken
+  ).toString();
 }
 
 export function isHostedAppPairingUrl(value: string): boolean {

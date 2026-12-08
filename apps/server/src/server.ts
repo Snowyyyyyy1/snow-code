@@ -291,6 +291,7 @@ import * as RelayClient from "@t3tools/shared/relayClient";
 import { manageTailscaleServe } from "@t3tools/tailscale";
 import * as E2eeKeyStore from "./e2ee/E2eeKeyStore.ts";
 import { attachE2eeHttpInterceptor } from "./e2ee/e2eeHttpInterceptor.ts";
+import { DESKTOP_RENDERER_ORIGINS } from "./httpCors.ts";
 import * as ServerActivation from "./serverActivation.ts";
 
 // Escaped MCP handoff provenance can exceed find-my-way's 100-character segment default.
@@ -428,12 +429,16 @@ const layerHttpServer = Layer.unwrap(
     });
     yield* ManagedLimits.closeTailscaleServeTo(policy, { host: bindHost, port: config.port });
     const e2eeBridge = E2eeKeyStore.createE2eeHttpBridge();
+    const devAllowedOrigins = config.devUrl
+      ? new Set([config.devUrl.origin, ...DESKTOP_RENDERER_ORIGINS, ...config.devAllowedOrigins])
+      : undefined;
     const server = attachE2eeHttpInterceptor(
       rejectRequestsUntilServing(
         keepIdleConnections(guardHttpResponseWriteErrors(NodeHttp.createServer())),
         () => Ref.getUnsafe(migrationProgress.current),
       ),
       e2eeBridge,
+      devAllowedOrigins ? { devAllowedOrigins } : undefined,
     );
     if (config.privateNetworkOnly) {
       yield* closeNonPrivateNetworkConnections(server);

@@ -139,6 +139,7 @@ function endpointRowClassName(isAvailable: boolean) {
 type PairingLinkListRowProps = {
   pairingLink: ServerPairingLinkRecord;
   credential: string | undefined;
+  e2eePairingSecret: string | undefined;
   defaultShareOpen: boolean;
   /** Whether this page is served by the environment the link pairs with. */
   servedByEnvironment: boolean;
@@ -153,6 +154,7 @@ type PairingLinkListRowProps = {
 const PairingLinkListRow = memo(function PairingLinkListRow({
   pairingLink,
   credential,
+  e2eePairingSecret,
   defaultShareOpen,
   servedByEnvironment,
   endpointUrl,
@@ -172,15 +174,17 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
   const [qrEndpointId, setQrEndpointId] = useState<string | null>(null);
   const qrPanelId = useId();
 
-  const currentOriginPairingUrl = credential ? resolveCurrentOriginPairingUrl(credential) : null;
+  const currentOriginPairingUrl = credential
+    ? resolveCurrentOriginPairingUrl(credential, undefined, e2eePairingSecret)
+    : null;
   const hostedPairingUrl =
     credential && endpointUrl != null && endpointUrl !== ""
-      ? resolveHostedPairingUrl(endpointUrl, credential)
+      ? resolveHostedPairingUrl(endpointUrl, credential, e2eePairingSecret)
       : null;
   const endpointPairingUrl = (() => {
     const endpoint = selectPairingEndpoint(endpoints, defaultEndpointKey);
     return endpoint && credential
-      ? resolveAdvertisedEndpointPairingUrl(endpoint, credential)
+      ? resolveAdvertisedEndpointPairingUrl(endpoint, credential, e2eePairingSecret)
       : null;
   })();
   const endpointCopyOptions = (() => {
@@ -197,7 +201,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
       if (endpoint.status === "unavailable") {
         continue;
       }
-      const url = resolveAdvertisedEndpointPairingUrl(endpoint, credential);
+      const url = resolveAdvertisedEndpointPairingUrl(endpoint, credential, e2eePairingSecret);
       options.push({
         id: endpoint.id,
         preferenceKey: endpointDefaultPreferenceKey(endpoint),
@@ -212,7 +216,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
   const shareablePairingUrl =
     endpointPairingUrl ??
     (credential && endpointUrl != null && endpointUrl !== ""
-      ? (hostedPairingUrl ?? resolveDesktopPairingUrl(endpointUrl, credential))
+      ? (hostedPairingUrl ?? resolveDesktopPairingUrl(endpointUrl, credential, e2eePairingSecret))
       : servedByEnvironment
         ? currentOriginPairingUrl
         : null);
@@ -860,7 +864,10 @@ type PairingClientsListProps = {
   defaultEndpointKey: string | null;
   isLoading: boolean;
   pairingLinks: ReadonlyArray<ServerPairingLinkRecord>;
-  createdPairingCredentials: ReadonlyMap<string, string>;
+  createdPairingCredentials: ReadonlyMap<
+    string,
+    { readonly credential: string; readonly e2eePairingSecret?: string }
+  >;
   sharedPairingLinkId: string | null;
   clientSessions: ReadonlyArray<ServerClientSessionRecord>;
   revokingPairingLinkId: string | null;
@@ -888,21 +895,25 @@ export const PairingClientsList = memo(function PairingClientsList({
 }: PairingClientsListProps) {
   return (
     <>
-      {pairingLinks.map((pairingLink) => (
-        <PairingLinkListRow
-          key={pairingLink.id}
-          pairingLink={pairingLink}
-          credential={createdPairingCredentials.get(pairingLink.id)}
-          defaultShareOpen={pairingLink.id === sharedPairingLinkId}
-          servedByEnvironment={servedByEnvironment}
-          endpointUrl={endpointUrl}
-          endpoints={endpoints}
-          defaultEndpointKey={defaultEndpointKey}
-          revokingPairingLinkId={revokingPairingLinkId}
-          onRevoke={onRevokePairingLink}
-          canRevoke={canRevoke}
-        />
-      ))}
+      {pairingLinks.map((pairingLink) => {
+        const created = createdPairingCredentials.get(pairingLink.id);
+        return (
+          <PairingLinkListRow
+            key={pairingLink.id}
+            pairingLink={pairingLink}
+            credential={created?.credential}
+            e2eePairingSecret={created?.e2eePairingSecret}
+            defaultShareOpen={pairingLink.id === sharedPairingLinkId}
+            servedByEnvironment={servedByEnvironment}
+            endpointUrl={endpointUrl}
+            endpoints={endpoints}
+            defaultEndpointKey={defaultEndpointKey}
+            revokingPairingLinkId={revokingPairingLinkId}
+            onRevoke={onRevokePairingLink}
+            canRevoke={canRevoke}
+          />
+        );
+      })}
 
       {clientSessions.map((clientSession) => (
         <ConnectedClientListRow

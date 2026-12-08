@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - exercises full Node HTTP/WS + SQLite + L7 blind relay E2EE integration.
+// @effect-diagnostics nodeBuiltinImport:off globalFetch:off globalFetchInEffect:off abortControllerInEffect:off - exercises full Node HTTP/WS + SQLite + L7 blind relay E2EE integration.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
@@ -869,6 +869,344 @@ describe("E2EE Phase 1 end-to-end integration", () => {
             NodeFS.rmSync(tmpDir, { recursive: true, force: true });
           }
         }),
+    );
+
+    it.effect(
+      "rejects non-/ws?e2ee=1 upgrades on e2ee-http routes with 426 and handles CORS preflight + POST",
+      () =>
+        Effect.gen(function* () {
+          const keyStore = yield* E2eeKeyStore.E2eeKeyStore;
+          const bridge = E2eeKeyStore.createE2eeHttpBridge();
+          yield* E2eeKeyStore.bindHttpBridge(bridge, ENVIRONMENT_ID);
+
+          const pairingToken = "pair-cors-upgrade";
+          const pairingSecret = generatePairingSecret();
+          yield* keyStore.storePairingSecret({
+            pairingToken,
+            pairingSecret,
+            expiresAt: "2099-01-01T00:00:00.000Z",
+          });
+
+          const reachedUpgradePaths: Array<string> = [];
+          const server = attachE2eeHttpInterceptor(
+            NodeHttp.createServer((req, res) => {
+              res.writeHead(200, { "content-type": "application/json" });
+              res.end(JSON.stringify({ ok: true, path: req.url }));
+            }),
+            bridge,
+            { devAllowedOrigins: new Set(["snowcode://app"]) },
+          );
+          server.on("connection", (socket) => {
+            tagRelayRoute(socket, {
+              kind: "relay",
+              clientAddress: "203.0.113.99",
+              keyExchange: undefined,
+              mode: "e2ee-http",
+            });
+          });
+          server.on("upgrade", (req, socket) => {
+            reachedUpgradePaths.push(req.url ?? "/");
+            socket.end("HTTP/1.1 101 Switching Protocols\r\n\r\n");
+          });
+
+          yield* Effect.promise(
+            () => new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve())),
+          );
+          const port = (server.address() as NodeNet.AddressInfo).port;
+
+          const sendRawUpgrade = (path: string): Promise<string> =>
+            new Promise((resolve, reject) => {
+              const sock = NodeNet.connect(port, "127.0.0.1", () => {
+                sock.write(
+                  `GET ${path} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n`,
+                );
+              });
+              const chunks: Array<Buffer> = [];
+              sock.on("data", (chunk) => chunks.push(chunk));
+              sock.once("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+              sock.once("error", reject);
+            });
+
+          try {
+            // P0-2: /api/preview/tunnel and plaintext /ws upgrades fail-closed with 426.
+            const tunnelResp = yield* Effect.promise(() => sendRawUpgrade("/api/preview/tunnel"));
+            expect(tunnelResp).toContain("HTTP/1.1 426 Upgrade Required");
+            expect(tunnelResp).toContain("e2ee_required");
+
+            const plainWsResp = yield* Effect.promise(() => sendRawUpgrade("/ws"));
+            expect(plainWsResp).toContain("HTTP/1.1 426 Upgrade Required");
+            expect(reachedUpgradePaths).toEqual([]);
+
+            // Allowed /ws?e2ee=1 reaches downstream upgrade handler.
+            const e2eeWsResp = yield* Effect.promise(() => sendRawUpgrade("/ws?e2ee=1"));
+            expect(e2eeWsResp).toContain("HTTP/1.1 101 Switching Protocols");
+            expect(reachedUpgradePaths).toEqual(["/ws?e2ee=1"]);
+
+            // P0-3: OPTIONS preflight for handshake & http tunnel with Origin: snowcode://app
+            for (const path of [E2EE_HANDSHAKE_PATH, E2EE_HTTP_TUNNEL_PATH]) {
+              const preflight = yield* Effect.promise(() =>
+                fetch(`http://127.0.0.1:${port}${path}`, {
+                  method: "OPTIONS",
+                  headers: {
+                    origin: "snowcode://app",
+                    "access-control-request-method": "POST",
+                    "access-control-request-headers": "content-type, x-snow-e2ee",
+                  },
+                }),
+              );
+              expect(preflight.status).toBe(204);
+              expect(preflight.headers.get("access-control-allow-origin")).toBe("snowcode://app");
+              expect(preflight.headers.get("access-control-allow-credentials")).toBe("true");
+              expect(
+                preflight.headers.get("access-control-allow-headers")?.toLowerCase(),
+              ).toContain(E2EE_HTTP_HEADER);
+            }
+
+            // P0-3: POST handshake & POST http tunnel carry CORS headers for Origin.
+            const { request: hsReq, state: hsState } = createClientHandshake({
+              pairingToken,
+              pairingSecret,
+              environmentId: ENVIRONMENT_ID,
+            });
+            const hsRes = yield* Effect.promise(() =>
+              fetch(`http://127.0.0.1:${port}${E2EE_HANDSHAKE_PATH}`, {
+                method: "POST",
+                headers: {
+                  origin: "snowcode://app",
+                  "content-type": "application/json",
+                },
+                body: JSON.stringify(hsReq),
+              }),
+            );
+            expect(hsRes.status).toBe(200);
+            expect(hsRes.headers.get("access-control-allow-origin")).toBe("snowcode://app");
+            const hsJson = (yield* Effect.promise(() => hsRes.json())) as E2eeHandshakeResponse;
+            const derived = finishClientHandshake({ state: hsState, response: hsJson });
+
+            const reqNonce = randomBytes(16);
+            const { requestKey } = deriveHttpRequestKeys({
+              deviceKey: derived.deviceKey,
+              deviceKeyId: derived.deviceKeyId,
+              environmentId: ENVIRONMENT_ID,
+              reqNonce,
+            });
+            const cipherBody = yield* Effect.promise(() =>
+              encryptHttpMessage({
+                key: requestKey,
+                reqNonce,
+                direction: E2eeDirection.ClientToServer,
+                header: { method: "GET", path: "/api/cors-check", headers: {} },
+              }),
+            );
+            const tunnelRes = yield* Effect.promise(() =>
+              fetch(`http://127.0.0.1:${port}${E2EE_HTTP_TUNNEL_PATH}`, {
+                method: "POST",
+                headers: {
+                  origin: "https://app.t3.codes",
+                  "content-type": E2EE_HTTP_CONTENT_TYPE,
+                  [E2EE_HTTP_HEADER]: formatE2eeHttpHeader({
+                    deviceKey: derived.deviceKey,
+                    deviceKeyId: derived.deviceKeyId,
+                    reqNonce,
+                  }),
+                },
+                body: Buffer.from(cipherBody),
+              }),
+            );
+            expect(tunnelRes.status).toBe(200);
+            expect(tunnelRes.headers.get("access-control-allow-origin")).toBe("*");
+          } finally {
+            server.close();
+          }
+        }),
+    );
+
+    it.effect(
+      "propagates response proxy backpressure and destroys inner streams promptly on client disconnect",
+      () =>
+        Effect.gen(function* () {
+          const keyStore = yield* E2eeKeyStore.E2eeKeyStore;
+          const bridge = E2eeKeyStore.createE2eeHttpBridge();
+          yield* E2eeKeyStore.bindHttpBridge(bridge, ENVIRONMENT_ID);
+
+          const deviceKey = randomBytes(32);
+          const deviceKeyId = randomBytes(16);
+          yield* keyStore.saveDeviceKey({
+            deviceKeyId: toBase64Url(deviceKeyId),
+            deviceKey,
+          });
+
+          let observedBackpressure = false;
+          let observedDrain = false;
+          let innerClosedResolve: (() => void) | undefined;
+          const innerClosed = new Promise<void>((resolve) => {
+            innerClosedResolve = resolve;
+          });
+
+          const server = attachE2eeHttpInterceptor(
+            NodeHttp.createServer((req, res) => {
+              if (req.url === "/stream-backpressure") {
+                res.writeHead(200, { "content-type": "application/octet-stream" });
+                const big = Buffer.alloc(128 * 1024, 0x41);
+                let paused = false;
+                for (let i = 0; i < 6; i += 1) {
+                  if (!res.write(big)) {
+                    paused = true;
+                    observedBackpressure = true;
+                    break;
+                  }
+                }
+                if (paused) {
+                  res.once("drain", () => {
+                    observedDrain = true;
+                    res.end();
+                  });
+                } else {
+                  res.end();
+                }
+                return;
+              }
+              if (req.url === "/stream-abort") {
+                res.writeHead(200, { "content-type": "text/event-stream" });
+                res.write("data: hello\n\n");
+                res.once("close", () => {
+                  innerClosedResolve?.();
+                });
+              }
+            }),
+            bridge,
+          );
+
+          yield* Effect.promise(
+            () => new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve())),
+          );
+          const port = (server.address() as NodeNet.AddressInfo).port;
+
+          const makeTunnelRequest = async (path: string, signal?: AbortSignal) => {
+            const reqNonce = randomBytes(16);
+            const { requestKey } = deriveHttpRequestKeys({
+              deviceKey,
+              deviceKeyId,
+              environmentId: ENVIRONMENT_ID,
+              reqNonce,
+            });
+            const cipherBody = await encryptHttpMessage({
+              key: requestKey,
+              reqNonce,
+              direction: E2eeDirection.ClientToServer,
+              header: { method: "GET", path, headers: {} },
+            });
+            return fetch(`http://127.0.0.1:${port}${E2EE_HTTP_TUNNEL_PATH}`, {
+              method: "POST",
+              headers: {
+                "content-type": E2EE_HTTP_CONTENT_TYPE,
+                [E2EE_HTTP_HEADER]: formatE2eeHttpHeader({
+                  deviceKey,
+                  deviceKeyId,
+                  reqNonce,
+                }),
+              },
+              body: Buffer.from(cipherBody),
+              ...(signal ? { signal } : {}),
+            });
+          };
+
+          try {
+            const bpRes = yield* Effect.promise(() => makeTunnelRequest("/stream-backpressure"));
+            expect(bpRes.status).toBe(200);
+            yield* Effect.promise(() => bpRes.arrayBuffer());
+            expect(observedBackpressure).toBe(true);
+            expect(observedDrain).toBe(true);
+
+            const abortController = new AbortController();
+            const abortRes = yield* Effect.promise(() =>
+              makeTunnelRequest("/stream-abort", abortController.signal),
+            );
+            const reader = abortRes.body!.getReader();
+            // Wait for first encrypted chunk to confirm inner handler is streaming, then abort.
+            yield* Effect.promise(() => reader.read());
+            abortController.abort();
+            yield* Effect.promise(() => reader.cancel().catch(() => {}));
+            yield* Effect.promise(() => innerClosed);
+          } finally {
+            server.close();
+          }
+        }),
+    );
+
+    it.effect("serializes concurrent large and small server WS writes without seq reordering", () =>
+      Effect.gen(function* () {
+        const keyStore = yield* E2eeKeyStore.E2eeKeyStore;
+        const deviceKey = randomBytes(32);
+        const deviceKeyId = randomBytes(16);
+        const connNonce = randomBytes(16);
+        yield* keyStore.saveDeviceKey({
+          deviceKeyId: toBase64Url(deviceKeyId),
+          deviceKey,
+        });
+
+        const initFrame = encodeWsInitFrame({ deviceKey, deviceKeyId, connNonce });
+        const clientKeys = deriveWsSessionKeys({
+          deviceKey,
+          deviceKeyId,
+          environmentId: ENVIRONMENT_ID,
+          connNonce,
+        });
+        const clientChannel = new E2eeWsChannel({ role: "client", ...clientKeys });
+        const firstClientFrame = yield* Effect.promise(() =>
+          clientChannel.seal(utf8ToBytes("hello")),
+        );
+
+        const inbound: Array<Uint8Array> = [initFrame, firstClientFrame];
+        const outbound: Array<Uint8Array> = [];
+        const mockWireSocket = Socket.make({
+          reader: Effect.succeed({
+            upgrade: () => Effect.void,
+            pull: Effect.sync(() => {
+              const items = inbound.splice(0, inbound.length);
+              return items as [Uint8Array, ...Uint8Array[]];
+            }),
+          }),
+          writer: Effect.succeed({
+            write: (chunk) =>
+              Effect.sync(() => {
+                if (chunk instanceof Uint8Array) outbound.push(chunk);
+              }),
+            writeAll: (chunks) =>
+              Effect.sync(() => {
+                for (const chunk of chunks) {
+                  if (chunk instanceof Uint8Array) outbound.push(chunk);
+                }
+              }),
+          }),
+        });
+
+        const wrapped = withE2eeSocket(mockWireSocket, {
+          environmentId: ENVIRONMENT_ID,
+          getDeviceKey: keyStore.getDeviceKey,
+          replayWindow: keyStore.replayWindow,
+        });
+        const reader = yield* wrapped.reader;
+        const writer = yield* wrapped.writer;
+        const pulled = yield* reader.pull;
+        expect(pulled).toEqual(["hello"]);
+
+        const payloads = Array.from({ length: 16 }, (_, i) =>
+          i % 2 === 0 ? `srv-large-${i}:${"S".repeat(16_000)}` : `srv-small-${i}`,
+        );
+        yield* Effect.forEach(payloads, (msg) => writer.write(msg), {
+          concurrency: "unbounded",
+        });
+
+        expect(outbound.length).toBe(payloads.length);
+        const decrypted: Array<string> = [];
+        for (let i = 0; i < outbound.length; i += 1) {
+          const opened = yield* Effect.promise(() => clientChannel.open(outbound[i]!));
+          expect(opened.seq).toBe(BigInt(i));
+          decrypted.push(bytesToUtf8(opened.plaintext));
+        }
+        expect(decrypted.toSorted()).toEqual(payloads.toSorted());
+      }),
     );
   });
 });

@@ -10,6 +10,7 @@ import {
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Semaphore from "effect/Semaphore";
 import * as Socket from "effect/socket/Socket";
 
 export interface E2eeSocketServerDeps {
@@ -117,8 +118,11 @@ export function withE2eeSocket(socket: Socket.Socket, deps: E2eeSocketServerDeps
       };
     }),
     writer: Effect.map(socket.writer, (writer) => {
-      const sealBytes = Effect.fnUntraced(function* (chunk: string | Uint8Array) {
-        const channel = yield* Deferred.await(channelDeferred);
+      const writeLock = Semaphore.makeUnsafe(1);
+      const sealBytes = Effect.fnUntraced(function* (
+        channel: E2eeWsChannel,
+        chunk: string | Uint8Array,
+      ) {
         const plaintext = typeof chunk === "string" ? utf8ToBytes(chunk) : chunk;
         return yield* Effect.tryPromise({
           try: () => channel.seal(plaintext),
@@ -129,16 +133,27 @@ export function withE2eeSocket(socket: Socket.Socket, deps: E2eeSocketServerDeps
         if (chunk instanceof Socket.CloseEvent) {
           return yield* writer.write(chunk);
         }
-        return yield* writer.write(yield* sealBytes(chunk));
+        const channel = yield* Deferred.await(channelDeferred);
+        return yield* writeLock.withPermits(1)(
+          Effect.gen(function* () {
+            return yield* writer.write(yield* sealBytes(channel, chunk));
+          }),
+        );
       });
       const writeAll = Effect.fnUntraced(function* (chunks: ReadonlyArray<string | Uint8Array>) {
-        const sealed: Array<Uint8Array> = [];
-        for (const chunk of chunks) {
-          sealed.push(yield* sealBytes(chunk));
-        }
-        if (sealed.length > 0) {
-          yield* writer.writeAll(sealed as [Uint8Array, ...Uint8Array[]]);
-        }
+        if (chunks.length === 0) return;
+        const channel = yield* Deferred.await(channelDeferred);
+        return yield* writeLock.withPermits(1)(
+          Effect.gen(function* () {
+            const sealed: Array<Uint8Array> = [];
+            for (const chunk of chunks) {
+              sealed.push(yield* sealBytes(channel, chunk));
+            }
+            if (sealed.length > 0) {
+              yield* writer.writeAll(sealed as [Uint8Array, ...Uint8Array[]]);
+            }
+          }),
+        );
       });
       return { write, writeAll };
     }),

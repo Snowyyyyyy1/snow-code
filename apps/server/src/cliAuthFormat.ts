@@ -5,6 +5,7 @@ import type {
   AuthConnectDeviceRequest,
   AuthPairingLink,
 } from "@t3tools/contracts";
+import { setE2eePairingSecretOnUrl } from "@t3tools/shared/remote";
 import * as DateTime from "effect/DateTime";
 
 import type { IssuedBearerSession, IssuedPairingLink } from "./auth/EnvironmentAuth.ts";
@@ -43,7 +44,11 @@ export function formatIssuedPairingCredential(
           const url = new URL("/pair", options.baseUrl);
           url.searchParams.delete("token");
           url.hash = new URLSearchParams([["token", credential.credential]]).toString();
-          return url.toString();
+          const finalUrl =
+            credential.e2eePairingSecret !== undefined && credential.e2eePairingSecret.length > 0
+              ? setE2eePairingSecretOnUrl(url, credential.e2eePairingSecret)
+              : url;
+          return finalUrl.toString();
         })()
       : undefined;
 
@@ -55,6 +60,9 @@ export function formatIssuedPairingCredential(
         ...(credential.label ? { label: credential.label } : {}),
         scopes: credential.scopes,
         expiresAt: toIsoString(credential.expiresAt),
+        ...(credential.e2eePairingSecret
+          ? { e2eePairingSecret: credential.e2eePairingSecret }
+          : {}),
         ...(pairUrl ? { pairUrl } : {}),
       },
       null,

@@ -1,3 +1,4 @@
+import { webCryptoAead, type E2eeAead } from "@t3tools/shared/e2ee/crypto";
 import { E2eeWsChannel, parseWsInitFrame, verifyWsInitFrame } from "@t3tools/shared/e2ee/frames";
 import {
   deriveHttpRequestKeys,
@@ -273,6 +274,81 @@ describe("client-runtime E2EE layer", () => {
           }
           const pulled = yield* reader.pull;
           expect(pulled[pulled.length - 1]).toBe(largeServerJson);
+        }),
+    );
+
+    it.effect(
+      "serializes concurrent large and small client WS writes without seq reordering or duplicate Init",
+      () =>
+        Effect.gen(function* () {
+          const environmentId = "env-ws-concurrent";
+          const deviceKey = new Uint8Array(32).fill(11);
+          const deviceKeyId = new Uint8Array(16).fill(5);
+          const key = {
+            environmentId,
+            deviceKey,
+            deviceKeyId,
+            deviceKeyIdB64u: toBase64Url(deviceKeyId),
+          };
+
+          // Deterministic microtask delay proportional to plaintext size so large frames finish after small ones without a lock.
+          const delayedAead: E2eeAead = {
+            seal: async (k, nonce, plaintext, aad) => {
+              const yieldTurns = plaintext.byteLength > 1_000 ? 8 : 1;
+              for (let turn = 0; turn < yieldTurns; turn += 1) {
+                await Promise.resolve();
+              }
+              return webCryptoAead.seal(k, nonce, plaintext, aad);
+            },
+            open: (k, nonce, ciphertext, aad) => webCryptoAead.open(k, nonce, ciphertext, aad),
+          };
+
+          const sentToWire: Array<Uint8Array> = [];
+          const mockWireSocket = Socket.make({
+            reader: Effect.succeed({
+              upgrade: () => Effect.void,
+              pull: Effect.never,
+            }),
+            writer: Effect.succeed({
+              write: (chunk) =>
+                Effect.sync(() => {
+                  if (chunk instanceof Uint8Array) sentToWire.push(chunk);
+                }),
+              writeAll: (chunks) =>
+                Effect.sync(() => {
+                  for (const chunk of chunks) {
+                    if (chunk instanceof Uint8Array) sentToWire.push(chunk);
+                  }
+                }),
+            }),
+          });
+
+          const socket = withClientE2eeSocket(mockWireSocket, { key, aead: delayedAead });
+          const writer = yield* socket.writer;
+
+          const payloads = Array.from({ length: 16 }, (_, i) =>
+            i % 2 === 0 ? `large-${i}:${"L".repeat(8_000)}` : `small-${i}`,
+          );
+          yield* Effect.forEach(payloads, (msg) => writer.write(msg), { concurrency: "unbounded" });
+
+          // Exactly 1 Init frame followed by 16 encrypted frames in strict seq order 0..15.
+          expect(sentToWire.length).toBe(payloads.length + 1);
+          const parsedInit = parseWsInitFrame(sentToWire[0]!);
+          verifyWsInitFrame({ parsed: parsedInit, deviceKey });
+          const keys = deriveWsSessionKeys({
+            deviceKey,
+            deviceKeyId,
+            environmentId,
+            connNonce: parsedInit.connNonce,
+          });
+          const serverChannel = new E2eeWsChannel({ role: "server", ...keys });
+          const decrypted: Array<string> = [];
+          for (let i = 1; i < sentToWire.length; i += 1) {
+            const opened = yield* Effect.promise(() => serverChannel.open(sentToWire[i]!));
+            expect(opened.seq).toBe(BigInt(i - 1));
+            decrypted.push(bytesToUtf8(opened.plaintext));
+          }
+          expect(decrypted.toSorted()).toEqual(payloads.toSorted());
         }),
     );
   });

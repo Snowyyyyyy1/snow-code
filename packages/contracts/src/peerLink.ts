@@ -208,6 +208,7 @@ export const PeerLinkClientPairingResult = Schema.Union([
     ...peerLinkClientPairingTarget,
     credential: TrimmedNonEmptyString,
     expiresAt: Schema.DateTimeUtc,
+    e2eePairingSecret: Schema.optionalKey(TrimmedNonEmptyString),
   }),
   Schema.Struct({
     type: Schema.Literal("unsupported"),
@@ -243,6 +244,7 @@ export type PeerLinkClientPairingRequest = typeof PeerLinkClientPairingRequest.T
 export const PeerLinkClientPairingCredential = Schema.Struct({
   credential: TrimmedNonEmptyString,
   expiresAt: Schema.DateTimeUtc,
+  e2eePairingSecret: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type PeerLinkClientPairingCredential = typeof PeerLinkClientPairingCredential.Type;
 

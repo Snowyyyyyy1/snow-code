@@ -616,6 +616,9 @@ const mintPairingLink = Effect.fn("pair.mintPairingLink")(function* (input: {
       label: Option.getOrElse(input.label, () => "snw pair"),
       ...(Option.isSome(input.ttl) ? { ttl: input.ttl.value } : {}),
     });
+    if (issued.e2eePairingSecret !== undefined) {
+      return { ...issued, e2eePairingSecret: issued.e2eePairingSecret };
+    }
     const pairingSecret = generatePairingSecret();
     yield* e2eeKeyStore.storePairingSecret({
       pairingToken: issued.credential,

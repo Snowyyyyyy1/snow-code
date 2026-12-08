@@ -360,11 +360,16 @@ function ConnectionsSettingsContent({
     string | null
   >(null);
   const [createdPairingCredentials, setCreatedPairingCredentials] = useState<
-    ReadonlyMap<string, string>
+    ReadonlyMap<string, { readonly credential: string; readonly e2eePairingSecret?: string }>
   >(() => new Map());
   const [newestPairingLinkId, setNewestPairingLinkId] = useState<string | null>(null);
   const handlePairingLinkCreated = (created: AuthPairingCredentialResult) => {
-    setCreatedPairingCredentials((current) => new Map(current).set(created.id, created.credential));
+    setCreatedPairingCredentials((current) =>
+      new Map(current).set(created.id, {
+        credential: created.credential,
+        ...(created.e2eePairingSecret ? { e2eePairingSecret: created.e2eePairingSecret } : {}),
+      }),
+    );
     setNewestPairingLinkId(created.id);
   };
   const [revokingDesktopPairingLinkId, setRevokingDesktopPairingLinkId] = useState<string | null>(
