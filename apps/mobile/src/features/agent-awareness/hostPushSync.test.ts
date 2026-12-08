@@ -1,7 +1,14 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, type DirectPushRegisterLiveActivityInput } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { hostPushPlan, makeHostPushSync, type HostPushContext } from "./hostPushSync";
+import {
+  hostLiveActivityPlan,
+  hostPushPlan,
+  makeHostLiveActivitySync,
+  makeHostPushSync,
+  type HostLiveActivityContext,
+  type HostPushContext,
+} from "./hostPushSync";
 
 const MBP = EnvironmentId.make("env-mbp");
 const MINI = EnvironmentId.make("env-mini");
@@ -110,5 +117,78 @@ describe("makeHostPushSync", () => {
     expect(sync.statuses().get(MINI)).toBe("unavailable");
     await sync.sync();
     expect(calls).toEqual([`register ${MBP}`, `register ${MINI}`, `register ${MINI}`]);
+  });
+});
+
+const liveActivityPayload = (
+  overrides: Partial<DirectPushRegisterLiveActivityInput> = {},
+): DirectPushRegisterLiveActivityInput => ({
+  deviceId: "device-1",
+  bundleId: "moe.snw.snowcode",
+  apsEnvironment: "production",
+  enabled: true,
+  pushToStartToken: "11".repeat(40),
+  ...overrides,
+});
+
+function liveActivityContext(
+  overrides: Partial<HostLiveActivityContext> = {},
+): HostLiveActivityContext {
+  return {
+    platform: "ios",
+    supportsPush: true,
+    cloudLinked: false,
+    enabled: true,
+    payload: liveActivityPayload(),
+    environmentIds: [MBP, MINI],
+    ...overrides,
+  };
+}
+
+describe("hostLiveActivityPlan", () => {
+  it("registers on iOS without a T3 account and without notification alert permission", () => {
+    expect(hostLiveActivityPlan(liveActivityContext())).toBe("register");
+    expect(hostLiveActivityPlan(liveActivityContext({ platform: "android" }))).toBe("idle");
+    expect(hostLiveActivityPlan(liveActivityContext({ supportsPush: false }))).toBe("idle");
+    expect(hostLiveActivityPlan(liveActivityContext({ cloudLinked: true }))).toBe("disable");
+    expect(hostLiveActivityPlan(liveActivityContext({ enabled: false }))).toBe("disable");
+  });
+});
+
+describe("makeHostLiveActivitySync", () => {
+  it("registers pushToStartToken and re-syncs when updateToken arrives or switch turns off", async () => {
+    let current = liveActivityContext();
+    const calls: Array<{ env: EnvironmentId; input: DirectPushRegisterLiveActivityInput }> = [];
+    const sync = makeHostLiveActivitySync({
+      readContext: () => Promise.resolve(current),
+      register: (env, input) => {
+        calls.push({ env, input });
+        return Promise.resolve({ delivery: env === MINI ? "missing-credentials" : "ready" });
+      },
+      onStatusChange: () => {},
+    });
+
+    await sync.sync();
+    await sync.sync();
+    expect(calls).toHaveLength(2);
+    expect([...sync.statuses()]).toEqual([
+      [MBP, "registered"],
+      [MINI, "missing-credentials"],
+    ]);
+
+    // Update token arrives -> re-registers on both hosts.
+    current = liveActivityContext({
+      payload: liveActivityPayload({ activityId: "act-1", updateToken: "22".repeat(40) }),
+    });
+    await sync.sync();
+    expect(calls).toHaveLength(4);
+    expect(calls[2]?.input.updateToken).toBe("22".repeat(40));
+
+    // Switch turned off -> disables on both hosts and clears statuses.
+    current = liveActivityContext({ enabled: false });
+    await sync.sync();
+    expect(calls).toHaveLength(6);
+    expect(calls[4]?.input.enabled).toBe(false);
+    expect(sync.statuses().size).toBe(0);
   });
 });

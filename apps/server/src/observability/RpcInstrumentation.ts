@@ -142,6 +142,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.todosDelete]: "todos",
   [WS_METHODS.directPushRegisterDevice]: "directPush",
   [WS_METHODS.directPushUnregisterDevice]: "directPush",
+  [WS_METHODS.directPushRegisterLiveActivity]: "directPush",
   [WS_METHODS.todosRestore]: "todos",
   [WS_METHODS.botsList]: "bots",
   [WS_METHODS.botsSubscribe]: "bots",

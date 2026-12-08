@@ -938,22 +938,28 @@ export const make = Effect.gen(function* () {
   });
 
   const publishActiveThreadsUnsafe = Effect.gen(function* () {
+    const directPushActive = yield* directPush.isActive;
     const relayUrl = yield* readSecretString(RELAY_URL_SECRET).pipe(
       Effect.orElseSucceed(() => null),
     );
-    if (!relayUrl) {
-      yield* Effect.logDebug("agent activity snapshot skipped; relay link credentials unavailable");
-      return "unlinked" as const;
-    }
     const publishAgentActivity = yield* readPublishAgentActivityEnabled.pipe(
       Effect.orElseSucceed(() => false),
     );
-    if (!publishAgentActivity) {
-      yield* Effect.logDebug("agent activity snapshot skipped; publication disabled");
-      return "disabled" as const;
-    }
-    const relayConfig = yield* readRelayConfig.pipe(Effect.orElseSucceed(() => null));
-    if (!relayConfig) {
+    const relayConfig =
+      relayUrl && publishAgentActivity
+        ? yield* readRelayConfig.pipe(Effect.orElseSucceed(() => null))
+        : null;
+    if (!relayConfig && !directPushActive) {
+      if (!relayUrl) {
+        yield* Effect.logDebug(
+          "agent activity snapshot skipped; relay link credentials unavailable",
+        );
+        return "unlinked" as const;
+      }
+      if (!publishAgentActivity) {
+        yield* Effect.logDebug("agent activity snapshot skipped; publication disabled");
+        return "disabled" as const;
+      }
       yield* Effect.logDebug("agent activity snapshot skipped; relay link credentials unavailable");
       return "unlinked" as const;
     }
@@ -1055,6 +1061,10 @@ export const make = Effect.gen(function* () {
         Effect.sleep("1 second").pipe(
           Effect.andThen(publishActiveThreadsWhenConfigured(startupState !== "enabled")),
         ),
+      );
+      // Keep long-running threads fresh within the push gateway's host TTL while this host is awake.
+      yield* forkParked(
+        Effect.sleep("4 minutes").pipe(Effect.andThen(directPush.heartbeat), Effect.forever),
       );
       yield* forkParked(
         Stream.runForEach(threads.streamDomainEvents, (event) => {

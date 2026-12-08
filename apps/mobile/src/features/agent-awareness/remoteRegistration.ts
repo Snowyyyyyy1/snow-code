@@ -145,6 +145,19 @@ export function subscribeAgentAwarenessRegistrationStatus(listener: () => void):
 let activeLiveActivityRegistrationRetry: ReturnType<typeof setTimeout> | null = null;
 let relayTokenProvider: (() => Promise<string | null>) | null = null;
 let relayTokenProviderIdentity: string | null = null;
+let directLiveActivityHooks: {
+  readonly isHostReady: (environmentId: EnvironmentId) => boolean;
+  readonly onActivityArmed: () => void;
+} | null = null;
+
+export function setDirectLiveActivityHooks(
+  hooks: {
+    readonly isHostReady: (environmentId: EnvironmentId) => boolean;
+    readonly onActivityArmed: () => void;
+  } | null,
+): void {
+  directLiveActivityHooks = hooks;
+}
 let deviceRegistrationGeneration = 0;
 let activeDeviceRegistration: {
   readonly input: DeviceRegistrationInput;
@@ -260,6 +273,7 @@ export function setAgentAwarenessRelayTokenProvider(
 export function releaseAgentAwarenessRelayTokenProvider(): void {
   relayTokenProvider = null;
   relayTokenProviderIdentity = null;
+  directLiveActivityHooks = null;
   deviceRegistrationGeneration++;
   activeDeviceRegistration = null;
   pendingDeviceRegistration = null;
@@ -505,10 +519,12 @@ export function armAgentAwarenessLiveActivityForLocalWork(input: {
   readonly threadTitle: string;
   readonly projectTitle: string;
 }): void {
-  if (!canRegisterRemoteLiveActivities() || !relayTokenProvider) {
+  const useDirectHost =
+    !relayTokenProvider && (directLiveActivityHooks?.isHostReady(input.environmentId) ?? false);
+  if (!canRegisterRemoteLiveActivities() || (!relayTokenProvider && !useDirectHost)) {
     return;
   }
-  if (!environmentPublishesAgentActivity(input.environmentId)) {
+  if (!useDirectHost && !environmentPublishesAgentActivity(input.environmentId)) {
     return;
   }
   void loadPreferences()
@@ -517,16 +533,18 @@ export function armAgentAwarenessLiveActivityForLocalWork(input: {
       if (preferences?.liveActivitiesEnabled === false) {
         return;
       }
-      armAgentAwarenessLiveActivityForLocalWorkNow(input);
+      armAgentAwarenessLiveActivityForLocalWorkNow({ ...input, useDirectHost });
     });
 }
 
 function armAgentAwarenessLiveActivityForLocalWorkNow(input: {
   readonly threadTitle: string;
   readonly projectTitle: string;
+  readonly useDirectHost: boolean;
 }): void {
   try {
     if (getAgentLiveActivities().length > 0) {
+      if (input.useDirectHost) directLiveActivityHooks?.onActivityArmed();
       return;
     }
     const nowIso = new Date(Date.now()).toISOString();
@@ -554,6 +572,10 @@ function armAgentAwarenessLiveActivityForLocalWorkNow(input: {
       liveActivityStaleDate(),
     );
     if (!activity) {
+      return;
+    }
+    if (input.useDirectHost) {
+      directLiveActivityHooks?.onActivityArmed();
       return;
     }
     runRegistrationInBackground(
@@ -891,6 +913,7 @@ export function __resetAgentAwarenessRemoteRegistrationForTest(): void {
   }
   relayTokenProvider = null;
   relayTokenProviderIdentity = null;
+  directLiveActivityHooks = null;
   deviceRegistrationGeneration++;
   activeDeviceRegistration = null;
   pendingDeviceRegistration = null;

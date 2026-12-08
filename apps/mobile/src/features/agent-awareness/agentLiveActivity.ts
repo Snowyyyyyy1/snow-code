@@ -13,3 +13,9 @@ export function startAgentLiveActivity(
 ): LiveActivity<AgentActivityProps> | null {
   return null;
 }
+
+export function addAgentLiveActivityPushToStartTokenListener(
+  _listener: (token: string) => void,
+): () => void {
+  return () => {};
+}

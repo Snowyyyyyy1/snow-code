@@ -318,8 +318,10 @@ const makeTestRelay = Effect.fnUntraced(function* (
       DirectPush.DirectPush.of({
         registerDevice: unused,
         unregisterDevice: unused,
+        registerLiveActivity: unused,
         isActive: Effect.succeed(options.directPushActive ?? false),
         publish: (_threadId, state) => Effect.sync(() => void directPublications.push(state)),
+        heartbeat: Effect.void,
       }),
     ),
     Effect.provide(EnvironmentKeys.layer),
@@ -892,4 +894,25 @@ it.effect("catches up after startup without polling after success", () =>
     assert.equal(publications.length, 2);
     assert.equal(publications[1]?.state?.threadId, THREAD_ID);
   }),
+);
+
+it.effect(
+  "publishes active threads to directPush on startup catch-up without any T3 Connect relay credentials",
+  () =>
+    Effect.gen(function* () {
+      const { relay, directPublications, publications } = yield* makeTestRelay({
+        linked: false,
+        directPushActive: true,
+        catchUpThreads: [shell()],
+      });
+      yield* relay.start();
+      yield* TestClock.adjust("1 second");
+      yield* relay.drain;
+      assert.equal(publications.length, 0);
+      assert.equal(directPublications.length, 1);
+      assert.include(directPublications[0], {
+        threadId: THREAD_ID,
+        phase: "running",
+      });
+    }),
 );

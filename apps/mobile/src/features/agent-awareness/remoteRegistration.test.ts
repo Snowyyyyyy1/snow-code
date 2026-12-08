@@ -36,11 +36,13 @@ import * as MobileStorage from "../../persistence/mobile-storage";
 import {
   __resetAgentAwarenessRemoteRegistrationForTest,
   agentAwarenessNotificationsReady,
+  armAgentAwarenessLiveActivityForLocalWork,
   getAgentAwarenessRegistrationStatus,
   refreshActiveLiveActivityRemoteRegistration,
   refreshAgentAwarenessRegistration,
   registerLiveActivityPushToken,
   setAgentAwarenessRelayTokenProvider,
+  setDirectLiveActivityHooks,
   type AgentAwarenessRegistrationError,
   type AgentAwarenessRegistrationServices,
 } from "./remoteRegistration";
@@ -794,5 +796,28 @@ describe("makeRelayDeviceRegistrationRequest", () => {
         expect(publishWidgetMock).not.toHaveBeenCalled();
       }),
     );
+
+    it("arms a local Live Activity without T3 Cloud login when a paired direct-push host is ready", async () => {
+      vi.mocked(loadPreferences).mockResolvedValueOnce({ liveActivitiesEnabled: true });
+      const onActivityArmed = vi.fn();
+      const started = { getId: () => "act-direct" };
+      widgetMocks.getInstances.mockReturnValue([]);
+      widgetMocks.start.mockReturnValue(started as never);
+      setDirectLiveActivityHooks({
+        isHostReady: (id) => id === ("env-mbp" as EnvironmentId),
+        onActivityArmed,
+      });
+
+      armAgentAwarenessLiveActivityForLocalWork({
+        environmentId: "env-mbp" as EnvironmentId,
+        threadTitle: "Implement Live Activity",
+        projectTitle: "Snow Code",
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(widgetMocks.start).toHaveBeenCalledTimes(1);
+      expect(onActivityArmed).toHaveBeenCalledTimes(1);
+    });
   });
 });

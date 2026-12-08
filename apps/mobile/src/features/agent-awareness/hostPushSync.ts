@@ -1,6 +1,7 @@
 import type {
   DirectPushRegisterDeviceInput,
   DirectPushRegisterDeviceResult,
+  DirectPushRegisterLiveActivityInput,
   EnvironmentId,
 } from "@t3tools/contracts";
 
@@ -106,6 +107,126 @@ export function makeHostPushSync(deps: {
   };
 
   /** Coalesces bursts: one pass runs at a time, and a request during it runs one more pass. */
+  const sync = (): Promise<void> => {
+    if (running) {
+      rerun = true;
+      return running;
+    }
+    running = (async () => {
+      try {
+        do {
+          rerun = false;
+          await runOnce();
+        } while (rerun);
+      } finally {
+        running = null;
+      }
+    })();
+    return running;
+  };
+
+  return {
+    sync,
+    statuses: () => statuses,
+  };
+}
+
+export type HostLiveActivityPlan = "register" | "disable" | "idle";
+
+export interface HostLiveActivityContext {
+  readonly platform: string;
+  readonly supportsPush: boolean;
+  readonly cloudLinked: boolean;
+  readonly enabled: boolean;
+  readonly payload: DirectPushRegisterLiveActivityInput | null;
+  readonly environmentIds: ReadonlyArray<EnvironmentId>;
+}
+
+export function hostLiveActivityPlan(
+  context: Pick<HostLiveActivityContext, "platform" | "supportsPush" | "cloudLinked" | "enabled">,
+): HostLiveActivityPlan {
+  if (context.platform !== "ios" || !context.supportsPush) return "idle";
+  if (context.cloudLinked || !context.enabled) return "disable";
+  return "register";
+}
+
+function liveActivitySignature(input: DirectPushRegisterLiveActivityInput): string {
+  return [
+    input.deviceId,
+    input.bundleId,
+    input.apsEnvironment,
+    input.enabled ? "1" : "0",
+    input.pushToStartToken ?? "",
+    input.activityId ?? "",
+    input.updateToken ?? "",
+  ].join("|");
+}
+
+export function makeHostLiveActivitySync(deps: {
+  readonly readContext: () => Promise<HostLiveActivityContext>;
+  readonly register: (
+    environmentId: EnvironmentId,
+    input: DirectPushRegisterLiveActivityInput,
+  ) => Promise<DirectPushRegisterDeviceResult>;
+  readonly onStatusChange: () => void;
+}) {
+  const applied = new Map<EnvironmentId, string>();
+  let statuses: ReadonlyMap<EnvironmentId, HostPushStatus> = new Map();
+  let running: Promise<void> | null = null;
+  let rerun = false;
+
+  const setStatus = (environmentId: EnvironmentId, status: HostPushStatus | null) => {
+    if ((statuses.get(environmentId) ?? null) === status) return;
+    const next = new Map(statuses);
+    if (status === null) next.delete(environmentId);
+    else next.set(environmentId, status);
+    statuses = next;
+    deps.onStatusChange();
+  };
+
+  const syncEnvironment = async (
+    environmentId: EnvironmentId,
+    context: HostLiveActivityContext,
+  ) => {
+    const plan = hostLiveActivityPlan(context);
+    if (plan === "idle" || context.payload === null) return;
+    if (plan === "disable") {
+      if (applied.get(environmentId) === UNREGISTERED) return;
+      const disablePayload: DirectPushRegisterLiveActivityInput = {
+        deviceId: context.payload.deviceId,
+        bundleId: context.payload.bundleId,
+        apsEnvironment: context.payload.apsEnvironment,
+        enabled: false,
+      };
+      await deps.register(environmentId, disablePayload).catch(() => undefined);
+      applied.set(environmentId, UNREGISTERED);
+      setStatus(environmentId, null);
+      return;
+    }
+    const signature = liveActivitySignature(context.payload);
+    if (applied.get(environmentId) === signature) return;
+    try {
+      const result = await deps.register(environmentId, context.payload);
+      applied.set(environmentId, signature);
+      setStatus(environmentId, result.delivery === "ready" ? "registered" : "missing-credentials");
+    } catch {
+      setStatus(environmentId, "unavailable");
+    }
+  };
+
+  const runOnce = async () => {
+    const context = await deps.readContext();
+    const connected = new Set(context.environmentIds);
+    for (const environmentId of [...applied.keys(), ...statuses.keys()]) {
+      if (connected.has(environmentId)) continue;
+      applied.delete(environmentId);
+      setStatus(environmentId, null);
+    }
+    await Promise.all(
+      context.environmentIds.map((environmentId) => syncEnvironment(environmentId, context)),
+    );
+  };
+
   const sync = (): Promise<void> => {
     if (running) {
       rerun = true;

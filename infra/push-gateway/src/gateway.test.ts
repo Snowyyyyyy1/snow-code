@@ -3,12 +3,19 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";
 
-import { PUSH_GATEWAY_ALERTS_PATH, type PushGatewayAlertRequest } from "@t3tools/contracts";
+import {
+  PUSH_GATEWAY_ALERTS_PATH,
+  PUSH_GATEWAY_LIVE_ACTIVITY_DEVICES_PATH,
+  PUSH_GATEWAY_LIVE_ACTIVITY_STATE_PATH,
+  type PushGatewayAlertRequest,
+  type PushGatewayLiveActivityThreadState,
+} from "@t3tools/contracts";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
-import type { ApnsAlertRequest, ApnsResponse } from "./apns.ts";
+import type { ApnsRequest, ApnsResponse, LiveActivityAggregateState } from "./apns.ts";
 import { sha256 } from "./config.ts";
 import { createGatewayHandler, type DeviceGroups } from "./gateway.ts";
+import type { LiveActivityTtlConfig } from "./liveActivity.ts";
 
 const { privateKey } = NodeCrypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
 const apnsKey = {
@@ -17,12 +24,16 @@ const apnsKey = {
   privateKeyPem: privateKey.export({ format: "pem", type: "pkcs8" }).toString(),
 };
 const MBP_TOKEN = "mbp-token-0123456789abcdef";
+const MINI_TOKEN = "mini-token-0123456789abcde";
 const STRANGER_TOKEN = "stranger-token-0123456789ab";
 const hosts = [
   { name: "mbp", group: "snowyy", tokenSha256: sha256(MBP_TOKEN) },
+  { name: "mac-mini", group: "snowyy", tokenSha256: sha256(MINI_TOKEN) },
   { name: "stranger", group: "other", tokenSha256: sha256(STRANGER_TOKEN) },
 ];
 const DEVICE = "ab".repeat(32);
+const PUSH_TO_START_TOKEN = "11".repeat(40);
+const UPDATE_TOKEN = "22".repeat(40);
 
 const alertRequest = (
   overrides: Partial<PushGatewayAlertRequest> = {},
@@ -80,34 +91,49 @@ function request(
 }
 
 /** APNs answers from a script keyed by origin; every request is recorded. */
-async function startGateway(answer: (origin: string) => ApnsResponse) {
-  const sent: Array<{ origin: string; request: ApnsAlertRequest }> = [];
+async function startGateway(
+  answer: (origin: string, req: ApnsRequest) => ApnsResponse,
+  options: { readonly ttl?: LiveActivityTtlConfig } = {},
+) {
+  let clockSeconds = 1_800_000_000;
+  const sent: Array<{ origin: string; request: ApnsRequest }> = [];
   const deviceGroups = memoryDeviceGroups();
-  const server = NodeHttp.createServer(
-    createGatewayHandler({
-      apnsKey,
-      bundleIds: new Set(["moe.snw.snowcode"]),
-      hosts,
-      deviceGroups,
-      apns: {
-        send: (origin, request) => {
-          sent.push({ origin, request });
-          return Promise.resolve(answer(origin));
-        },
+  const handler = createGatewayHandler({
+    apnsKey,
+    bundleIds: new Set(["moe.snw.snowcode"]),
+    hosts,
+    deviceGroups,
+    ...(options.ttl ? { liveActivityTtl: options.ttl } : {}),
+    apns: {
+      send: (origin, req) => {
+        sent.push({ origin, request: req });
+        return Promise.resolve(answer(origin, req));
       },
-      log: () => {},
-      nowSeconds: () => 1_800_000_000,
-    }),
-  );
+    },
+    log: () => {},
+    nowSeconds: () => clockSeconds,
+  });
+  const server = NodeHttp.createServer(handler);
   servers.push(server);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as NodeNet.AddressInfo;
-  const post = (token: string, body: unknown) =>
-    request(port, "POST", PUSH_GATEWAY_ALERTS_PATH, {
+  const postPath = (path: string, token: string, body: unknown) =>
+    request(port, "POST", path, {
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify(body),
     });
-  return { sent, deviceGroups, post, port };
+  const post = (token: string, body: unknown) => postPath(PUSH_GATEWAY_ALERTS_PATH, token, body);
+  return {
+    sent,
+    deviceGroups,
+    post,
+    postPath,
+    port,
+    sweepExpired: handler.sweepExpired,
+    advanceSeconds: (seconds: number) => {
+      clockSeconds += seconds;
+    },
+  };
 }
 
 describe("push gateway", () => {
@@ -166,5 +192,189 @@ describe("push gateway", () => {
     const gateway = await startGateway(() => ({ status: 200, reason: null }));
     const health = await request(gateway.port, "GET", "/healthz");
     expect(health.status).toBe(200);
+  });
+});
+
+const threadState = (
+  overrides: Partial<PushGatewayLiveActivityThreadState> = {},
+): PushGatewayLiveActivityThreadState => ({
+  environmentId: "env-mbp",
+  threadId: "thread-1",
+  projectTitle: "Snow Code",
+  threadTitle: "Build Live Activity",
+  modelTitle: "claude-opus",
+  phase: "running",
+  headline: "Working",
+  updatedAt: "2026-12-08T00:00:00.000Z",
+  deepLink: "/threads/env-mbp/thread-1",
+  ...overrides,
+});
+
+function parseLiveActivityProps(req: ApnsRequest | undefined): {
+  readonly event: string;
+  readonly props: LiveActivityAggregateState | null;
+} {
+  const parsed = JSON.parse(req?.body ?? "{}") as {
+    aps: { event: string; "content-state"?: { name: string; props: string } };
+  };
+  return {
+    event: parsed.aps.event,
+    props: parsed.aps["content-state"]
+      ? (JSON.parse(parsed.aps["content-state"].props) as LiveActivityAggregateState)
+      : null,
+  };
+}
+
+describe("push gateway live activities", () => {
+  it("aggregates multi-host states across start, update, single-host idle, and all-idle end", async () => {
+    const gateway = await startGateway(() => ({ status: 200, reason: null }));
+
+    // 1. Register push-to-start token from MBP
+    const reg = await gateway.postPath(PUSH_GATEWAY_LIVE_ACTIVITY_DEVICES_PATH, MBP_TOKEN, {
+      deviceId: "iphone-1",
+      bundleId: "moe.snw.snowcode",
+      apsEnvironment: "production",
+      enabled: true,
+      pushToStartToken: PUSH_TO_START_TOKEN,
+    });
+    expect(reg.status).toBe(200);
+
+    // Stranger host in another group cannot hijack iphone-1
+    const hijack = await gateway.postPath(PUSH_GATEWAY_LIVE_ACTIVITY_DEVICES_PATH, STRANGER_TOKEN, {
+      deviceId: "iphone-1",
+      bundleId: "moe.snw.snowcode",
+      apsEnvironment: "production",
+      enabled: true,
+      pushToStartToken: "99".repeat(40),
+    });
+    expect(hijack.status).toBe(403);
+
+    // 2. Single host active (MBP) -> sends APNs `start` via pushToStartToken
+    const s1 = await gateway.postPath(PUSH_GATEWAY_LIVE_ACTIVITY_STATE_PATH, MBP_TOKEN, {
+      environmentId: "env-mbp",
+      threadId: "thread-mbp",
+      state: threadState({ environmentId: "env-mbp", threadId: "thread-mbp", phase: "running" }),
+    });
+    expect(s1.json).toEqual({ activeCount: 1, delivered: 1 });
+    expect(gateway.sent).toHaveLength(1);
+    expect(gateway.sent[0]?.request.path).toBe(`/3/device/${PUSH_TO_START_TOKEN}`);
+    expect(gateway.sent[0]?.request.headers["apns-topic"]).toBe(
+      "moe.snw.snowcode.push-type.liveactivity",
+    );
+    expect(parseLiveActivityProps(gateway.sent[0]?.request).event).toBe("start");
+
+    // 3. Phone hands back updateToken -> immediately receives current aggregate via `update`
+    await gateway.postPath(PUSH_GATEWAY_LIVE_ACTIVITY_DEVICES_PATH, MBP_TOKEN, {
+      deviceId: "iphone-1",
+      bundleId: "moe.snw.snowcode",
+      apsEnvironment: "production",
+      enabled: true,
+      activityId: "act-1",
+      updateToken: UPDATE_TOKEN,
+    });
+    expect(gateway.sent).toHaveLength(2);
+    expect(gateway.sent[1]?.request.path).toBe(`/3/device/${UPDATE_TOKEN}`);
+    expect(parseLiveActivityProps(gateway.sent[1]?.request).event).toBe("update");
+
+    // 4. Second host (Mac mini) becomes active with waiting_for_approval -> activeCount: 2, approval sorted first
+    const s2 = await gateway.postPath(PUSH_GATEWAY_LIVE_ACTIVITY_STATE_PATH, MINI_TOKEN, {
+      environmentId: "env-mini",
+      threadId: "thread-mini",
+      state: threadState({
+        environmentId: "env-mini",
+        threadId: "thread-mini",
+        threadTitle: "Deploy gateway",
+        phase: "waiting_for_approval",
+        updatedAt: "2026-12-08T00:01:00.000Z",
+      }),
+    });
+    expect(s2.json).toEqual({ activeCount: 2, delivered: 1 });
+    const both = parseLiveActivityProps(gateway.sent[2]?.request);
+    expect(both.event).toBe("update");
+    expect(both.props?.activeCount).toBe(2);
+    expect(both.props?.activities.map((row) => row.threadId)).toEqual([
+      "thread-mini",
+      "thread-mbp",
+    ]);
+
+    // 5. MBP becomes idle -> only Mac mini remains active (activeCount: 1)
+    const s3 = await gateway.postPath(PUSH_GATEWAY_LIVE_ACTIVITY_STATE_PATH, MBP_TOKEN, {
+      environmentId: "env-mbp",
+      threadId: "thread-mbp",
+      state: null,
+    });
+    expect(s3.json).toEqual({ activeCount: 1, delivered: 1 });
+    expect(parseLiveActivityProps(gateway.sent[3]?.request).props?.activeCount).toBe(1);
+
+    // 6. Mac mini completes -> all hosts idle -> sends `end` with terminal state
+    const s4 = await gateway.postPath(PUSH_GATEWAY_LIVE_ACTIVITY_STATE_PATH, MINI_TOKEN, {
+      environmentId: "env-mini",
+      threadId: "thread-mini",
+      state: threadState({
+        environmentId: "env-mini",
+        threadId: "thread-mini",
+        phase: "completed",
+        updatedAt: "2026-12-08T00:02:00.000Z",
+      }),
+    });
+    expect(s4.json).toEqual({ activeCount: 0, delivered: 1 });
+    const ended = parseLiveActivityProps(gateway.sent[4]?.request);
+    expect(ended.event).toBe("end");
+    expect(ended.props?.activeCount).toBe(0);
+    expect(ended.props?.subtitle).toBe("Agent work completed");
+  });
+
+  it("expires a silent host after its TTL and ends the Live Activity automatically", async () => {
+    const gateway = await startGateway(() => ({ status: 200, reason: null }), {
+      ttl: { runningStateTtlMs: 60_000, waitingStateTtlMs: 120_000, terminalStateTtlMs: 60_000 },
+    });
+    await gateway.postPath(PUSH_GATEWAY_LIVE_ACTIVITY_DEVICES_PATH, MBP_TOKEN, {
+      deviceId: "iphone-ttl",
+      bundleId: "moe.snw.snowcode",
+      apsEnvironment: "production",
+      enabled: true,
+      activityId: "act-ttl",
+      updateToken: UPDATE_TOKEN,
+    });
+    await gateway.postPath(PUSH_GATEWAY_LIVE_ACTIVITY_STATE_PATH, MBP_TOKEN, {
+      environmentId: "env-mbp",
+      threadId: "thread-mbp",
+      state: threadState({ phase: "running" }),
+    });
+    expect(gateway.sent).toHaveLength(1);
+    expect(parseLiveActivityProps(gateway.sent[0]?.request).event).toBe("update");
+
+    // Advance past 60s running TTL as if MBP closed its lid and slept
+    gateway.advanceSeconds(65);
+    await gateway.sweepExpired();
+    expect(gateway.sent).toHaveLength(2);
+    const ended = parseLiveActivityProps(gateway.sent[1]?.request);
+    expect(ended.event).toBe("end");
+    expect(ended.props).toBeNull();
+  });
+
+  it("falls back from production to sandbox on BadDeviceToken for Live Activities", async () => {
+    const gateway = await startGateway((origin) =>
+      origin.includes("sandbox")
+        ? { status: 200, reason: null }
+        : { status: 400, reason: "BadDeviceToken" },
+    );
+    await gateway.postPath(PUSH_GATEWAY_LIVE_ACTIVITY_DEVICES_PATH, MBP_TOKEN, {
+      deviceId: "iphone-dev",
+      bundleId: "moe.snw.snowcode",
+      apsEnvironment: "production",
+      enabled: true,
+      pushToStartToken: PUSH_TO_START_TOKEN,
+    });
+    const res = await gateway.postPath(PUSH_GATEWAY_LIVE_ACTIVITY_STATE_PATH, MBP_TOKEN, {
+      environmentId: "env-mbp",
+      threadId: "thread-1",
+      state: threadState({ phase: "running" }),
+    });
+    expect(res.json).toEqual({ activeCount: 1, delivered: 1 });
+    expect(gateway.sent.map((entry) => entry.origin)).toEqual([
+      "https://api.push.apple.com",
+      "https://api.sandbox.push.apple.com",
+    ]);
   });
 });
