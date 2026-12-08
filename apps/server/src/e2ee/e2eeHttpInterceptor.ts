@@ -207,7 +207,6 @@ const createEncryptedResponseProxy = (input: {
   let writableEnded = false;
   let chunkIdx = 0;
   let outerStarted = false;
-  let pendingBody: Buffer | null = null;
   let writeChain: Promise<void> = Promise.resolve();
 
   const ensureOuterStarted = () => {
@@ -266,10 +265,7 @@ const createEncryptedResponseProxy = (input: {
         const end = Math.min(data.byteLength, offset + E2EE_HTTP_MAX_CHUNK_PLAINTEXT_BYTES);
         const slice = data.subarray(offset, end);
         offset = end;
-        if (pendingBody !== null) {
-          await writeEncryptedChunk(pendingBody, false, false);
-        }
-        pendingBody = slice;
+        await writeEncryptedChunk(slice, false, false);
       }
     });
   };
@@ -389,10 +385,6 @@ const createEncryptedResponseProxy = (input: {
           if (!headersSent) {
             headersSent = true;
             await writeEncryptedChunk(buildHeaderBytes(), true, true);
-          } else if (pendingBody !== null) {
-            const last = pendingBody;
-            pendingBody = null;
-            await writeEncryptedChunk(last, false, true);
           } else {
             await writeEncryptedChunk(new Uint8Array(0), false, true);
           }

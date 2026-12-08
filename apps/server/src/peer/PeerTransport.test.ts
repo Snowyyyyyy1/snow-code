@@ -1,15 +1,27 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Local TLS servers count decrypted request bytes.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeHttp from "node:http";
 import * as NodeHttps from "node:https";
 
+import { generatePairingSecret } from "@t3tools/shared/e2ee/handshake";
+import { ReplayWindow, toBase64Url } from "@t3tools/shared/e2ee/protocol";
 import { hostKeyPinFromSpkiDer } from "@t3tools/shared/hostKeyPin";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as Stream from "effect/Stream";
 
-import { httpClientFor, isPinMismatch, PinnedHttpsAgent } from "./PeerTransport.ts";
+import { attachE2eeHttpInterceptor } from "../e2ee/e2eeHttpInterceptor.ts";
+import { tagRelayRoute } from "../vpsRelay/relayRoute.ts";
+import {
+  httpClientFor,
+  isPinMismatch,
+  performPeerE2eeHandshake,
+  PinnedHttpsAgent,
+} from "./PeerTransport.ts";
 
 const fixture = (name: string) =>
   NodeFS.readFileSync(new URL(`./fixtures/${name}`, import.meta.url));
@@ -123,4 +135,134 @@ it.effect.each([
     );
     expect(peer.bytes()).toBe(before);
   }),
+);
+
+it.effect("handshakes, tunnels JSON RPC, and streams decrypted chunks in real time over E2EE", () =>
+  Effect.gen(function* () {
+    const environmentId = "env-peer-e2ee-test";
+    const pairingToken = "peer-pairing-token-123";
+    const pairingSecret = generatePairingSecret();
+    const deviceKeys = new Map<string, Uint8Array>();
+    let secretConsumed = false;
+    let releaseSecondChunk: (() => void) | undefined;
+    const secondChunkGate = new Promise<void>((resolve) => {
+      releaseSecondChunk = resolve;
+    });
+
+    const server = NodeHttp.createServer((req, res) => {
+      if (req.url === "/mcp" && req.method === "POST") {
+        const chunks: Array<Buffer> = [];
+        req.on("data", (chunk: Buffer) => chunks.push(chunk));
+        req.on("end", () => {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(
+            JSON.stringify({
+              auth: req.headers.authorization,
+              host: req.headers.host,
+              body: JSON.parse(Buffer.concat(chunks).toString("utf8")),
+            }),
+          );
+        });
+        return;
+      }
+      if (req.url === "/api/links/thread/stream") {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.write("data: first\n\n");
+        void secondChunkGate.then(() => {
+          res.write("data: second\n\n");
+          res.end();
+        });
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    server.on("connection", (socket) => {
+      tagRelayRoute(socket, {
+        kind: "relay",
+        mode: "e2ee-http",
+        clientAddress: undefined,
+        keyExchange: undefined,
+      });
+    });
+    attachE2eeHttpInterceptor(server, {
+      setRuntime: () => {},
+      getRuntime: () => ({
+        environmentId,
+        replayWindow: new ReplayWindow(),
+        consumePairingSecret: async (token) => {
+          if (secretConsumed || token !== pairingToken) return null;
+          secretConsumed = true;
+          return pairingSecret;
+        },
+        saveDeviceKey: async ({ deviceKeyId, deviceKey }) => {
+          deviceKeys.set(deviceKeyId, deviceKey);
+        },
+        getDeviceKey: async (deviceKeyId) => deviceKeys.get(deviceKeyId) ?? null,
+      }),
+    });
+
+    const origin = yield* Effect.acquireRelease(
+      Effect.promise(async () => {
+        await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+        const address = server.address();
+        if (address === null || typeof address === "string") {
+          throw new Error("Expected a TCP listener");
+        }
+        return `http://127.0.0.1:${address.port}`;
+      }),
+      () => Effect.promise(() => new Promise<void>((resolve) => server.close(() => resolve()))),
+    );
+
+    const baseClient = yield* HttpClient.HttpClient;
+    // Plaintext non-bypass request over e2ee-http route is rejected with 426.
+    const plaintextRes = yield* baseClient.execute(
+      HttpClientRequest.post(`${origin}/mcp`).pipe(
+        HttpClientRequest.bodyJsonUnsafe({ ping: true }),
+      ),
+    );
+    expect(plaintextRes.status).toBe(426);
+
+    // Handshake + encrypted client
+    const e2ee = yield* performPeerE2eeHandshake(baseClient, origin, {
+      pairingToken,
+      pairingSecret: toBase64Url(pairingSecret),
+      environmentId,
+    });
+    const client = yield* httpClientFor(baseClient, origin, undefined, e2ee);
+
+    // 1. Encrypted JSON RPC
+    const mcpRes = yield* client.execute(
+      HttpClientRequest.post(`${origin}/mcp`).pipe(
+        HttpClientRequest.setHeaders({ authorization: "Bearer peer-tok" }),
+        HttpClientRequest.bodyJsonUnsafe({ method: "tools/list" }),
+      ),
+    );
+    expect(mcpRes.status).toBe(200);
+    expect(yield* mcpRes.json).toEqual({
+      auth: "Bearer peer-tok",
+      host: new URL(origin).host,
+      body: { method: "tools/list" },
+    });
+
+    // 2. Real-time streaming decryption (chunk 1 arrives before server releases chunk 2)
+    const streamRes = yield* HttpClient.withScope(client).execute(
+      HttpClientRequest.get(`${origin}/api/links/thread/stream`),
+    );
+    expect(streamRes.status).toBe(200);
+    const readable = yield* Stream.toReadableStreamEffect(streamRes.stream);
+    const reader = readable.getReader();
+    const decoder = new TextDecoder();
+    const first = yield* Effect.promise(() => reader.read());
+    expect(first.done).toBe(false);
+    expect(decoder.decode(first.value)).toBe("data: first\n\n");
+    releaseSecondChunk?.();
+    const restParts: Array<string> = [];
+    while (true) {
+      const next = yield* Effect.promise(() => reader.read());
+      if (next.done) break;
+      restParts.push(decoder.decode(next.value));
+    }
+    expect(restParts.join("")).toBe("data: second\n\n");
+  }).pipe(Effect.provide(FetchHttpClient.layer)),
 );

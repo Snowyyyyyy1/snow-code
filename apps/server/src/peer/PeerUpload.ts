@@ -43,7 +43,12 @@ export const uploadToPeer = Effect.fn("PeerUpload.upload")(function* (input: {
   const resolved = yield* links
     .resolve(input.environmentId)
     .pipe(Effect.mapError((cause) => new PeerUploadError({ message: cause.message, cause })));
-  const client = yield* PeerTransport.httpClientFor(httpClient, resolved.url, resolved.hostKeyPin);
+  const client = yield* PeerTransport.httpClientFor(
+    httpClient,
+    resolved.url,
+    resolved.hostKeyPin,
+    resolved.e2ee,
+  );
   const response = yield* client
     .execute(
       HttpClientRequest.post(`${resolved.url}${prepared.relativeUrl}`).pipe(

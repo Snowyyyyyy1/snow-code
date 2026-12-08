@@ -15,6 +15,7 @@ import {
   type PeerLinkName,
   type PeerLinkSummary,
 } from "@t3tools/contracts";
+import { fromBase64Url, toBase64Url } from "@t3tools/shared/e2ee/protocol";
 import {
   readPairingAppLink,
   resolveRemotePairingTarget,
@@ -90,6 +91,7 @@ export interface ResolvedPeerLink {
   readonly url: string;
   readonly token: string;
   readonly hostKeyPin?: HostKeyPin;
+  readonly e2ee?: PeerTransport.PeerE2eeKey;
   /** What the peer said it can do when it answered. */
   readonly capabilities: ExecutionEnvironmentCapabilities;
 }
@@ -164,24 +166,46 @@ const decodeUrls = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array
 const encodeUrls = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 const decodeAccess = Schema.decodeUnknownEffect(AuthMcpClientAccess);
 const PINNED_SECRET_PREFIX = "peer-link-pinned-";
+const E2EE_SECRET_PREFIX = "peer-link-e2ee-";
+const isEnvelopeSecretName = (name: string) =>
+  name.startsWith(PINNED_SECRET_PREFIX) || name.startsWith(E2EE_SECRET_PREFIX);
 // A rollback reads raw bearer tokens by the row's name. Keep the envelope out of that namespace.
 const credentialSecretName = (name: string) =>
-  name.startsWith(PINNED_SECRET_PREFIX) ? `${name}-credential` : name;
+  isEnvelopeSecretName(name) ? `${name}-credential` : name;
 const PinnedCredential = Schema.fromJsonString(
   Schema.Struct({ token: Schema.NonEmptyString, hostKeyPin: HostKeyPin }),
 );
+const E2eeCredential = Schema.fromJsonString(
+  Schema.Struct({
+    token: Schema.NonEmptyString,
+    e2ee: Schema.Struct({
+      environmentId: Schema.NonEmptyString,
+      deviceKeyIdB64u: Schema.NonEmptyString,
+      deviceKeyB64u: Schema.NonEmptyString,
+    }),
+    hostKeyPin: Schema.optionalKey(HostKeyPin),
+  }),
+);
 const encodePinnedCredential = Schema.encodeEffect(PinnedCredential);
 const decodePinnedCredential = Schema.decodeUnknownEffect(PinnedCredential);
+const encodeE2eeCredential = Schema.encodeEffect(E2eeCredential);
+const decodeE2eeCredential = Schema.decodeUnknownEffect(E2eeCredential);
 
 interface PeerCredential {
   readonly token: string;
   readonly hostKeyPin?: HostKeyPin;
+  readonly e2ee?: PeerTransport.PeerE2eeKey;
 }
 
 const readPairingInput = (
   input: PeerLinkCreateInput,
 ): Effect.Effect<
-  { readonly url: string; readonly pairingCode: string; readonly hostKeyPin?: HostKeyPin },
+  {
+    readonly url: string;
+    readonly pairingCode: string;
+    readonly hostKeyPin?: HostKeyPin;
+    readonly e2eePairingSecret?: string;
+  },
   PeerLinkError
 > => {
   const codeLink =
@@ -215,11 +239,20 @@ const readPairingInput = (
       ) {
         throw new Error("Pairing links disagree on the host key.");
       }
+      if (
+        fromAddress?.e2eePairingSecret !== undefined &&
+        fromCode?.e2eePairingSecret !== undefined &&
+        fromAddress.e2eePairingSecret !== fromCode.e2eePairingSecret
+      ) {
+        throw new Error("Pairing links disagree on the E2EE secret.");
+      }
       const pin = fromCode?.hostKeyPin ?? fromAddress?.hostKeyPin;
+      const e2eePairingSecret = fromCode?.e2eePairingSecret ?? fromAddress?.e2eePairingSecret;
       return {
         url: origin,
         pairingCode: fromCode?.credential ?? input.pairingCode,
         ...(pin === undefined ? {} : { hostKeyPin: pin }),
+        ...(e2eePairingSecret === undefined ? {} : { e2eePairingSecret }),
       };
     },
     catch: () =>
@@ -352,11 +385,20 @@ const make = Effect.gen(function* () {
       : Effect.undefined;
 
   /** A fresh name for one link's token; the row records it. */
-  const newSecretName = (pin: HostKeyPin | undefined) =>
+  const newSecretName = (
+    pin: HostKeyPin | undefined,
+    e2ee: PeerTransport.PeerE2eeKey | undefined,
+  ) =>
     random.randomBytes(16).pipe(
-      Effect.map(
-        (bytes) => `${pin === undefined ? "peer-link-" : PINNED_SECRET_PREFIX}${Hex.encode(bytes)}`,
-      ),
+      Effect.map((bytes) => {
+        const prefix =
+          e2ee !== undefined
+            ? E2EE_SECRET_PREFIX
+            : pin !== undefined
+              ? PINNED_SECRET_PREFIX
+              : "peer-link-";
+        return `${prefix}${Hex.encode(bytes)}`;
+      }),
       Effect.orDie,
     );
 
@@ -369,6 +411,29 @@ const make = Effect.gen(function* () {
           onNone: () => Effect.succeedNone,
           onSome: (bytes) => {
             const text = new TextDecoder().decode(bytes);
+            if (name.startsWith(E2EE_SECRET_PREFIX)) {
+              return decodeE2eeCredential(text).pipe(
+                Effect.flatMap((decoded) =>
+                  Effect.try({
+                    try: (): PeerCredential => ({
+                      token: decoded.token,
+                      ...(decoded.hostKeyPin === undefined
+                        ? {}
+                        : { hostKeyPin: decoded.hostKeyPin }),
+                      e2ee: {
+                        environmentId: decoded.e2ee.environmentId,
+                        deviceKeyId: fromBase64Url(decoded.e2ee.deviceKeyIdB64u),
+                        deviceKeyIdB64u: decoded.e2ee.deviceKeyIdB64u,
+                        deviceKey: fromBase64Url(decoded.e2ee.deviceKeyB64u),
+                      },
+                    }),
+                    catch: () => "Invalid E2EE peer credential",
+                  }),
+                ),
+                Effect.mapError(() => "Invalid E2EE peer credential"),
+                Effect.asSome,
+              );
+            }
             return name.startsWith(PINNED_SECRET_PREFIX)
               ? Effect.asSome(
                   decodePinnedCredential(text).pipe(
@@ -388,8 +453,12 @@ const make = Effect.gen(function* () {
     Effect.provideService(response, FetchHttpClient.RequestInit, { redirect: "manual" }),
   );
 
-  const clientFor = (origin: string, pin: HostKeyPin | undefined) =>
-    PeerTransport.httpClientFor(peerHttpClient, origin, pin).pipe(
+  const clientFor = (
+    origin: string,
+    pin: HostKeyPin | undefined,
+    e2ee?: PeerTransport.PeerE2eeKey,
+  ) =>
+    PeerTransport.httpClientFor(peerHttpClient, origin, pin, e2ee).pipe(
       Effect.flatMap((client) =>
         HttpApiClient.make(PeerHttpApi, { baseUrl: origin }).pipe(
           Effect.provideService(HttpClient.HttpClient, client),
@@ -472,8 +541,9 @@ const make = Effect.gen(function* () {
       input: Pick<PeerLinkCreateInput, "access" | "pairingCode">,
       clientName: string,
       pin: HostKeyPin | undefined,
+      e2ee: PeerTransport.PeerE2eeKey | undefined,
     ) {
-      const client = yield* clientFor(origin, pin);
+      const client = yield* clientFor(origin, pin, e2ee);
       // Only the peer's own refusals are rejections. A dropped connection or
       // an answer this version cannot read is classified below.
       const registered = yield* client.mcpOAuth
@@ -686,6 +756,18 @@ const make = Effect.gen(function* () {
     return pin;
   });
 
+  // Renewing an E2EE link with a plain code can reuse the saved device key.
+  const savedE2eeFor = Effect.fn("PeerLinks.savedE2eeFor")(function* (
+    environmentId: EnvironmentId,
+  ): Effect.fn.Return<PeerTransport.PeerE2eeKey | undefined, PeerLinkError> {
+    const row = yield* readRow(environmentId);
+    if (Option.isNone(row) || !row.value.secret_name.startsWith(E2EE_SECRET_PREFIX)) {
+      return undefined;
+    }
+    const credential = yield* readCredential(row.value.secret_name);
+    return Option.isSome(credential) ? credential.value.e2ee : undefined;
+  });
+
   const linkWith = Effect.fn("PeerLinks.link")(function* (
     input: PeerLinkCreateInput,
     keepLinked: boolean,
@@ -749,11 +831,24 @@ const make = Effect.gen(function* () {
         message: `${peer.label} runs a Snow Code version that cannot keep a linked agent's limits. Update it, then link again.`,
       });
     }
+    const e2ee =
+      pairing.e2eePairingSecret !== undefined
+        ? yield* PeerTransport.httpClientFor(peerHttpClient, primary, pin).pipe(
+            Effect.flatMap((baseClient) =>
+              PeerTransport.performPeerE2eeHandshake(baseClient, primary, {
+                pairingToken: pairing.pairingCode,
+                pairingSecret: pairing.e2eePairingSecret!,
+                environmentId: peer.environmentId,
+              }),
+            ),
+          )
+        : yield* savedE2eeFor(peer.environmentId);
     const issued = yield* signIn(
       primary,
       { access: input.access, pairingCode: pairing.pairingCode },
       `${LINK_CLIENT_NAME_PREFIX}${self.label}`,
       pin,
+      e2ee,
     );
     const now = yield* DateTime.now;
     const linked: PeerLink = {
@@ -768,14 +863,24 @@ const make = Effect.gen(function* () {
     };
     // The token goes under a name of its own before the row points at it,
     // so the row and its token are replaced together.
-    const secretName = yield* newSecretName(pin);
+    const secretName = yield* newSecretName(pin, e2ee);
     const credential =
-      pin === undefined
-        ? issued.access_token
-        : yield* encodePinnedCredential({
+      e2ee !== undefined
+        ? yield* encodeE2eeCredential({
             token: issued.access_token,
-            hostKeyPin: pin,
-          }).pipe(Effect.catch(failStorage));
+            e2ee: {
+              environmentId: e2ee.environmentId,
+              deviceKeyIdB64u: e2ee.deviceKeyIdB64u,
+              deviceKeyB64u: toBase64Url(e2ee.deviceKey),
+            },
+            ...(pin === undefined ? {} : { hostKeyPin: pin }),
+          }).pipe(Effect.catch(failStorage))
+        : pin === undefined
+          ? issued.access_token
+          : yield* encodePinnedCredential({
+              token: issued.access_token,
+              hostKeyPin: pin,
+            }).pipe(Effect.catch(failStorage));
     yield* secrets
       .set(credentialSecretName(secretName), new TextEncoder().encode(credential))
       .pipe(Effect.catch(failStorage));
@@ -837,7 +942,7 @@ const make = Effect.gen(function* () {
     if (DateTime.isLessThanOrEqualTo(link.expiresAt, now)) return { ...link, status: "expired" };
     if (link.urls.length === 0) return { ...link, status: "unreachable" };
     let pin: HostKeyPin | undefined;
-    if (row.secret_name.startsWith(PINNED_SECRET_PREFIX)) {
+    if (isEnvelopeSecretName(row.secret_name)) {
       const credential = yield* readCredential(row.secret_name);
       if (Option.isNone(credential)) {
         return {
@@ -916,7 +1021,7 @@ const make = Effect.gen(function* () {
         urls.map((url) =>
           // An address can change hands after linking; only the linked peer may see the token.
           answersAs(url, environmentId, credential.hostKeyPin).pipe(
-            Effect.andThen(clientFor(url, credential.hostKeyPin)),
+            Effect.andThen(clientFor(url, credential.hostKeyPin, credential.e2ee)),
             Effect.flatMap((client) =>
               client.mcpOAuth
                 .revoke({ payload: { token: Redacted.make(credential.token) } })

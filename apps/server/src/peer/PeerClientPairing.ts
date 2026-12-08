@@ -233,7 +233,12 @@ const make = Effect.gen(function* () {
     ) {
       return unsupported("version", peer.link.label);
     }
-    const client = yield* PeerTransport.httpClientFor(httpClient, peer.url, peer.hostKeyPin);
+    const client = yield* PeerTransport.httpClientFor(
+      httpClient,
+      peer.url,
+      peer.hostKeyPin,
+      peer.e2ee,
+    );
     const api = yield* HttpApiClient.make(ClientPairingApi, { baseUrl: peer.url }).pipe(
       Effect.provideService(HttpClient.HttpClient, client),
     );

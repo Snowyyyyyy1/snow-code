@@ -164,7 +164,7 @@ const make = Effect.gen(function* () {
   const sessions = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
 
   const post = (peer: PeerLinks.ResolvedPeerLink, body: unknown, headers: Record<string, string>) =>
-    PeerTransport.httpClientFor(httpClient, peer.url, peer.hostKeyPin).pipe(
+    PeerTransport.httpClientFor(httpClient, peer.url, peer.hostKeyPin, peer.e2ee).pipe(
       Effect.flatMap((client) =>
         client.execute(
           HttpClientRequest.post(`${peer.url}/mcp`).pipe(

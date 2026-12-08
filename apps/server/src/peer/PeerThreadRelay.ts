@@ -183,6 +183,7 @@ const make = Effect.gen(function* () {
       httpClient,
       resolved.url,
       resolved.hostKeyPin,
+      resolved.e2ee,
     );
     const response = yield* HttpClient.withScope(client)
       .execute(
