@@ -120,6 +120,7 @@ export interface T3AcpInstructionState {
   readonly interactionMode: ProviderInteractionMode;
   readonly hasT3Mcp: boolean;
   readonly hasDeviceTools: boolean;
+  readonly hasBrowserTools: boolean;
   readonly hasComputerTools?: boolean | undefined;
   readonly toolExposure?: McpToolExposureMode | undefined;
   readonly botIdentity?: string | undefined;
@@ -137,6 +138,7 @@ export function t3AcpPromptWithInstructions(input: {
     input.previousState?.interactionMode === input.state.interactionMode &&
     input.previousState.hasT3Mcp === input.state.hasT3Mcp &&
     input.previousState.hasDeviceTools === input.state.hasDeviceTools &&
+    input.previousState.hasBrowserTools === input.state.hasBrowserTools &&
     (input.previousState.hasComputerTools === true) === (input.state.hasComputerTools === true) &&
     input.previousState.toolExposure === input.state.toolExposure &&
     input.previousState.botIdentity === input.state.botIdentity
@@ -149,7 +151,7 @@ export function t3AcpPromptWithInstructions(input: {
       : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
     ...(input.state.hasT3Mcp
       ? [
-          T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim(),
+          ...(input.state.hasBrowserTools ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
           ...(input.state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
           ...(input.state.hasComputerTools ? [T3_CODE_COMPUTER_TOOL_INSTRUCTIONS] : []),
           t3CodeOrchestrationInstructions({
@@ -168,6 +170,7 @@ export function t3AcpPromptWithInstructions(input: {
 
 const orchestrationInstructions = (
   hasDeviceTools: boolean,
+  hasBrowserTools: boolean,
   botMainThreadHandoff = false,
   hasComputerTools = false,
 ) => {
@@ -175,6 +178,7 @@ const orchestrationInstructions = (
     ? t3CodeOrchestrationInstructions({ botMainThreadHandoff: true })
     : T3_CODE_ORCHESTRATION_INSTRUCTIONS;
   const extras = [
+    ...(hasBrowserTools ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
     ...(hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
     ...(hasComputerTools ? [T3_CODE_COMPUTER_TOOL_INSTRUCTIONS] : []),
   ];
@@ -190,9 +194,11 @@ export function t3OrchestrationPrompt(input: {
   readonly prompt: string;
   readonly hasT3Mcp: boolean;
   readonly hasDeviceTools: boolean;
+  readonly hasBrowserTools: boolean;
   readonly hasComputerTools?: boolean | undefined;
   readonly orchestrationDelivered: boolean;
   readonly deviceInstructionsDelivered: boolean;
+  readonly browserInstructionsDelivered: boolean;
   readonly computerInstructionsDelivered?: boolean | undefined;
   readonly botIdentity?: string | undefined;
   /** Guidance for this provider's own tools, sent until `providerInstructionsDelivered`. */
@@ -201,21 +207,26 @@ export function t3OrchestrationPrompt(input: {
 }): string {
   if (!input.hasT3Mcp) return input.prompt;
   const instructions = [
-    !input.orchestrationDelivered
-      ? orchestrationInstructions(
-          input.hasDeviceTools,
-          isBotMainThreadHandoffIdentity(input.botIdentity),
-          input.hasComputerTools === true,
-        )
-      : undefined,
-    input.orchestrationDelivered && input.hasDeviceTools && !input.deviceInstructionsDelivered
-      ? T3_CODE_DEVICE_TOOL_INSTRUCTIONS
-      : undefined,
-    input.orchestrationDelivered &&
-    input.hasComputerTools === true &&
-    !input.computerInstructionsDelivered
-      ? T3_CODE_COMPUTER_TOOL_INSTRUCTIONS
-      : undefined,
+    ...(input.orchestrationDelivered
+      ? [
+          input.hasBrowserTools && !input.browserInstructionsDelivered
+            ? T3_CODE_BROWSER_TOOL_INSTRUCTIONS
+            : undefined,
+          input.hasDeviceTools && !input.deviceInstructionsDelivered
+            ? T3_CODE_DEVICE_TOOL_INSTRUCTIONS
+            : undefined,
+          input.hasComputerTools === true && !input.computerInstructionsDelivered
+            ? T3_CODE_COMPUTER_TOOL_INSTRUCTIONS
+            : undefined,
+        ]
+      : [
+          orchestrationInstructions(
+            input.hasDeviceTools,
+            input.hasBrowserTools,
+            isBotMainThreadHandoffIdentity(input.botIdentity),
+            input.hasComputerTools === true,
+          ),
+        ]),
     input.providerInstructionsDelivered === true ? undefined : input.providerInstructions,
   ].flatMap((part) => (part === undefined ? [] : [part.trim()]));
   return instructions.length === 0
@@ -226,12 +237,14 @@ export function t3OrchestrationPrompt(input: {
 export function t3OrchestrationSystemPrompt(
   hasT3Mcp: boolean,
   hasDeviceTools: boolean,
+  hasBrowserTools: boolean,
   botIdentity?: string,
   hasComputerTools = false,
 ): string | undefined {
   return hasT3Mcp
     ? orchestrationInstructions(
         hasDeviceTools,
+        hasBrowserTools,
         isBotMainThreadHandoffIdentity(botIdentity),
         hasComputerTools,
       )

@@ -613,8 +613,16 @@ const discoverPluginSkillRoots = Effect.fn("discoverPluginSkillRoots")(function*
       : yield* fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => path.resolve(cwd)));
   // Install records repeat project paths, often hundreds of times per discovery.
   const projectRepositoryRoots = new Map<string, string | undefined>();
+  // Gitfile targets and registry paths are lexical; compare canonical roots.
+  const canonicalRoot = Effect.fnUntraced(function* (root: string | undefined) {
+    return root === undefined
+      ? undefined
+      : yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
+  });
   const repositoryRoot =
-    workspace === undefined ? undefined : yield* findPluginRepositoryRoot(workspace);
+    workspace === undefined
+      ? undefined
+      : yield* canonicalRoot(yield* findPluginRepositoryRoot(workspace));
   const knownMarketplaces = yield* fileSystem
     .readFileString(path.join(pluginsPath, "known_marketplaces.json"))
     .pipe(
@@ -660,15 +668,34 @@ const discoverPluginSkillRoots = Effect.fn("discoverPluginSkillRoots")(function*
         Effect.gen(function* () {
           if (record.scope === "user" || record.scope === "managed") return true;
           if (record.projectPath === undefined || workspace === undefined) return false;
-          const projectPath = path.resolve(record.projectPath);
+          // Registry paths are lexical; canonicalize both sides of every comparison.
+          const projectPath = yield* fileSystem
+            .realPath(record.projectPath)
+            .pipe(Effect.orElseSucceed(() => path.resolve(record.projectPath)));
           if (projectPath === workspace) return true;
           if (repositoryRoot === undefined) return false;
           if (!projectRepositoryRoots.has(projectPath)) {
-            projectRepositoryRoots.set(projectPath, yield* findPluginRepositoryRoot(projectPath));
+            projectRepositoryRoots.set(
+              projectPath,
+              yield* canonicalRoot(yield* findPluginRepositoryRoot(projectPath)),
+            );
           }
           return projectRepositoryRoots.get(projectPath) === repositoryRoot;
         }),
     );
+    // Reinstalls leave one registry entry per scope and project; the latest wins.
+    const seenInstalls = new Set<string>();
+    for (let index = applicable.length - 1; index >= 0; index--) {
+      const record = applicable[index]!;
+      const installKey =
+        record.projectPath === undefined
+          ? `${record.scope}:${record.installPath}`
+          : `${record.scope}:${yield* fileSystem
+              .realPath(record.projectPath)
+              .pipe(Effect.orElseSucceed(() => path.resolve(record.projectPath)))}`;
+      if (seenInstalls.has(installKey)) applicable.splice(index, 1);
+      seenInstalls.add(installKey);
+    }
     // The native loader keeps registry order, preferring the first install that exists.
     const existing = yield* Effect.findFirst(applicable, (record) =>
       fileSystem

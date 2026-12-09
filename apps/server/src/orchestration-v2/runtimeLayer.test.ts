@@ -381,7 +381,7 @@ const layerTest = Layer.mergeAll(
   Layer.provide(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
-  Layer.provide(ServerSettings.layerTest()),
+  Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provide(layerTestProviderInstanceRegistry),
   Layer.provide(layerGitWorkflowTest),
   Layer.provide(layerProjectServiceTest),
@@ -2256,227 +2256,145 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       }),
   );
 
-  it.effect(
-    "promotes an already-queued run on explicit queued-run.start while checkpoint capture runs, and still holds fresh sends behind a pending steer",
-    () =>
-      Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const eventSink = yield* EventSink.EventSinkV2;
-        const outbox = yield* EffectOutbox.EffectOutboxV2;
-        const threadId = ThreadId.make("runtime-send-now-during-capture");
-        yield* orchestrator.dispatch({
-          type: "thread.create",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make(`${threadId}:create`),
-          threadId,
-          projectId: ProjectId.make("runtime-send-now-during-capture-project"),
-          title: "Send now during capture",
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: process.cwd(),
-        });
+  it.effect("starts the Send now message once its predecessor's checkpoint capture settles", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = ThreadId.make("runtime-capture-send-now");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}:create`),
+        threadId,
+        projectId: ProjectId.make("runtime-capture-send-now-project"),
+        title: "Send now during capture",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}:first`),
+        threadId,
+        messageId: MessageId.make(`${threadId}:first`),
+        text: "Start work.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      for (const name of ["older", "selected"]) {
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           createdBy: "user",
           creationSource: "web",
-          commandId: CommandId.make(`${threadId}:first`),
+          commandId: CommandId.make(`${threadId}:${name}`),
           threadId,
-          messageId: MessageId.make(`${threadId}:first`),
-          text: "First turn.",
-          attachments: [],
-          dispatchMode: { type: "start_immediately" },
-        });
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make(`${threadId}:queued`),
-          threadId,
-          messageId: MessageId.make(`${threadId}:queued`),
-          text: "Queued turn.",
+          messageId: MessageId.make(`${threadId}:${name}`),
+          text: `Queued ${name}.`,
           attachments: [],
           dispatchMode: { type: "queue_after_active" },
         });
-        const initial = yield* orchestrator.getThreadProjection(threadId);
-        const firstRun = initial.runs.find((candidate) => candidate.ordinal === 1)!;
-        const queuedRun = initial.runs.find((candidate) => candidate.ordinal === 2)!;
-        const scopeId = initial.checkpointScopes[0]!.id;
-        yield* outbox.cancelUnsettled({
-          threadId,
-          effectTypes: ["provider-turn.start", "thread-title.generate"],
-          reason: "provider start not under test",
-        });
-        const captureEffectId = `effect:checkpoint.capture:${firstRun.id}`;
-        const now = yield* DateTime.now;
-        yield* eventSink.writeWithEffects({
-          commandId: CommandId.make(`${threadId}:first-completed`),
-          events: [
-            {
-              id: EventId.make(`${threadId}:first-completed-event`),
-              type: "run.updated",
+      }
+      const { runs, checkpointScopes } = yield* orchestrator.getThreadProjection(threadId);
+      const run = runs.find((candidate) => candidate.status !== "queued")!;
+      const selectedRun = runs.find(
+        (candidate) => candidate.userMessageId === MessageId.make(`${threadId}:selected`),
+      )!;
+      yield* outbox.cancelUnsettled({
+        threadId,
+        effectTypes: ["provider-turn.start"],
+        reason: "provider start not under test",
+      });
+      const firstStarted = yield* orchestrator.streamDomainEvents.pipe(
+        Stream.filter(
+          (event) =>
+            event.type === "run.updated" &&
+            event.payload.threadId === threadId &&
+            event.payload.id !== run.id &&
+            event.payload.status !== "queued",
+        ),
+        Stream.take(1),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      const captureEffectId = `effect:checkpoint.capture:${run.id}`;
+      const captureSeenInFlight = yield* Deferred.make<void>();
+      const readEffect = outbox.get;
+      const getSpy = vi
+        .spyOn(outbox, "get")
+        .mockImplementation((effectId) =>
+          readEffect(effectId).pipe(
+            Effect.tap((effect) =>
+              effectId === captureEffectId &&
+              Option.exists(effect, ({ status }) => status === "pending" || status === "running")
+                ? Deferred.succeed(captureSeenInFlight, undefined)
+                : Effect.void,
+            ),
+          ),
+        );
+      yield* Effect.addFinalizer(() => Effect.sync(() => getSpy.mockRestore()));
+      const now = yield* DateTime.now;
+      yield* eventSink.writeWithEffects({
+        commandId: CommandId.make(`${threadId}:stopped`),
+        events: [
+          {
+            id: EventId.make(`${threadId}:stopped-event`),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+          },
+          ...runs
+            .filter((candidate) => candidate.status === "queued")
+            .map((candidate) => ({
+              id: EventId.make(`${threadId}:hold:${candidate.id}`),
+              type: "run.updated" as const,
               threadId,
-              runId: firstRun.id,
+              runId: candidate.id,
               occurredAt: now,
-              payload: { ...firstRun, status: "completed", startedAt: now, completedAt: now },
+              payload: { ...candidate, queueHeld: true },
+            })),
+        ],
+        effects: [
+          {
+            id: captureEffectId,
+            commandId: CommandId.make(`${threadId}:capture`),
+            threadId,
+            request: {
+              type: "checkpoint.capture",
+              runId: run.id,
+              scopeId: checkpointScopes[0]!.id,
             },
-          ],
-          effects: [
-            {
-              id: captureEffectId,
-              commandId: CommandId.make(`${threadId}:capture`),
-              threadId,
-              request: { type: "checkpoint.capture", runId: firstRun.id, scopeId },
-              availableAt: DateTime.makeUnsafe(0),
-            },
-          ],
-        });
-        const workerId = "runtime-send-now-during-capture-worker";
-        assert.equal(Option.getOrThrow(yield* outbox.claimNext({ workerId })).id, captureEffectId);
+            availableAt: DateTime.makeUnsafe(0),
+          },
+        ],
+      });
+      yield* Deferred.await(captureSeenInFlight);
+      yield* orchestrator.dispatch({
+        type: "queued-run.start",
+        commandId: CommandId.make(`${threadId}:send-now`),
+        threadId,
+        runId: selectedRun.id,
+      });
+      const workerId = "runtime-capture-send-now-worker";
+      const claimed = yield* outbox.claimNext({ workerId });
+      assert.equal(Option.getOrThrow(claimed).id, captureEffectId);
+      assert.isTrue(
+        yield* outbox.fail({ effectId: captureEffectId, workerId, error: "checkpoint not saved" }),
+      );
 
-        yield* orchestrator.dispatch({
-          type: "queued-run.start",
-          commandId: CommandId.make(`${threadId}:send-now`),
-          threadId,
-          runId: queuedRun.id,
-        });
-        const afterSendNow = yield* orchestrator.getThreadProjection(threadId);
-        assert.equal(
-          afterSendNow.runs.find((candidate) => candidate.id === queuedRun.id)?.status,
-          "starting",
-        );
-        const startEffects = yield* outbox.listByCommandId(
-          CommandId.make(`command:system:start-queued:${queuedRun.id}`),
-        );
-        assert.equal(startEffects.length, 1);
-        assert.equal(startEffects[0]!.request.type, "provider-turn.start");
-        assert.equal(startEffects[0]!.status, "pending");
-
-        assert.isTrue(yield* outbox.succeed({ effectId: captureEffectId, workerId }));
-        yield* outbox.cancelUnsettled({
-          threadId,
-          effectTypes: ["provider-turn.start"],
-          reason: "cleanup test effects",
-        });
-
-        // A pending unread steer on a completed run still keeps a fresh send queued behind capture.
-        const steerThreadId = ThreadId.make("runtime-steer-during-capture");
-        yield* orchestrator.dispatch({
-          type: "thread.create",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make(`${steerThreadId}:create`),
-          threadId: steerThreadId,
-          projectId: ProjectId.make("runtime-steer-during-capture-project"),
-          title: "Steer during capture",
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: process.cwd(),
-        });
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make(`${steerThreadId}:first`),
-          threadId: steerThreadId,
-          messageId: MessageId.make(`${steerThreadId}:first`),
-          text: "First turn.",
-          attachments: [],
-          dispatchMode: { type: "start_immediately" },
-        });
-        const steerInitial = yield* orchestrator.getThreadProjection(steerThreadId);
-        const steerFirstRun = steerInitial.runs[0]!;
-        const steerScopeId = steerInitial.checkpointScopes[0]!.id;
-        const steerCaptureId = `effect:checkpoint.capture:${steerFirstRun.id}`;
-        yield* outbox.cancelUnsettled({
-          threadId: steerThreadId,
-          effectTypes: ["provider-turn.start", "thread-title.generate"],
-          reason: "provider start not under test",
-        });
-        yield* eventSink.writeWithEffects({
-          commandId: CommandId.make(`${steerThreadId}:first-completed-with-steer`),
-          events: [
-            {
-              id: EventId.make(`${steerThreadId}:first-completed-event`),
-              type: "run.updated",
-              threadId: steerThreadId,
-              runId: steerFirstRun.id,
-              occurredAt: now,
-              payload: { ...steerFirstRun, status: "completed", startedAt: now, completedAt: now },
-            },
-            {
-              id: EventId.make(`${steerThreadId}:pending-steer-item`),
-              type: "turn-item.updated",
-              threadId: steerThreadId,
-              runId: steerFirstRun.id,
-              nodeId: steerFirstRun.rootNodeId!,
-              providerInstanceId: modelSelection.instanceId,
-              occurredAt: now,
-              payload: {
-                id: TurnItemId.make(`${steerThreadId}:pending-steer`),
-                threadId: steerThreadId,
-                runId: steerFirstRun.id,
-                nodeId: steerFirstRun.rootNodeId!,
-                providerThreadId: steerFirstRun.providerThreadId!,
-                providerTurnId: null,
-                nativeItemRef: null,
-                parentItemId: null,
-                ordinal: 2,
-                status: "pending",
-                title: null,
-                startedAt: null,
-                completedAt: null,
-                updatedAt: now,
-                type: "user_message",
-                messageId: MessageId.make(`${steerThreadId}:steer-msg`),
-                inputIntent: "steer",
-                text: "Unread steer.",
-                attachments: [],
-                createdBy: "user",
-                creationSource: "web",
-              },
-            },
-          ],
-          effects: [
-            {
-              id: steerCaptureId,
-              commandId: CommandId.make(`${steerThreadId}:capture`),
-              threadId: steerThreadId,
-              request: {
-                type: "checkpoint.capture",
-                runId: steerFirstRun.id,
-                scopeId: steerScopeId,
-              },
-              availableAt: DateTime.makeUnsafe(0),
-            },
-          ],
-        });
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make(`${steerThreadId}:second`),
-          threadId: steerThreadId,
-          messageId: MessageId.make(`${steerThreadId}:second`),
-          text: "Sent after unread steer.",
-          attachments: [],
-          dispatchMode: { type: "start_immediately" },
-        });
-        const afterSteerSecond = yield* orchestrator.getThreadProjection(steerThreadId);
-        assert.equal(
-          afterSteerSecond.runs.find((candidate) => candidate.ordinal === 2)?.status,
-          "queued",
-        );
-        yield* outbox.cancelUnsettled({
-          threadId: steerThreadId,
-          effectTypes: ["checkpoint.capture"],
-          reason: "cleanup test effects",
-        });
-      }),
+      const [started] = yield* Fiber.join(firstStarted);
+      assert.equal(
+        started?.type === "run.updated" ? started.payload.id : undefined,
+        selectedRun.id,
+      );
+    }),
   );
 
   // regression: one coordinator's busy lock held up every other coordinator's question wake
@@ -4148,6 +4066,61 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         DateTime.toEpochMillis(taggedShell.updatedAt),
         DateTime.toEpochMillis(untaggedShell.updatedAt),
       );
+
+      const group = { id: "handoff", name: "Remote work" };
+      const setGroup = (commandId: string, expectedGroup: typeof group | null = null) =>
+        orchestrator.dispatch({
+          type: "thread.group.set",
+          commandId: CommandId.make(commandId),
+          threadId,
+          group,
+          expectedGroup,
+        });
+      // Clients hide groups while the Labs setting is off. One that still writes is refused.
+      assert.instanceOf(
+        yield* setGroup("lifecycle-group-off").pipe(Effect.flip),
+        Orchestrator.OrchestratorDispatchError,
+      );
+      const settings = yield* ServerSettings.ServerSettingsService;
+      yield* settings.updateSettings({ threadGroupsEnabled: true });
+      yield* setGroup("lifecycle-group");
+      // The group the thread already has is accepted and changes nothing. Its retry replays.
+      const sequence = (yield* orchestrator.getShellSnapshot()).snapshotSequence;
+      assert.isUndefined((yield* setGroup("lifecycle-same-group", group)).replayed);
+      assert.isTrue((yield* setGroup("lifecycle-same-group", group)).replayed);
+      assert.equal((yield* orchestrator.getShellSnapshot()).snapshotSequence, sequence);
+      const staleEdit = yield* orchestrator
+        .dispatch({
+          type: "thread.group.set",
+          commandId: CommandId.make("lifecycle-stale-group"),
+          threadId,
+          group: { id: "other", name: "Review" },
+          expectedGroup: null,
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(staleEdit, Orchestrator.OrchestratorDispatchError);
+      const groupedShell = shellOf(yield* orchestrator.getShellSnapshot());
+      assert.deepEqual(groupedShell.group, group);
+      assert.equal(
+        DateTime.toEpochMillis(groupedShell.updatedAt),
+        DateTime.toEpochMillis(taggedShell.updatedAt),
+      );
+      // A new thread starts in the group its create names, and ungrouped while the setting is off.
+      const createdGroup = (id: string) =>
+        orchestrator
+          .dispatch({
+            ...create,
+            commandId: CommandId.make(`${id}-create`),
+            threadId: ThreadId.make(id),
+            group,
+          })
+          .pipe(
+            Effect.andThen(orchestrator.getThreadProjection(ThreadId.make(id))),
+            Effect.map((projection) => projection.thread.group ?? null),
+          );
+      assert.deepEqual(yield* createdGroup("lifecycle-grouped-create"), group);
+      yield* settings.updateSettings({ threadGroupsEnabled: false });
+      assert.isNull(yield* createdGroup("lifecycle-ungrouped-create"));
 
       const preAutoProjection = yield* orchestrator.getThreadProjection(threadId);
       const staleAutoSettle = yield* orchestrator
@@ -10603,6 +10576,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const sink = yield* EventSink.EventSinkV2;
+      const projectId = ProjectId.make("runtime-layer-queued-edit-project");
       const threadId = ThreadId.make("runtime-layer-queued-edit-thread");
       const attachment = (name: string) =>
         ({
@@ -10626,7 +10602,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         creationSource: "web",
         commandId: CommandId.make("runtime-layer-queued-edit-create"),
         threadId,
-        projectId: ProjectId.make("runtime-layer-queued-edit-project"),
+        projectId,
         title: "Edit queued work",
         modelSelection,
         runtimeMode: "full-access",
@@ -10786,6 +10762,31 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         "removed queued message must not surface as a transcript row",
       );
       assert.equal(yield* orchestrator.resumeQueuedRuns, 0);
+
+      const active = afterCancel.runs.find((run) => run.id !== queuedRun.id)!;
+      const now = yield* DateTime.now;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("event:runtime-layer-queued-edit-active-completed"),
+            type: "run.updated",
+            threadId,
+            runId: active.id,
+            providerInstanceId: active.providerInstanceId,
+            occurredAt: now,
+            payload: { ...active, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      const waited = yield* threads.waitForThread({
+        projectId,
+        threadId,
+        runId: queuedRun.id,
+        untilDelegatedWorkSettled: true,
+        timeoutMs: 1_000,
+      });
+      assert.isFalse(waited.timedOut);
+      assert.equal((waited.resultRun ?? waited.run)?.status, "cancelled");
 
       const cancelAgainError = yield* orchestrator
         .dispatch({

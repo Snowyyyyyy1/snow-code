@@ -43,9 +43,9 @@ See [Install Snow Code](./install.md#command-line) for installation (`curl -fsSL
 
 ## Diagnostics and maintenance
 
-| Command             | Description                                                                                              |
-| ------------------- | -------------------------------------------------------------------------------------------------------- |
-| `snw doctor`        | Inspect database size and reclaim disk space (`--dry-run`, `--fix`).                                     |
-| `snw browser setup` | One-time Linux host setup (AppArmor sandbox profile, libraries, fonts) for the headless preview browser. |
-| `snw trace summary` | Summarize local server trace latency and errors (`--since 30m`, `--limit 50`).                           |
-| `snw triage`        | Launch Claude Code, Codex, or Antigravity in your terminal with the T3 triage playbook.                  |
+| Command             | Description                                                                                                |
+| ------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `snw doctor`        | Inspect database size and reclaim disk space (`--dry-run`, `--fix`); names a settings file it cannot read. |
+| `snw browser setup` | One-time Linux host setup (AppArmor sandbox profile, libraries, fonts) for the headless preview browser.   |
+| `snw trace summary` | Summarize local server trace latency and errors (`--since 30m`, `--limit 50`).                             |
+| `snw triage`        | Launch Claude Code, Codex, or Antigravity in your terminal with the T3 triage playbook.                    |

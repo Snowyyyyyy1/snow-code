@@ -397,7 +397,8 @@ describe("MuseAdapterV2", () => {
         browserToolsAvailable: true,
       };
       for (const nativeId of [undefined, "saved-native-session"]) {
-        yield* sessions.set(config);
+        const browser = nativeId === undefined;
+        yield* sessions.set({ ...config, capabilities: new Set(browser ? ["preview"] : []) });
         const fake = yield* makeFakeMuse();
         fake.host.initializeResult.grantedCapabilities.push("sessionMcp");
         const harness = yield* makeHarness(fake, INSTANCE_ID, nativeId);
@@ -416,7 +417,9 @@ describe("MuseAdapterV2", () => {
         yield* harness.runtime.startTurn({
           ...(yield* turnInput(harness.providerThread, 1, harness.policy)),
         });
-        yield* fake.takeCall("turn/start");
+        const turn = yield* fake.takeCall("turn/start");
+        assert.match(JSON.stringify(turn.params.input), /t3_feedback/);
+        assert.equal(JSON.stringify(turn.params.input).includes("## Snow Code browser"), browser);
       }
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );

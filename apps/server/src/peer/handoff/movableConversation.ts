@@ -14,6 +14,7 @@ const MAX_BYTES = 4 * 1024 * 1024;
 export const movableConversation = (
   threads: ThreadManagement.ThreadManagementService["Service"],
   threadId: ThreadId,
+  reports: ReadonlyArray<string> = [],
 ) =>
   threads
     .getThreadRecords(threadId, ["messages"], {
@@ -21,26 +22,38 @@ export const movableConversation = (
       recentMessageLimit: MAX_MESSAGES,
     })
     .pipe(
-      Effect.map((records) => {
-        const messages: Array<OrchestratorMcpImportedMessage> = [];
-        let bytes = 0;
-        for (const message of records.messages.toReversed()) {
-          if (
-            message.streaming ||
-            message.notification !== undefined ||
-            message.delegatedCompletion !== undefined ||
-            message.text.trim() === ""
-          )
-            continue;
-          const imported = {
-            role: message.role === "user" ? ("user" as const) : ("assistant" as const),
-            text: message.text.slice(0, 200_000),
-            createdAt: DateTime.formatIso(message.createdAt),
-          };
-          bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
-          if (bytes > MAX_BYTES) break;
-          messages.push(imported);
-        }
-        return messages.reverse();
-      }),
+      Effect.flatMap((records) =>
+        DateTime.now.pipe(
+          Effect.map((now) => {
+            const messages: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
+              role: "assistant" as const,
+              text,
+              createdAt: DateTime.formatIso(now),
+            }));
+            let bytes = messages.reduce(
+              (sum, message) => sum + Buffer.byteLength(JSON.stringify(message)) + 1,
+              0,
+            );
+            for (const message of records.messages.toReversed()) {
+              if (messages.length === MAX_MESSAGES) break;
+              if (
+                message.streaming ||
+                message.notification !== undefined ||
+                message.delegatedCompletion !== undefined ||
+                message.text.trim() === ""
+              )
+                continue;
+              const imported = {
+                role: message.role === "user" ? ("user" as const) : ("assistant" as const),
+                text: message.text.slice(0, 200_000),
+                createdAt: DateTime.formatIso(message.createdAt),
+              };
+              bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
+              if (bytes > MAX_BYTES) break;
+              messages.push(imported);
+            }
+            return messages.reverse();
+          }),
+        ),
+      ),
     );

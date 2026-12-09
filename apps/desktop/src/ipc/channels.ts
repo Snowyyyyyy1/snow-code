@@ -18,6 +18,8 @@ export const CLOSE_TODAY_COMPANION_CHANNEL = "desktop:close-today-companion";
 export const GET_TODAY_COMPANION_STATE_CHANNEL = "desktop:get-today-companion-state";
 export const SET_TODAY_COMPANION_ALWAYS_ON_TOP_CHANNEL =
   "desktop:set-today-companion-always-on-top";
+export const ALLOW_THREAD_POPOUT_CHANNEL = "desktop:allow-thread-popout";
+export const REVEAL_THREAD_POPOUT_CHANNEL = "desktop:reveal-thread-popout";
 export const SNAP_SHOT_EVENT_CHANNEL = "desktop:snap-shot-event";
 export const WEB_LINK_OPEN_CHANNEL = "desktop:web-link-open";
 export const WEB_LINK_READY_CHANNEL = "desktop:web-link-ready";
@@ -164,3 +166,5 @@ export const RESTART_AUDIO_SERVICE_CHANNEL = "desktop:restart-audio-service";
 
 export const START_FILE_DRAG_CHANNEL = "desktop:start-file-drag";
 export const CONNECTION_SIGNAL_CHANNEL = "desktop:connection-signal";
+export const IS_CUSTOM_FRONTEND_CHANNEL = "desktop:is-custom-frontend";
+export const RESTORE_BUNDLED_FRONTEND_CHANNEL = "desktop:restore-bundled-frontend";

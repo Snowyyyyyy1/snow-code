@@ -1156,6 +1156,13 @@ export interface DesktopHostKeyPinMismatch {
 export type DesktopConnectionSignal = "resume" | "unlock" | "network-changed";
 
 export interface DesktopBridge {
+  isCustomFrontend?: () => boolean;
+  restoreBundledFrontend?: () => Promise<void>;
+  readonly connectConfig?: {
+    readonly clerkPublishableKey: string;
+    readonly clerkJwtTemplate: string;
+    readonly relayUrl: string;
+  } | null;
   getAppBranding: () => DesktopAppBranding | null;
   getDatabaseMigrationProgress?: () => Promise<DatabaseMigrationProgress | null>;
   getPathForFile: (file: File) => string;
@@ -1175,6 +1182,12 @@ export interface DesktopBridge {
   closeTodayCompanion: () => Promise<void>;
   getTodayCompanionState: () => Promise<DesktopTodayCompanionState>;
   setTodayCompanionAlwaysOnTop: (enabled: boolean) => Promise<DesktopTodayCompanionState>;
+  /**
+   * A thread pop-out is an empty window this page draws into. The main process refuses
+   * `window.open`, so this lets the next `window.open("about:blank", name)` through.
+   */
+  allowThreadPopout: (name: string) => Promise<void>;
+  revealThreadPopout: (name: string) => Promise<void>;
   /**
    * The OS locale as a BCP-47 tag, which the renderer cannot read for itself:
    * the packaged app ships only the `en-US` Chromium locale pak, so
