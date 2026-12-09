@@ -11,6 +11,9 @@ const expectedDesktopBridgeApis = [
   "getLocalEnvironmentBootstraps",
   "getPathForFile",
   "pickFolder",
+  "trustHostKeyPin",
+  "recheckHostKeyPins",
+  "onHostKeyPinMismatch",
 ];
 const clerkPasskeysGlobal = "__clerk_internal_electron_passkeys";
 const preloadExecutionTimeoutMs = 1_000;

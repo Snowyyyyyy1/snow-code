@@ -102,9 +102,11 @@ import {
   addCliCommandToPath,
 } from "./methods/cliCommand.ts";
 import { openIrohForwarder } from "./methods/iroh.ts";
+import { installHostKeyPins } from "./methods/hostKeyPins.ts";
 
 export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers")(function* () {
   const ipc = yield* DesktopIpc.DesktopIpc;
+  yield* installHostKeyPins();
   yield* installNotificationBadge();
   yield* installConnectionSignals();
   yield* PreviewIpc.installPreviewEventForwarding();

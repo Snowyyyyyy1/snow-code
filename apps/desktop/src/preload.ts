@@ -171,6 +171,16 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     cachedLocalEnvironmentEnabled = undefined;
     return ipcRenderer.invoke(IpcChannels.SET_LOCAL_ENVIRONMENT_ENABLED_CHANNEL, enabled);
   },
+  trustHostKeyPin: (input) => ipcRenderer.invoke(IpcChannels.TRUST_HOST_KEY_PIN_CHANNEL, input),
+  recheckHostKeyPins: () => ipcRenderer.invoke(IpcChannels.RECHECK_HOST_KEY_PINS_CHANNEL),
+  onHostKeyPinMismatch: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, mismatch: unknown) => {
+      if (typeof mismatch !== "object" || mismatch === null) return;
+      listener(mismatch as Parameters<typeof listener>[0]);
+    };
+    ipcRenderer.on(IpcChannels.HOST_KEY_PIN_MISMATCH_CHANNEL, handler);
+    return () => ipcRenderer.removeListener(IpcChannels.HOST_KEY_PIN_MISMATCH_CHANNEL, handler);
+  },
   getHostEnvironmentId: () => ipcRenderer.invoke(IpcChannels.GET_HOST_ENVIRONMENT_ID_CHANNEL),
   getClientSettings: () => ipcRenderer.invoke(IpcChannels.GET_CLIENT_SETTINGS_CHANNEL),
   setClientSettings: (settings) =>
