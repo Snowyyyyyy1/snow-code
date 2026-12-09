@@ -35,6 +35,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
@@ -2716,6 +2717,66 @@ effectIt.effect("starts another provider in the same checkout while a turn is pe
     yield* Deferred.succeed(releaseTurn, undefined);
     yield* Fiber.join(pending);
   }),
+);
+
+effectIt.effect.each(["prepared", "settled-failure", "retry-failure"] as const)(
+  "logs turn preparation timing including workspace wait for %s",
+  (outcome) =>
+    Effect.gen(function* () {
+      const logs: Array<unknown> = [];
+      const worktreePath = `/tmp/provider-start-timing-${outcome}`;
+      const harness = makeLocalCommandHarness({
+        text: "Continue",
+        worktreePath,
+        ...(outcome === "prepared"
+          ? { failReadsAfterRunning: true }
+          : { openFailure: new Error("session rejected") }),
+      });
+      const readRecovery = harness.getInheritedBackgroundTurnItems.getMockImplementation()!;
+      harness.getInheritedBackgroundTurnItems.mockImplementation((params) =>
+        TestClock.adjust(7).pipe(Effect.andThen(() => readRecovery(params))),
+      );
+      const readEntered = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      harness.getThreadRecords.mockImplementationOnce(() =>
+        Deferred.succeed(readEntered, undefined).pipe(Effect.as(harness.projection())),
+      );
+      const holder = yield* withWorkspaceLease(worktreePath, Deferred.await(release)).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      const startup = yield* (
+        outcome === "retry-failure" ? harness.startWithRetry.pipe(Effect.result) : harness.start
+      ).pipe(
+        Effect.provide(
+          Logger.layer(
+            [
+              Logger.make(({ message }) => {
+                if (Array.isArray(message) && message[0] === "orchestration-v2.turn-start.timing") {
+                  logs.push(message[1]);
+                }
+              }),
+            ],
+            { mergeWithExisting: false },
+          ),
+        ),
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* Deferred.await(readEntered);
+      yield* TestClock.adjust(50);
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(holder);
+      yield* Fiber.join(startup);
+      expect(logs).toHaveLength(1);
+      expect(logs[0]).toMatchObject({
+        providerInstanceId: harness.projection().runs.at(-1)!.providerInstanceId,
+        outcome: outcome === "prepared" ? "prepared" : "failed",
+        totalMs: 57,
+        worktreeMs: 0,
+        recoveryReadMs: 7,
+        baselineMs: 0,
+        ...(outcome === "prepared" ? { sessionOpenMs: 0, prepareTurnMs: 0 } : {}),
+      });
+    }),
 );
 
 effectIt.effect("terminalizes a starting run when its provider session cannot open", () =>
