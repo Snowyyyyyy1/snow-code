@@ -10,22 +10,29 @@ const validPreload = `
     getClientPlatform: () => process.platform,
     getLocalEnvironmentBootstraps: () => [],
     getPathForFile: () => "",
+    trustHostKeyPin: () => Promise.resolve("trusted"),
+    recheckHostKeyPins: () => Promise.resolve(),
+    onHostKeyPinMismatch: () => () => {},
     pickFolder: (options) => electron.ipcRenderer.invoke(PICK_FOLDER_CHANNEL, options),
   });
 `;
 
 describe("desktop preload bundle verifier", () => {
   it("rejects a required API whose exposed value is not callable", () => {
-    assert.throws(
-      () =>
-        verifyPreloadBundle(
-          validPreload.replace(
-            "getClientPlatform: () => process.platform,",
-            "getClientPlatform: undefined,",
+    for (const [api, implementation] of [
+      ["getClientPlatform", "() => process.platform"],
+      ["trustHostKeyPin", '() => Promise.resolve("trusted")'],
+      ["recheckHostKeyPins", "() => Promise.resolve()"],
+      ["onHostKeyPinMismatch", "() => () => {}"],
+    ]) {
+      assert.throws(
+        () =>
+          verifyPreloadBundle(
+            validPreload.replace(`${api}: ${implementation},`, `${api}: undefined,`),
           ),
-        ),
-      /missing executable APIs: getClientPlatform/,
-    );
+        new RegExp(`missing executable APIs: ${api}`),
+      );
+    }
   });
 
   it("rejects dynamic imports with comments before the opening parenthesis", () => {
