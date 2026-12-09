@@ -37,7 +37,6 @@
     "compare": "node preview/compare.ts"
   },
   "devDependencies": {
-    "@t3tools/client-runtime": "workspace:*",
     "@types/node": "catalog:",
     "esbuild": "0.28.2",
     "playwright": "1.64.1",

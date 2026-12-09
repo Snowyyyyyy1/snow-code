@@ -83,6 +83,45 @@ describe("BotStore", () => {
     ),
   );
 
+  it.effect("migrates stored and incoming character looks without losing their material", () =>
+    withTempDir((baseDir) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const legacy = {
+          kind: "character",
+          shape: "capsule",
+          color: "magenta",
+          material: "braille",
+        } as const;
+        const expected = { ...legacy, shape: "pillar", color: "pink" };
+        const created = yield* withStore(
+          baseDir,
+          Effect.gen(function* () {
+            const bots = yield* BotStore.BotStore;
+            const bot = yield* bots.create({ displayName: "Lumi", avatar: legacy });
+            assert.deepEqual(bot.avatar, expected);
+            const updated = yield* bots.update({ id: bot.id, avatar: legacy });
+            assert.deepEqual(updated.avatar, expected);
+            return updated;
+          }),
+        );
+        const file = path.join(baseDir, "userdata", "bots", created.id, "bot.json");
+        yield* fs.writeFileString(file, JSON.stringify({ ...created, avatar: legacy }));
+        yield* withStore(
+          baseDir,
+          Effect.gen(function* () {
+            const bots = yield* BotStore.BotStore;
+            assert.deepEqual((yield* bots.get(created.id)).avatar, expected);
+            yield* bots.update({ id: created.id, displayName: "Lumi migrated" });
+          }),
+        );
+        const saved = JSON.parse(yield* fs.readFileString(file));
+        assert.deepEqual(saved.avatar, expected);
+      }),
+    ),
+  );
+
   it.effect("rejects an unknown bot and an invalid one", () =>
     withTempDir((baseDir) =>
       withStore(

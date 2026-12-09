@@ -1,3 +1,4 @@
+import { migrateLook } from "@t3tools/bot-character/catalog";
 import * as Schema from "effect/Schema";
 
 import {
@@ -131,6 +132,9 @@ export const BotAvatar = Schema.Union([
   }),
 ]);
 export type BotAvatar = typeof BotAvatar.Type;
+
+export const migrateBotAvatar = (avatar: BotAvatar): BotAvatar =>
+  avatar.kind === "character" ? { ...avatar, ...migrateLook(avatar) } : avatar;
 
 /** What a character is drawn in: its own vector art, or that art resampled into text. */
 export const BOT_AVATAR_MATERIALS = ["solid", "ascii", "braille"] as const;

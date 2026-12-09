@@ -10,6 +10,7 @@ import {
   type BotHomeElsewhere,
   BotId,
   botRunsHere,
+  migrateBotAvatar,
   type BotUpdateInput,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
@@ -214,7 +215,7 @@ const make = Effect.gen(function* () {
     }
     return {
       kind: "ok",
-      bot: decoded.value,
+      bot: { ...decoded.value, avatar: migrateBotAvatar(decoded.value.avatar) },
       hadDeprecatedFields: hasDeprecatedBotField(raw.value),
     };
   });
@@ -381,7 +382,7 @@ const make = Effect.gen(function* () {
     current: Bot["avatar"] | undefined,
     avatar: Bot["avatar"],
   ) {
-    if (avatar.kind !== "image") return avatar;
+    if (avatar.kind !== "image") return migrateBotAvatar(avatar);
     if (current?.kind === "image" && current.assetId === avatar.assetId) return current;
     const uuid =
       parseThreadSegmentFromAttachmentId(avatar.assetId) === PENDING_ATTACHMENT_THREAD_SEGMENT

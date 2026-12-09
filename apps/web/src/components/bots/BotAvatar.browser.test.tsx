@@ -10,8 +10,8 @@ const state = vi.hoisted(() => ({
 
 vi.mock("@t3tools/bot-character", () => ({
   characterRenderer: {
-    shapes: [{ id: "owl", label: "Owl" }],
-    colors: [{ id: "moss", label: "Moss", value: "rgb(0, 128, 0)" }],
+    shapes: [{ id: "blob", label: "Owl" }],
+    colors: [{ id: "blue", label: "Moss", value: "rgb(0, 128, 0)" }],
     mount(host: HTMLElement, frame: unknown) {
       state.calls.push(["mount", frame]);
       host.dataset.character = "drawn";
@@ -38,7 +38,7 @@ const source = {
   environmentId: EnvironmentId.make("laptop"),
   botId: BotId.make("00000000-0000-4000-8000-000000000001"),
 };
-const owl = { kind: "character", shape: "owl", color: "moss" } as const;
+const owl = { kind: "character", shape: "blob", color: "blue" } as const;
 const PIXEL_PNG =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
@@ -59,7 +59,7 @@ describe("BotAvatar", () => {
   it("shows the letter on the look's color for a shape the renderer does not draw", async () => {
     setup();
     await using screen = await render(
-      <BotAvatar avatar={{ ...owl, shape: "fox" }} displayName="scout" size="md" />,
+      <BotAvatar avatar={{ ...owl, shape: "pillar" }} displayName="scout" size="md" />,
     );
     await expect.element(screen.getByText("S")).toHaveStyle({ backgroundColor: "rgb(0, 128, 0)" });
     expect(state.calls).toEqual([]);
@@ -70,7 +70,7 @@ describe("BotAvatar", () => {
     await using screen = await render(<BotAvatar avatar={owl} displayName="Scout" size="md" />);
     await vi.waitFor(() =>
       expect(state.calls).toEqual([
-        ["mount", { look: { shape: "owl", color: "moss" }, state: "idle", size: 32 }],
+        ["mount", { look: { shape: "blob", color: "blue" }, state: "idle", size: 32 }],
       ]),
     );
     await screen.rerender(
@@ -79,7 +79,7 @@ describe("BotAvatar", () => {
     await vi.waitFor(() =>
       expect(state.calls.at(-1)).toEqual([
         "update",
-        { look: { shape: "owl", color: "moss" }, state: "arrived", size: 32 },
+        { look: { shape: "blob", color: "blue" }, state: "arrived", size: 32 },
       ]),
     );
     expect(screen.container.querySelector('[role="img"]')).toBeNull();
@@ -96,7 +96,7 @@ describe("BotAvatar", () => {
     );
     await expect.element(screen.getByRole("img", { name: "Working" })).toBeVisible();
     expect(state.calls).toEqual([
-      ["mount", { look: { shape: "owl", color: "moss" }, state: "idle", size: 16 }],
+      ["mount", { look: { shape: "blob", color: "blue" }, state: "idle", size: 16 }],
     ]);
   });
 
@@ -107,7 +107,7 @@ describe("BotAvatar", () => {
     );
     await expect.element(screen.getByRole("img", { name: "Working" })).not.toBeInTheDocument();
     expect(state.calls).toEqual([
-      ["mount", { look: { shape: "owl", color: "moss" }, state: "working", size: 32 }],
+      ["mount", { look: { shape: "blob", color: "blue" }, state: "working", size: 32 }],
     ]);
   });
 

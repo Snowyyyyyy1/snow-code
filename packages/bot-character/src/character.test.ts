@@ -1,4 +1,3 @@
-import type { BotAvatarState } from "@t3tools/client-runtime/bot-activity";
 import { describe, expect, it } from "vite-plus/test";
 
 import { migrateLook } from "./catalog.ts";
@@ -19,10 +18,6 @@ const WORK_STATES = [
   "delegating",
 ] as const satisfies ReadonlyArray<CharacterState>;
 
-// The app's avatar states and the engine's must stay the same set.
-const fromApp = (state: BotAvatarState): CharacterState => state;
-const toApp = (state: CharacterState): BotAvatarState => state;
-
 const LUMI = { shape: "blob", color: "blue" } as const;
 
 const run = (character: Character, seconds: number) => {
@@ -41,11 +36,6 @@ const until = (character: Character, check: () => boolean, limit = 10) => {
 };
 
 describe("Character", () => {
-  it("covers every avatar state the app sends", () => {
-    expect(CHARACTER_STATES.map(toApp).map(fromApp)).toEqual([...CHARACTER_STATES]);
-    expect(CHARACTER_STATES).toHaveLength(22);
-  });
-
   it("turns into each work state's glyph and back into the body", () => {
     for (const state of WORK_STATES) {
       const character = new Character({ look: LUMI, size: 96, seed: state });

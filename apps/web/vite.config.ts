@@ -415,7 +415,7 @@ export default defineConfig(({ command, mode }) => {
       bootstrapTitlePlugin(),
       devCompressionPlugin(),
       chunkCycleGuardPlugin(),
-      botCharacterPlugin({ usePrivate: mode !== "test" }),
+      botCharacterPlugin(),
       dropUnreferencedAssetsPlugin(),
       wholeCjkFontsOnlyPlugin(),
       builtDev

@@ -1,6 +1,11 @@
 import { characterRenderer, type BotCharacterRenderer } from "@t3tools/bot-character";
 import type { BotActivity, BotAvatarState } from "@t3tools/client-runtime/bot-activity";
-import type { BotAvatar as BotAvatarValue, BotId, EnvironmentId } from "@t3tools/contracts";
+import {
+  migrateBotAvatar,
+  type BotAvatar as BotAvatarValue,
+  type BotId,
+  type EnvironmentId,
+} from "@t3tools/contracts";
 import { Image } from "expo-image";
 import { useGT } from "gt-react-native";
 import { useEffect, useState, type ReactNode } from "react";
@@ -53,7 +58,7 @@ export function BotAvatar({ activity = "idle", from, still = false, ...props }: 
   const gt = useGT();
   const state = useBotAvatarState(activity, from);
   const label = botAvatarStateLabel(gt, state);
-  const { avatar } = props;
+  const avatar = migrateBotAvatar(props.avatar);
   const character =
     avatar.kind === "character" &&
     characterRenderer?.shapes.some((shape) => shape.id === avatar.shape)
