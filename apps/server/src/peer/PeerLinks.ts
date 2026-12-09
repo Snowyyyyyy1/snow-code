@@ -43,6 +43,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassification";
@@ -500,12 +501,55 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  /**
+   * The E2EE tunnel answers 401 with its own `code` when it cannot open a
+   * request — the peer's routes never ran, so decoding that body as theirs
+   * reports the wrong thing ("answered in a shape this version does not
+   * understand"). Refuse the link with the tunnel's reason instead.
+   */
+  const refuseTunnelRefusals = (client: HttpClient.HttpClient): HttpClient.HttpClient =>
+    HttpClient.transform(client, (responseEffect) =>
+      responseEffect.pipe(
+        Effect.flatMap((response) => {
+          if (response.status !== 401) return Effect.succeed(response);
+          return response.text.pipe(
+            Effect.flatMap((text) => {
+              let body: unknown;
+              try {
+                body = JSON.parse(text);
+              } catch {
+                body = undefined;
+              }
+              const refusal = PeerTransport.decodeTunnelRefusal(body);
+              return Option.isSome(refusal)
+                ? Effect.fail(
+                    new PeerLinkError({
+                      reason: "pairing_rejected",
+                      message: refusedLinkMessage(refusal),
+                    }),
+                  )
+                : Effect.succeed(
+                    HttpClientResponse.fromWeb(
+                      response.request,
+                      new Response(text, {
+                        status: response.status,
+                        headers: response.headers,
+                      }),
+                    ),
+                  );
+            }),
+          );
+        }),
+      ),
+    );
+
   const clientFor = (
     origin: string,
     pin: HostKeyPin | undefined,
     e2ee?: PeerTransport.PeerE2eeKey,
   ) =>
     PeerTransport.httpClientFor(peerHttpClient, origin, pin, e2ee).pipe(
+      Effect.map(refuseTunnelRefusals),
       Effect.flatMap((client) =>
         HttpApiClient.make(PeerHttpApi, { baseUrl: origin }).pipe(
           Effect.provideService(HttpClient.HttpClient, client),

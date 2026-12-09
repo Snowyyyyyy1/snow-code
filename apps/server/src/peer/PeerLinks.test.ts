@@ -306,6 +306,40 @@ it.effect("never follows a peer's redirect with the pairing code", () =>
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.live(
+  "names a lost E2EE link key, not an incompatible peer, when sign-in hits a tunnel 401",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        // The tunnel answers 401 with its own `code` before the peer's routes run;
+        // reading it as a peer answer used to claim the version was incompatible.
+        const b = yield* serveB(box);
+        const peer = yield* serveRaw((request) =>
+          Effect.gen(function* () {
+            if (request.url.startsWith("/.well-known/t3/environment")) {
+              const response = yield* HttpClient.get(`${b.url}${request.url}`).pipe(
+                Effect.provide(FetchHttpClient.layer),
+                Effect.orDie,
+              );
+              const body = yield* response.text;
+              return HttpServerResponse.text(body, { contentType: "application/json" });
+            }
+            return HttpServerResponse.text(
+              JSON.stringify({ code: "unknown_device", message: "Unknown E2EE device key." }),
+              { status: 401, contentType: "application/json" },
+            );
+          }),
+        );
+        const a = yield* makeA(laptop);
+        const refused = yield* a.links
+          .link({ url: peer, pairingCode: "pairing-code", access: "auto" })
+          .pipe(Effect.flip);
+        expect(refused.reason).toBe("pairing_rejected");
+        expect(refused.message).toBe(PeerLinks.LINK_KEY_LOST);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("never sends a link's token to an address that stops answering as that peer", () =>
   Effect.scoped(
     Effect.gen(function* () {
