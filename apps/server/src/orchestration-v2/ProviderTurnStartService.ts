@@ -31,6 +31,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -200,6 +201,21 @@ export const findBaselineSourceOrdinal = Effect.fn("findBaselineSourceOrdinal")(
 });
 
 const CUT_TURN_SETTLED = "cut-turn-settled";
+
+interface TurnStartTiming {
+  outcome?: "prepared" | "failed";
+  providerInstanceId?: OrchestrationV2Run["providerInstanceId"];
+  driver?: OrchestrationV2ProviderThread["driver"];
+  sessionReused?: boolean;
+  worktreeMs: number;
+  mcpMs: number;
+  spawnMs: number;
+  resumeMs: number;
+  recoveryReadMs?: number;
+  baselineMs?: number;
+  sessionOpenMs?: number;
+  prepareTurnMs?: number;
+}
 
 /**
  * The latest cancelled or interrupted turn when no adapter said whether it kept the request. Later
@@ -689,12 +705,17 @@ export const layer: Layer.Layer<
         readonly willRetry?: boolean;
       },
       captureStartingRun: (run: OrchestrationV2Run) => void,
+      timing: TurnStartTiming,
     ) {
       const { runId, threadId } = input;
-      const turnStartMs = yield* Clock.currentTimeMillis;
-      let worktreeMs = 0;
-      let openTiming = { reused: false, mcpMs: 0, spawnMs: 0 };
-      let resumeMs = 0;
+      let stageStartedAt = yield* Clock.currentTimeMillis;
+      const endStage = (
+        stage: "recoveryReadMs" | "baselineMs" | "sessionOpenMs" | "prepareTurnMs",
+      ) =>
+        Effect.map(Clock.currentTimeMillis, (now) => {
+          timing[stage] = Math.max(0, now - stageStartedAt);
+          stageStartedAt = now;
+        });
       const projection = yield* projectionStore.getTurnStartContext(input.threadId, runId);
       const run = projection.runs.find((candidate) => candidate.id === runId);
       if (run === undefined) {
@@ -704,6 +725,7 @@ export const layer: Layer.Layer<
         return;
       }
       captureStartingRun(run);
+      timing.providerInstanceId = run.providerInstanceId;
       const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
       const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
       const providerThread = projection.providerThreads.find(
@@ -901,6 +923,7 @@ export const layer: Layer.Layer<
         resumeSource !== undefined
           ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
           : undefined;
+      timing.driver = providerThread.driver;
       const providerMessage = unsentResumeMessage ?? message;
       const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
         function* (failed: {
@@ -910,6 +933,7 @@ export const layer: Layer.Layer<
           readonly message?: string;
           readonly code?: string;
         }) {
+          timing.outcome = "failed";
           yield* settleRunBeforeStart({
             run,
             rootNode,
@@ -937,6 +961,7 @@ export const layer: Layer.Layer<
         expandAssistantCitationsForProvider(providerMessage.text).length >
         PROVIDER_SEND_TURN_MAX_INPUT_CHARS
       ) {
+        timing.outcome = "failed";
         yield* settleRunBeforeStart({
           run,
           rootNode,
@@ -1018,6 +1043,7 @@ export const layer: Layer.Layer<
                 })
               : undefined;
           const status = failure === undefined ? "completed" : "failed";
+          if (failure !== undefined) timing.outcome = "failed";
           yield* settleRunBeforeStart({
             run,
             rootNode,
@@ -1061,8 +1087,8 @@ export const layer: Layer.Layer<
       }
       const worktreeStartMs = yield* Clock.currentTimeMillis;
       const recreateResult = yield* Effect.result(restoreMissingWorktree(projection.thread));
-      worktreeMs = Math.max(0, (yield* Clock.currentTimeMillis) - worktreeStartMs);
       if (recreateResult._tag === "Failure") {
+        timing.worktreeMs = Math.max(0, (yield* Clock.currentTimeMillis) - worktreeStartMs);
         if (input.willRetry === true) return yield* recreateResult.failure;
         const { worktreePath } = projection.thread;
         // Git can refuse the checkout, e.g. while the branch is checked out in the project folder.
@@ -1084,6 +1110,8 @@ export const layer: Layer.Layer<
         yield* worktreeRestore.markSetupPending(recreateResult.success.worktreePath);
       const recreated =
         recreateResult.success ?? (yield* worktreeRestore.pendingSetup(projection.thread));
+      timing.worktreeMs = Math.max(0, (yield* Clock.currentTimeMillis) - worktreeStartMs);
+      stageStartedAt = yield* Clock.currentTimeMillis;
       if (recreated !== undefined) {
         const { project, worktreePath } = recreated;
         // Opening the setup terminal takes its own workspace lease.
@@ -1178,6 +1206,7 @@ export const layer: Layer.Layer<
         return;
       }
       const resolvedRuntimePolicy = resolvedPolicy.success;
+      yield* endStage("recoveryReadMs");
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       const existingSessionProjection = projection.providerSessions.find(
         (candidate) => candidate.id === providerSessionId,
@@ -1240,6 +1269,7 @@ export const layer: Layer.Layer<
         );
         providerTurns = providerTurns.map((turn) => repairedTurns.get(turn.id) ?? turn);
       }
+      stageStartedAt = yield* Clock.currentTimeMillis;
       const sourceOrdinalWithinScope = yield* findBaselineSourceOrdinal(
         projection.runs,
         run,
@@ -1259,6 +1289,7 @@ export const layer: Layer.Layer<
         checkpointScope,
         sourceOrdinalWithinScope,
       });
+      yield* endStage("baselineMs");
       const brokenNativeThread = providerThread.status === "error";
       // Opened without the broken native id, a session that was not live starts fresh.
       const opensFreshSession =
@@ -1284,8 +1315,10 @@ export const layer: Layer.Layer<
                 initialProviderItemIdentityVersion:
                   providerThread.nativeMetadata.itemIdentityVersion,
               }),
-          onOpenTiming: (timing) => {
-            openTiming = timing;
+          onOpenTiming: (openTiming) => {
+            timing.sessionReused = openTiming.reused;
+            timing.mcpMs = openTiming.mcpMs;
+            timing.spawnMs = openTiming.spawnMs;
           },
         }),
       );
@@ -1307,6 +1340,7 @@ export const layer: Layer.Layer<
         });
         return;
       }
+      yield* endStage("sessionOpenMs");
       const session = sessionResult.success;
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       // A compaction carries no inline history, so with a full summary still pending the native
@@ -1323,6 +1357,7 @@ export const layer: Layer.Layer<
               handoff.delivery.status === "pending"),
         )
       ) {
+        timing.outcome = "failed";
         const now = yield* DateTime.now;
         yield* settleRunBeforeStart({
           run,
@@ -2224,7 +2259,7 @@ export const layer: Layer.Layer<
                 importedNativeSession,
               }),
         );
-        resumeMs += Math.max(0, (yield* Clock.currentTimeMillis) - resumeStartMs);
+        timing.resumeMs += Math.max(0, (yield* Clock.currentTimeMillis) - resumeStartMs);
         if (resumed._tag === "Success") {
           const context = handoffContextForThread(resumed.success);
           context.budget = yield* Effect.cached(context.budget);
@@ -2904,18 +2939,8 @@ export const layer: Layer.Layer<
       const deliverySession = carriesPendingContext
         ? makeDeliverySession(session, startWithHandoffs)
         : session;
-      const totalMs = Math.max(0, (yield* Clock.currentTimeMillis) - turnStartMs);
-      yield* Effect.logInfo("orchestration-v2.turn-start.timing", {
-        threadId: projection.thread.id,
-        runId: run.id,
-        driver: session.driver,
-        sessionReused: openTiming.reused,
-        worktreeMs,
-        mcpMs: openTiming.mcpMs,
-        spawnMs: openTiming.spawnMs,
-        resumeMs,
-        totalMs,
-      });
+      yield* endStage("prepareTurnMs");
+      timing.outcome = "prepared";
       return runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
@@ -2990,37 +3015,61 @@ export const layer: Layer.Layer<
       "ProviderTurnStartService.start",
     )(
       function* (input) {
+        const startedAt = yield* Clock.currentTimeMillis;
+        const timing: TurnStartTiming = {
+          sessionReused: false,
+          worktreeMs: 0,
+          mcpMs: 0,
+          spawnMs: 0,
+          resumeMs: 0,
+        };
+        const logTiming = Effect.fn("ProviderTurnStartService.logTiming")(function* (
+          exit: Exit.Exit<unknown, unknown>,
+        ) {
+          if (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)) return;
+          const outcome = Exit.isFailure(exit) ? "failed" : timing.outcome;
+          if (outcome === undefined) return;
+          yield* Effect.logInfo("orchestration-v2.turn-start.timing", {
+            threadId: input.threadId,
+            runId: input.runId,
+            ...timing,
+            outcome,
+            totalMs: Math.max(0, (yield* Clock.currentTimeMillis) - startedAt),
+          });
+        });
         let startingRun: OrchestrationV2Run | undefined;
         const captureStartingRun = (run: OrchestrationV2Run) => {
           startingRun = run;
         };
         return yield* Effect.gen(function* () {
-          // Storage cleanup removes worktrees under the same lease. Only startup
-          // holds it; the provider turn runs after it is released.
-          const { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);
-          const cwd =
-            thread.worktreePath ??
-            (yield* projects
-              .getById(thread.projectId, { includeDeleted: true })
-              .pipe(Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot)));
-          // Settling a turn a restart cut off changes what a start reads, so it starts once more.
-          const startSettled = start(input, captureStartingRun).pipe(
-            Effect.filterOrElse(
-              (started) => started !== CUT_TURN_SETTLED,
-              () => start(input, captureStartingRun),
-            ),
-            Effect.map((started) => (started === CUT_TURN_SETTLED ? undefined : started)),
-          );
-          const providerTurn = yield* cwd === undefined
-            ? startSettled
-            : withTurnStartReservation(
-                fileSystem,
-                path,
-                path.resolve(cwd),
-                thread.worktreePath === null
-                  ? startSettled
-                  : withWorkspaceLease(path.resolve(thread.worktreePath), startSettled),
-              );
+          const providerTurn = yield* Effect.gen(function* () {
+            // Storage cleanup removes worktrees under the same lease. Only startup
+            // holds it; the provider turn runs after it is released.
+            const { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);
+            const cwd =
+              thread.worktreePath ??
+              (yield* projects
+                .getById(thread.projectId, { includeDeleted: true })
+                .pipe(Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot)));
+            // Settling a turn a restart cut off changes what a start reads, so it starts once more.
+            const startSettled = start(input, captureStartingRun, timing).pipe(
+              Effect.filterOrElse(
+                (started) => started !== CUT_TURN_SETTLED,
+                () => start(input, captureStartingRun, timing),
+              ),
+              Effect.map((started) => (started === CUT_TURN_SETTLED ? undefined : started)),
+            );
+            return yield* cwd === undefined
+              ? startSettled
+              : withTurnStartReservation(
+                  fileSystem,
+                  path,
+                  path.resolve(cwd),
+                  thread.worktreePath === null
+                    ? startSettled
+                    : withWorkspaceLease(path.resolve(thread.worktreePath), startSettled),
+                );
+          }).pipe(Effect.onExit((exit) => logTiming(exit)));
           if (providerTurn !== undefined && "worktreeSetup" in providerTurn) {
             yield* providerTurn.worktreeSetup;
           } else if (providerTurn !== undefined) {
