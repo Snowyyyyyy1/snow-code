@@ -418,7 +418,7 @@ describe("MuseAdapterV2", () => {
           ...(yield* turnInput(harness.providerThread, 1, harness.policy)),
         });
         const turn = yield* fake.takeCall("turn/start");
-        assert.match(JSON.stringify(turn.params.input), /t3_feedback/);
+        assert.match(JSON.stringify(turn.params.input), /through the Muse Code harness/);
         assert.equal(JSON.stringify(turn.params.input).includes("## Snow Code browser"), browser);
       }
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
