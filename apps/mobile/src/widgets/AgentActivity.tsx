@@ -222,6 +222,10 @@ function AgentActivity(
 
   const renderCompactRow = (row: AgentActivityRowProps) => {
     const avatarUri = row.botId ? environment.botAvatarUris?.[row.botId] : undefined;
+    const trimmedProject = row.projectTitle.trim();
+    const showProjectTitle =
+      trimmedProject.length > 0 &&
+      trimmedProject.toLowerCase() !== row.threadTitle.trim().toLowerCase();
     return (
       <HStack spacing={7} alignment="center">
         {avatarUri ? (
@@ -239,9 +243,13 @@ function AgentActivity(
           {row.threadTitle}
         </Text>
         {/* Bare texts share shrinkage proportionally; project frames or layoutPriority would prevent balanced truncation. */}
-        <Text modifiers={[font({ size: 11 }), foregroundStyle(secondaryForeground), lineLimit(1)]}>
-          {row.projectTitle}
-        </Text>
+        {showProjectTitle ? (
+          <Text
+            modifiers={[font({ size: 11 }), foregroundStyle(secondaryForeground), lineLimit(1)]}
+          >
+            {row.projectTitle}
+          </Text>
+        ) : null}
         <Spacer minLength={8} />
         <Text
           modifiers={[

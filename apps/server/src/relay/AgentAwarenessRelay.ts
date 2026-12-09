@@ -1,5 +1,6 @@
 import type { AgentAwarenessThread } from "../orchestration-v2/ProjectionStore.ts";
 import {
+  botIdFromThreadTags,
   botOwnerIdFromThreadTags,
   isListedThreadLineage,
   type Bot,
@@ -384,9 +385,13 @@ function resolveAgentAwarenessRelayPublishSnapshot(input: {
       reason: "project-not-found",
     };
   }
+  const isBotConversationThread =
+    input.bot !== null &&
+    (input.thread.value.id === input.bot.mainThreadId ||
+      botIdFromThreadTags(input.thread.value.tags) === input.bot.id);
   const awarenessInput = {
     environmentId: input.environmentId,
-    ...(input.bot === null ? {} : { botId: input.bot.id }),
+    ...(isBotConversationThread ? { botId: input.bot.id } : {}),
     project: {
       title: formatAwarenessProjectTitle({
         thread: input.thread.value,

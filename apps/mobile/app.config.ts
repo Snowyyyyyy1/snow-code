@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off - Expo config resolves the OTA cert path at bundle time.
 import * as NodePath from "node:path";
 
 import type { ExpoConfig } from "expo/config";
