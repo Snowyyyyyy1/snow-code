@@ -68,6 +68,16 @@ class HostKeyPinMismatch extends Schema.TaggedError<HostKeyPinMismatch>()(
   {},
 ) {}
 
+/**
+ * The E2EE tunnel's own refusal of a request it could not open. The peer's
+ * routes never reach it, and their refusals carry `error`, not `code`.
+ */
+const TunnelRefusal = Schema.Struct({
+  code: Schema.Literals(["unknown_device", "auth_failed", "replay", "clock_skew"]),
+});
+export type TunnelRefusal = typeof TunnelRefusal.Type;
+export const decodeTunnelRefusal = Schema.decodeUnknownOption(TunnelRefusal);
+
 export const pinFailure = (origin: string) =>
   new PeerLinkError({
     reason: "pairing_rejected",

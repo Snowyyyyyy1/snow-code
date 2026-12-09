@@ -94,7 +94,8 @@ const fromLinkError = (error: PeerLinkError, label: string) =>
   });
 
 /** The linked environment's refusal, as the client that asked hears it. */
-const fromStatus = (status: number, code: string | undefined, label: string) => {
+const fromStatus = (status: number, body: unknown, label: string) => {
+  const code = Option.getOrUndefined(decodeRefusal(body))?.error;
   if (status === 404 && code === "thread_not_found") {
     return new PeerLinkThreadReadError({
       reason: "thread_not_found",
@@ -111,13 +112,16 @@ const fromStatus = (status: number, code: string | undefined, label: string) => 
     });
   }
   if (status === 401 || status === 403) {
+    const tunnel = PeerTransport.decodeTunnelRefusal(body);
     return new PeerLinkThreadReadError({
       reason: "rejected",
       label,
       message:
         code === "linked_environments_off"
           ? `${label} has Linked environments turned off. Turn it on in its Settings → Labs.`
-          : `${label} refused the read. Its link may have been revoked there; link it again.`,
+          : Option.isSome(tunnel)
+            ? PeerLinks.refusedLinkMessage(tunnel)
+            : `${label} refused the read. Its link may have been revoked there; link it again.`,
     });
   }
   return unreachable(label, `HTTP ${status}`);
@@ -205,10 +209,9 @@ const make = Effect.gen(function* () {
       // A refusal whose body never arrives is still the refusal its status names.
       const refusal = yield* response.json.pipe(
         Effect.timeout(timeout),
-        Effect.map(decodeRefusal),
-        Effect.orElseSucceed(() => Option.none()),
+        Effect.orElseSucceed(() => undefined),
       );
-      const failure = fromStatus(response.status, Option.getOrUndefined(refusal)?.error, label);
+      const failure = fromStatus(response.status, refusal, label);
       // A refusal is still an answer: the link reached the peer, except where it was turned away.
       yield* links.recordOutcome(input.environmentId, {
         error: failure.reason === "thread_not_found" ? null : failure.message,

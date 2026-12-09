@@ -921,6 +921,27 @@ it.live("a link that expired goes through the card, so the user can link it agai
   ),
 );
 
+it.live("a link the box refused goes through the card, so the user can link it again", () =>
+  withBoth((a, b) =>
+    Effect.gen(function* () {
+      yield* seedThread(a);
+      yield* linkTo(a.links, b);
+      yield* a.links.recordOutcome(box.environmentId, { error: PeerLinks.LINK_KEY_LOST });
+      const asked = yield* a.call({ environmentId: box.environmentId });
+      expect(asked.structuredContent).toMatchObject({ status: "pending" });
+      const card = yield* pendingCard(a);
+
+      yield* a.requests.answer({
+        threadId,
+        turnItemId: card.id,
+        answer: { type: "use-existing", environmentId: box.environmentId },
+      });
+      expect(yield* cardOf(a)).toMatchObject({ linkStatus: "failed" });
+      expect((yield* outcomeMessages(a)).messages[0]!.text).toContain("refused");
+    }),
+  ),
+);
+
 it.live(
   "a card for a machine named by id keeps it, and the user may keep a link it already has",
   () =>

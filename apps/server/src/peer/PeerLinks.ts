@@ -105,6 +105,27 @@ export const LINK_CLIENT_NAME_PREFIX = "T3 Code · ";
 export const LINKED_ENVIRONMENTS_OFF =
   "Linked environments is off on this machine. Turn it on in Settings → Labs.";
 
+/** The peer refused the link's token, as after the link was revoked there. */
+export const LINK_REJECTED =
+  "The linked environment no longer accepts this link. It may have been revoked there; link it again.";
+/** The peer no longer has the link's E2EE key, so a plain pairing code cannot renew it. */
+export const LINK_KEY_LOST =
+  "The linked environment no longer has this link's encryption key. Link it again with a new pairing link from it.";
+const LINK_REQUEST_STALE =
+  "The linked environment refused a repeated or out-of-date request. Check that both machines' clocks are right, then try again.";
+
+/** What a 401 from the peer means for the link, from the E2EE tunnel's refusal when it sent one. */
+export const refusedLinkMessage = (tunnel: Option.Option<PeerTransport.TunnelRefusal>) =>
+  Option.match(tunnel, {
+    onNone: () => LINK_REJECTED,
+    onSome: ({ code }) =>
+      code === "replay" || code === "clock_skew" ? LINK_REQUEST_STALE : LINK_KEY_LOST,
+  });
+
+/** A link whose last use the peer refused. It stays listed but takes no work until linked again. */
+export const isRefusedLink = (link: PeerLink) =>
+  link.lastError === LINK_REJECTED || link.lastError === LINK_KEY_LOST;
+
 /**
  * Links from this environment to others. Linking signs this environment in to
  * the peer's `/mcp` as an outside agent with a pairing code from the peer, the
@@ -790,6 +811,10 @@ const make = Effect.gen(function* () {
     if (Option.isNone(row) || !row.value.secret_name.startsWith(E2EE_SECRET_PREFIX)) {
       return undefined;
     }
+    // The peer refused this key, so signing in with it again could only fail.
+    if (row.value.last_error === LINK_KEY_LOST) {
+      return yield* new PeerLinkError({ reason: "pairing_rejected", message: LINK_KEY_LOST });
+    }
     const credential = yield* readCredential(row.value.secret_name);
     return Option.isSome(credential) ? credential.value.e2ee : undefined;
   });
@@ -821,7 +846,9 @@ const make = Effect.gen(function* () {
       stored !== undefined && DateTime.isGreaterThan(stored.expiresAt, yield* DateTime.now)
         ? stored
         : undefined;
-    if (keepLinked && current !== undefined) return { link: current, alreadyLinked: true };
+    if (keepLinked && current !== undefined && !isRefusedLink(current)) {
+      return { link: current, alreadyLinked: true };
+    }
     // Anything can answer as a linked machine, so an address alone renews its
     // link only where the link already reaches it, and never moves it.
     if (

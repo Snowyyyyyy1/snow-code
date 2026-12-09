@@ -428,3 +428,22 @@ it.effect.each([
     expect(outcomes).toEqual([]);
   }),
 );
+
+it.effect.each([
+  [{ code: "unknown_device" }, PeerLinks.LINK_KEY_LOST],
+  [{ code: "auth_failed" }, PeerLinks.LINK_KEY_LOST],
+  [{ code: "replay" }, PeerLinks.refusedLinkMessage(Option.some({ code: "replay" }))],
+  [{ error: "invalid_mcp_credential" }, PeerLinks.LINK_REJECTED],
+] as const)("tells an E2EE tunnel's refusal %j from a revoked link", ([body, message]) =>
+  Effect.gen(function* () {
+    const outcomes: Array<string | null> = [];
+    const http = HttpClient.make((request) =>
+      Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(body, { status: 401 }))),
+    );
+    const failure = yield* (yield* probeThrough(http, {
+      recordOutcome: (_, outcome) => Effect.sync(() => outcomes.push(outcome.error)),
+    })).pipe(Effect.flip);
+    expect(failure).toMatchObject({ code: "capability_denied", message });
+    expect(outcomes).toEqual([message]);
+  }),
+);

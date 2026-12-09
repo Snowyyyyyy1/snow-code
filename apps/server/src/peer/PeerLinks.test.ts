@@ -542,11 +542,13 @@ it.effect("tells the agent to link again once the peer revokes the link or it ex
       expect(revoked.code).toBe("capability_denied");
       expect(revoked.message).toContain("revoked there");
 
-      yield* a.links.link({
+      // The refused link is still stored, but keeping it would keep a dead link.
+      const relinked = yield* a.links.linkUnlessLinked({
         url: b.url,
         pairingCode: (yield* b.auth.issuePairingCredential()).credential,
         access: "auto",
       });
+      expect(relinked.alreadyLinked).toBe(false);
       // A link made with a peer that later answers without the fence, as
       // one made before the fence or a peer moved back to such a version.
       yield* Ref.set(b.descriptor, descriptorOf("environment-box", "Box", { linkFence: false }));
@@ -581,6 +583,38 @@ it.effect("tells the agent to link again once the peer revokes the link or it ex
       expect(expired.code).toBe("capability_denied");
       expect(expired.message).toContain("expired");
       expect(yield* Ref.get(b.bearers)).toEqual([]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("asks for a new pairing link, not a code, once the peer lost an E2EE link's key", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const a = yield* makeA(laptop);
+      yield* a.links.link({
+        url: b.url,
+        pairingCode: (yield* b.auth.issuePairingCredential()).credential,
+        access: "auto",
+      });
+      // As an E2EE link whose key the peer pruned is stored after its next call.
+      yield* a.sql`
+        UPDATE peer_environment_links
+        SET secret_name = ${"peer-link-e2ee-lost"}, last_error = ${PeerLinks.LINK_KEY_LOST}
+      `;
+      const sessionsBefore = (yield* linkedSessions(b)).length;
+      const renewed = yield* a.links
+        .link({
+          url: b.url,
+          pairingCode: (yield* b.auth.issuePairingCredential()).credential,
+          access: "auto",
+        })
+        .pipe(Effect.flip);
+      expect(renewed).toMatchObject({
+        reason: "pairing_rejected",
+        message: PeerLinks.LINK_KEY_LOST,
+      });
+      expect(yield* linkedSessions(b)).toHaveLength(sessionsBefore);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

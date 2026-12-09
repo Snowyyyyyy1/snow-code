@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -182,6 +183,20 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  // A 401 comes from the E2EE tunnel when the peer cannot use the link's key, or from `/mcp` for its token.
+  const refusedLink = (response: HttpClientResponse.HttpClientResponse) =>
+    response.json.pipe(
+      Effect.map(PeerTransport.decodeTunnelRefusal),
+      Effect.orElseSucceed(Option.none),
+      Effect.map(
+        (tunnel) =>
+          new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: PeerLinks.refusedLinkMessage(tunnel),
+          }),
+      ),
+    );
+
   // A peer that renews a used link says when it now ends; one that does not sends nothing.
   const recordLinkExpiry = (
     link: PeerLinks.ResolvedPeerLink["link"],
@@ -218,17 +233,15 @@ const make = Effect.gen(function* () {
         limitHeader,
       );
       const sessionId = initialized.headers["mcp-session-id"];
+      if (initialized.status === 401) return yield* yield* refusedLink(initialized);
       if (initialized.status === 403) return yield* linkedEnvironmentsOffThere;
       if (initialized.status >= 500) {
         return yield* new PeerGatewayError({ status: initialized.status, toolRequestSent: false });
       }
       if (initialized.status !== 200 || sessionId === undefined) {
         return yield* new OrchestratorMcpFailure({
-          code: initialized.status === 401 ? "capability_denied" : "orchestration_error",
-          message:
-            initialized.status === 401
-              ? "The linked environment no longer accepts this link. It may have been revoked there; link it again."
-              : `The linked environment refused to start an MCP session (HTTP ${initialized.status}).`,
+          code: "orchestration_error",
+          message: `The linked environment refused to start an MCP session (HTTP ${initialized.status}).`,
         });
       }
       yield* recordLinkExpiry(peer.link, initialized.headers);
@@ -309,13 +322,7 @@ const make = Effect.gen(function* () {
         yield* Ref.update(sessions, (current) => new Map(current).set(sessionKey, renewed));
         response = yield* callOnce(renewed);
       }
-      if (response.status === 401) {
-        return yield* new OrchestratorMcpFailure({
-          code: "capability_denied",
-          message:
-            "The linked environment no longer accepts this link. It may have been revoked there; link it again.",
-        });
-      }
+      if (response.status === 401) return yield* yield* refusedLink(response);
       if (response.status === 403) return yield* linkedEnvironmentsOffThere;
       if (response.status >= 500) {
         return yield* new PeerGatewayError({ status: response.status, toolRequestSent: true });
