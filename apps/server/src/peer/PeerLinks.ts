@@ -36,6 +36,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Redacted from "effect/Redacted";
+import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -43,6 +44,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
@@ -70,6 +72,12 @@ export const probeTimeout = (origin: string) =>
   isLocalLoopbackHost(new URL(origin).hostname) ? Duration.seconds(3) : Duration.seconds(10);
 /** How long a listing waits on a link's addresses; a real call still gives a waking peer `probeTimeout`. */
 const LIST_PROBE_TIMEOUT = Duration.seconds(3);
+/**
+ * How often a reachable link's key is checked against its peer while listing.
+ * Listing itself happens on startup and when the user opens the linked
+ * environments view, so the interval only deduplicates repeated opens.
+ */
+const HEALTH_PROBE_INTERVAL_MS = Duration.toMillis(Duration.minutes(10));
 
 /** Node's TLS verification code in a failed request's cause chain, if any. */
 const certificateErrorCode = (error: unknown) => {
@@ -389,6 +397,8 @@ const linkLimitsHold = (peer: { readonly capabilities: ExecutionEnvironmentCapab
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
+  // The epoch ms each link's key was last health-checked against its peer.
+  const healthChecked = yield* Ref.make(new Map<string, number>());
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
   const httpClient = yield* HttpClient.HttpClient;
@@ -1032,6 +1042,39 @@ const make = Effect.gen(function* () {
           WHERE environment_id = ${link.environmentId}
         `.pipe(Effect.ignoreCause({ log: true }), Effect.as({ ...link, label }));
 
+  /**
+   * One tunneled request against a peer that still answers as the link's
+   * environment. Only a tunnel refusal is a verdict — anything else (a route
+   * 401, a dropped connection, a timeout) says nothing about the key, so it
+   * leaves the link as it answered.
+   */
+  const probeLinkHealth = Effect.fn("PeerLinks.probeLinkHealth")(function* (
+    url: string,
+    pin: HostKeyPin | undefined,
+    e2ee: PeerTransport.PeerE2eeKey,
+  ) {
+    const origin = yield* peerOrigin(url, pin);
+    const client = yield* PeerTransport.httpClientFor(peerHttpClient, origin, pin, e2ee).pipe(
+      Effect.map(refuseTunnelRefusals),
+    );
+    yield* client.execute(HttpClientRequest.get(`${origin}/api/auth/session`));
+    return Option.none<string>();
+  });
+
+  const probeLinkHealthVerdict = (
+    url: string,
+    pin: HostKeyPin | undefined,
+    e2ee: PeerTransport.PeerE2eeKey,
+  ) =>
+    probeLinkHealth(url, pin, e2ee).pipe(
+      Effect.catchTags({
+        PeerLinkError: (error) => Effect.succeed(Option.some(error.message)),
+      }),
+      Effect.catch(() => Effect.succeed(Option.none<string>())),
+      Effect.timeoutOption(LIST_PROBE_TIMEOUT),
+      Effect.map(Option.getOrElse(() => Option.none<string>())),
+    );
+
   const statusOf = Effect.fn("PeerLinks.statusOf")(function* (
     row: PeerLinkRow,
     now: DateTime.Utc,
@@ -1040,6 +1083,7 @@ const make = Effect.gen(function* () {
     if (DateTime.isLessThanOrEqualTo(link.expiresAt, now)) return { ...link, status: "expired" };
     if (link.urls.length === 0) return { ...link, status: "unreachable" };
     let pin: HostKeyPin | undefined;
+    let e2ee: PeerTransport.PeerE2eeKey | undefined;
     if (isEnvelopeSecretName(row.secret_name)) {
       const credential = yield* readCredential(row.secret_name);
       if (Option.isNone(credential)) {
@@ -1050,9 +1094,12 @@ const make = Effect.gen(function* () {
         };
       }
       pin = credential.value.hostKeyPin;
+      e2ee = credential.value.e2ee;
     }
     const answered = yield* Effect.raceAll(
-      link.urls.map((url) => answersAs(url, link.environmentId, pin)),
+      link.urls.map((url) =>
+        answersAs(url, link.environmentId, pin).pipe(Effect.map((peer) => ({ url, peer }))),
+      ),
     ).pipe(
       Effect.timeoutOption(LIST_PROBE_TIMEOUT),
       Effect.catchCause((cause) => {
@@ -1069,7 +1116,24 @@ const make = Effect.gen(function* () {
       };
     }
     if (Option.isNone(answered.success)) return { ...link, status: "unreachable" };
-    return { ...(yield* withLabel(link, answered.success.value.label)), status: "reachable" };
+    const named = yield* withLabel(link, answered.success.value.peer.label);
+    // The descriptor answers without a key, so a peer that lost this link's
+    // key still looks reachable until a real call fails. A light request
+    // through the tunnel, at most once per interval, checks it still knows
+    // this link's device key — a refusal marks the link for re-pairing.
+    if (e2ee !== undefined) {
+      const nowMs = DateTime.toEpochMillis(now);
+      const checked = (yield* Ref.get(healthChecked)).get(link.environmentId);
+      if (checked === undefined || nowMs - checked > HEALTH_PROBE_INTERVAL_MS) {
+        yield* Ref.update(healthChecked, (map) => new Map(map).set(link.environmentId, nowMs));
+        const refused = yield* probeLinkHealthVerdict(answered.success.value.url, pin, e2ee);
+        if (Option.isSome(refused)) {
+          yield* recordOutcome(link.environmentId, { error: refused.value });
+          return { ...named, status: "unreachable", lastError: refused.value };
+        }
+      }
+    }
+    return { ...named, status: "reachable" };
   });
 
   const list: PeerLinks["Service"]["list"] = Effect.gen(function* () {

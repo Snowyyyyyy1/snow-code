@@ -22,6 +22,7 @@ import { Tool, Toolkit } from "effect/ai";
 import {
   FetchHttpClient,
   HttpClient,
+  HttpRouter,
   HttpServer,
   HttpServerRequest,
   HttpServerResponse,
@@ -100,6 +101,7 @@ const makeA = (
       links: Context.get(context, PeerLinks.PeerLinks),
       peer: Context.get(context, PeerMcpClient.PeerMcpClient),
       sql: Context.get(context, SqlClient.SqlClient),
+      secrets: Context.get(context, ServerSecretStore.ServerSecretStore),
       settings: Context.get(context, ServerSettings.ServerSettingsService),
     })),
   );
@@ -651,6 +653,62 @@ it.effect("asks for a new pairing link, not a code, once the peer lost an E2EE l
       expect(yield* linkedSessions(b)).toHaveLength(sessionsBefore);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect(
+  "marks an E2EE link for re-pairing once the listing's key check finds the peer lost its key",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        // The descriptor keeps answering; only the tunnel knows the key is gone.
+        const b = yield* servePeer(
+          box,
+          McpHttpServer.toolkitRegistration(ProbeToolkit, probeHandlers),
+          HttpRouter.add(
+            "POST",
+            "/_e2ee/v1/http",
+            HttpServerResponse.text(
+              JSON.stringify({ code: "unknown_device", message: "Unknown E2EE device key." }),
+              { status: 401, contentType: "application/json" },
+            ),
+          ),
+        );
+        const a = yield* makeA(laptop);
+        yield* a.links.link({
+          url: b.url,
+          pairingCode: (yield* b.auth.issuePairingCredential()).credential,
+          access: "auto",
+        });
+        // Stored as an E2EE link, as a link that paired with an E2EE secret is.
+        yield* a.sql`
+          UPDATE peer_environment_links SET secret_name = ${"peer-link-e2ee-probe"}
+        `;
+        yield* a.secrets.set(
+          "peer-link-e2ee-probe-credential",
+          new TextEncoder().encode(
+            JSON.stringify({
+              token: "peer-token",
+              e2ee: {
+                environmentId: box.environmentId,
+                deviceKeyIdB64u: NodeCrypto.randomBytes(16).toString("base64url"),
+                deviceKeyB64u: NodeCrypto.randomBytes(32).toString("base64url"),
+              },
+            }),
+          ),
+        );
+        const listed = yield* a.links.list;
+        expect(listed).toHaveLength(1);
+        expect(listed[0]).toMatchObject({
+          status: "unreachable",
+          lastError: PeerLinks.LINK_KEY_LOST,
+        });
+        // The refusal is stored, so a later listing need not ask the peer again.
+        const [row] = yield* a.sql<{
+          readonly last_error: string | null;
+        }>`SELECT last_error FROM peer_environment_links`;
+        expect(row?.last_error).toBe(PeerLinks.LINK_KEY_LOST);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect(
