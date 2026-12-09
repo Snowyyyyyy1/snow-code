@@ -6,6 +6,7 @@ import * as Socket from "effect/socket/Socket";
 import { E2eeClientKeyStore, makeE2eeClientKeyStore } from "@t3tools/client-runtime/e2ee/key-store";
 import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
 import { webCryptoAead } from "@t3tools/shared/e2ee/crypto";
+import { attachE2eeKeyStore } from "./e2eeFetch";
 import * as PrimaryEnvironmentHttpClient from "../environments/primary/httpClient";
 import * as PrimaryEnvironmentHttpLayer from "../environments/primary/httpLayer";
 
@@ -56,11 +57,13 @@ const e2eeKeyStore = makeE2eeClientKeyStore(
   },
   webCryptoAead,
 );
+attachE2eeKeyStore(e2eeKeyStore);
 const layerE2eeKeyStore = Layer.succeed(E2eeClientKeyStore, e2eeKeyStore);
 
 const layerHttpClient = layerRemoteHttpClient((input, init) => globalThis.fetch(input, init), {
   e2ee: {
     resolveKey: e2eeKeyStore.resolveByOrigin,
+    isOriginBound: e2eeKeyStore.isOriginBound,
     aead: e2eeKeyStore.aead,
   },
 });

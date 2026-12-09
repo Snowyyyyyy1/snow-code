@@ -157,3 +157,40 @@ Because every manifest is published under `/<channel>/<runtimeVersion>/<platform
 - Modifying Swift/ObjC/Kotlin code in `apps/mobile/modules/*` or Expo config plugins in `apps/mobile/plugins/*`
 - Modifying Rust native crates (`native/iroh-direct`) or `native/apple-speech`
 - Changing app permissions, URL schemes, entitlements, widgets, or the major app version
+
+## 7. Cross-fingerprint native app update checks (`latest.json`)
+
+Because `expo-updates` skips updates when the native binary's `runtimeVersion` (fingerprint) changes, and `apps/mobile-nitro` does not use Expo Updates, both mobile clients can check a static `latest.json` manifest at launch, on foreground return (after 15 minutes in background), and in **Settings → About**.
+
+### URL resolution
+
+1. If `T3CODE_MOBILE_NATIVE_UPDATE_URL` is set, clients fetch that URL directly.
+2. Otherwise, if `T3CODE_MOBILE_OTA_URL` is set (for example `https://ota.snw.moe/prod/manifest`), clients derive `https://ota.snw.moe/prod/latest.json`.
+3. When neither is configured, or when the device is offline / the request fails, the check is skipped silently without interrupting app usage.
+
+### Example `latest.json`
+
+```json
+{
+  "version": "0.4.0",
+  "runtimeVersion": "8e1c4a9b2f7d...",
+  "minVersion": "0.3.0",
+  "ios": {
+    "url": "https://github.com/Snowyyyyyy1/snow-code/releases/latest",
+    "notes": "Includes native E2EE crypto and push navigation fixes."
+  },
+  "android": {
+    "url": "https://github.com/Snowyyyyyy1/snow-code/releases/latest",
+    "notes": "Includes native E2EE crypto and push navigation fixes."
+  }
+}
+```
+
+### Trigger rules
+
+Clients compare `latest.json` against the installed binary's true native version (`Application.nativeApplicationVersion` in `apps/mobile`, `t3Platform().getAppBuild().version` in `apps/mobile-nitro`, never overwritten by JS OTA bundles) and `Updates.runtimeVersion`:
+
+- `currentVersion < minVersion`: shows a non-dismissible **Update required** banner linking to `ios.url` / `android.url`.
+- `currentVersion <= version` and `currentRuntimeVersion !== runtimeVersion`: shows an update banner explaining that the native binary fingerprint changed and can no longer receive OTA updates.
+- `currentVersion < version`: shows an update banner for the newer native package.
+- Per-platform `ios.runtimeVersion` / `android.runtimeVersion` (or `platforms.<platform>.runtimeVersion` emitted by `scripts/snow-ota-publish.ts`) override the top-level `runtimeVersion` when present.

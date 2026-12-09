@@ -11,6 +11,7 @@ import { msg } from "gt-i18n";
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
+import { e2eeFetch } from "../../connection/e2eeFetch.ts";
 import { m, m as resolveNow, useMessages } from "../../i18n/messages.ts";
 import { copyText, t3Platform } from "../../platform/native.ts";
 import { usePreviewStreamAccess } from "../../state/preview.ts";
@@ -74,7 +75,7 @@ async function answerFileChooser(chooser: PreviewStreamFileChooser) {
     m(msg("Choosing files for a page is not available in this app yet.")),
     [{ title: m(msg("Cancel")), style: "cancel" }],
   );
-  const response = await fetch(chooser.uploadUrl, {
+  const response = await e2eeFetch(chooser.uploadUrl, {
     method: "POST",
     body: new FormData(),
     credentials: chooser.credentials ? "include" : "omit",

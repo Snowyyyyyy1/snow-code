@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 
 import { m } from "~/i18n/messages";
 
+import { e2eeFetch } from "~/lib/e2eeFetch";
 import { useTheme } from "~/hooks/useTheme";
 
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
@@ -11,7 +12,7 @@ import { FileSurfaceLoading } from "./fileSurfaceChrome";
 const MAX_FONT_BYTES = 10 * 1024 * 1024;
 
 async function readFont(src: string, signal: AbortSignal) {
-  const response = await fetch(src, { signal });
+  const response = await e2eeFetch(src, { signal });
   if (!response.ok) throw new Error(m(msg("The font could not be loaded.")));
   if (Number(response.headers.get("content-length")) > MAX_FONT_BYTES)
     throw new Error(m(msg("Font previews are limited to 10 MB.")));

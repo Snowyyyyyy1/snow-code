@@ -18,6 +18,7 @@ import { ForgeListScreen } from "./features/forge/forgeList.tsx";
 import { SettingsTab } from "./features/settings/SettingsTab.tsx";
 import { installIncomingShareRuntime } from "./features/sharing/incomingShareRuntime.ts";
 import { installAppShortcuts } from "./features/shortcuts/appShortcutsRuntime.ts";
+import { installNativeAppUpdateChecks } from "./features/updates/nativeAppUpdate.ts";
 import { GlobalVoiceInputControl } from "./features/voice/GlobalVoiceInputControl.tsx";
 import { UsageAccountScreen } from "./features/usage/UsageAccountScreen.tsx";
 import { UsageScreen } from "./features/usage/UsageScreen.tsx";
@@ -155,10 +156,12 @@ export function App() {
     void startThreadOutbox();
     const stopShortcuts = installAppShortcuts();
     const stopShares = installIncomingShareRuntime();
+    const stopNativeUpdates = installNativeAppUpdateChecks();
     const stopSplitSync = subscribeTabSplitLayout(syncComposeTabVisibility);
     return () => {
       stopShortcuts();
       stopShares();
+      stopNativeUpdates();
       stopSplitSync();
     };
   }, []);

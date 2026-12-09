@@ -4155,6 +4155,17 @@
   "53aa3165c34a2082": "Copy command",
   "6e01e12de3f3f856": "This machine cannot start threads without a project.",
   "94a98eaedcb11fe4": "The server could not prepare it.",
+  "3f33a47ae5d9fc6b": ["Update required (", ["version"], ")"],
+  "e47ec53d43df9d87": ["New app version available (", ["version"], ")"],
+  "5d579647036a896b": [
+    "This installed version (",
+    ["version"],
+    ") is below the minimum supported release. Install the latest app package to continue receiving updates."
+  ],
+  "fdf10a480c1e5e2f": "Your installed app binary has an older native runtime and can no longer receive over-the-air updates. Install the latest package.",
+  "a7f2f2f8a961b5b1": ["A newer native build (", ["version"], ") is ready to install."],
+  "97dcca36e3cc3021": "Download update",
+  "e821adbeb7085e2f": "Later",
   "00820760aab71c06": "Reset applied. Your windows have cleared.",
   "4a026afae5f2ff86": "Nothing to reset right now.",
   "31f9b9adac633168": "No reset credit left.",
@@ -13526,7 +13537,6 @@
   "2c04f3c4fc32a199": "Could not save pending state.",
   "e73066565ec617af": "Downloaded, but could not restart the app.",
   "33ceaf55cd028504": "A new version has been downloaded and installs automatically the next time you leave the app. Install it now instead?",
-  "e821adbeb7085e2f": "Later",
   "f6b7dae49b652100": "Install Now",
   "6753deea17e91bf5": "ChatGPT shared usage",
   "6548d89073d94bb4": [

@@ -1,4 +1,5 @@
 import { m } from "~/i18n/messages";
+import { e2eeFetch, isE2eeOrigin } from "../lib/e2eeFetch";
 import { prepareReadAloudMath } from "./readAloudMath";
 import {
   createEnvironmentReadAloud,
@@ -74,15 +75,32 @@ const environmentReadAloud = createEnvironmentReadAloud({
 
 export const warmReadAloud = environmentReadAloud.warm;
 
+async function resolveAudioUrl(
+  url: string,
+  signal?: AbortSignal,
+): Promise<{ readonly src: string; readonly revoke: () => void }> {
+  if (!isE2eeOrigin(url)) {
+    return { src: url, revoke: () => {} };
+  }
+  const response = await e2eeFetch(url, signal ? { signal } : undefined);
+  if (!response.ok) {
+    throw new Error(`Could not load generated speech (${response.status}).`);
+  }
+  const blobUrl = URL.createObjectURL(await response.blob());
+  return { src: blobUrl, revoke: () => URL.revokeObjectURL(blobUrl) };
+}
+
 export const readAloudController = createReadAloudController(
   async (text, settings, signal, from) => {
     if (settings.provider === "system")
       return systemPlayback(text, settings.voice, settings.speed, settings.language);
     const speech = await environmentReadAloud.start(text, settings, signal, from);
+    let currentSource = await resolveAudioUrl(speech.url, signal);
+    let seekAbort: AbortController | null = null;
     const audio = new Audio();
     // CORS mode, like the environment's API requests, so the waveform can read what plays.
     audio.crossOrigin = "anonymous";
-    audio.src = speech.url;
+    audio.src = currentSource.src;
     audio.defaultPlaybackRate = audio.playbackRate = speech.rate(settings.speed);
     // Where in the speech the element's audio starts, once a seek opened it again.
     let opensAt = 0;
@@ -113,11 +131,15 @@ export const readAloudController = createReadAloudController(
       play: () => audio.play(),
       pause: () => audio.pause(),
       stop: () => {
+        seekAbort?.abort();
+        seekAbort = null;
         if (timed) for (const type of CLOCK_EVENTS) audio.removeEventListener(type, timed.refresh);
         timed?.stop();
         audio.pause();
         audio.removeAttribute("src");
         audio.load();
+        currentSource.revoke();
+        currentSource = { src: "", revoke: () => {} };
         done();
       },
       finished,
@@ -131,8 +153,28 @@ export const readAloudController = createReadAloudController(
           // the audio there instead.
           const playing = !audio.paused;
           opensAt = seconds;
-          audio.src = speech.urlAt(seconds);
-          if (playing) void audio.play().catch(() => {});
+          const nextUrl = speech.urlAt(seconds);
+          if (isE2eeOrigin(nextUrl)) {
+            seekAbort?.abort();
+            const controller = new AbortController();
+            seekAbort = controller;
+            void resolveAudioUrl(nextUrl, controller.signal)
+              .then((nextSource) => {
+                if (controller.signal.aborted) {
+                  nextSource.revoke();
+                  return;
+                }
+                const previous = currentSource;
+                currentSource = nextSource;
+                audio.src = nextSource.src;
+                previous.revoke();
+                if (playing) void audio.play().catch(() => {});
+              })
+              .catch(() => {});
+          } else {
+            audio.src = nextUrl;
+            if (playing) void audio.play().catch(() => {});
+          }
         }
         timed?.refresh();
         return true;

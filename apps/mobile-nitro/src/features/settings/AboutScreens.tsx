@@ -31,14 +31,20 @@ import { ActionRow, ConfirmRow, Note, SettingsPage, TextBlock, ToggleRow } from 
 import { formatStartupCrashReport, type StartupCrashRecord } from "./crashLog.logic.ts";
 import { clearStartupCrashRecords, loadStartupCrashRecords } from "./crashLog.ts";
 import { filterNitroLicenses, findNitroLicense, NITRO_LICENSES } from "./licenses.ts";
+import { checkNativeAppUpdate } from "../updates/nativeAppUpdate.ts";
+import { NativeUpdateBanner } from "../updates/NativeUpdateBanner.tsx";
 
 export function AboutScreen() {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const m = useMessages();
   const isAndroid = Platform.OS === "android";
+  useEffect(() => {
+    void checkNativeAppUpdate();
+  }, []);
   return (
     <SettingsPage>
+      <NativeUpdateBanner alwaysShowWhenDismissed />
       <GroupedSection
         title={m(msg({ context: "settings section about this mobile app" })`App`)}
         footer={

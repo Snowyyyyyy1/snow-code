@@ -4234,6 +4234,21 @@
   "53aa3165c34a2082": "Copier la commande",
   "6e01e12de3f3f856": "Cette machine ne peut pas démarrer de fils sans projet.",
   "94a98eaedcb11fe4": "Le serveur n’a pas pu le préparer.",
+  "3f33a47ae5d9fc6b": ["Mise à jour requise (", ["version"], ")"],
+  "e47ec53d43df9d87": ["Nouvelle version disponible (", ["version"], ")"],
+  "5d579647036a896b": [
+    "Cette version installée (",
+    ["version"],
+    ") est inférieure à la version minimale prise en charge. Installez le dernier paquet pour continuer à recevoir les mises à jour."
+  ],
+  "fdf10a480c1e5e2f": "Votre application installée utilise un environnement natif plus ancien et ne peut plus recevoir de mises à jour OTA. Installez le dernier paquet.",
+  "a7f2f2f8a961b5b1": [
+    "Une version native plus récente (",
+    ["version"],
+    ") est prête à être installée."
+  ],
+  "97dcca36e3cc3021": "Télécharger la mise à jour",
+  "e821adbeb7085e2f": "Plus tard",
   "00820760aab71c06": "Réinitialisation appliquée. Vos fenêtres ont été remises à zéro.",
   "4a026afae5f2ff86": "Rien à réinitialiser pour le moment.",
   "31f9b9adac633168": "Plus aucun crédit de réinitialisation.",
@@ -13787,7 +13802,6 @@
   "2c04f3c4fc32a199": "Impossible d’enregistrer l’état en attente.",
   "e73066565ec617af": "Téléchargée, mais impossible de redémarrer l’app.",
   "33ceaf55cd028504": "Une nouvelle version a été téléchargée et s’installera automatiquement la prochaine fois que vous quitterez l’app. L’installer maintenant ?",
-  "e821adbeb7085e2f": "Plus tard",
   "f6b7dae49b652100": "Installer maintenant",
   "6753deea17e91bf5": "Utilisation partagée ChatGPT",
   "6548d89073d94bb4": [

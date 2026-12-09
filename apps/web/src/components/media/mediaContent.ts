@@ -1,6 +1,7 @@
 import { msg } from "gt-react";
 
 import { m } from "~/i18n/messages";
+import { e2eeFetch, isE2eeOrigin } from "~/lib/e2eeFetch";
 
 export type AttachPreviewFile = (readFile: () => Promise<File>) => Promise<void>;
 
@@ -48,12 +49,15 @@ function readDataUrlBlob(src: string): Blob {
 }
 
 async function fetchMediaBlob(src: string): Promise<Blob> {
-  const response = await fetch(src).catch(() => null);
+  const response = await e2eeFetch(src).catch(() => null);
   if (response?.ok) return response.blob();
   // An <img> can show media that fetch() may not read (CORS, CSP, cookies); desktop reads it natively.
+  // Never fall back to plaintext main-process fetch for E2EE origins.
   const desktop = typeof window === "undefined" ? undefined : window.desktopBridge;
   const native =
-    desktop && /^https?:/i.test(src) ? await desktop.readMedia(src).catch(() => null) : null;
+    desktop && /^https?:/i.test(src) && !isE2eeOrigin(src)
+      ? await desktop.readMedia(src).catch(() => null)
+      : null;
   if (native && native.status >= 200 && native.status < 300) {
     return new Blob([new Uint8Array(native.data)], { type: native.mimeType });
   }
