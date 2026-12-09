@@ -9420,6 +9420,63 @@
   "325a9bafb5220516": "Memorizando",
   "55bb7d8e71c3d10d": "Consultando",
   "66bca6cda01cb81d": "Repassando",
+  "d2bb89227a613ff8": ["Visão rápida do bot ", ["name"]],
+  "4697cd521ea5af24": "Visão rápida do bot",
+  "4a4f474fd09e90fd": ["Movendo para ", ["machine"]],
+  "3364ff84ea3e9686": ["Em execução em ", ["machine"]],
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " em execução"],
+        "other": [["count"], " em execução"]
+      }
+    ]
+  ],
+  "6d57d44e56da252c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " precisa de atenção"],
+        "other": [["count"], " precisam de atenção"]
+      }
+    ]
+  ],
+  "1224229073582ae8": "Em execução",
+  "7651613693f7e54f": "Aguardando confirmação",
+  "eb5bce78abde47ee": "Falhou",
+  "812980f120cfbae6": "Ocioso",
+  "a47b852425d1385a": "Mesclado",
+  "bcdbd67c1aa33eca": "Fechado",
+  "5fff69737b24d87d": "Rascunho",
+  "c25af012d8b60677": "Aberto",
+  "b51f8e87e82a372b": ["Abrir pull request #", ["number"]],
+  "4896fffa83f78cdc": "Em execução neste computador",
+  "86dd6a1ecfe09899": "Threads iniciadas recentemente",
+  "b90550a32174c0b0": "Nenhuma thread iniciada ainda.",
+  "325276a3fe4e9d12": "Pull requests vinculados",
+  "53780dd4725a8c1d": "Resultados recentes",
+  "3378b7f1f5f2d6ad": [
+    "#",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ·",
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "4cf273104947baa0": "Nenhum pull request vinculado ou resultado concluído ainda.",
   "ada603a773c08be1": ["Este bot agora roda em ", ["machine"]],
   "0c3f2c86715e8b7c": ["Manter ", ["name"], " neste computador?"],
   "d90790be1ab5da21": ["A mudança para ", ["machine"], " para aqui."],
@@ -10619,17 +10676,17 @@
   "6b837ae5c11a4055": ["Mensagem ", ["position"], " de ", ["total"], " na fila, não enviada"],
   "6c0182b471cc57c5": ["Iniciar um turno com esta mensagem (", ["shortcut"], ")"],
   "26b4f468ec940d81": ["Pular a compactação e enviar esta mensagem (", ["shortcut"], ")"],
-  "bba3fea528c14d4f": ["Mover este comando para o início da fila (", ["shortcut"], ")"],
   "a2ec16acb81847b5": ["Enviar para o turno atual (", ["shortcut"], ")"],
   "4c6daf4dc3fc84a8": "Iniciar um turno com esta mensagem",
   "181c55b9cc91f9b9": "Pular a compactação e enviar esta mensagem",
-  "145ee126152c5479": "Mover este comando para o início da fila",
   "e22cc8c6ea3fcab1": "Enviar para o turno atual",
+  "2dc9aa6d357cd5bd": "Remover mensagem da fila",
+  "bba3fea528c14d4f": ["Mover este comando para o início da fila (", ["shortcut"], ")"],
+  "145ee126152c5479": "Mover este comando para o início da fila",
   "916d94493a523a44": "Cancelar a edição da mensagem na fila",
   "a9c0add2f73225a3": ["Editar no editor de mensagens (", ["shortcut"], ")"],
   "36a859115a6595f4": "Editar no editor de mensagens",
   "d636ea8968d17cf4": "Editar mensagem na fila",
-  "2dc9aa6d357cd5bd": "Remover mensagem da fila",
   "c40dd083ef2241c1": "Mostrar menos",
   "a65ef296dab81f1b": [
     [
@@ -10641,14 +10698,22 @@
       }
     ]
   ],
-  "5d10a3131a8d5949": "Automação",
   "5582011065039481": "Agente",
+  "5d10a3131a8d5949": "Automação",
   "d506b798402041ab": "Enviar agora",
+  "49414ffb9aed57ab": "Remover da fila",
   "0a390286be34ef82": "Salvando",
   "aa48b4d278b7fae5": "Editando no editor de mensagens",
-  "49414ffb9aed57ab": "Remover da fila",
-  "de5c52c3f47ff209": "Enviado pelo T3 Code",
+  "ba841e0c2a805986": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " reportou"
+  ],
+  "3c6c746fd9d96b14": "Na fila",
   "ded43a280aed9f20": "Abrir thread",
+  "de5c52c3f47ff209": "Enviado pelo T3 Code",
   "7635dd64bbbe10ec": "Abrir automação",
   "a5f0bcfda41e0b8c": "Retomar leitura",
   "945aec5c9eb93728": "Pausar a leitura",
@@ -11045,7 +11110,6 @@
   "de15a761c845d969": "Resultado anterior",
   "0a64b8e3c2f85eed": "Próximo resultado",
   "a5c773ea160bd33a": "Fechar a localização",
-  "4a4f474fd09e90fd": ["Movendo para ", ["machine"]],
   "735861fe5a3126ac": ["Continua em ", ["machine"]],
   "54636ba8f7b5d514": "Esta conversa foi movida para cá por um vínculo limitado",
   "e12d120334726a46": [
@@ -11219,9 +11283,23 @@
   "cf13d3cec58613fb": "Nenhum projeto",
   "7ac4455553fe632a": "Continuar",
   "dbdefddd97dbdbac": "Mover thread",
+  "02c6300fb3903555": "Thread iniciada",
+  "8ecb601325fea12b": ["Abrir ", ["title"]],
   "2eb5dc55455e0d27": "(resposta vazia)",
   "afe99176d9110617": "Criar fork a partir desta resposta",
   "11fc20f20336b19a": "Responder a esta resposta",
+  "660458216ed7ae3a": [
+    "Iniciada",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
   "f6958f38dc87c712": "Criar fork a partir desta resposta",
   "72f8e14b1246d224": "Responder a esta resposta",
   "b4d65967585aebbc": ["Ir para a mensagem: ", ["text"]],
@@ -11289,7 +11367,6 @@
   "1879b8ed43369156": "Limite de uso atingido.",
   "f6d3932712b66fe8": [["label"], ", falha na chamada de ferramenta"],
   "e294915783acc627": "Falha na chamada de ferramenta",
-  "8ecb601325fea12b": ["Abrir ", ["title"]],
   "bbe34284050132a0": "Abrir a thread criada",
   "8fb2556815ae2a75": "Abrir a thread do subagente",
   "d75cf9ecf4f0be12": [
@@ -15710,10 +15787,6 @@
     ["providerName"],
     "."
   ],
-  "c25af012d8b60677": "Aberto",
-  "5fff69737b24d87d": "Rascunho",
-  "bcdbd67c1aa33eca": "Fechado",
-  "a47b852425d1385a": "Mesclado",
   "1b604ba15b1939c0": "Abrir no host",
   "90affb45e8855742": ["Abrir no ", ["host"]],
   "3e8600bbd366d3b6": "Copiar link",
@@ -15764,16 +15837,6 @@
       {
         "one": [["count"], " aguardando ação"],
         "other": [["count"], " aguardando ação"]
-      }
-    ]
-  ],
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " em execução"],
-        "other": [["count"], " em execução"]
       }
     ]
   ],

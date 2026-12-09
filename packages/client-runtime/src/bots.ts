@@ -13,7 +13,9 @@ import {
   type BotUpdateInput,
   type EnvironmentId,
   type ModelSelection,
+  type RunId,
   type ScheduledTask,
+  type ThreadId,
   botGroupIdFromThreadTags,
   botIdFromThreadTags,
   botMemoryMaintenanceTaskKind,
@@ -450,6 +452,71 @@ export function isBotMoveBusyRefusal(error: unknown): boolean {
     (error as { readonly _tag?: unknown })._tag === "BotMoveError" &&
     (error as { readonly reason?: unknown }).reason === "busy"
   );
+}
+
+export interface DispatchedThreadTask {
+  readonly targetThreadId: ThreadId;
+  readonly fallbackTitle: string | null;
+}
+
+export type DispatchedThreadLiveStatus = "running" | "needs_attention" | "failed" | "idle";
+
+export function resolveDispatchedThreadLiveStatus(
+  shell: Pick<
+    EnvironmentThreadShell,
+    | "hasPendingApprovals"
+    | "hasPendingUserInput"
+    | "pendingSubagentRequest"
+    | "pendingGuestMessageCount"
+    | "runtime"
+    | "remoteWorking"
+  > | null,
+): DispatchedThreadLiveStatus {
+  if (shell === null) return "idle";
+  if (
+    shell.hasPendingApprovals ||
+    shell.hasPendingUserInput ||
+    (shell.pendingSubagentRequest !== undefined && shell.pendingSubagentRequest !== null) ||
+    (shell.pendingGuestMessageCount ?? 0) > 0
+  ) {
+    return "needs_attention";
+  }
+  if (shell.runtime?.status === "failed") {
+    return "failed";
+  }
+  if (threadRuntimeIsActive(shell.runtime) || shell.remoteWorking === true) {
+    return "running";
+  }
+  return "idle";
+}
+
+export function collectDispatchedThreadsByRun(
+  items: ReadonlyArray<{
+    readonly item: {
+      readonly type: string;
+      readonly runId?: RunId | null;
+      readonly targetThreadId?: ThreadId;
+      readonly title?: string | null;
+    };
+  }>,
+): ReadonlyMap<RunId, ReadonlyArray<DispatchedThreadTask>> {
+  const byRun = new Map<RunId, Array<DispatchedThreadTask>>();
+  const seenByRun = new Map<RunId, Set<ThreadId>>();
+  for (const entry of items) {
+    const { item } = entry;
+    if (item.type !== "thread_created" || !item.runId || !item.targetThreadId) continue;
+    let seen = seenByRun.get(item.runId);
+    if (seen === undefined) {
+      seen = new Set();
+      seenByRun.set(item.runId, seen);
+    }
+    if (seen.has(item.targetThreadId)) continue;
+    seen.add(item.targetThreadId);
+    const list = byRun.get(item.runId) ?? [];
+    list.push({ targetThreadId: item.targetThreadId, fallbackTitle: item.title ?? null });
+    byRun.set(item.runId, list);
+  }
+  return byRun;
 }
 
 export interface BotMemoryMaintenance {

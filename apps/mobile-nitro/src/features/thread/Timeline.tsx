@@ -17,6 +17,13 @@ import {
   subagentThreadTarget,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import {
+  resolveDispatchedThreadLiveStatus,
+  type DispatchedThreadTask,
+} from "@t3tools/client-runtime/bots";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  incomingAgentReportSummary,
+  isIncomingAgentReport,
   resolveUserMessageFileCards,
   resolveUserMessagePresentation,
 } from "@t3tools/client-runtime/user-message";
@@ -145,6 +152,7 @@ export interface TimelineRow {
   /** Expanded work rows among this entry's activities, joined, so a toggle redraws the cell. */
   readonly expandedRowIds: ReadonlyArray<string>;
   readonly showAssistantMeta: boolean;
+  readonly dispatchedThreads?: ReadonlyArray<DispatchedThreadTask>;
   readonly compactionActive: boolean;
   readonly foldLoadFailed?: boolean;
   readonly worktreeSetupFold?: WorktreeSetupCardProps | null;
@@ -258,6 +266,46 @@ const FLEX_SHRINK = { flexShrink: 1 } as const;
 const ICON_SLOT = { width: 20 } as const;
 const ICON_SLOT_TOP = { width: 20, paddingTop: 3 } as const;
 const CHEVRON_SLOT = { width: 16, alignItems: "center" } as const;
+const INCOMING_REPORT_OUTER = {
+  paddingLeft: 16,
+  paddingRight: 16,
+  paddingTop: 10,
+  paddingBottom: 4,
+  alignItems: "flex-start",
+  gap: 6,
+} as const;
+const INCOMING_REPORT_PILL = {
+  flexDirection: "row",
+  alignItems: "center",
+  gap: 6,
+  paddingLeft: 10,
+  paddingRight: 10,
+  paddingTop: 6,
+  paddingBottom: 6,
+  borderWidth: 1,
+} as const;
+const INCOMING_REPORT_QUOTE_ROW = {
+  flexDirection: "row",
+  alignSelf: "stretch",
+  marginLeft: 6,
+  gap: 10,
+} as const;
+const INCOMING_REPORT_BAR = { width: 2 } as const;
+const INCOMING_REPORT_BODY = { flex: 1, gap: 6 } as const;
+const INCOMING_REPORT_META = {
+  flexDirection: "row",
+  alignItems: "center",
+  gap: 8,
+} as const;
+const DISPATCHED_TASKS_LIST = { gap: 4, paddingTop: 2 } as const;
+const DISPATCHED_TASK_ROW = {
+  flexDirection: "row",
+  alignItems: "center",
+  gap: 6,
+  paddingTop: 2,
+  paddingBottom: 2,
+} as const;
+const DISPATCHED_TASK_DOT = { width: 6, height: 6 } as const;
 const USER_OUTER_LAYOUT = {
   paddingLeft: 56,
   paddingRight: 16,
@@ -582,11 +630,193 @@ const UserMessage = memo(function UserMessage(props: {
   );
 });
 
+const NO_THREAD_SHELL = Atom.make<null>(null);
+
+const IncomingAgentReport = memo(function IncomingAgentReport(props: {
+  readonly entry: Extract<ThreadFeedEntry, { type: "message" }>;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const { threadRef } = useActions();
+  const openAgentThread = useOpenAgentThread();
+  const { message } = props.entry;
+  const [expanded, setExpanded] = useState(false);
+  const senderRef =
+    message.linkedSender ??
+    (message.senderThreadId !== undefined
+      ? scopeThreadRef(threadRef.environmentId, message.senderThreadId)
+      : null);
+  const senderShell = useAtomValue(
+    senderRef !== null ? environmentThreadShells.quietThreadShellAtom(senderRef) : NO_THREAD_SHELL,
+  );
+  const senderLabel =
+    senderShell?.title.trim() || message.linkedSender?.title.trim() || m(msg("Agent"));
+  const presentation = resolveUserMessagePresentation(message);
+  const withoutRefs = replaceComposerContextReferences(
+    presentation.text,
+    (reference) => reference.label || reference.kind,
+  );
+  const shown = assistantCitationsToPlainText(withoutRefs).trim();
+  const summary = incomingAgentReportSummary(presentation.text);
+  const canOpenSender = senderRef !== null && message.linkedSender === undefined;
+  const attachments = message.attachments ?? [];
+  const embedWidth = useTimelineEmbedWidth();
+  const views = useState(() => new Map<string, NativeView>())[0];
+
+  return (
+    <View layout={INCOMING_REPORT_OUTER}>
+      <Pressable
+        onPress={() => setExpanded((value) => !value)}
+        layout={INCOMING_REPORT_PILL}
+        style={{ background: theme.subtle, cornerRadius: 999, borderColor: theme.border }}
+      >
+        <Text fontSize={12} color={theme.muted} iosRenderer="label">
+          ↵
+        </Text>
+        <Text
+          fontSize={12}
+          fontWeight="medium"
+          color={theme.foreground}
+          numberOfLines={1}
+          iosRenderer="label"
+        >
+          {m(msg`${{ label: senderLabel }} reported`)}
+        </Text>
+        {summary ? (
+          <>
+            <Text fontSize={12} color={theme.muted} iosRenderer="label">
+              ·
+            </Text>
+            <Text
+              fontSize={12}
+              color={theme.secondary}
+              numberOfLines={1}
+              iosRenderer="label"
+              layout={FLEX_SHRINK}
+            >
+              {summary}
+            </Text>
+          </>
+        ) : null}
+        <Chevron expanded={expanded} collapsed="right" size={10} />
+      </Pressable>
+      {expanded ? (
+        <View layout={INCOMING_REPORT_QUOTE_ROW}>
+          <View
+            layout={INCOMING_REPORT_BAR}
+            style={{ background: theme.border, cornerRadius: 1 }}
+          />
+          <View layout={INCOMING_REPORT_BODY}>
+            {attachments.map((attachment) =>
+              isImageAttachment(attachment) ? (
+                <AttachmentImage
+                  key={attachment.id}
+                  threadRef={threadRef}
+                  attachment={attachment}
+                  gallery={attachments.filter(isImageAttachment)}
+                  views={views}
+                  fitWidth={Math.max(0, embedWidth - 18)}
+                  cornerRadius={12}
+                  background={theme.subtle}
+                />
+              ) : (
+                <AttachmentFileCard
+                  key={attachment.id}
+                  threadRef={threadRef}
+                  attachment={attachment}
+                  maxWidth={Math.max(0, embedWidth - 18)}
+                />
+              ),
+            )}
+            {shown.length > 0 ? <MessageMarkdown threadRef={threadRef} text={shown} /> : null}
+            <View layout={INCOMING_REPORT_META}>
+              {canOpenSender && senderRef ? (
+                <Pressable
+                  onPress={() => openAgentThread(senderRef, senderLabel)}
+                  layout={{ flexDirection: "row", alignItems: "center", gap: 3 }}
+                >
+                  <Text
+                    fontSize={12}
+                    fontWeight="medium"
+                    color={theme.secondary}
+                    iosRenderer="label"
+                  >
+                    {m(msg("Open thread"))}
+                  </Text>
+                  <Icon name="chevron.right" size={10} color={theme.iconSubtle} />
+                </Pressable>
+              ) : null}
+              <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+                {formatMessageTime(message.createdAt)}
+              </Text>
+              {shown.length > 0 ? <CopyButton text={shown} /> : null}
+            </View>
+          </View>
+        </View>
+      ) : null}
+    </View>
+  );
+});
+
+const BotStartedTaskRow = memo(function BotStartedTaskRow(props: {
+  readonly task: DispatchedThreadTask;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const { threadRef } = useActions();
+  const openAgentThread = useOpenAgentThread();
+  const target = scopeThreadRef(threadRef.environmentId, props.task.targetThreadId);
+  const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(target));
+  const status = resolveDispatchedThreadLiveStatus(shell);
+  const title =
+    shell?.title.trim() || props.task.fallbackTitle?.trim() || m(msg("Dispatched thread"));
+  const statusLabel =
+    status === "running"
+      ? m(msg({ context: "live status of a dispatched thread" })`Running`)
+      : status === "needs_attention"
+        ? m(msg({ context: "live status of a dispatched thread" })`Waiting for confirmation`)
+        : status === "failed"
+          ? m(msg({ context: "live status of a dispatched thread" })`Failed`)
+          : m(msg({ context: "live status of a dispatched thread" })`Idle`);
+  const statusColor =
+    status === "needs_attention" ? theme.warning : status === "failed" ? theme.danger : theme.muted;
+  const dotColor =
+    status === "needs_attention" ? theme.warning : status === "failed" ? theme.danger : null;
+
+  return (
+    <Pressable onPress={() => openAgentThread(target, title)} layout={DISPATCHED_TASK_ROW}>
+      <Text fontSize={12} color={theme.muted} iosRenderer="label">
+        ↳
+      </Text>
+      <Text
+        fontSize={12}
+        color={theme.secondary}
+        numberOfLines={1}
+        iosRenderer="label"
+        layout={FLEX_SHRINK}
+      >
+        {m(msg`Dispatched ${{ title }}`)}
+      </Text>
+      <Icon name="chevron.right" size={10} color={theme.iconSubtle} />
+      <Text fontSize={12} color={theme.muted} iosRenderer="label">
+        ·
+      </Text>
+      {dotColor ? (
+        <View layout={DISPATCHED_TASK_DOT} style={{ background: dotColor, cornerRadius: 3 }} />
+      ) : null}
+      <Text fontSize={12} color={statusColor} iosRenderer="label">
+        {statusLabel}
+      </Text>
+    </Pressable>
+  );
+});
+
 const noStreamingText = Atom.make<string | null>(null);
 
 const AssistantMessage = memo(function AssistantMessage(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "message" }>;
   readonly showMeta: boolean;
+  readonly dispatchedThreads?: ReadonlyArray<DispatchedThreadTask>;
 }) {
   const theme = useTheme();
   const { threadRef, canQuote, onQuote } = useActions();
@@ -629,6 +859,13 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           />
         ),
       )}
+      {props.showMeta && props.dispatchedThreads && props.dispatchedThreads.length > 0 ? (
+        <View layout={DISPATCHED_TASKS_LIST}>
+          {props.dispatchedThreads.map((task) => (
+            <BotStartedTaskRow key={task.targetThreadId} task={task} />
+          ))}
+        </View>
+      ) : null}
       {props.showMeta ? (
         <View layout={ASSISTANT_META_LAYOUT}>
           <CopyButton text={message.text} size={30} />
@@ -1530,9 +1767,19 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
   switch (entry.type) {
     case "message":
       return entry.message.role === "user" ? (
-        <UserMessage entry={entry} />
+        isIncomingAgentReport(entry.message) ? (
+          <IncomingAgentReport entry={entry} />
+        ) : (
+          <UserMessage entry={entry} />
+        )
       ) : (
-        <AssistantMessage entry={entry} showMeta={props.row.showAssistantMeta} />
+        <AssistantMessage
+          entry={entry}
+          showMeta={props.row.showAssistantMeta}
+          {...(props.row.dispatchedThreads
+            ? { dispatchedThreads: props.row.dispatchedThreads }
+            : {})}
+        />
       );
     case "run-fold":
       return (

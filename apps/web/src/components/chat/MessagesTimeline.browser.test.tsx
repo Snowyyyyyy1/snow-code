@@ -1302,6 +1302,8 @@ describe("MessagesTimeline agent messages", () => {
     const row = screen.button(/^Agent/);
     expect(row.textContent).toContain("Review finished");
     expect(row.getAttribute("aria-expanded")).toBe("false");
+    expect(row.closest("[data-user-message-bubble]")).toBeNull();
+    expect(row.closest("[data-incoming-agent-report]")?.className).toContain("items-start");
     expect(screen.text()).not.toContain("drops the index");
     expect(screen.buttons("Open thread")).toHaveLength(0);
 

@@ -10,7 +10,11 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
+import {
+  incomingAgentReportSummary,
+  isIncomingAgentReport,
+  resolveUserMessagePresentation,
+} from "@t3tools/client-runtime/user-message";
 import type { ChatAttachment, EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { Image } from "expo-image";
@@ -100,13 +104,27 @@ function QueuedRunSender(props: {
         }
       : attribution === "agent"
         ? {
-            icon: "bubble.left.and.bubble.right" as const,
-            label: senderShell?.title.trim() || linkedSender?.title.trim() || gt`Agent`,
+            icon: null,
+            label: gt`${{ label: senderShell?.title.trim() || linkedSender?.title.trim() || gt`Agent` }} reported`,
+            isIncomingReport: true,
           }
         : attribution === "t3code"
-          ? { icon: null, label: gt`Sent by T3 Code` }
+          ? { icon: null, label: gt`Sent by T3 Code`, isIncomingReport: false }
           : null;
   if (sender === null) return null;
+  if ("isIncomingReport" in sender && sender.isIncomingReport) {
+    return (
+      <View className="self-start flex-row items-center gap-1 rounded-full border border-border bg-subtle px-2 py-0.5">
+        <Text className="text-2xs text-foreground-muted">↵</Text>
+        <Text
+          numberOfLines={1}
+          className="min-w-0 shrink font-t3-medium text-2xs text-foreground-secondary"
+        >
+          {sender.label}
+        </Text>
+      </View>
+    );
+  }
   return (
     <View className="flex-row items-center gap-1">
       {sender.icon ? (
@@ -155,6 +173,9 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   });
   const [resuming, setResuming] = useState(false);
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
+  const [expandedReportRunIds, setExpandedReportRunIds] = useState<ReadonlySet<RunId>>(
+    () => new Set(),
+  );
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
   const busyRef = useRef(false);
   const queuedRuns = workflow?.queuedRuns ?? [];
@@ -282,6 +303,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
         </Text>
       ) : null}
       {queuedRuns.map(({ run, text, attachments, context, message }, index) => {
+        const incomingReport = message !== undefined && isIncomingAgentReport(message);
         const controls = resolveThreadQueueRowControls({
           busy: busyRunId !== null,
           canPromoteToSteer:
@@ -292,11 +314,22 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           canSendNow: !workspaceMissing && workflow?.canSendNow === true,
           editBlocked: editBlockedReason !== null,
           isEditing: editing?.runId === run.id,
-          isGuestMessage: context?.guest !== undefined,
+          isGuestMessage: context?.guest !== undefined || incomingReport,
           text,
         });
-        const title =
-          controls.displayText || (attachments.length > 0 ? gt`Attachments` : gt`Queued message`);
+        const title = incomingReport
+          ? incomingAgentReportSummary(text) || gt`Queued report`
+          : controls.displayText || (attachments.length > 0 ? gt`Attachments` : gt`Queued message`);
+        const reportExpanded = incomingReport && expandedReportRunIds.has(run.id);
+        const toggleReportExpanded = () => {
+          void Haptics.selectionAsync();
+          setExpandedReportRunIds((current) => {
+            const next = new Set(current);
+            if (next.has(run.id)) next.delete(run.id);
+            else next.add(run.id);
+            return next;
+          });
+        };
         return (
           <View key={run.id} className="flex-row items-center border-b border-border bg-sheet">
             <QueueRowSwipeable
@@ -340,12 +373,19 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                     accessibilityRole="button"
                     accessibilityLabel={title}
                     accessibilityHint={
-                      controls.canEdit
-                        ? gt`Opens this message in the composer for editing`
-                        : (editBlockedReason ?? undefined)
+                      incomingReport
+                        ? reportExpanded
+                          ? gt`Double tap to hide the message.`
+                          : gt`Double tap to show the message.`
+                        : controls.canEdit
+                          ? gt`Opens this message in the composer for editing`
+                          : (editBlockedReason ?? undefined)
                     }
-                    disabled={!controls.canEdit}
-                    onPress={() => void act(run.id, "edit")}
+                    accessibilityState={incomingReport ? { expanded: reportExpanded } : undefined}
+                    disabled={!incomingReport && !controls.canEdit}
+                    onPress={() =>
+                      incomingReport ? toggleReportExpanded() : void act(run.id, "edit")
+                    }
                     className="min-h-14 flex-row items-center gap-2.5 py-2.5 active:opacity-70"
                   >
                     <QueueAttachmentThumbnails
@@ -353,25 +393,33 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                       attachments={attachments}
                       onPressPreview={setPreviewFile}
                     />
-                    <View className="min-w-0 flex-1 gap-0.5">
+                    <View className="min-w-0 flex-1 gap-1">
                       {message ? (
                         <QueuedRunSender environmentId={target.environmentId} message={message} />
                       ) : null}
-                      <Text
-                        className={
-                          controls.isEditing
-                            ? "text-sm text-foreground-muted"
-                            : "text-sm text-foreground"
-                        }
-                        numberOfLines={1}
-                      >
-                        {context?.guest === undefined ? null : (
-                          <Text className="font-t3-medium text-adaptive-fuchsia-600-300">
-                            {`${context.guest.name}  `}
+                      {incomingReport && reportExpanded ? (
+                        <View className="ml-1 border-l-2 border-border pl-2.5">
+                          <Text className="text-xs text-foreground-secondary">
+                            {controls.displayText || title}
                           </Text>
-                        )}
-                        {title}
-                      </Text>
+                        </View>
+                      ) : (
+                        <Text
+                          className={
+                            controls.isEditing || incomingReport
+                              ? "text-sm text-foreground-muted"
+                              : "text-sm text-foreground"
+                          }
+                          numberOfLines={1}
+                        >
+                          {context?.guest === undefined ? null : (
+                            <Text className="font-t3-medium text-adaptive-fuchsia-600-300">
+                              {`${context.guest.name}  `}
+                            </Text>
+                          )}
+                          {title}
+                        </Text>
+                      )}
                     </View>
                     {controls.isEditing ? (
                       <Text className="shrink-0 text-2xs uppercase tracking-wide text-primary">

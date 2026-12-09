@@ -27,6 +27,7 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
 import * as BotStore from "../../../bots/BotStore.ts";
+import { BOT_MAIN_THREAD_LAUNCH_CAP } from "../../../bots/botWork.ts";
 import * as DocumentText from "../../../provider/DocumentText.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
@@ -527,8 +528,9 @@ it.effect(
 );
 
 it.effect.each([
-  { running: 3, refused: false },
-  { running: 4, refused: true },
+  { running: 16, refused: false },
+  { running: BOT_MAIN_THREAD_LAUNCH_CAP - 1, refused: false },
+  { running: BOT_MAIN_THREAD_LAUNCH_CAP, refused: true },
 ])("a bot main thread stops launching at $running running opened threads", ({ running, refused }) =>
   Effect.gen(function* () {
     const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
@@ -567,7 +569,9 @@ it.effect.each([
     if (refused) {
       expect(result.at(-1)?.result).toMatchObject({
         code: "invalid_request",
-        message: expect.stringContaining("4 opened threads running work"),
+        message: expect.stringContaining(
+          `${BOT_MAIN_THREAD_LAUNCH_CAP} opened threads running work`,
+        ),
       });
     }
     expect(launched).toHaveLength(refused ? 0 : 1);

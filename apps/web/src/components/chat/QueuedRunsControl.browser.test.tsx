@@ -1,6 +1,7 @@
 import { RegistryContext } from "@effect/atom-react";
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
 import { RunId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult, type Atom, AtomRegistry } from "effect/reactivity";
 import { createRef, Profiler, type ComponentProps } from "react";
@@ -220,4 +221,40 @@ it("shows a queued code fragment with its first line's indentation", async () =>
   const bubble = page.getByText("retries: 3", { exact: false });
   await expect.element(bubble).toBeVisible();
   expect(bubble.element().textContent).toBe(fragment);
+});
+
+it("renders queued incoming agent reports as left-aligned lightweight capsules", async () => {
+  setup();
+  const reportText = "Build passed\n\nAll 42 checks are green.";
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: true,
+    queuedRuns: [
+      {
+        run: { id: RunId.make("run:agent-report"), userMessageId: "message:agent-report" },
+        text: reportText,
+        attachments: [],
+        stopBlocksPromotion: false,
+        message: {
+          id: "message:agent-report",
+          role: "user",
+          text: reportText,
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: "thread:child-worker",
+          createdAt: DateTime.makeUnsafe("2026-12-08T10:00:00.000Z"),
+        },
+      },
+    ],
+  };
+  await using screen = await renderQueue();
+
+  const reportRoot = screen.container.querySelector("[data-queued-incoming-report]");
+  expect(reportRoot).not.toBeNull();
+  expect(reportRoot?.closest("li")?.className).toContain("items-start");
+  const toggle = page.getByRole("button", { name: /Release lead reported/ });
+  await expect.element(toggle).toBeVisible();
+  await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+  await toggle.click();
+  await expect.element(page.getByText("All 42 checks are green.", { exact: false })).toBeVisible();
 });

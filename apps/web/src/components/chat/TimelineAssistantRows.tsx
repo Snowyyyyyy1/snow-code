@@ -6,21 +6,27 @@ import {
   readAloudHighlightRoot,
 } from "../../speech/readAloudHighlight";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
-import { MessageId, type TurnItemId } from "@t3tools/contracts";
+import { MessageId, type EnvironmentId, type ThreadId, type TurnItemId } from "@t3tools/contracts";
+import { resolveDispatchedThreadLiveStatus } from "@t3tools/client-runtime/bots";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import { agentWorkingDirectories } from "@t3tools/client-runtime/workspace-basename-lookup";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { use, useState } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
-import { GitForkIcon, ReplyIcon } from "lucide-react";
+import { ChevronRightIcon, CornerDownRightIcon, GitForkIcon, ReplyIcon } from "lucide-react";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
 import { Button } from "../ui/button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
-import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
+import {
+  readResponseSubagents,
+  useAssistantMessageText,
+  useQuietThreadShell,
+} from "../../state/entities";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { AssistantCitationSource } from "./AssistantCitationSource";
 import { AssistantReplyTargetQuote } from "./AssistantCitationChip";
@@ -32,6 +38,78 @@ import { useV2ItemSupport } from "../../state/v2ItemSupport";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
+export function BotStartedTaskRow({
+  environmentId,
+  targetThreadId,
+  fallbackTitle,
+  onOpenThread,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly targetThreadId: ThreadId;
+  readonly fallbackTitle?: string | null;
+  readonly onOpenThread: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
+}) {
+  const gt = useGT();
+  const shell = useQuietThreadShell(scopeThreadRef(environmentId, targetThreadId));
+  const status = resolveDispatchedThreadLiveStatus(shell);
+  const title = shell?.title.trim() || fallbackTitle?.trim() || gt`Dispatched thread`;
+  const statusLabel =
+    status === "running"
+      ? gt({ context: "live status of a dispatched thread" })`Running`
+      : status === "needs_attention"
+        ? gt({ context: "live status of a dispatched thread" })`Waiting for confirmation`
+        : status === "failed"
+          ? gt({ context: "live status of a dispatched thread" })`Failed`
+          : gt({ context: "live status of a dispatched thread" })`Idle`;
+  const statusDotClass =
+    status === "needs_attention" ? "bg-warning" : status === "failed" ? "bg-destructive" : null;
+
+  return (
+    <div
+      className="px-1 py-0.5"
+      data-v2-item-type="thread_created"
+      data-dispatched-thread-status={status}
+    >
+      <button
+        type="button"
+        onClick={() => onOpenThread(targetThreadId, environmentId)}
+        aria-label={gt`Open ${{ title }}`}
+        className="group/dispatched inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        <CornerDownRightIcon aria-hidden="true" className="size-3.5 shrink-0 opacity-70" />
+        <span className="min-w-0 truncate">
+          <T>
+            Dispatched{" "}
+            <span className="font-medium text-foreground/90">
+              <Var>{title}</Var>
+            </span>
+          </T>
+        </span>
+        <ChevronRightIcon aria-hidden="true" className="size-3 shrink-0 opacity-65" />
+        <span aria-hidden="true" className="shrink-0 opacity-55">
+          ·
+        </span>
+        <span
+          className={cn(
+            "inline-flex shrink-0 items-center gap-1.5",
+            status === "needs_attention" && "text-warning",
+            status === "failed" && "text-destructive",
+          )}
+        >
+          {statusDotClass ? (
+            <span
+              aria-hidden="true"
+              data-dispatched-status-dot={status}
+              className={cn("size-1.5 rounded-full", statusDotClass)}
+            />
+          ) : null}
+          <span>{statusLabel}</span>
+        </span>
+      </button>
+    </div>
+  );
+}
 
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
