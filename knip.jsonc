@@ -181,6 +181,9 @@
       // These workspace packages are private to this monorepo.
       "includeEntryExports": true,
     },
+    "packages/bot-character": {
+      "entry": ["preview/page.ts", "preview/noOldEngine.ts"],
+    },
     "packages/effect-acp": {
       "includeEntryExports": true,
       "entry": ["test/fixtures/*.ts"],

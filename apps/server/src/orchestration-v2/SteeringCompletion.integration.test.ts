@@ -2315,18 +2315,23 @@ it.effect("delivers agent messages queued behind /compact before a later one ste
       assert.lengthOf(queued, 2);
       assert.deepEqual(steered, []);
 
-      const alphaRunning = yield* nextRunning();
+      const batchRunning = yield* nextRunning();
       yield* finishTurn(1);
-      yield* Fiber.join(alphaRunning);
+      yield* Fiber.join(batchRunning);
       yield* lock;
+      assert.lengthOf(started, 3);
       assert.deepEqual(
-        started.map((turn) => turn.message.text.split("\n").at(-1)),
-        ["first", "/compact", "ALPHA"],
+        started.slice(0, 2).map((turn) => turn.message.text),
+        ["first", "/compact"],
+      );
+      assert.deepEqual(
+        started[2]!.message.text.split("\n").filter((text) => text === "ALPHA" || text === "BRAVO"),
+        ["ALPHA", "BRAVO"],
       );
 
       yield* sendFromAgent("CHARLIE");
-      const delivered = [...steered, ...started.slice(3).map((turn) => turn.message.text)]
-        .map((text) => text.split("\n").at(-1))
+      const delivered = [...started.slice(2).map((turn) => turn.message.text), ...steered]
+        .flatMap((text) => text.split("\n"))
         .filter((text) => text === "BRAVO" || text === "CHARLIE");
       // Whatever reaches the agent so far does so in send order: CHARLIE never before BRAVO.
       assert.deepEqual(delivered, ["BRAVO", "CHARLIE"].slice(0, delivered.length));

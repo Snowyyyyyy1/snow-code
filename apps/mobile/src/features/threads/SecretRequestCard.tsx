@@ -124,15 +124,15 @@ function PendingSecretRequestForm(props: {
     if (handoff && reply.type === "reference") return;
     let input;
     try {
-      input = handoff
-        ? await secretInputHandoffAnswerInput(
-            item,
-            reply as
-              | { type: "decline" }
-              | { type: "save"; values: Readonly<Record<string, string>> },
-            mobileE2eeAead,
-          )
-        : secretRequestAnswerInput(item, reply);
+      if (handoff) {
+        input = await secretInputHandoffAnswerInput(
+          item,
+          reply as { type: "decline" } | { type: "save"; values: Readonly<Record<string, string>> },
+          mobileE2eeAead,
+        );
+      } else {
+        input = secretRequestAnswerInput(item, reply);
+      }
     } catch {
       // The device could not seal the answer; nothing was sent.
       setError(secretRequestFailureMessage(null, m));

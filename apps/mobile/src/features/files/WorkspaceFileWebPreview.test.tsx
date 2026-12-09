@@ -36,6 +36,9 @@ vi.mock("../../components/ui/useBarInset", () => ({ useContentTopInset: () => 0 
 vi.mock("../../lib/backHandler", () => ({ useHardwareBack: () => {} }));
 vi.mock("../../lib/attachmentDownload", () => ({ downloadAttachmentForPreview: vi.fn() }));
 vi.mock("./FilePreviewFeedback", () => ({ FilePreviewLoading: () => null }));
+vi.mock("../../state/assets", () => ({
+  useResolvedE2eeAssetUri: (uri: string | null) => ({ uri, loading: false }),
+}));
 
 import { WorkspaceFileWebPreview } from "./WorkspaceFileWebPreview";
 

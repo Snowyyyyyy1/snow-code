@@ -235,19 +235,19 @@ private final class SVGNavigationDelegate: NSObject, WKNavigationDelegate {
     self.continuation = continuation
   }
 
-  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation?) {
     continuation?.resume()
     continuation = nil
   }
 
-  func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+  func webView(_ webView: WKWebView, didFail navigation: WKNavigation?, withError error: Error) {
     continuation?.resume(throwing: error)
     continuation = nil
   }
 
   func webView(
     _ webView: WKWebView,
-    didFailProvisionalNavigation navigation: WKNavigation!,
+    didFailProvisionalNavigation navigation: WKNavigation?,
     withError error: Error
   ) {
     continuation?.resume(throwing: error)
