@@ -32,6 +32,8 @@ import * as Schema from "effect/Schema";
 import { HttpServerRequest } from "effect/http";
 
 import { hostedAppUrlConfig } from "../cloud/publicConfig.ts";
+import { e2eeDeviceKeyIdFromRequestSource } from "../e2ee/e2eeHttpInterceptor.ts";
+import * as E2eeKeyStore from "../e2ee/E2eeKeyStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
@@ -266,6 +268,7 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const digester = yield* Digest.Digest;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const e2eeKeyStore = yield* Effect.serviceOption(E2eeKeyStore.E2eeKeyStore);
   const linksEnabled = serverSettings.getSettings.pipe(
     Effect.map((settings) => settings.linkedEnvironmentsEnabled),
     Effect.orElseSucceed(() => false),
@@ -585,6 +588,12 @@ const make = Effect.gen(function* () {
                 ),
           ),
         );
+      // A peer link signs in through its E2EE tunnel. Its device key stays unbound, and so
+      // pruned as an orphan, unless it is tied to the session it carries.
+      const deviceKeyId = e2eeDeviceKeyIdFromRequestSource(request.source);
+      if (deviceKeyId !== undefined && Option.isSome(e2eeKeyStore)) {
+        yield* e2eeKeyStore.value.bindSession(deviceKeyId, issued.sessionId);
+      }
       return {
         access_token: issued.token,
         token_type: "Bearer",

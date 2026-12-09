@@ -1,4 +1,8 @@
+// @effect-diagnostics nodeBuiltinImport:off - the E2EE case serves the routes from a real Node server behind the E2EE interceptor.
+import * as NodeHttp from "node:http";
+
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   AuthStandardClientScopes,
@@ -14,14 +18,26 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Etag from "effect/http/Etag";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as UrlParams from "effect/http/UrlParams";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { generatePairingSecret } from "@t3tools/shared/e2ee/handshake";
+import { toBase64Url } from "@t3tools/shared/e2ee/protocol";
 
 import * as CloudLink from "../cloud/CloudLink.ts";
+import { attachE2eeHttpInterceptor } from "../e2ee/e2eeHttpInterceptor.ts";
+import * as E2eeKeyStore from "../e2ee/E2eeKeyStore.ts";
+import * as PeerTransport from "../peer/PeerTransport.ts";
 import * as ServerConfig from "../config.ts";
 import { makeDpopKey } from "./dpop.testkit.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -93,6 +109,7 @@ const ORIGIN = "https://box.example.ts.net";
 const REDIRECT = "http://localhost/callback";
 const verifier = "a".repeat(43) + "-verifier-for-tests";
 const challenge = "DeB41nTVkPwpbbYecrnqtVq7VXLezustdHAK4SWt13c";
+const E2EE_ENVIRONMENT_ID = "env-mcp-oauth-e2ee-test";
 
 const at = (path: string, init?: RequestInit) =>
   new Request(`http://127.0.0.1${path}`, {
@@ -910,3 +927,98 @@ it("matches loopback redirects on everything but the port, and https redirects e
   expect(matches("https://bot.example/cb", "https://bot.example/cb?x=1")).toBe(false);
   expect(matches("https://bot.example/cb", "https://evil.example/cb")).toBe(false);
 });
+
+it.live("binds a peer link's E2EE device key to the session its sign-in issues", () =>
+  Effect.gen(function* () {
+    const bridge = E2eeKeyStore.createE2eeHttpBridge();
+    let auth: EnvironmentAuth.EnvironmentAuth["Service"] | undefined;
+    const services = yield* Layer.build(
+      HttpRouter.serve(
+        makeLayerRoutes((captured) => {
+          auth = captured;
+        }, notLinked),
+        { disableListenLog: true, disableLogger: true },
+      ).pipe(
+        Layer.provide(ServerSecretStore.layer.pipe(Layer.provide(layerConfig))),
+        Layer.provideMerge(
+          NodeHttpServer.layer(() => attachE2eeHttpInterceptor(NodeHttp.createServer(), bridge), {
+            host: "127.0.0.1",
+            port: 0,
+          }),
+        ),
+      ),
+    );
+    const keyStore = Context.get(services, E2eeKeyStore.E2eeKeyStore);
+    yield* E2eeKeyStore.bindHttpBridge(bridge, E2EE_ENVIRONMENT_ID).pipe(
+      Effect.provideService(E2eeKeyStore.E2eeKeyStore, keyStore),
+    );
+    const address = Context.get(services, HttpServer.HttpServer).address;
+    if (address._tag === "UnixPathAddress") return yield* Effect.die("expected TCP address");
+    const origin = `http://127.0.0.1:${address.port}`;
+
+    // A peer link's pairing code also names the E2EE pairing secret, as PeerLinks.link uses it.
+    const pairing = yield* auth!.issuePairingCredential();
+    const pairingSecret = generatePairingSecret();
+    yield* keyStore.storePairingSecret({
+      pairingToken: pairing.credential,
+      pairingSecret,
+      expiresAt: "2099-01-01T00:00:00.000Z",
+    });
+    const baseClient = yield* HttpClient.HttpClient;
+    const e2ee = yield* PeerTransport.performPeerE2eeHandshake(baseClient, origin, {
+      pairingToken: pairing.credential,
+      pairingSecret: toBase64Url(pairingSecret),
+      environmentId: E2EE_ENVIRONMENT_ID,
+    });
+    const client = yield* PeerTransport.httpClientFor(baseClient, origin, undefined, e2ee);
+    const post = (path: string, body: HttpBody.HttpBody) =>
+      client.execute(
+        HttpClientRequest.post(`${origin}${path}`).pipe(HttpClientRequest.setBody(body)),
+      );
+
+    const registered = yield* post(
+      "/oauth/mcp/register",
+      HttpBody.jsonUnsafe({
+        client_name: "Snow Code · peer",
+        redirect_uris: [REDIRECT],
+        software_id: MCP_PEER_LINK_SOFTWARE_ID,
+      }),
+    ).pipe(Effect.flatMap((response) => response.json));
+    const clientId = (registered as { client_id: string }).client_id;
+    const params = { ...authorizeParams(clientId, REDIRECT), resource: `${origin}/mcp` };
+    const decided = yield* post(
+      "/oauth/mcp/decision",
+      HttpBody.jsonUnsafe({
+        authorization: params,
+        decision: { _tag: "pairing-code", access: "auto", code: pairing.credential },
+      }),
+    ).pipe(Effect.flatMap((response) => response.json));
+    const code = new URL((decided as { redirectTo: string }).redirectTo).searchParams.get("code")!;
+    const token = yield* post(
+      "/oauth/mcp/token",
+      HttpBody.urlParams(
+        UrlParams.fromInput({
+          grant_type: "authorization_code",
+          code,
+          redirect_uri: REDIRECT,
+          client_id: clientId,
+          code_verifier: verifier,
+          resource: `${origin}/mcp`,
+        }),
+      ),
+    );
+    expect(token.status).toBe(200);
+
+    const [session] = (yield* auth!.listSessions()).filter(
+      (candidate) => candidate.subject === "mcp-client",
+    );
+    const record = yield* keyStore.getDeviceKeyRecord(e2ee.deviceKeyIdB64u);
+    expect(Option.getOrThrow(record).sessionId).toBe(session!.sessionId);
+    // Any later bind or handshake prunes unbound keys; this one is past its grace period too.
+    yield* keyStore.pruneOrphanDeviceKeys(-60_000);
+    expect(Option.isSome(yield* keyStore.getDeviceKey(e2ee.deviceKeyIdB64u))).toBe(true);
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer)),
+  ),
+);
