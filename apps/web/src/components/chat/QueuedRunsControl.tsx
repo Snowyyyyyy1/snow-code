@@ -36,6 +36,7 @@ import {
   ChevronRightIcon,
   Clock3Icon,
   CornerDownLeftIcon,
+  MessagesSquareIcon,
   PencilIcon,
   XIcon,
 } from "lucide-react";
@@ -698,6 +699,7 @@ function QueuedMessage(props: {
   readonly thumbnails: ReadonlyArray<ChatImageAttachment>;
   readonly isEditing: boolean;
   readonly timestampFormat: TimestampFormat;
+  readonly onOpenThread: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
   readonly children: ReactNode;
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
 }) {
@@ -705,10 +707,21 @@ function QueuedMessage(props: {
   const presentation = props.message ? resolveUserMessagePresentation(props.message) : null;
   const attribution = presentation?.attribution ?? null;
   const scheduledTaskId = presentation?.scheduledTaskId;
+  const senderThreadId = props.message?.senderThreadId;
+  const senderRef =
+    props.message?.linkedSender ??
+    (senderThreadId === undefined ? null : scopeThreadRef(props.environmentId, senderThreadId));
   const [expanded, setExpanded] = useState(false);
   const taskTitle = useScheduledTaskTitle(props.environmentId, scheduledTaskId);
+  const senderShell = useQuietThreadShell(attribution === "agent" ? senderRef : null);
+  const linkedSenderEnvironment = useEnvironment(
+    props.message?.linkedSender?.environmentId ?? null,
+  );
+  const senderTitle = senderShell?.title.trim() || props.message?.linkedSender?.title.trim();
   const summaryText =
-    attribution === "automation" ? assistantCitationsToPlainText(props.previewText).trim() : "";
+    attribution === "automation" || attribution === "agent"
+      ? assistantCitationsToPlainText(props.previewText).trim()
+      : "";
   const fold =
     attribution === "automation"
       ? {
@@ -717,7 +730,16 @@ function QueuedMessage(props: {
           fitLabel: true,
           summary: taskTitle ?? summaryText.split(/\r?\n/, 1)[0] ?? "",
         }
-      : null;
+      : attribution === "agent"
+        ? {
+            icon: MessagesSquareIcon,
+            label:
+              senderTitle ||
+              gt({ context: "fallback name of the agent that sent a message" })`Agent`,
+            fitLabel: !senderTitle,
+            summary: summaryText.split(/\r?\n/).find((line) => line.trim()) ?? "",
+          }
+        : null;
   const bodyVisible = fold === null || expanded;
 
   return (
@@ -796,6 +818,16 @@ function QueuedMessage(props: {
       <div className="flex items-center gap-0.5 pe-1 text-xs text-muted-foreground">
         {props.message ? (
           <span className="me-1 flex items-center gap-2 px-1 opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/queued:opacity-100">
+            {attribution === "agent" &&
+            senderRef &&
+            (props.message?.linkedSender === undefined || linkedSenderEnvironment !== null) ? (
+              <InlineButton
+                tone="muted"
+                onClick={() => props.onOpenThread(senderRef.threadId, senderRef.environmentId)}
+              >
+                <T>Open thread</T>
+              </InlineButton>
+            ) : null}
             {scheduledTaskId ? (
               <InlineButton
                 tone="muted"

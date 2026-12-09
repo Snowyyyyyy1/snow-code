@@ -667,11 +667,12 @@ const discoverPluginSkillRoots = Effect.fn("discoverPluginSkillRoots")(function*
       (record) =>
         Effect.gen(function* () {
           if (record.scope === "user" || record.scope === "managed") return true;
-          if (record.projectPath === undefined || workspace === undefined) return false;
+          const registryProjectPath = record.projectPath;
+          if (registryProjectPath === undefined || workspace === undefined) return false;
           // Registry paths are lexical; canonicalize both sides of every comparison.
           const projectPath = yield* fileSystem
-            .realPath(record.projectPath)
-            .pipe(Effect.orElseSucceed(() => path.resolve(record.projectPath)));
+            .realPath(registryProjectPath)
+            .pipe(Effect.orElseSucceed(() => path.resolve(registryProjectPath)));
           if (projectPath === workspace) return true;
           if (repositoryRoot === undefined) return false;
           if (!projectRepositoryRoots.has(projectPath)) {
@@ -687,12 +688,13 @@ const discoverPluginSkillRoots = Effect.fn("discoverPluginSkillRoots")(function*
     const seenInstalls = new Set<string>();
     for (let index = applicable.length - 1; index >= 0; index--) {
       const record = applicable[index]!;
+      const registryProjectPath = record.projectPath;
       const installKey =
-        record.projectPath === undefined
+        registryProjectPath === undefined
           ? `${record.scope}:${record.installPath}`
           : `${record.scope}:${yield* fileSystem
-              .realPath(record.projectPath)
-              .pipe(Effect.orElseSucceed(() => path.resolve(record.projectPath)))}`;
+              .realPath(registryProjectPath)
+              .pipe(Effect.orElseSucceed(() => path.resolve(registryProjectPath)))}`;
       if (seenInstalls.has(installKey)) applicable.splice(index, 1);
       seenInstalls.add(installKey);
     }

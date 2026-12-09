@@ -544,7 +544,10 @@ export function HtmlRenderDocument(props: {
             setLoaded(true);
             const frame = event.currentTarget;
             // A navigation can leave the frame element focused while keys still go to the old document.
-            if (props.onUnhandledEscape !== undefined && frame.ownerDocument.activeElement === frame) {
+            if (
+              props.onUnhandledEscape !== undefined &&
+              frame.ownerDocument.activeElement === frame
+            ) {
               frame.contentWindow?.focus();
             }
             // Covers a theme change that landed while the page was loading.
