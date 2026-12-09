@@ -1,0 +1,46 @@
+{
+  "name": "@t3tools/bot-character",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/character.ts",
+      "default": "./src/character.ts"
+    },
+    "./web": {
+      "types": "./src/web.ts",
+      "default": "./src/web.ts"
+    },
+    "./mobile": {
+      "types": "./src/mobile.ts",
+      "default": "./src/mobile.ts"
+    },
+    "./svg": {
+      "types": "./src/scene.ts",
+      "default": "./src/scene.ts"
+    },
+    "./catalog": {
+      "types": "./src/catalog.ts",
+      "default": "./src/catalog.ts"
+    },
+    "./glyphs": {
+      "types": "./src/glyphRegistry.ts",
+      "default": "./src/glyphRegistry.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "test": "vp test run",
+    "preview": "node preview/build.ts",
+    "capture": "node preview/capture.ts",
+    "compare": "node preview/compare.ts"
+  },
+  "devDependencies": {
+    "@t3tools/client-runtime": "workspace:*",
+    "@types/node": "catalog:",
+    "esbuild": "0.28.2",
+    "playwright": "1.64.1",
+    "vite-plus": "catalog:"
+  }
+}
