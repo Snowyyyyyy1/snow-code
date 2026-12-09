@@ -357,12 +357,27 @@ const connectionCode = (cause: unknown) =>
     .map((error) => (Predicate.hasProperty(error, "code") ? error.code : undefined))
     .find(Predicate.isString);
 
+const isPeerLinkError = Schema.is(PeerLinkError);
+
+/**
+ * The tunnel's refusal rides inside the typed HTTP client as the cause of a
+ * transport error, because `HttpApiClient` only accepts `HttpClientError`.
+ */
+const tunnelRefusalOf = (error: unknown): PeerLinkError | undefined =>
+  HttpClientError.isHttpClientError(error) &&
+  error.reason._tag === "TransportError" &&
+  isPeerLinkError(error.reason.cause)
+    ? error.reason.cause
+    : undefined;
+
 /** Why `origin` did not answer as Snow Code, short enough for a toast. Never echoes a body. */
 const probeFailure = (
   origin: string,
   error: HttpClientError.HttpClientError | Schema.SchemaError | Cause.TimeoutError,
   timeout: Duration.Duration,
 ) => {
+  const refused = tunnelRefusalOf(error);
+  if (refused !== undefined) return refused;
   const unreachable = (message: string) => new PeerLinkError({ reason: "unreachable", message });
   if (PeerTransport.isPinMismatch(error)) return PeerTransport.pinFailure(origin);
   const certificate = certificateErrorCode(error);
@@ -517,39 +532,45 @@ const make = Effect.gen(function* () {
    * reports the wrong thing ("answered in a shape this version does not
    * understand"). Refuse the link with the tunnel's reason instead.
    */
-  const refuseTunnelRefusals = (client: HttpClient.HttpClient): HttpClient.HttpClient =>
+  const refuseTunnelRefusals = (client: HttpClient.HttpClient) =>
     HttpClient.transform(client, (responseEffect) =>
       responseEffect.pipe(
-        Effect.flatMap((response) => {
-          if (response.status !== 401) return Effect.succeed(response);
-          return response.text.pipe(
-            Effect.flatMap((text) => {
-              let body: unknown;
-              try {
-                body = JSON.parse(text);
-              } catch {
-                body = undefined;
-              }
-              const refusal = PeerTransport.decodeTunnelRefusal(body);
-              return Option.isSome(refusal)
-                ? Effect.fail(
-                    new PeerLinkError({
-                      reason: "pairing_rejected",
-                      message: refusedLinkMessage(refusal),
-                    }),
-                  )
-                : Effect.succeed(
-                    HttpClientResponse.fromWeb(
-                      response.request,
-                      new Response(text, {
-                        status: response.status,
-                        headers: response.headers,
+        Effect.filterOrElse(
+          (response) => response.status !== 401,
+          (response) =>
+            response.text.pipe(
+              Effect.flatMap((text) => {
+                let body: unknown;
+                try {
+                  body = JSON.parse(text);
+                } catch {
+                  body = undefined;
+                }
+                const refusal = PeerTransport.decodeTunnelRefusal(body);
+                return Option.isSome(refusal)
+                  ? Effect.fail(
+                      new HttpClientError.HttpClientError({
+                        reason: new HttpClientError.TransportError({
+                          request: response.request,
+                          cause: new PeerLinkError({
+                            reason: "pairing_rejected",
+                            message: refusedLinkMessage(refusal),
+                          }),
+                        }),
                       }),
-                    ),
-                  );
-            }),
-          );
-        }),
+                    )
+                  : Effect.succeed(
+                      HttpClientResponse.fromWeb(
+                        response.request,
+                        new Response(text, {
+                          status: response.status,
+                          headers: response.headers,
+                        }),
+                      ),
+                    );
+              }),
+            ),
+        ),
       ),
     );
 
@@ -749,13 +770,14 @@ const make = Effect.gen(function* () {
             ),
           HttpClientError: (cause) =>
             Effect.fail(
-              PeerTransport.isPinMismatch(cause)
-                ? PeerTransport.pinFailure(origin)
-                : new PeerLinkError({
-                    reason: "unreachable",
-                    message: `${origin} stopped answering while linking.`,
-                    cause,
-                  }),
+              tunnelRefusalOf(cause) ??
+                (PeerTransport.isPinMismatch(cause)
+                  ? PeerTransport.pinFailure(origin)
+                  : new PeerLinkError({
+                      reason: "unreachable",
+                      message: `${origin} stopped answering while linking.`,
+                      cause,
+                    })),
             ),
         }),
       ),
@@ -1067,10 +1089,9 @@ const make = Effect.gen(function* () {
     e2ee: PeerTransport.PeerE2eeKey,
   ) =>
     probeLinkHealth(url, pin, e2ee).pipe(
-      Effect.catchTags({
-        PeerLinkError: (error) => Effect.succeed(Option.some(error.message)),
-      }),
-      Effect.catch(() => Effect.succeed(Option.none<string>())),
+      Effect.catch((error) =>
+        Effect.succeed(Option.fromNullishOr(tunnelRefusalOf(error)?.message)),
+      ),
       Effect.timeoutOption(LIST_PROBE_TIMEOUT),
       Effect.map(Option.getOrElse(() => Option.none<string>())),
     );
