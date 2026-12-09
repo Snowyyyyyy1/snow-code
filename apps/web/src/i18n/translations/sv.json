@@ -9299,6 +9299,63 @@
   "325a9bafb5220516": "Sparar i minnet",
   "55bb7d8e71c3d10d": "Rådfrågar",
   "66bca6cda01cb81d": "Lämnar över",
+  "d2bb89227a613ff8": ["Botöversikt för ", ["name"]],
+  "4697cd521ea5af24": "Botöversikt",
+  "4a4f474fd09e90fd": ["Flyttas till ", ["machine"]],
+  "3364ff84ea3e9686": ["Körs på ", ["machine"]],
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " körs"],
+        "other": [["count"], " körs"]
+      }
+    ]
+  ],
+  "6d57d44e56da252c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " kräver uppmärksamhet"],
+        "other": [["count"], " kräver uppmärksamhet"]
+      }
+    ]
+  ],
+  "1224229073582ae8": "Körs",
+  "7651613693f7e54f": "Väntar på bekräftelse",
+  "eb5bce78abde47ee": "Misslyckades",
+  "812980f120cfbae6": "Inaktiv",
+  "a47b852425d1385a": "Mergad",
+  "bcdbd67c1aa33eca": "Stängd",
+  "5fff69737b24d87d": "Utkast",
+  "c25af012d8b60677": "Öppen",
+  "b51f8e87e82a372b": ["Öppna pull request #", ["number"]],
+  "4896fffa83f78cdc": "Körs på den här datorn",
+  "86dd6a1ecfe09899": "Senast startade trådar",
+  "b90550a32174c0b0": "Inga startade trådar ännu.",
+  "325276a3fe4e9d12": "Länkade pull requests",
+  "53780dd4725a8c1d": "Senaste resultat",
+  "3378b7f1f5f2d6ad": [
+    "#",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ·",
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "4cf273104947baa0": "Inga länkade pull requests eller slutförda resultat ännu.",
   "ada603a773c08be1": ["Den här boten körs nu på ", ["machine"]],
   "0c3f2c86715e8b7c": ["Behålla ", ["name"], " på den här datorn?"],
   "d90790be1ab5da21": ["Flytten till ", ["machine"], " stannar här."],
@@ -10502,17 +10559,17 @@
     ["shortcut"],
     ")"
   ],
-  "bba3fea528c14d4f": ["Flytta det här kommandot först i kön (", ["shortcut"], ")"],
   "a2ec16acb81847b5": ["Skicka in i den aktuella omgången (", ["shortcut"], ")"],
   "4c6daf4dc3fc84a8": "Starta en omgång med det här meddelandet",
   "181c55b9cc91f9b9": "Hoppa över komprimering och skicka det här meddelandet",
-  "145ee126152c5479": "Flytta det här kommandot först i kön",
   "e22cc8c6ea3fcab1": "Skicka in i den aktuella omgången",
+  "2dc9aa6d357cd5bd": "Ta bort köat meddelande",
+  "bba3fea528c14d4f": ["Flytta det här kommandot först i kön (", ["shortcut"], ")"],
+  "145ee126152c5479": "Flytta det här kommandot först i kön",
   "916d94493a523a44": "Avbryt redigering av köat meddelande",
   "a9c0add2f73225a3": ["Redigera i inmatningsfältet (", ["shortcut"], ")"],
   "36a859115a6595f4": "Redigera i inmatningsfältet",
   "d636ea8968d17cf4": "Redigera köat meddelande",
-  "2dc9aa6d357cd5bd": "Ta bort köat meddelande",
   "c40dd083ef2241c1": "Visa färre",
   "a65ef296dab81f1b": [
     [
@@ -10524,14 +10581,22 @@
       }
     ]
   ],
-  "5d10a3131a8d5949": "Automatisering",
   "5582011065039481": "Agent",
+  "5d10a3131a8d5949": "Automatisering",
   "d506b798402041ab": "Skicka nu",
+  "49414ffb9aed57ab": "Ta bort från kön",
   "0a390286be34ef82": "Sparar",
   "aa48b4d278b7fae5": "Redigeras i inmatningsfältet",
-  "49414ffb9aed57ab": "Ta bort från kön",
-  "de5c52c3f47ff209": "Skickat av T3 Code",
+  "ba841e0c2a805986": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " rapporterade"
+  ],
+  "3c6c746fd9d96b14": "I kö",
   "ded43a280aed9f20": "Öppna tråd",
+  "de5c52c3f47ff209": "Skickat av T3 Code",
   "7635dd64bbbe10ec": "Öppna automatisering",
   "a5f0bcfda41e0b8c": "Fortsätt läsa upp",
   "945aec5c9eb93728": "Pausa uppläsningen",
@@ -10929,7 +10994,6 @@
   "de15a761c845d969": "Föregående träff",
   "0a64b8e3c2f85eed": "Nästa träff",
   "a5c773ea160bd33a": "Stäng sökningen",
-  "4a4f474fd09e90fd": ["Flyttas till ", ["machine"]],
   "735861fe5a3126ac": ["Fortsätter på ", ["machine"]],
   "54636ba8f7b5d514": "Den här tråden flyttades hit via en begränsad länk",
   "e12d120334726a46": [
@@ -11103,9 +11167,23 @@
   "cf13d3cec58613fb": "Inget projekt",
   "7ac4455553fe632a": "Fortsätt",
   "dbdefddd97dbdbac": "Flytta tråd",
+  "02c6300fb3903555": "Startad tråd",
+  "8ecb601325fea12b": ["Öppna ", ["title"]],
   "2eb5dc55455e0d27": "(tomt svar)",
   "afe99176d9110617": "Forka från det här svaret",
   "11fc20f20336b19a": "Svara på det här svaret",
+  "660458216ed7ae3a": [
+    "Startade",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
   "f6958f38dc87c712": "Forka från det här svaret",
   "72f8e14b1246d224": "Svara på det här svaret",
   "b4d65967585aebbc": ["Hoppa till meddelande: ", ["text"]],
@@ -11173,7 +11251,6 @@
   "1879b8ed43369156": "Användningsgränsen har nåtts.",
   "f6d3932712b66fe8": [["label"], ", verktygsanropet misslyckades"],
   "e294915783acc627": "Verktygsanropet misslyckades",
-  "8ecb601325fea12b": ["Öppna ", ["title"]],
   "bbe34284050132a0": "Öppna skapad tråd",
   "8fb2556815ae2a75": "Öppna subagenttråd",
   "d75cf9ecf4f0be12": [
@@ -15565,10 +15642,6 @@
     ["providerName"],
     "."
   ],
-  "c25af012d8b60677": "Öppen",
-  "5fff69737b24d87d": "Utkast",
-  "bcdbd67c1aa33eca": "Stängd",
-  "a47b852425d1385a": "Mergad",
   "1b604ba15b1939c0": "Öppna på värden",
   "90affb45e8855742": ["Öppna på ", ["host"]],
   "3e8600bbd366d3b6": "Kopiera länk",
@@ -15619,16 +15692,6 @@
       {
         "one": [["count"], " väntar på åtgärd"],
         "other": [["count"], " väntar på åtgärd"]
-      }
-    ]
-  ],
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " körs"],
-        "other": [["count"], " körs"]
       }
     ]
   ],

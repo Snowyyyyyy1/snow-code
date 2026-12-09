@@ -1,7 +1,12 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
-import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
+import {
+  incomingAgentReportSummary,
+  isIncomingAgentReport,
+  resolveUserMessagePresentation,
+} from "@t3tools/client-runtime/user-message";
 import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import {
@@ -72,6 +77,9 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   const workspaceMissing = useMissingWorkspace(shell) !== null;
   const editing = useQueuedRunEdit(target);
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
+  const [expandedReportRunIds, setExpandedReportRunIds] = useState<ReadonlySet<RunId>>(
+    () => new Set(),
+  );
   const [resuming, setResuming] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const queuedRuns = workflow?.queuedRuns ?? [];
@@ -181,6 +189,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
         </Text>
       ) : null}
       {queuedRuns.map(({ run, text, attachments, context, message }, index) => {
+        const incomingReport = message !== undefined && isIncomingAgentReport(message);
         const isEditing = editing?.runId === run.id;
         const busy = busyRunId !== null;
         const canSteer =
@@ -190,17 +199,44 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
         const canSend =
           !busy && !workspaceMissing && (canSteer || (workflow?.canSendNow ?? false)) && !isEditing;
         const canEdit =
-          !busy && !isEditing && context?.guest === undefined && editBlockedReason === null;
+          !busy &&
+          !isEditing &&
+          !incomingReport &&
+          context?.guest === undefined &&
+          editBlockedReason === null;
         const displayText = queuedDisplayText(text);
-        const title =
-          displayText ||
-          (attachments.length > 0 ? m(msg("Attachments")) : m(msg("Queued message")));
+        const title = incomingReport
+          ? incomingAgentReportSummary(text) || m(msg("Queued report"))
+          : displayText ||
+            (attachments.length > 0 ? m(msg("Attachments")) : m(msg("Queued message")));
         const attribution = message ? resolveUserMessagePresentation(message).attribution : null;
+        const reportExpanded = incomingReport && expandedReportRunIds.has(run.id);
+        const senderRef =
+          incomingReport && message
+            ? (message.linkedSender ??
+              (message.senderThreadId !== undefined
+                ? scopeThreadRef(target.environmentId, message.senderThreadId)
+                : null))
+            : null;
+        const senderShell =
+          senderRef !== null
+            ? appAtomRegistry.get(environmentThreadShells.quietThreadShellAtom(senderRef))
+            : null;
+        const senderLabel =
+          senderShell?.title.trim() || message?.linkedSender?.title.trim() || m(msg("Agent"));
+        const toggleReportExpanded = () => {
+          setExpandedReportRunIds((current) => {
+            const next = new Set(current);
+            if (next.has(run.id)) next.delete(run.id);
+            else next.add(run.id);
+            return next;
+          });
+        };
         return (
           <View key={run.id}>
             <View layout={{ flexDirection: "row", alignItems: "center" }}>
               <Pressable
-                onPress={() => void act(run.id, "edit")}
+                onPress={() => (incomingReport ? toggleReportExpanded() : void act(run.id, "edit"))}
                 layout={{
                   flex: 1,
                   minHeight: 56,
@@ -211,20 +247,69 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                   paddingBottom: 10,
                 }}
               >
-                <View layout={{ flex: 1, gap: 2 }}>
-                  {attribution === "t3code" ? (
+                <View layout={{ flex: 1, gap: 4 }}>
+                  {incomingReport ? (
+                    <View
+                      layout={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        alignSelf: "flex-start",
+                        gap: 4,
+                        paddingLeft: 8,
+                        paddingRight: 8,
+                        paddingTop: 3,
+                        paddingBottom: 3,
+                        borderWidth: 1,
+                      }}
+                      style={{
+                        background: theme.subtle,
+                        cornerRadius: 999,
+                        borderColor: theme.border,
+                      }}
+                    >
+                      <Text fontSize={11} color={theme.muted} iosRenderer="label">
+                        ↵
+                      </Text>
+                      <Text
+                        fontSize={11}
+                        fontWeight="medium"
+                        color={theme.secondary}
+                        numberOfLines={1}
+                        iosRenderer="label"
+                      >
+                        {m(msg`${{ label: senderLabel }} reported`)}
+                      </Text>
+                      <Icon
+                        name={reportExpanded ? "chevron.down" : "chevron.right"}
+                        size={9}
+                        color={theme.iconSubtle}
+                      />
+                    </View>
+                  ) : attribution === "t3code" ? (
                     <Text fontSize={11} fontWeight="medium" color={theme.muted}>
                       {m(msg("Sent by T3 Code"))}
                     </Text>
                   ) : null}
-                  <Text
-                    fontSize={14}
-                    color={isEditing ? theme.muted : theme.foreground}
-                    numberOfLines={1}
-                    iosRenderer="label"
-                  >
-                    {context?.guest === undefined ? title : `${context.guest.name}  ${title}`}
-                  </Text>
+                  {incomingReport && reportExpanded ? (
+                    <View layout={{ flexDirection: "row", gap: 8, marginLeft: 4 }}>
+                      <View
+                        layout={{ width: 2 }}
+                        style={{ background: theme.border, cornerRadius: 1 }}
+                      />
+                      <Text fontSize={13} color={theme.secondary} layout={{ flex: 1 }}>
+                        {displayText || title}
+                      </Text>
+                    </View>
+                  ) : (
+                    <Text
+                      fontSize={14}
+                      color={isEditing || incomingReport ? theme.muted : theme.foreground}
+                      numberOfLines={1}
+                      iosRenderer="label"
+                    >
+                      {context?.guest === undefined ? title : `${context.guest.name}  ${title}`}
+                    </Text>
+                  )}
                 </View>
                 {isEditing ? (
                   <Text fontSize={11} color={theme.primary}>
@@ -266,7 +351,9 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                     },
                   ]}
                   onSelect={(id) => void act(run.id, id as "steer" | "edit" | "remove")}
-                  onPress={() => void act(run.id, "edit")}
+                  onPress={() =>
+                    incomingReport ? toggleReportExpanded() : void act(run.id, "edit")
+                  }
                 />
               </Pressable>
               {offersSend ? (

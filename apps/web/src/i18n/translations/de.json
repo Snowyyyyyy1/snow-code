@@ -9437,6 +9437,63 @@
   "325a9bafb5220516": "Merkt sich etwas",
   "55bb7d8e71c3d10d": "Fragt nach",
   "66bca6cda01cb81d": "Übergibt",
+  "d2bb89227a613ff8": ["Bot-Überblick für ", ["name"]],
+  "4697cd521ea5af24": "Bot-Überblick",
+  "4a4f474fd09e90fd": ["Wird nach ", ["machine"], " verschoben"],
+  "3364ff84ea3e9686": ["Läuft auf ", ["machine"]],
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " läuft"],
+        "other": [["count"], " laufen"]
+      }
+    ]
+  ],
+  "6d57d44e56da252c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " erfordert Aufmerksamkeit"],
+        "other": [["count"], " erfordern Aufmerksamkeit"]
+      }
+    ]
+  ],
+  "1224229073582ae8": "Läuft",
+  "7651613693f7e54f": "Wartet auf Bestätigung",
+  "eb5bce78abde47ee": "Fehlgeschlagen",
+  "812980f120cfbae6": "Inaktiv",
+  "a47b852425d1385a": "Gemergt",
+  "bcdbd67c1aa33eca": "Geschlossen",
+  "5fff69737b24d87d": "Entwurf",
+  "c25af012d8b60677": "Offen",
+  "b51f8e87e82a372b": ["Pull Request #", ["number"], " öffnen"],
+  "4896fffa83f78cdc": "Läuft auf diesem Computer",
+  "86dd6a1ecfe09899": "Zuletzt gestartete Threads",
+  "b90550a32174c0b0": "Noch keine gestarteten Threads.",
+  "325276a3fe4e9d12": "Verknüpfte Pull Requests",
+  "53780dd4725a8c1d": "Letzte Ergebnisse",
+  "3378b7f1f5f2d6ad": [
+    "#",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ·",
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "4cf273104947baa0": "Noch keine verknüpften Pull Requests oder abgeschlossenen Ergebnisse.",
   "ada603a773c08be1": ["Dieser Bot läuft jetzt auf ", ["machine"]],
   "0c3f2c86715e8b7c": ["Soll ", ["name"], " auf diesem Computer bleiben?"],
   "d90790be1ab5da21": ["Der Umzug auf ", ["machine"], " endet hier."],
@@ -10653,21 +10710,21 @@
     ["shortcut"],
     ")"
   ],
+  "a2ec16acb81847b5": ["In die aktuelle Runde senden (", ["shortcut"], ")"],
+  "4c6daf4dc3fc84a8": "Eine Runde mit dieser Nachricht starten",
+  "181c55b9cc91f9b9": "Komprimierung überspringen und diese Nachricht senden",
+  "e22cc8c6ea3fcab1": "In die aktuelle Runde senden",
+  "2dc9aa6d357cd5bd": "Eingereihte Nachricht entfernen",
   "bba3fea528c14d4f": [
     "Diesen Befehl an den Anfang der Warteschlange verschieben (",
     ["shortcut"],
     ")"
   ],
-  "a2ec16acb81847b5": ["In die aktuelle Runde senden (", ["shortcut"], ")"],
-  "4c6daf4dc3fc84a8": "Eine Runde mit dieser Nachricht starten",
-  "181c55b9cc91f9b9": "Komprimierung überspringen und diese Nachricht senden",
   "145ee126152c5479": "Diesen Befehl an den Anfang der Warteschlange verschieben",
-  "e22cc8c6ea3fcab1": "In die aktuelle Runde senden",
   "916d94493a523a44": "Bearbeiten der eingereihten Nachricht abbrechen",
   "a9c0add2f73225a3": ["Im Eingabefeld bearbeiten (", ["shortcut"], ")"],
   "36a859115a6595f4": "Im Eingabefeld bearbeiten",
   "d636ea8968d17cf4": "Eingereihte Nachricht bearbeiten",
-  "2dc9aa6d357cd5bd": "Eingereihte Nachricht entfernen",
   "c40dd083ef2241c1": "Weniger anzeigen",
   "a65ef296dab81f1b": [
     [
@@ -10679,14 +10736,22 @@
       }
     ]
   ],
-  "5d10a3131a8d5949": "Automatisierung",
   "5582011065039481": "Agent",
+  "5d10a3131a8d5949": "Automatisierung",
   "d506b798402041ab": "Jetzt senden",
+  "49414ffb9aed57ab": "Aus der Warteschlange entfernen",
   "0a390286be34ef82": "Wird gespeichert",
   "aa48b4d278b7fae5": "Wird im Eingabefeld bearbeitet",
-  "49414ffb9aed57ab": "Aus der Warteschlange entfernen",
-  "de5c52c3f47ff209": "Von T3 Code gesendet",
+  "ba841e0c2a805986": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " meldet"
+  ],
+  "3c6c746fd9d96b14": "In Warteschlange",
   "ded43a280aed9f20": "Thread öffnen",
+  "de5c52c3f47ff209": "Von T3 Code gesendet",
   "7635dd64bbbe10ec": "Automatisierung öffnen",
   "a5f0bcfda41e0b8c": "Vorlesen fortsetzen",
   "945aec5c9eb93728": "Vorlesen pausieren",
@@ -11107,7 +11172,6 @@
   "de15a761c845d969": "Vorheriger Treffer",
   "0a64b8e3c2f85eed": "Nächster Treffer",
   "a5c773ea160bd33a": "Suche schließen",
-  "4a4f474fd09e90fd": ["Wird nach ", ["machine"], " verschoben"],
   "735861fe5a3126ac": ["Wird auf ", ["machine"], " fortgesetzt"],
   "54636ba8f7b5d514": "Dieser Thread wurde über eine eingeschränkte Verknüpfung hierher verschoben",
   "e12d120334726a46": [
@@ -11281,9 +11345,23 @@
   "cf13d3cec58613fb": "Kein Projekt",
   "7ac4455553fe632a": "Weiter",
   "dbdefddd97dbdbac": "Thread verschieben",
+  "02c6300fb3903555": "Gestarteter Thread",
+  "8ecb601325fea12b": [["title"], " öffnen"],
   "2eb5dc55455e0d27": "(leere Antwort)",
   "afe99176d9110617": "Ab dieser Antwort forken",
   "11fc20f20336b19a": "Auf diese Antwort antworten",
+  "660458216ed7ae3a": [
+    "Gestartet:",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
   "f6958f38dc87c712": "Ab dieser Antwort forken",
   "72f8e14b1246d224": "Auf diese Antwort antworten",
   "b4d65967585aebbc": ["Zur Nachricht springen: ", ["text"]],
@@ -11351,7 +11429,6 @@
   "1879b8ed43369156": "Nutzungslimit erreicht.",
   "f6d3932712b66fe8": [["label"], ", Tool-Aufruf fehlgeschlagen"],
   "e294915783acc627": "Tool-Aufruf fehlgeschlagen",
-  "8ecb601325fea12b": [["title"], " öffnen"],
   "bbe34284050132a0": "Erstellten Thread öffnen",
   "8fb2556815ae2a75": "Subagenten-Thread öffnen",
   "d75cf9ecf4f0be12": [
@@ -15705,10 +15782,6 @@
       }
     ]
   ],
-  "c25af012d8b60677": "Offen",
-  "5fff69737b24d87d": "Entwurf",
-  "bcdbd67c1aa33eca": "Geschlossen",
-  "a47b852425d1385a": "Gemergt",
   "1b604ba15b1939c0": "Auf dem Host öffnen",
   "90affb45e8855742": ["Auf ", ["host"], " öffnen"],
   "3e8600bbd366d3b6": "Link kopieren",
@@ -15759,16 +15832,6 @@
       {
         "one": [["count"], " wartet auf Aktion"],
         "other": [["count"], " warten auf Aktion"]
-      }
-    ]
-  ],
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " läuft"],
-        "other": [["count"], " laufen"]
       }
     ]
   ],

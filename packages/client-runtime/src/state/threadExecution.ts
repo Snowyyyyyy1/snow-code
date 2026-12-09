@@ -1033,11 +1033,11 @@ export function notificationChildThreadId(
   switch (source.kind) {
     case "subagent":
     case "delegated_task":
+    case "system":
       return source.childThreadId;
     case "command":
     case "monitor":
     case "background_task":
-    case "system":
       return undefined;
     default:
       source satisfies never;

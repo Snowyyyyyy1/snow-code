@@ -178,8 +178,8 @@
       "count",
       "plural",
       {
-        "one": [["count"], " braucht Aufmerksamkeit"],
-        "other": [["count"], " brauchen Aufmerksamkeit"]
+        "one": [["count"], " erfordert Aufmerksamkeit"],
+        "other": [["count"], " erfordern Aufmerksamkeit"]
       }
     ]
   ],
@@ -3816,8 +3816,10 @@
   "9df6e76c54408bf3": "Warteschlange fortsetzen",
   "5ac735f4140f3a07": ["Eingereihte Nachricht konnte nicht gesendet werden. ", ["reason"]],
   "6d49600afc9dede2": "Keine wartenden Nachrichten in dieser Warteschlange.",
+  "d2fa1fa8992ed8cb": "Bericht in Warteschlange",
   "509a461bc24d0107": "Anhänge",
   "7ac271fd763812bc": "Eingereihte Nachricht",
+  "2e405cb85fc6d890": [["label"], " meldet"],
   "202218c66cf95127": "Von T3 Code gesendet",
   "79dc8f0e03d92a29": "Wird bearbeitet",
   "a4a5a4c55a65e00d": ["Aktionen für eingereihte Nachricht ", ["number"]],
@@ -4072,6 +4074,12 @@
   "c2998382ff71411f": "Der Gesprächsverlauf bleibt im Thread. Die Dateien bleiben in ihrem aktuellen Ordner.",
   "e9500a8df9584e76": "Aktueller Ordner",
   "6984eaf8ef935d1e": "Thread verschieben",
+  "02c6300fb3903555": "Gestarteter Thread",
+  "1224229073582ae8": "Läuft",
+  "7651613693f7e54f": "Wartet auf Bestätigung",
+  "eb5bce78abde47ee": "Fehlgeschlagen",
+  "812980f120cfbae6": "Inaktiv",
+  "673ad2a44921941d": ["Gestartet: ", ["title"]],
   "bb39394924cd6ba0": "Arbeit konnte nicht geladen werden. Tippe, um es erneut zu versuchen.",
   "db44555e00604086": ["Arbeitet seit ", ["duration"]],
   "946012c2d263ccd3": "Denkt nach",
@@ -13332,9 +13340,10 @@
   "de47f523169f904e": "Zitatquelle auswählen",
   "5d8e9eaa0b66771c": "Dieser Text kommt mehrfach vor. Wähle die Passage aus, die du markiert hast.",
   "24c1aec317862a40": ["Vorkommen ", ["index"], " von ", ["count"]],
-  "38b9653646d9f760": [["label"], ": ", ["summary"]],
+  "c17731a37441e33c": [["label"], " meldet: ", ["summary"]],
   "852568b9d5341ccc": "Doppeltippen, um die Nachricht auszublenden.",
   "b78b10cdc142d34b": "Doppeltippen, um die Nachricht anzuzeigen.",
+  "f6b383e105919f88": [["title"], " öffnen, ", ["status"]],
   "ea335a9d9bd63e36": ["Automatisierung: ", ["summary"]],
   "1594d4e86e1d316e": "Doppeltippen, um den Prompt auszublenden.",
   "11758500a6495dbb": "Doppeltippen, um den Prompt anzuzeigen.",

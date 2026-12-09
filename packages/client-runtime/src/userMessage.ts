@@ -9,10 +9,12 @@ import {
   type OrchestrationV2UserMessageInputIntent,
   ScheduledTaskId,
 } from "@t3tools/contracts";
+import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
+import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { imageMimeType } from "@t3tools/shared/image";
 import { videoMimeType } from "@t3tools/shared/video";
@@ -116,6 +118,27 @@ export function resolveUserMessagePresentation(message: {
           : "agent",
     scheduledTaskId: undefined,
   };
+}
+
+export function isIncomingAgentReport(
+  message: Parameters<typeof resolveUserMessagePresentation>[0],
+): boolean {
+  return resolveUserMessagePresentation(message).attribution === "agent";
+}
+
+export function incomingAgentReportSummary(text: string): string {
+  if (isAttachmentOnlyBootstrapPrompt(text)) return "";
+  const plain = composerFileLinksToPlainText(
+    assistantCitationsToPlainText(
+      replaceComposerContextReferences(text, (reference) => reference.label || reference.kind),
+    ),
+  );
+  const firstLine = plain
+    .split(/\r?\n/)
+    .find((line) => line.trim().length > 0)
+    ?.trim();
+  if (!firstLine) return "";
+  return firstLine.replace(/\s+/g, " ").normalize("NFC");
 }
 
 type GroupableUserMessage = Parameters<typeof resolveUserMessagePresentation>[0] & {

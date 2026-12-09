@@ -10300,6 +10300,65 @@
   "325a9bafb5220516": "Zapamiętuje",
   "55bb7d8e71c3d10d": "Konsultuje",
   "66bca6cda01cb81d": "Przekazuje",
+  "d2bb89227a613ff8": ["Podgląd bota ", ["name"]],
+  "4697cd521ea5af24": "Podgląd bota",
+  "4a4f474fd09e90fd": ["Przenoszenie na ", ["machine"]],
+  "3364ff84ea3e9686": ["Działa na ", ["machine"]],
+  "7a101aceb8045610": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " działające"],
+        "many": [["count"], " działających"],
+        "one": [["count"], " działający"],
+        "other": [["count"], " działających"]
+      }
+    ]
+  ],
+  "6d57d44e56da252c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wymaga uwagi"],
+        "other": [["count"], " wymaga uwagi"]
+      }
+    ]
+  ],
+  "1224229073582ae8": "Działa",
+  "7651613693f7e54f": "Czeka na potwierdzenie",
+  "eb5bce78abde47ee": "Błąd",
+  "812980f120cfbae6": "Bezczynny",
+  "a47b852425d1385a": "Scalone",
+  "bcdbd67c1aa33eca": "Zamknięte",
+  "5fff69737b24d87d": "Wersja robocza",
+  "c25af012d8b60677": "Otwarte",
+  "b51f8e87e82a372b": ["Otwórz pull request #", ["number"]],
+  "4896fffa83f78cdc": "Działa na tym komputerze",
+  "86dd6a1ecfe09899": "Ostatnie uruchomione wątki",
+  "b90550a32174c0b0": "Brak uruchomionych wątków.",
+  "325276a3fe4e9d12": "Powiązane pull requesty",
+  "53780dd4725a8c1d": "Ostatnie wyniki",
+  "3378b7f1f5f2d6ad": [
+    "#",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " · ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ·",
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "4cf273104947baa0": "Brak powiązanych pull requestów ani ukończonych wyników.",
   "ada603a773c08be1": ["Ten bot działa teraz na ", ["machine"]],
   "0c3f2c86715e8b7c": ["Zachować ", ["name"], " na tym komputerze?"],
   "d90790be1ab5da21": ["Przenoszenie na ", ["machine"], " zatrzymuje się tutaj."],
@@ -11520,17 +11579,17 @@
   "6b837ae5c11a4055": ["Wiadomość w kolejce ", ["position"], " z ", ["total"], ", niewysłana"],
   "6c0182b471cc57c5": ["Rozpocznij turę tą wiadomością (", ["shortcut"], ")"],
   "26b4f468ec940d81": ["Pomiń kompaktowanie i wyślij tę wiadomość (", ["shortcut"], ")"],
-  "bba3fea528c14d4f": ["Przenieś to polecenie na początek kolejki (", ["shortcut"], ")"],
   "a2ec16acb81847b5": ["Wyślij do bieżącej tury (", ["shortcut"], ")"],
   "4c6daf4dc3fc84a8": "Rozpocznij turę tą wiadomością",
   "181c55b9cc91f9b9": "Pomiń kompaktowanie i wyślij tę wiadomość",
-  "145ee126152c5479": "Przenieś to polecenie na początek kolejki",
   "e22cc8c6ea3fcab1": "Wyślij do bieżącej tury",
+  "2dc9aa6d357cd5bd": "Usuń wiadomość z kolejki",
+  "bba3fea528c14d4f": ["Przenieś to polecenie na początek kolejki (", ["shortcut"], ")"],
+  "145ee126152c5479": "Przenieś to polecenie na początek kolejki",
   "916d94493a523a44": "Anuluj edycję wiadomości w kolejce",
   "a9c0add2f73225a3": ["Edytuj w kompozytorze (", ["shortcut"], ")"],
   "36a859115a6595f4": "Edytuj w kompozytorze",
   "d636ea8968d17cf4": "Edytuj wiadomość w kolejce",
-  "2dc9aa6d357cd5bd": "Usuń wiadomość z kolejki",
   "c40dd083ef2241c1": "Pokaż mniej",
   "a65ef296dab81f1b": [
     [
@@ -11544,14 +11603,22 @@
       }
     ]
   ],
-  "5d10a3131a8d5949": "Automatyzacja",
   "5582011065039481": "Agent",
+  "5d10a3131a8d5949": "Automatyzacja",
   "d506b798402041ab": "Wyślij teraz",
+  "49414ffb9aed57ab": "Usuń z kolejki",
   "0a390286be34ef82": "Zapisywanie",
   "aa48b4d278b7fae5": "Edytowanie w kompozytorze",
-  "49414ffb9aed57ab": "Usuń z kolejki",
-  "de5c52c3f47ff209": "Wysłane przez T3 Code",
+  "ba841e0c2a805986": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " zgłasza"
+  ],
+  "3c6c746fd9d96b14": "W kolejce",
   "ded43a280aed9f20": "Otwórz wątek",
+  "de5c52c3f47ff209": "Wysłane przez T3 Code",
   "7635dd64bbbe10ec": "Otwórz automatyzację",
   "a5f0bcfda41e0b8c": "Wznów czytanie",
   "945aec5c9eb93728": "Wstrzymaj czytanie",
@@ -11957,7 +12024,6 @@
   "de15a761c845d969": "Poprzednie dopasowanie",
   "0a64b8e3c2f85eed": "Następne dopasowanie",
   "a5c773ea160bd33a": "Zamknij wyszukiwanie",
-  "4a4f474fd09e90fd": ["Przenoszenie na ", ["machine"]],
   "735861fe5a3126ac": ["Ciąg dalszy na ", ["machine"]],
   "54636ba8f7b5d514": "Ten wątek został tu przeniesiony przez ograniczone powiązanie",
   "e12d120334726a46": [
@@ -12133,9 +12199,23 @@
   "cf13d3cec58613fb": "Brak projektu",
   "7ac4455553fe632a": "Kontynuuj",
   "dbdefddd97dbdbac": "Przenieś wątek",
+  "02c6300fb3903555": "Uruchomiony wątek",
+  "8ecb601325fea12b": ["Otwórz ", ["title"]],
   "2eb5dc55455e0d27": "(pusta odpowiedź)",
   "afe99176d9110617": "Forkuj z tej odpowiedzi",
   "11fc20f20336b19a": "Odpowiedz na tę odpowiedź",
+  "660458216ed7ae3a": [
+    "Uruchomiono",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
   "f6958f38dc87c712": "Forkuj z tej odpowiedzi",
   "72f8e14b1246d224": "Odpowiedz na tę odpowiedź",
   "b4d65967585aebbc": ["Przejdź do wiadomości: ", ["text"]],
@@ -12203,7 +12283,6 @@
   "1879b8ed43369156": "Osiągnięto limit użycia.",
   "f6d3932712b66fe8": [["label"], ", wywołanie narzędzia nie powiodło się"],
   "e294915783acc627": "Wywołanie narzędzia nie powiodło się",
-  "8ecb601325fea12b": ["Otwórz ", ["title"]],
   "bbe34284050132a0": "Otwórz utworzony wątek",
   "8fb2556815ae2a75": "Otwórz wątek subagenta",
   "d75cf9ecf4f0be12": [
@@ -16944,10 +17023,6 @@
     ["providerName"],
     "."
   ],
-  "c25af012d8b60677": "Otwarte",
-  "5fff69737b24d87d": "Wersja robocza",
-  "bcdbd67c1aa33eca": "Zamknięte",
-  "a47b852425d1385a": "Scalone",
   "1b604ba15b1939c0": "Otwórz na hoście",
   "90affb45e8855742": ["Otwórz na ", ["host"]],
   "3e8600bbd366d3b6": "Kopiuj link",
@@ -17000,18 +17075,6 @@
       {
         "one": [["count"], " oczekuje na działanie"],
         "other": [["count"], " oczekuje na działanie"]
-      }
-    ]
-  ],
-  "7a101aceb8045610": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " działające"],
-        "many": [["count"], " działających"],
-        "one": [["count"], " działający"],
-        "other": [["count"], " działających"]
       }
     ]
   ],

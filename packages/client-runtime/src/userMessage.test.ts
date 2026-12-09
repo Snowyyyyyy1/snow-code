@@ -2,7 +2,12 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { ComposerContextId, GuestMessageId } from "@t3tools/contracts";
 
-import { resolveUserMessageFileCards, resolveUserMessagePresentation } from "./userMessage.ts";
+import {
+  incomingAgentReportSummary,
+  isIncomingAgentReport,
+  resolveUserMessageFileCards,
+  resolveUserMessagePresentation,
+} from "./userMessage.ts";
 
 describe("resolveUserMessageFileCards", () => {
   const file = {
@@ -89,5 +94,39 @@ describe("resolveUserMessagePresentation", () => {
         },
       }),
     ).toEqual({ text: "Why?", attribution: "guest", scheduledTaskId: undefined, guestName: "Sam" });
+  });
+});
+
+describe("isIncomingAgentReport and incomingAgentReportSummary", () => {
+  it("distinguishes cross-thread agent reports from user, server, and automation messages", () => {
+    expect(
+      isIncomingAgentReport({
+        role: "user",
+        createdBy: "agent",
+        creationSource: "mcp",
+        text: "Done",
+      }),
+    ).toBe(true);
+    expect(
+      isIncomingAgentReport({
+        role: "user",
+        createdBy: "agent",
+        creationSource: "server",
+        text: "Done",
+      }),
+    ).toBe(false);
+    expect(isIncomingAgentReport({ role: "user", createdBy: "user", text: "Hello" })).toBe(false);
+    expect(isIncomingAgentReport({ role: "assistant", createdBy: "agent", text: "Reply" })).toBe(
+      false,
+    );
+  });
+
+  it("extracts the first non-empty plain-text line without inline context tokens", () => {
+    expect(
+      incomingAgentReportSummary(
+        "\n  Review finished for [report.pdf](t3-context://v1/file/report)\n\nSecond paragraph.",
+      ),
+    ).toBe("Review finished for report.pdf");
+    expect(incomingAgentReportSummary("   \n\n  ")).toBe("");
   });
 });

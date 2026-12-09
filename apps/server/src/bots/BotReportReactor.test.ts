@@ -220,7 +220,7 @@ describe("BotReportReactor", () => {
       assert.include(report?.text ?? "", "Fixed the login crash.");
       assert.equal(report?.createdBy, "agent");
       assert.equal(report?.creationSource, "server");
-      assert.equal(report?.notification?.source.kind, "system");
+      assert.deepEqual(report?.notification?.source, { kind: "system", childThreadId });
       assert.equal(main.runs.find((run) => run.userMessageId === report?.id)?.status, "queued");
     }).pipe(Effect.provide(layerTest())),
   );
@@ -397,6 +397,79 @@ describe("BotReportReactor", () => {
       const main = yield* projections.getThreadRecords(mainThreadId, ["messages"]);
       const [report] = systemReports(main.messages);
       assert.include(report?.text ?? "", "Legacy worker finished.");
+    }).pipe(Effect.provide(layerTest())),
+  );
+
+  it.effect("coalesces consecutive queued incoming agent reports into one run on dequeue", () =>
+    Effect.gen(function* () {
+      const { orchestrator, projections } = yield* setup("batch");
+      const childTwo = ThreadId.make("thread:bot-child:batch-2");
+      const childThree = ThreadId.make("thread:bot-child:batch-3");
+      yield* createThread({ prefix: "batch-2", threadId: childTwo });
+      yield* createThread({ prefix: "batch-3", threadId: childThree });
+
+      const mainBefore = yield* projections.getThreadRecords(mainThreadId, ["runs"]);
+      const activeMainRun = mainBefore.runs[0]!;
+
+      for (const [index, senderThreadId, text] of [
+        [1, ThreadId.make("thread:bot-child:batch"), "Child 1 finished auth fix."],
+        [2, childTwo, "Child 2 finished tests."],
+        [3, childThree, "Child 3 updated docs."],
+      ] as const) {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`batch:report:${index}`),
+          threadId: mainThreadId,
+          messageId: MessageId.make(`message:batch:report:${index}`),
+          text,
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId,
+        });
+      }
+
+      const now = yield* DateTime.now;
+      yield* projections.apply({
+        id: EventId.make("event:batch:main-complete"),
+        type: "run.updated",
+        threadId: mainThreadId,
+        runId: activeMainRun.id,
+        providerInstanceId: activeMainRun.providerInstanceId,
+        occurredAt: now,
+        payload: { ...activeMainRun, status: "completed", completedAt: now },
+      });
+
+      yield* orchestrator.dispatch({
+        type: "queue.resume",
+        commandId: CommandId.make("batch:resume"),
+        threadId: mainThreadId,
+      });
+
+      const mainAfter = yield* projections.getThreadRecords(mainThreadId, [
+        "runs",
+        "messages",
+        "turnItems",
+      ]);
+      const startingRuns = mainAfter.runs.filter((run) => run.status === "starting");
+      const cancelledRuns = mainAfter.runs.filter((run) => run.status === "cancelled");
+      assert.equal(startingRuns.length, 1);
+      assert.equal(cancelledRuns.length, 2);
+      const batchedMessage = mainAfter.messages.find(
+        (message) => message.id === startingRuns[0]?.userMessageId,
+      );
+      assert.include(batchedMessage?.text ?? "", "Child 1 finished auth fix.");
+      assert.include(batchedMessage?.text ?? "", "Child 2 finished tests.");
+      assert.include(batchedMessage?.text ?? "", "Child 3 updated docs.");
+      const batchedTurnItems = mainAfter.turnItems.filter(
+        (item) => item.type === "user_message" && item.runId === startingRuns[0]?.id,
+      );
+      assert.equal(batchedTurnItems.length, 1);
+      assert.include(
+        batchedTurnItems[0]?.type === "user_message" ? batchedTurnItems[0].text : "",
+        "Child 3 updated docs.",
+      );
     }).pipe(Effect.provide(layerTest())),
   );
 });

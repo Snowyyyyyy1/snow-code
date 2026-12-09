@@ -53,6 +53,7 @@ import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { BotAvatar } from "../bots/BotAvatar";
+import { BotGlancePopover } from "../bots/BotGlancePopover";
 import { useThreadBot, useThreadBotActivity } from "../../state/bots";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -86,11 +87,13 @@ function BotMainThreadHeader({
   bot,
   threadRef,
   rightPanelOpen,
+  onOpenThread,
   onContextMenu,
 }: {
   readonly bot: Bot;
   readonly threadRef: ScopedThreadRef;
   readonly rightPanelOpen: boolean;
+  readonly onOpenThread: (threadId: ThreadId) => void;
   readonly onContextMenu: (event: ReactMouseEvent) => void;
 }) {
   const gt = useGT();
@@ -137,6 +140,7 @@ function BotMainThreadHeader({
       </div>
       <div className="flex shrink-0 items-center gap-1">
         <GuestShareIndicator threadRef={threadRef} />
+        <BotGlancePopover bot={bot} threadRef={threadRef} onOpenThread={onOpenThread} />
         <SharedTooltipTrigger
           render={
             <Button
@@ -358,6 +362,7 @@ export const ChatHeader = memo(function ChatHeader({
         bot={activeThreadBot}
         threadRef={activeThreadRef}
         rightPanelOpen={rightPanelOpen}
+        onOpenThread={onOpenThread}
         onContextMenu={handleHeaderContextMenu}
       />
     );
