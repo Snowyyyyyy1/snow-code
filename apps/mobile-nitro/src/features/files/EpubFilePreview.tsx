@@ -1,8 +1,9 @@
 import { epubPreviewUrl } from "@t3tools/shared/filePreview";
 import { msg } from "gt-i18n";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
+import { e2eeFetch, isE2eeOrigin } from "../../connection/e2eeFetch.ts";
 import { useMessages } from "../../i18n/messages.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -16,6 +17,27 @@ export function EpubFilePreview(props: { readonly url: string | null; readonly n
   const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const readerUrl = props.url ? epubPreviewUrl(props.url, props.name) : null;
+  const isE2ee = readerUrl !== null && isE2eeOrigin(readerUrl);
+  const [e2eeHtml, setE2eeHtml] = useState<{
+    readonly url: string;
+    readonly html: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!isE2ee || readerUrl === null) return;
+    const controller = new AbortController();
+    void (async () => {
+      const response = await e2eeFetch(readerUrl, { signal: controller.signal });
+      if (!response.ok) throw new Error(`EPUB preview failed (${response.status}).`);
+      const html = await response.text();
+      if (!controller.signal.aborted) {
+        setE2eeHtml({ url: readerUrl, html });
+      }
+    })().catch(() => {
+      if (!controller.signal.aborted) setFailed(true);
+    });
+    return () => controller.abort();
+  }, [isE2ee, readerUrl]);
 
   if (props.url === null) {
     return (
@@ -39,23 +61,31 @@ export function EpubFilePreview(props: { readonly url: string | null; readonly n
   }
 
   const page = readerUrl.split("#", 1)[0] ?? readerUrl;
+  const resolvedHtml = isE2ee && e2eeHtml?.url === readerUrl ? e2eeHtml.html : null;
+  const source = isE2ee
+    ? resolvedHtml === null
+      ? null
+      : { html: resolvedHtml, baseURL: readerUrl }
+    : { url: readerUrl };
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-      <WebView
-        key={readerUrl}
-        source={{ url: readerUrl }}
-        allowedURLs={["about:blank", "about:srcdoc", page]}
-        opensLinksExternally
-        injectedScript='window.ReactNativeWebView.postMessage(document.getElementById("t3-epub-preview") ? "ready" : "unavailable");'
-        onMessage={(data) => {
-          if (data === "unavailable") setFailed(true);
-          else if (data === "ready") setLoading(false);
-        }}
-        onLoadEnd={() => setLoading(false)}
-        onLoadError={() => setFailed(true)}
-        layout={{ flex: 1 }}
-      />
+      {source !== null ? (
+        <WebView
+          key={readerUrl}
+          source={source}
+          allowedURLs={["about:blank", "about:srcdoc", page]}
+          opensLinksExternally
+          injectedScript='window.ReactNativeWebView.postMessage(document.getElementById("t3-epub-preview") ? "ready" : "unavailable");'
+          onMessage={(data) => {
+            if (data === "unavailable") setFailed(true);
+            else if (data === "ready") setLoading(false);
+          }}
+          onLoadEnd={() => setLoading(false)}
+          onLoadError={() => setFailed(true)}
+          layout={{ flex: 1 }}
+        />
+      ) : null}
       {loading ? (
         <View
           layout={{

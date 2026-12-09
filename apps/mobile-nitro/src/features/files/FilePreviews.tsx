@@ -7,8 +7,9 @@ import { Platform } from "nitro-ui-core";
 import { useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
 
+import * as Base64 from "effect/encoding/Base64";
+import { e2eeFetch, isE2eeOrigin } from "../../connection/e2eeFetch.ts";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
-import { platformFetch } from "../../platform/globals.ts";
 import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useAssetUrl } from "../../state/assets.ts";
@@ -160,8 +161,17 @@ export async function saveMediaUrlToLibrary(
   const folder = libraryKind === "video" ? "Movies/T3 Code" : "Pictures/T3 Code";
   const toastMessage = Platform.OS === "android" ? resolve(msg`Saved to ${{ folder }}`) : "";
   try {
+    let mediaTarget = url;
+    if (isE2eeOrigin(url)) {
+      const response = await e2eeFetch(url);
+      if (!response.ok) {
+        throw new Error(resolve(msg("The file could not be loaded. Reconnect and try again.")));
+      }
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      mediaTarget = `data:${mimeType};base64,${Base64.encode(bytes)}`;
+    }
     await saveToMediaLibrary(
-      url,
+      mediaTarget,
       mimeType,
       fileNameWithExtension(media.name, mimeType),
       toastMessage,
@@ -264,7 +274,7 @@ export async function shareMediaUrl(
   const fileName = fileNameWithExtension(media.name, mimeType);
   const controller = new AbortController();
   try {
-    const response = await platformFetch(url, { signal: controller.signal });
+    const response = await e2eeFetch(url, { signal: controller.signal });
     if (!response.ok)
       throw new Error(resolve(msg("The file could not be loaded. Reconnect and try again.")));
     const contentLength = Number(response.headers.get("content-length") ?? "0");

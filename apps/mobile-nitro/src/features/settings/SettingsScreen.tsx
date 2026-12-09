@@ -37,6 +37,7 @@ import { useSettingsEnvironmentMenu } from "./EnvironmentPicker.tsx";
 import { NAVIGATION_TAB_ICONS } from "./NavigationTabsScreen.tsx";
 import { filterSettingsSections } from "./settingsSearch.ts";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
+import { NativeUpdateBanner } from "../updates/NativeUpdateBanner.tsx";
 
 type Navigation = StackNavigationProp<SettingsRoutes>;
 
@@ -556,6 +557,7 @@ export function SettingsScreen() {
         paddingBottom={Platform.OS === "android" ? insets.bottom + 96 : 24}
         background={inSidebar ? theme.drawer : theme.screen}
       >
+        {query.trim().length === 0 ? <NativeUpdateBanner insetHorizontal /> : null}
         {sections.length === 0 ? (
           <View key="empty" layout={{ paddingLeft: 16, paddingRight: 16 }}>
             <Text

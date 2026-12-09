@@ -6924,6 +6924,21 @@
   "53aa3165c34a2082": "Befehl kopieren",
   "6e01e12de3f3f856": "Dieser Rechner kann keine Threads ohne Projekt starten.",
   "94a98eaedcb11fe4": "Der Server konnte es nicht vorbereiten.",
+  "3f33a47ae5d9fc6b": ["Update erforderlich (", ["version"], ")"],
+  "e47ec53d43df9d87": ["Neue App-Version verfügbar (", ["version"], ")"],
+  "5d579647036a896b": [
+    "Die installierte Version (",
+    ["version"],
+    ") liegt unter der mindestens unterstützten Version. Installiere das neueste App-Paket, um weiterhin Updates zu erhalten."
+  ],
+  "fdf10a480c1e5e2f": "Deine installierte App hat eine ältere native Laufzeit und kann keine OTA-Updates mehr empfangen. Installiere das neueste Paket.",
+  "a7f2f2f8a961b5b1": [
+    "Ein neuerer nativer Build (",
+    ["version"],
+    ") steht zur Installation bereit."
+  ],
+  "97dcca36e3cc3021": "Update herunterladen",
+  "e821adbeb7085e2f": "Später",
   "00820760aab71c06": "Zurücksetzung angewendet. Deine Zeitfenster wurden geleert.",
   "4a026afae5f2ff86": "Gerade gibt es nichts zurückzusetzen.",
   "31f9b9adac633168": "Kein Reset-Guthaben mehr.",
@@ -23773,7 +23788,6 @@
   "2c04f3c4fc32a199": "Ausstehender Zustand konnte nicht gespeichert werden.",
   "e73066565ec617af": "Heruntergeladen, aber die App konnte nicht neu gestartet werden.",
   "33ceaf55cd028504": "Eine neue Version wurde heruntergeladen und wird automatisch installiert, wenn du die App das nächste Mal verlässt. Stattdessen jetzt installieren?",
-  "e821adbeb7085e2f": "Später",
   "f6b7dae49b652100": "Jetzt installieren",
   "6753deea17e91bf5": "Geteilte ChatGPT-Nutzung",
   "6548d89073d94bb4": [

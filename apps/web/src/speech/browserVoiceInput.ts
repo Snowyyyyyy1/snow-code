@@ -20,6 +20,7 @@ import type {
 import type { CloudSpeechModelId, CloudSpeechProvider } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
+import { isE2eeOrigin } from "../lib/e2eeFetch";
 import { readAppleSpeechLocales, resolveAppleSpeechLocale } from "./appleSpeech";
 import { createBrowserPcmCapture } from "./browserPcmCapture";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
@@ -126,6 +127,7 @@ export function createBrowserVoiceInputPlatform(input: {
     const batch = { locale: batchLocale, transcribe: transcribeRecording };
     if (
       !canStream() ||
+      isE2eeOrigin(input.prepared.httpBaseUrl) ||
       (status.supportsStreaming ? !nativeStreaming : !status.supportsBufferedStreaming)
     ) {
       return batch;

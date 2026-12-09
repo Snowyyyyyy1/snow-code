@@ -4,6 +4,7 @@ import { type EnvironmentConnectionPresentation } from "@t3tools/client-runtime/
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { msg, plural, part } from "gt-react";
+import { e2eeFetch } from "../lib/e2eeFetch";
 import { m, type MessageResolver } from "../i18n/messages";
 import {
   findProviderHandoffAtRewindBoundary,
@@ -718,7 +719,7 @@ export async function prepareRevertedMessageAttachments(input: {
       const url = resolveAssetUrl(input.httpBaseUrl, result.value.relativeUrl);
       if (url === null)
         throw new Error(m(msg("The environment returned an invalid attachment URL.")));
-      const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+      const response = await e2eeFetch(url, { signal: AbortSignal.timeout(30_000) });
       if (!response.ok)
         throw new Error(m(msg`Could not restore attachment: ${{ name: attachment.name }}`));
       const file = new File([await response.blob()], attachment.name, {

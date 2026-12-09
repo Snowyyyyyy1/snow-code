@@ -38,6 +38,7 @@ import { environmentCatalog } from "../connection/catalog";
 import { assetEnvironment } from "../state/assets";
 import { attachmentEnvironment } from "../state/attachments";
 import { readEnvironmentScope, readPreparedConnection } from "../state/session";
+import { e2eeFetch, isE2eeOrigin } from "./e2eeFetch";
 import type { AttachmentUploadState, ReadyAttachmentUpload } from "./attachmentUploadState";
 import { m } from "../i18n/messages";
 
@@ -143,6 +144,56 @@ function deletePendingUpload(environmentId: EnvironmentId, attachmentId: string)
   });
 }
 
+async function uploadBytesViaE2ee(input: {
+  readonly url: string;
+  readonly file: File;
+  readonly mimeType: string;
+  readonly signal: AbortSignal;
+  readonly onProgress: (progress: number) => void;
+  readonly onTransportFailure: () => void;
+}): Promise<void> {
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  if (input.signal.aborted) {
+    throw new Error(m(msg("Upload cancelled")));
+  }
+  input.signal.addEventListener("abort", onAbort, { once: true });
+  let timedOut = false;
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, UPLOAD_TIMEOUT_MS);
+  try {
+    const response = await e2eeFetch(input.url, {
+      method: "POST",
+      headers: { "Content-Type": input.mimeType },
+      body: input.file,
+      signal: controller.signal,
+    });
+    if (response.status >= 200 && response.status < 300) {
+      input.onProgress(1);
+      return;
+    }
+    throw new Error(m(msg`Upload rejected (${{ status: response.status }})`));
+  } catch (error) {
+    if (timedOut) {
+      input.onTransportFailure();
+      throw new Error(m(msg("Upload timed out")), { cause: error });
+    }
+    if (input.signal.aborted) {
+      throw new Error(m(msg("Upload cancelled")), { cause: error });
+    }
+    if (error instanceof Error && error.message.startsWith("Upload rejected")) {
+      throw error;
+    }
+    input.onTransportFailure();
+    throw new Error(m(msg("Upload failed")), { cause: error });
+  } finally {
+    clearTimeout(timeout);
+    input.signal.removeEventListener("abort", onAbort);
+  }
+}
+
 function uploadBytes(input: {
   readonly url: string;
   readonly file: File;
@@ -151,6 +202,9 @@ function uploadBytes(input: {
   readonly onProgress: (progress: number) => void;
   readonly onTransportFailure: () => void;
 }): Promise<void> {
+  if (isE2eeOrigin(input.url)) {
+    return uploadBytesViaE2ee(input);
+  }
   const xhr = new XMLHttpRequest();
   return new Promise<void>((resolve, reject) => {
     xhr.open("POST", input.url, true);

@@ -594,6 +594,12 @@ class HybridT3Platform : HybridT3PlatformSpec() {
       AndroidAppEvents.emitNotificationResponse(bodyJson)
     }
 
+    fun handleNotificationIntent(intent: Intent): Boolean {
+      val bodyJson = T3AndroidNotificationBridge.extractNotificationBody(intent) ?: return false
+      AndroidAppEvents.emitNotificationResponse(bodyJson)
+      return true
+    }
+
     fun handleIncomingShareIntent(context: Context, intent: Intent): Boolean =
       T3AndroidIncomingShareStore.handleIntent(context, intent)
 

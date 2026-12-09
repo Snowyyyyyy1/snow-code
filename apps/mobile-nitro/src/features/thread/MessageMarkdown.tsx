@@ -28,6 +28,7 @@ import type { View as NativeView } from "nitro-ui-renderer/hybrids";
 import { m, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { copyText, openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { e2eeFetch } from "../../connection/e2eeFetch.ts";
 import { refreshAssetUrl, useAssetUrlState } from "../../state/assets.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
@@ -467,7 +468,7 @@ function runLinkMenuAction(
           if (url === null) return;
           // The file itself, not its link: a share target wants the document.
           const download = new AbortController();
-          const response = await fetch(url, { signal: download.signal });
+          const response = await e2eeFetch(url, { signal: download.signal });
           if (!response.ok) {
             download.abort();
             return;

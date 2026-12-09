@@ -6992,6 +6992,17 @@
   "53aa3165c34a2082": "Kopiera kommando",
   "6e01e12de3f3f856": "Den här datorn kan inte starta trådar utan ett projekt.",
   "94a98eaedcb11fe4": "Servern kunde inte förbereda det.",
+  "3f33a47ae5d9fc6b": ["Uppdatering krävs (", ["version"], ")"],
+  "e47ec53d43df9d87": ["Ny appversion tillgänglig (", ["version"], ")"],
+  "5d579647036a896b": [
+    "Den installerade versionen (",
+    ["version"],
+    ") är lägre än den lägsta versionen som stöds. Installera det senaste app-paketet för att fortsätta få uppdateringar."
+  ],
+  "fdf10a480c1e5e2f": "Din installerade app har en äldre inbyggd körmiljö och kan inte längre ta emot OTA-uppdateringar. Installera det senaste paketet.",
+  "a7f2f2f8a961b5b1": ["En nyare inbyggd version (", ["version"], ") är redo att installeras."],
+  "97dcca36e3cc3021": "Ladda ner uppdatering",
+  "e821adbeb7085e2f": "Senare",
   "00820760aab71c06": "Återställningen tillämpades. Dina fönster har nollställts.",
   "4a026afae5f2ff86": "Inget att återställa just nu.",
   "31f9b9adac633168": "Ingen återställningskredit kvar.",
@@ -23847,7 +23858,6 @@
   "2c04f3c4fc32a199": "Kunde inte spara väntande tillstånd.",
   "e73066565ec617af": "Nedladdad, men appen kunde inte startas om.",
   "33ceaf55cd028504": "En ny version har laddats ned och installeras automatiskt nästa gång du lämnar appen. Vill du installera den nu i stället?",
-  "e821adbeb7085e2f": "Senare",
   "f6b7dae49b652100": "Installera nu",
   "6753deea17e91bf5": "Delad användning i ChatGPT",
   "6548d89073d94bb4": [

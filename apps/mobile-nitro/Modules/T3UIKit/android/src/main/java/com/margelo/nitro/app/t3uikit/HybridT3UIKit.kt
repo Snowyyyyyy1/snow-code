@@ -578,7 +578,13 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
             ?: error("Could not create the $kind in the gallery.")
         runCatching {
           val parsed = Uri.parse(url)
-          if (parsed.scheme == "http" || parsed.scheme == "https") {
+          if (parsed.scheme == "data") {
+            val comma = url.indexOf(',')
+            if (comma < 0) error("Invalid data URL.")
+            val bytes = Base64.decode(url.substring(comma + 1), Base64.DEFAULT)
+            val output = resolver.openOutputStream(target) ?: error("Could not write the $kind.")
+            output.use { it.write(bytes) }
+          } else if (parsed.scheme == "http" || parsed.scheme == "https") {
             val connection = (URL(url).openConnection() as HttpURLConnection).apply {
               connectTimeout = 15_000
               readTimeout = 60_000

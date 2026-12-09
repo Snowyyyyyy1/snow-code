@@ -46,6 +46,7 @@ import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
 import type { ExpandedImagePreview } from "~/components/chat/ExpandedImagePreview";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { shortcutConflictKey } from "~/keybindings";
+import { e2eeFetch, isE2eeOrigin } from "~/lib/e2eeFetch";
 import { useOpenIssueLink } from "~/lib/openIssueLink";
 import { useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
 import { readLocalApi } from "~/localApi";
@@ -217,10 +218,69 @@ const showRevision =
 // A page whose load never fires (a stalled subresource) must not pin the previous revision.
 const FILE_DOCUMENT_SWAP_TIMEOUT_MS = 5_000;
 
+function useE2eeHtmlBlobUrl(
+  src: string,
+  fragment = "",
+): {
+  readonly isE2ee: boolean;
+  readonly resolvedSrc: string | null;
+} {
+  const baseUrl = src.split("#", 1)[0] ?? src;
+  const isE2ee = isE2eeOrigin(baseUrl);
+  const [resolved, setResolved] = useState<{
+    readonly sourceUrl: string;
+    readonly blobUrl: string;
+  } | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches and decrypts E2EE HTML into a revocable blob URL for the sandboxed iframe
+  useEffect(() => {
+    if (!isE2ee) return;
+    const controller = new AbortController();
+    let createdBlobUrl: string | null = null;
+    void (async () => {
+      const response = await e2eeFetch(baseUrl, { signal: controller.signal });
+      if (!response.ok) throw new Error(`HTML fetch failed (${response.status}).`);
+      const bytes = await response.arrayBuffer();
+      if (controller.signal.aborted) return;
+      const contentType = response.headers.get("content-type") ?? "text/html; charset=utf-8";
+      createdBlobUrl = URL.createObjectURL(new Blob([bytes], { type: contentType }));
+      setResolved({ sourceUrl: baseUrl, blobUrl: createdBlobUrl });
+    })().catch(() => undefined);
+    return () => {
+      controller.abort();
+      if (createdBlobUrl !== null) {
+        URL.revokeObjectURL(createdBlobUrl);
+      }
+    };
+  }, [baseUrl, isE2ee]);
+
+  if (!isE2ee) {
+    return { isE2ee: false, resolvedSrc: `${baseUrl}${fragment}` };
+  }
+  return {
+    isE2ee: true,
+    resolvedSrc: resolved?.sourceUrl === baseUrl ? `${resolved.blobUrl}${fragment}` : null,
+  };
+}
+
 // URL renewals keep a revision's first URL, so they do not discard form input or scroll. A new
 // revision loads beneath the page on screen, takes its scroll position and replaces it once
 // painted, so no blank frame shows and the reader keeps their place.
 function FileDocument(props: {
+  readonly documentKey: string;
+  readonly src: string;
+  readonly title: string;
+}) {
+  const { resolvedSrc } = useE2eeHtmlBlobUrl(props.src);
+  if (resolvedSrc === null) {
+    return <FileSurfaceLoading />;
+  }
+  return (
+    <FileDocumentFramesView documentKey={props.documentKey} src={resolvedSrc} title={props.title} />
+  );
+}
+
+function FileDocumentFramesView(props: {
   readonly documentKey: string;
   readonly src: string;
   readonly title: string;
@@ -322,10 +382,12 @@ export function HtmlRenderDocument(props: {
   const theme = useHtmlRenderTheme();
   const internalFrameRef = useRef<HTMLIFrameElement>(null);
   const frameRef = props.frameRef ?? internalFrameRef;
-  const [src] = useState(
+  const [initialFragment] = useState(
     () =>
-      `${props.src.split("#", 1)[0]}${htmlRenderThemeFragment(theme)}${props.containScroll ? HTML_RENDER_CONTAIN_SCROLL_FRAGMENT : ""}`,
+      `${htmlRenderThemeFragment(theme)}${props.containScroll ? HTML_RENDER_CONTAIN_SCROLL_FRAGMENT : ""}`,
   );
+  const [initialSourceUrl] = useState(() => props.src.split("#", 1)[0] ?? props.src);
+  const { resolvedSrc } = useE2eeHtmlBlobUrl(initialSourceUrl, initialFragment);
   const [loaded, setLoaded] = useState(false);
   const [expandedImage, setExpandedImage] = useState<ExpandedImagePreview | null>(null);
   const postTheme = () => {
@@ -455,6 +517,7 @@ export function HtmlRenderDocument(props: {
   // Attach at commit because a fast page may post its initial height before passive effects run.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches a window message listener for the iframe at commit, before its first height post
   useLayoutEffect(() => {
+    if (resolvedSrc === null) return;
     const frame = frameRef.current;
     if (frame === null) return;
     const onMessage = (event: MessageEvent) => {
@@ -464,36 +527,35 @@ export function HtmlRenderDocument(props: {
     const view = frame.ownerDocument.defaultView ?? window;
     view.addEventListener("message", onMessage);
     return () => view.removeEventListener("message", onMessage);
-  }, [frameRef]);
+  }, [frameRef, resolvedSrc]);
   return (
     <>
-      <iframe
-        ref={frameRef}
-        src={src}
-        title={props.title}
-        // Never allow-same-origin: the opaque origin keeps the page out of the app's session.
-        sandbox="allow-scripts allow-forms"
-        // Lets a page's video or image viewer take the screen.
-        allow="fullscreen"
-        loading={props.onUnhandledEscape === undefined ? "lazy" : "eager"}
-        onLoad={(event) => {
-          setLoaded(true);
-          const frame = event.currentTarget;
-          // A navigation can leave the frame element focused while keys still go to the old document.
-          if (
-            props.onUnhandledEscape !== undefined &&
-            frame.ownerDocument.activeElement === frame
-          ) {
-            frame.contentWindow?.focus();
-          }
-          // Covers a theme change that landed while the page was loading.
-          postTheme();
-          postShortcuts();
-        }}
-        // Match the blank document's scheme to avoid dark-mode white flashes, then follow the app after load.
-        className={cn("border-0 scheme-light", props.className)}
-        style={loaded ? { colorScheme: theme.appearance } : undefined}
-      />
+      {resolvedSrc !== null ? (
+        <iframe
+          ref={frameRef}
+          src={resolvedSrc}
+          title={props.title}
+          // Never allow-same-origin: the opaque origin keeps the page out of the app's session.
+          sandbox="allow-scripts allow-forms"
+          // Lets a page's video or image viewer take the screen.
+          allow="fullscreen"
+          loading={props.onUnhandledEscape === undefined ? "lazy" : "eager"}
+          onLoad={(event) => {
+            setLoaded(true);
+            const frame = event.currentTarget;
+            // A navigation can leave the frame element focused while keys still go to the old document.
+            if (props.onUnhandledEscape !== undefined && frame.ownerDocument.activeElement === frame) {
+              frame.contentWindow?.focus();
+            }
+            // Covers a theme change that landed while the page was loading.
+            postTheme();
+            postShortcuts();
+          }}
+          // Match the blank document's scheme to avoid dark-mode white flashes, then follow the app after load.
+          className={cn("border-0 scheme-light", props.className)}
+          style={loaded ? { colorScheme: theme.appearance } : undefined}
+        />
+      ) : null}
       {expandedImage !== null ? (
         <ExpandedImageDialog preview={expandedImage} onClose={() => setExpandedImage(null)} />
       ) : null}

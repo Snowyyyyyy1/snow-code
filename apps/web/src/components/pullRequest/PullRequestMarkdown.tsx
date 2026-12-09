@@ -14,6 +14,7 @@ import { createContext, useContext, useState, type ReactNode } from "react";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 
 import { useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
+import { e2eeFetch } from "~/lib/e2eeFetch";
 import { cn } from "~/lib/utils";
 import { PULL_REQUESTS_PANEL_REF } from "~/rightPanelStore";
 
@@ -39,7 +40,9 @@ export const PullRequestMarkdownContext = createContext<{
 export const PullRequestMarkdownPanelContext =
   createContext<ScopedThreadRef>(PULL_REQUESTS_PANEL_REF);
 
-const pullRequestMediaKind = makePullRequestMediaKindAtom((url, options) => fetch(url, options));
+const pullRequestMediaKind = makePullRequestMediaKindAtom((url, options) =>
+  e2eeFetch(url, options),
+);
 
 function PullRequestHostMedia({
   environmentId,

@@ -1,5 +1,6 @@
 import { withDeviceHubQuery } from "@t3tools/client-runtime/state/deviceHubAccess";
 import type { DeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
+import { e2eeFetch } from "~/lib/e2eeFetch";
 import type { DevicePlatform } from "@t3tools/contracts";
 
 export interface DeviceAxElement {
@@ -51,7 +52,7 @@ const fetchJson = async (
   url: string,
   signal?: AbortSignal,
 ): Promise<unknown> => {
-  const response = await fetch(url, {
+  const response = await e2eeFetch(url, {
     cache: "no-store",
     credentials: target.access.credentials ? "include" : "same-origin",
     ...(signal ? { signal } : {}),
