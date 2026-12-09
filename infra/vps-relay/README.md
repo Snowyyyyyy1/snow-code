@@ -1,16 +1,20 @@
 # VPS relay
 
-A self-hosted relay that lets clients reach Snow Code hosts with no open port at home. Each host dials out and keeps one or two multiplexed TLS connections open to the relay. The relay reads only the SNI of each client's ClientHello, then opens a stream to that host on one of those connections and splices the client's raw bytes onto it. The host terminates TLS with its own key, so the relay carries only ciphertext and holds no host key. Apps check the host key against the pin they learned at pairing. The wire contract is `packages/contracts/src/vpsRelay.ts`.
+A self-hosted L7 blind relay that lets web, desktop, and mobile clients reach Snow Code hosts with no open port at home. Each host dials out and keeps one or two multiplexed TLS 1.3 connections (`snow-relay-mux/1`, or optional QUIC) open to the relay's agent listener (`listen.port`).
 
-One TCP port serves everything:
+Behind nginx (`listen.httpPort`, default `127.0.0.1:28444`), nginx terminates outer Let's Encrypt TLS 1.3 on port 443 and proxies raw HTTP/1.1 + WebSocket connections to the relay. The relay inspects only the `Host` header (plus `X-Real-IP` / `X-Forwarded-For` for logging), opens a `mode: "raw-http"` stream on that host's mux link, and pipes raw bytes straight through. All application payloads stay end-to-end encrypted at the application layer (`X25519 + ML-KEM-768 + PSK` / `AES-256-GCM`) inside `POST /_e2ee/v1/http` and `GET /ws?e2ee=1`, so neither nginx nor the relay can read or forge traffic or holds any host E2EE key. The wire contract is `packages/contracts/src/vpsRelay.ts`.
 
-- SNI equal to `relayName`: the relay terminates TLS 1.3 with its own certificate and serves the agent endpoints (the mux upgrade, plus the legacy control WebSocket and pooled streams). Hosts authenticate with `Authorization: SnowRelay <secret>`.
-- SNI of a registered, online host: the relay opens a stream on one of that host's links and splices the client onto it. A mux host needs no round trip for that. A legacy host takes an idle pooled stream, or the relay asks it for more on its control socket and queues the client for a bounded time.
-- Anything else (unknown name, offline host, no SNI, not TLS): the connection is closed before any byte is sent back.
+The relay exposes up to two TCP listeners:
 
-Webhooks reach the relay name over its own HTTPS endpoint, because the relay cannot read a host's TLS traffic. The relay holds each accepted webhook in a SQLite file until the host acks it, so a webhook survives an offline host and a relay restart.
+- **Agent and webhook TLS listener (`listen.port`, default `443` standalone or `8443` with `--behind-nginx`)**:
+  - SNI equal to `relayName`: the relay terminates TLS 1.3 with its own certificate and serves the agent endpoints (the mux upgrade, legacy control WebSocket / pooled streams, and webhook pull/ack) plus third-party webhook ingress. Hosts authenticate with `Authorization: SnowRelay <secret>`.
+  - SNI of a registered, online host (standalone / direct TLS passthrough): the relay opens a stream on one of that host's links and splices the client's raw TLS bytes onto it.
+  - Anything else (unknown name, offline host, no SNI, not TLS): the connection is closed before any byte is sent back.
+- **L7 blind HTTP/WS listener (`listen.httpHost` / `listen.httpPort`, default `127.0.0.1:28444` behind nginx)**:
+  - Reads HTTP/1.1 request headers, routes by `Host` to the registered online host with `mode: "raw-http"`, and pipes raw HTTP/1.1 + WebSocket bytes (ciphertext) to the host.
+  - Returns `400` on missing `Host`, `404` on unknown host, `502` when the host is offline, and `503`/`504` on drain or queue timeout.
 
-Routing looks at the SNI only, so a host's own `acme-tls/1` handshakes pass through untouched.
+Webhooks reach the relay name over its own HTTPS endpoint, because the relay cannot decrypt application E2EE traffic. The relay holds each accepted webhook in a SQLite file until the host acks it, so a webhook survives an offline host and a relay restart.
 
 ## Multiplexed transport (`snow-relay-mux/1`)
 
@@ -54,7 +58,7 @@ The relay opens every stream: it sends SYN with the next ID (1, 2, 3, ... on tha
 
 A host can reach the relay over one QUIC connection instead of the mux link. It is off on both ends until you turn it on, and the relay keeps serving TCP hosts either way. Only the host-to-relay leg changes: clients still connect over TCP and verify the host key as before.
 
-- **Turn it on.** Put a prebuilt static `snw-relay-quic` in `infra/vps-relay/quic-bin/` and build the image with `--target relay-quic` (`install.sh --quic` does both: it downloads the binary from the release pinned in `quic-binary.pins`, checks the SHA-256, or takes `--quic-binary PATH`; nothing compiles Rust on the VPS, and the default target has no sidecar), set `"quic": { "enabled": true }` in the relay config, publish the UDP port (`"443:443/udp"` in compose; `install.sh --quic` writes it, and with `--behind-nginx` maps public UDP 443 to the relay's port, which needs UDP 443 free of an nginx HTTP/3 listener), and allow it in the firewall. Hosts need no setting: a relay that runs the sidecar adds `x-snow-relay-quic: 1` to the `101` it answers a host's mux upgrade and control WebSocket with, and a host that sees it dials the UDP port. A relay without `quic`, or from before this header, sends none, so the host stays on TCP.
+- **Turn it on.** Put a prebuilt static `snw-relay-quic` in `infra/vps-relay/quic-bin/` and build the image with `--target relay-quic` (`install.sh --quic` does both: it downloads the binary from the release pinned in `quic-binary.pins`, checks the SHA-256, or takes `--quic-binary PATH`; nothing compiles Rust on the VPS, and the default target has no sidecar), set `"quic": { "enabled": true }` in the relay config, publish the UDP port (`"443:443/udp"` standalone or `"8443:8443/udp"` with `--behind-nginx`; `install.sh --quic` writes it), and allow it in the firewall. Hosts need no setting: a relay that runs the sidecar adds `x-snow-relay-quic: 1` to the `101` it answers a host's mux upgrade and control WebSocket with, and a host that sees it dials the UDP port. A relay without `quic`, or from before this header, sends none, so the host stays on TCP.
 - **Config keys.** `quic.port` is the UDP port (default: the TCP listen port). `quic.binary` is the sidecar path (default `/app/snw-relay-quic`, which the image provides). `quic.congestion` is `bbr` (default), `cubic` or `newreno`; BBR holds throughput under packet loss where CUBIC does not, and the measurements are in [docs/operations/06_relay-quic.md](../../docs/operations/06_relay-quic.md).
 - **How it behaves.** The relay runs the Rust sidecar (`native/relay-quic`) and gives it the relay certificate and the host list. A host authenticates on its first stream with `Authorization: SnowRelay <secret>` and the relay checks the SHA-256, as for TCP. Each client connection is one QUIC stream: the first message is the assignment JSON, then the client's raw ClientHello. ALPN is `snow-relay-quic/1`, TLS 1.3. A relay that cannot start the sidecar logs `quic-unavailable` and carries on with TCP.
 - **Fallback.** A host keeps its TCP link all the time and dials QUIC in the background with a 2 s timeout, backing off up to 5 minutes. If UDP is blocked, nothing is shown to users and nothing breaks. When a host's QUIC packets stop for 5 s (2.5 keep-alives), the relay sends new clients over TCP again. Clients already on a QUIC stream are not moved; they reconnect.
@@ -82,29 +86,33 @@ The bundle carries every dependency in one file, so the runtime image is Node pl
 - `install.sh` is the one-command path for a Linux VPS: Docker when missing, certificate copy, image build, config with minted host secrets, compose startup. `--behind-nginx` is the variant for a VPS whose nginx already owns port 443 (see below).
 - [docs/user/self-hosted-relay.md](../../docs/user/self-hosted-relay.md) is the operator guide: DNS, certificates, secrets, upgrades, backup, webhooks, troubleshooting.
 
-## Sharing port 443 with nginx
+## Sharing port 443 with nginx (L7 HTTP blind relay)
 
-A VPS that already serves websites through nginx on 443 can share the port without giving up either side. `nginx/snow-relay-stream.conf` is an nginx `stream` block that reads each connection's SNI with `ssl_preread` and hands the relay's names to the relay on a loopback port. Every other name goes to the sites nginx already serves. nginx never decrypts anything. It sends one PROXY protocol v1 line to either backend first, so the relay's logs and the sites' access logs keep the real client address.
+A VPS that already serves websites through nginx on port 443 shares the port inside nginx's existing `http {}` block without modifying any existing site or requiring the `stream` module. `nginx/snow-relay-http.conf` terminates outer Let's Encrypt TLS 1.3 for Snow Code host names and forwards raw HTTP/1.1 + WebSocket traffic to the relay's loopback L7 listener (`127.0.0.1:28444`). All Snow Code application payloads remain end-to-end encrypted (`POST /_e2ee/v1/http` and `GET /ws?e2ee=1`), so nginx never sees plaintext.
 
 ```sh
 sudo infra/vps-relay/install.sh --behind-nginx --relay-name relay.example.com --host mini.example.com
 ```
 
-The flag makes the relay listen on `127.0.0.1:28443` with `"proxyProtocol": true`, publishes that port on loopback only, and writes `/etc/vps-relay/nginx-stream.conf` with one `map` line per name. It never edits nginx. Against an existing config without `proxyProtocol`, or a config on port 443, it stops with the migration steps instead of half applying the flag (the same steps are in `docs/user/self-hosted-relay.md`). The sample's header lists the changes nginx needs: include the file at the top level, move each `listen 443 ssl` to `listen 127.0.0.1:8443 ssl proxy_protocol` with `real_ip_header proxy_protocol`, then reload. `listen.proxyProtocol` is trusted blindly, so the relay port must stay unreachable from outside: anyone who can reach it can forge a client address.
+The flag configures the relay with `"port": 8443` (public TLS for host agent mux links and webhooks), `"httpHost": "0.0.0.0"`, and `"httpPort": 28444` (published on `127.0.0.1:28444` only), and renders `/etc/vps-relay/nginx-http.conf` from `nginx/snow-relay-http.conf`. It never edits nginx. Against an existing config without `httpPort`, it prints the migration steps instead of silently mutating `config.json`. To enable the nginx side:
 
-**Why nginx in front, not the relay.** The alternative is a relay on 443 that forwards every name it does not own to nginx, with a PROXY line of its own so the sites keep client addresses. That puts every website connection through this Node program: an upgrade, a crash or a memory spike of the relay takes the sites down, and its bugs become the machine's front door. With nginx in front, the relay can stop or restart and the sites do not notice; only the relay's names fail fast. nginx's stream proxy is also the better-tested L4 path. The cost is one edit to the existing `server` blocks: their `listen` line moves to loopback with `proxy_protocol`. Only the nginx variant is built and tested.
+1. Point `ssl_certificate` / `ssl_certificate_key` in `/etc/vps-relay/nginx-http.conf` at your Let's Encrypt certificate covering the configured host names (e.g. a wildcard cert for `*.r2.relay.example.com`).
+2. Include `/etc/vps-relay/nginx-http.conf` inside `http {}` in `nginx.conf`. Existing `server` blocks on port 443 stay untouched.
+3. Run `nginx -t && nginx -s reload`.
 
-**Idle timeout.** `proxy_timeout` is the time a connection may be silent in both directions. nginx's default of 10 minutes also cuts long idle WebSockets of the existing sites, so the sample raises it to one hour. A mux link never goes silent for long: the host pings every 10 seconds and the relay every 20.
+**No upstream keepalive.** Do not add `keepalive` to `upstream snow_relay_http`: each TCP connection to `127.0.0.1:28444` is bound to one host route based on its first request's `Host` header, and `Connection` is mapped to `upgrade` for WebSockets or `close` for plain HTTP.
 
-**HTTP-01 and port 80.** nginx keeps port 80 too, so certbot must answer through nginx's web root (`certbot certonly --webroot -w <web root> -d relay.example.com`) instead of `--standalone`.
+**Why nginx in front.** Existing websites keep answering on port 443 even if the relay stops, restarts, or upgrades; only Snow Code host routes return `502` while the relay is down.
 
-`vp run verify:nginx` checks all of this against a real nginx in Docker: the sample parses; an existing site answers its own name, an unknown name and a client without SNI; the site sees the real client address and the relay logs the same one; two mux links and 50 concurrent clients work through nginx; an idle connection is cut at `proxy_timeout` while the mux links survive it; the site keeps answering while the relay is down; and the legacy pool transport works through nginx. It needs Docker and pulls the pinned `nginx:1.29-alpine` image, touches no other machine, and is not part of CI. IPv6 (`listen [::]:443`) is not exercised: the test container has none.
+**HTTP-01 and port 80.** nginx keeps port 80 too, so certbot answers through nginx's web root (`certbot certonly --webroot -w <web root> -d relay.example.com`) or DNS-01 (required for wildcard certificates).
+
+`vp run verify:nginx` checks all of this against a real nginx in Docker: `nginx/snow-relay-http.conf` parses; an existing HTTPS site on port 443 stays untouched and answers its own and unknown names; L7 `POST /_e2ee/v1/http` and `WSS /ws?e2ee=1` forward raw ciphertext bytes through nginx to a `mode: "raw-http"` mux host; 30 concurrent WSS clients succeed without keepalive cross-talk; the relay logs the forwarded `X-Real-IP` client address; and stopping the relay returns `502` for the relay host while the existing site keeps returning `200`. It needs Docker and pulls the pinned `nginx:1.29-alpine` image, touches no other machine, and is not part of CI. IPv6 (`listen [::]:443`) is not exercised: the test container has none.
 
 ## Config
 
 ```json
 {
-  "listen": { "host": "0.0.0.0", "port": 443 },
+  "listen": { "host": "0.0.0.0", "port": 8443, "httpHost": "0.0.0.0", "httpPort": 28444 },
   "relayName": "relay.example.com",
   "tls": { "certFile": "relay.crt", "keyFile": "relay.key" },
   "hooks": { "databaseFile": "hooks.sqlite" },
@@ -112,9 +120,9 @@ The flag makes the relay listen on `127.0.0.1:28443` with `"proxyProtocol": true
 }
 ```
 
-Certificate and database paths are relative to the config file. `hooks` may be omitted; the database then defaults to `hooks.sqlite` beside the config.
+Certificate and database paths are relative to the config file. `hooks` may be omitted; the database then defaults to `hooks.sqlite` beside the config. `listen.httpHost` and `listen.httpPort` are optional and enable the L7 blind HTTP/WS listener (omit them on a standalone port-443 TLS relay).
 
-Two optional keys: `"mux": false` makes the relay answer the mux upgrade with `400`, so every host uses the legacy pool; `"listen": { "proxyProtocol": true }` makes every connection start with a PROXY protocol v1 line, as nginx `stream` sends it. With it set, a connection without that line is closed.
+Optional legacy keys: `"mux": false` makes the relay answer the mux upgrade with `400`, so every host uses the legacy pool; `"listen": { "proxyProtocol": true }` expects a PROXY protocol v1 line on `listen.port` (only for legacy L4 front proxies, not used with `nginx/snow-relay-http.conf`).
 
 On `SIGTERM` the relay sends DRAIN to every host and waits up to 8 seconds for open streams before it closes the links. Hosts redial on their own. The compose files (`docker-compose.yml` and the one `install.sh` writes) give the container 15 seconds to stop.
 

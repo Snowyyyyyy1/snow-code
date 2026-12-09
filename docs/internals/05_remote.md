@@ -80,14 +80,23 @@ through `/api/preview/tunnel` on the environment's own origin:
 
 ## The VPS relay link is a mux, not a pool
 
-[`infra/vps-relay`](../../infra/vps-relay/README.md) carries a client's TLS bytes to a host that has
-no open port. The frame contract is [`vpsRelay.ts`](../../packages/contracts/src/vpsRelay.ts); both
-ends run the one implementation in [`relayMux.ts`](../../packages/shared/src/relayMux.ts).
+[`infra/vps-relay`](../../infra/vps-relay/README.md) is an L7 blind relay (with optional standalone
+TLS passthrough) that carries client traffic to a host with no open port. The frame contract is
+[`vpsRelay.ts`](../../packages/contracts/src/vpsRelay.ts); both ends run the one implementation in
+[`relayMux.ts`](../../packages/shared/src/relayMux.ts).
 
+- **L7 blind HTTP/WS relay + app-layer E2EE.** Behind nginx (`nginx/snow-relay-http.conf` inside
+  `http {}`), nginx terminates outer Let's Encrypt TLS 1.3 on port 443 and proxies raw HTTP/1.1 +
+  WebSocket connections to `listen.httpPort` (`127.0.0.1:28444`). The relay routes each connection
+  by its first request's `Host` header onto a `mode: "raw-http"` mux stream; upstream keepalive
+  must stay disabled on nginx so one TCP connection never crosses hosts. Application payloads remain
+  end-to-end encrypted (`X25519 + ML-KEM-768 + PSK` / `AES-256-GCM`) inside `POST /_e2ee/v1/http`
+  and `GET /ws?e2ee=1`, so nginx and the relay stay blind to plaintext while existing nginx sites
+  on port 443 stay untouched.
 - **The relay opens the stream, so there is no demand round trip.** The old pool made a client wait
   for the host to dial a spare connection whenever the pool ran dry. A mux host keeps one or two
-  links and the relay sends SYN plus the ClientHello at once. The legacy pool stays for old hosts
-  and old relays; a host falls back only when the relay answers `400` to the upgrade, never on
+  links and the relay sends SYN plus the initial client bytes at once. The legacy pool stays for old
+  hosts and old relays; a host falls back only when the relay answers `400` to the upgrade, never on
   `401` or `503`.
 - **The receive window must grow.** A fixed 256 KiB window moves 256 KiB per round trip per
   stream: 0.9 MiB/s at 150 ms, against about 10 MiB/s over 16 MiB with doubling up to 4 MiB
@@ -101,15 +110,10 @@ ends run the one implementation in [`relayMux.ts`](../../packages/shared/src/rel
   stream nor the PING that detects a dead link. Nothing else limits them, so the queue of control
   frames is bounded by count, not bytes, because each frame also costs an object. A peer that
   floods PINGs and never reads the PONGs loses its link.
-- **The inner session is TLS 1.3 with ALPN `http/1.1`, never `h2`.** iOS `URLSessionWebSocketTask`
-  and Android OkHttp cannot open a WebSocket over HTTP/2. Session tickets work because every
-  connection shares one `SecureContext`; resumption saves the certificate signature, not a round
-  trip, since a TLS 1.3 handshake costs one either way.
-- **Trust in `proxyProtocol` is total.** With `listen.proxyProtocol` the relay believes the client
-  address in the first line. Bind it to loopback behind nginx `stream`, which owns port 443 and
-  leaves the existing sites alone when the relay stops. nginx's `proxy_timeout` (default 10
-  minutes) cuts idle WebSockets of those sites, so the sample raises it; the host pings a mux link every 10
-  seconds and the relay every 20, so it never goes silent.
+- **Loopback isolation for the L7 listener.** `listen.httpPort` (`127.0.0.1:28444`) trusts
+  `X-Real-IP` / `X-Forwarded-For` for client address logging and expects nginx in front, so it must
+  stay published on loopback only. The host-agent and webhook TLS listener (`listen.port`, default
+  `8443` behind nginx) stays separate on TLS 1.3 with the relay's public CA certificate.
 
 ## Access and process ownership are separate
 
