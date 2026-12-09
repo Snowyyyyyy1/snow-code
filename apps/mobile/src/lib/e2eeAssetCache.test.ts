@@ -34,10 +34,15 @@ function createMemoryFs() {
       files.set(fileName, { bytes, modificationTime: clock });
       return `file:///cache/t3-e2ee-assets/${fileName}`;
     },
+    async remove(fileName) {
+      files.delete(fileName);
+    },
   };
 
   return { fs, files };
 }
+
+const validKey = () => ({ environmentId: "env-1" });
 
 describe("e2eeAssetCache", () => {
   it("passes non-E2EE origins and non-asset paths through without fetching", async () => {
@@ -46,6 +51,7 @@ describe("e2eeAssetCache", () => {
     const cache = createE2eeAssetCache({
       fetchFn,
       isE2eeOrigin: (origin) => origin === "https://e2ee.example.test",
+      resolveKey: validKey,
       fileSystem: fs,
     });
 
@@ -70,12 +76,19 @@ describe("e2eeAssetCache", () => {
     const { fs, files } = createMemoryFs();
     const isE2ee = (origin: string) => origin === "https://e2ee.example.test";
 
-    const cache1 = createE2eeAssetCache({ fetchFn, isE2eeOrigin: isE2ee, fileSystem: fs });
+    const cache1 = createE2eeAssetCache({
+      fetchFn,
+      isE2eeOrigin: isE2ee,
+      resolveKey: validKey,
+      fileSystem: fs,
+    });
     const uri1 = await cache1.resolve("https://e2ee.example.test/api/assets/123?token=a#page=2", {
       cacheKey: "attachment:123",
     });
 
-    expect(uri1).toMatch(/^file:\/\/\/cache\/t3-e2ee-assets\/[0-9a-f]{32}\.png#page=2$/);
+    expect(uri1).toMatch(
+      /^file:\/\/\/cache\/t3-e2ee-assets\/[0-9a-f]{8}-[0-9a-f]{32}\.png#page=2$/,
+    );
     expect(fetchFn).toHaveBeenCalledTimes(1);
     expect(fetchFn).toHaveBeenCalledWith("https://e2ee.example.test/api/assets/123?token=a");
     expect(files.size).toBe(1);
@@ -88,7 +101,12 @@ describe("e2eeAssetCache", () => {
     expect(fetchFn).toHaveBeenCalledTimes(1);
 
     // Fresh cache instance scans disk and reuses without re-fetching.
-    const cache2 = createE2eeAssetCache({ fetchFn, isE2eeOrigin: isE2ee, fileSystem: fs });
+    const cache2 = createE2eeAssetCache({
+      fetchFn,
+      isE2eeOrigin: isE2ee,
+      resolveKey: validKey,
+      fileSystem: fs,
+    });
     const uri3 = await cache2.resolve("https://e2ee.example.test/api/assets/123?token=c", {
       cacheKey: "attachment:123",
     });
@@ -108,6 +126,7 @@ describe("e2eeAssetCache", () => {
     const cache = createE2eeAssetCache({
       fetchFn,
       isE2eeOrigin: () => true,
+      resolveKey: validKey,
       fileSystem: fs,
     });
 
@@ -142,6 +161,7 @@ describe("e2eeAssetCache", () => {
     const cache = createE2eeAssetCache({
       fetchFn,
       isE2eeOrigin: () => true,
+      resolveKey: validKey,
       fileSystem: fs,
       maxEntries: 2,
       maxBytes: 25,
@@ -158,5 +178,99 @@ describe("e2eeAssetCache", () => {
     expect(remaining.has(u1)).toBe(false);
     expect(remaining.has(u2)).toBe(true);
     expect(remaining.has(u3)).toBe(true);
+  });
+
+  it("refuses to serve cached plaintext after the device key is revoked", async () => {
+    let revoked = false;
+    const fetchFn = vi.fn<typeof globalThis.fetch>(async () => {
+      return new Response(new Uint8Array([1, 2, 3]), {
+        status: 200,
+        headers: { "content-type": "image/png" },
+      });
+    });
+    const { fs, files } = createMemoryFs();
+    const cache = createE2eeAssetCache({
+      fetchFn,
+      isE2eeOrigin: () => true,
+      resolveKey: () => (revoked ? null : validKey()),
+      fileSystem: fs,
+    });
+
+    await cache.resolve("https://e2ee.example.test/api/assets/123", {
+      cacheKey: "attachment:123",
+    });
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(files.size).toBe(1);
+
+    revoked = true;
+    // The hit must not return the stale URI; the refetch stands in for e2eeFetch's
+    // fail-closed `unknown_device` throw, and the stale file is evicted first.
+    await cache.resolve("https://e2ee.example.test/api/assets/123", {
+      cacheKey: "attachment:123",
+    });
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+    const names = [...files.keys()];
+    expect(names).toHaveLength(1);
+    expect(names[0]).toMatch(/^unbound-[0-9a-f]{32}\.png$/);
+  });
+
+  it("keeps serving cached files while the device key is valid", async () => {
+    const fetchFn = vi.fn<typeof globalThis.fetch>(async () => {
+      return new Response(new Uint8Array([1, 2, 3]), {
+        status: 200,
+        headers: { "content-type": "image/png" },
+      });
+    });
+    const { fs } = createMemoryFs();
+    const cache = createE2eeAssetCache({
+      fetchFn,
+      isE2eeOrigin: () => true,
+      resolveKey: validKey,
+      fileSystem: fs,
+    });
+
+    const uri = await cache.resolve("https://e2ee.example.test/api/assets/123");
+    expect(await cache.resolve("https://e2ee.example.test/api/assets/123")).toBe(uri);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+
+  it("purgeEnvironment drops only that environment's files and purge drops everything", async () => {
+    const fetchFn = vi.fn<typeof globalThis.fetch>(async () => {
+      return new Response(new Uint8Array([1, 2, 3]), {
+        status: 200,
+        headers: { "content-type": "image/png" },
+      });
+    });
+    const { fs, files } = createMemoryFs();
+    const environmentByOrigin: Record<string, string> = {
+      "https://e2ee.example.test": "env-1",
+      "https://other.example.test": "env-2",
+    };
+    const cache = createE2eeAssetCache({
+      fetchFn,
+      isE2eeOrigin: () => true,
+      resolveKey: (origin) => {
+        const environmentId = environmentByOrigin[origin];
+        return environmentId === undefined ? null : { environmentId };
+      },
+      fileSystem: fs,
+    });
+
+    await cache.resolve("https://e2ee.example.test/api/assets/a", { cacheKey: "a" });
+    await cache.resolve("https://other.example.test/api/assets/b", { cacheKey: "b" });
+    expect(files.size).toBe(2);
+
+    await cache.purgeEnvironment("env-1");
+    expect(files.size).toBe(1);
+
+    // The surviving environment still hits; the purged one re-fetches.
+    await cache.resolve("https://other.example.test/api/assets/b", { cacheKey: "b" });
+    expect(fetchFn).toHaveBeenCalledTimes(2);
+    await cache.resolve("https://e2ee.example.test/api/assets/a", { cacheKey: "a" });
+    expect(fetchFn).toHaveBeenCalledTimes(3);
+    expect(files.size).toBe(2);
+
+    await cache.purge();
+    expect(files.size).toBe(0);
   });
 });

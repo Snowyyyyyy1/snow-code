@@ -50,6 +50,23 @@ export interface E2eeClientKeyStoreShape {
 
 const keyRevokers = new WeakMap<E2eeClientKey, () => Promise<void>>();
 
+export type E2eeClientKeyRevokedListener = (key: E2eeClientKey) => void;
+
+const revokedListeners = new Set<E2eeClientKeyRevokedListener>();
+
+/**
+ * Subscribes to device-key revocations reported by the server so plaintext derived from the
+ * revoked key (decrypted asset caches, prefetched media) can be dropped. Returns an unsubscribe.
+ */
+export const addE2eeClientKeyRevokedListener = (
+  listener: E2eeClientKeyRevokedListener,
+): (() => void) => {
+  revokedListeners.add(listener);
+  return () => {
+    revokedListeners.delete(listener);
+  };
+};
+
 /**
  * Deletes a previously stored client E2EE device key when the server reports it revoked
  * (`401 unknown_device` or WS close `4410`), leaving origin binding intact so follow-up calls
@@ -59,6 +76,13 @@ export const revokeStoredClientKey = async (key: E2eeClientKey): Promise<void> =
   const revoke = keyRevokers.get(key);
   if (revoke !== undefined) {
     await revoke();
+  }
+  for (const listener of revokedListeners) {
+    try {
+      listener(key);
+    } catch {
+      // Revocation cleanup listeners are best-effort.
+    }
   }
 };
 
