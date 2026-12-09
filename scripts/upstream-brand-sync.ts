@@ -122,7 +122,12 @@ function visibleSpans(file: string, text: string): Array<Span> {
   return spans;
 }
 
-export function syncBrandText(file: string, text: string, replacements = BRAND_REPLACEMENTS) {
+export function syncBrandText(
+  file: string,
+  text: string,
+  replacements = BRAND_REPLACEMENTS,
+  changedLines?: ReadonlySet<number>,
+) {
   if (!isBrandCandidate(file) || text.includes("\0")) return { text, hits: [] as Array<BrandHit> };
   const protectedSpans = [...text.matchAll(PROTECTED)].map((match) => ({
     start: match.index,
@@ -146,6 +151,7 @@ export function syncBrandText(file: string, text: string, replacements = BRAND_R
         continue;
       const before = text.slice(0, start);
       const line = before.split("\n").length;
+      if (changedLines !== undefined && !changedLines.has(line)) continue;
       const column = start - before.lastIndexOf("\n");
       const to = replacements[match[0]];
       hits.push({ line, column, from: match[0], to });
@@ -158,18 +164,29 @@ export function syncBrandText(file: string, text: string, replacements = BRAND_R
   return { text, hits };
 }
 
+const gitBrandBase = Effect.fn("upstreamBrandSync.gitBrandBase")(function* (
+  root: string,
+  base?: string,
+) {
+  const merge = base
+    ? undefined
+    : (yield* git(root, ["rev-list", "--first-parent", "--merges", "-n", "1", "HEAD"]))
+        .toString()
+        .trim();
+  if (!base && !merge)
+    return yield* Effect.fail("No merge commit found; pass --base <pre-sync-commit>.");
+  return (yield* git(root, ["rev-parse", "--verify", `${base ?? `${merge}^1`}^{commit}`]))
+    .toString()
+    .trim();
+});
+
 export const gitBrandFiles = Effect.fn("upstreamBrandSync.gitBrandFiles")(function* (
   root: string,
   base?: string,
 ) {
+  const comparison = yield* gitBrandBase(root, base);
   const run = (...args: Array<string>) =>
     git(root, args).pipe(Effect.map((output) => output.toString().trimEnd()));
-  const merge = base
-    ? undefined
-    : yield* run("rev-list", "--first-parent", "--merges", "-n", "1", "HEAD");
-  if (!base && !merge)
-    return yield* Effect.fail("No merge commit found; pass --base <pre-sync-commit>.");
-  const comparison = yield* run("rev-parse", "--verify", `${base ?? `${merge}^1`}^{commit}`);
   const files = yield* run(
     "diff",
     "--name-only",
@@ -197,11 +214,41 @@ export const runBrandSync = Effect.fn("upstreamBrandSync.runBrandSync")(function
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   let count = 0;
-  for (const file of yield* gitBrandFiles(root, options.base)) {
+  const comparison = yield* gitBrandBase(root, options.base);
+  for (const file of yield* gitBrandFiles(root, comparison)) {
     const target = path.resolve(root, file);
     if ((yield* fs.lstat(target)).type !== "File") continue;
+    const patch = (yield* git(root, [
+      "diff",
+      "--unified=0",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--no-renames",
+      comparison,
+      "--",
+      file,
+    ])).toString();
+    const changedLines = new Set<number>();
+    const removedLines = new Map<string, number>();
+    const addedLines: Array<{ line: number; text: string }> = [];
+    let nextLine: number | undefined;
+    for (const line of patch.split("\n")) {
+      const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+      if (hunk) nextLine = Number(hunk[1]);
+      else if (nextLine !== undefined && line.startsWith("+")) {
+        addedLines.push({ line: nextLine++, text: line.slice(1) });
+      } else if (nextLine !== undefined && line.startsWith("-")) {
+        const text = line.slice(1);
+        removedLines.set(text, (removedLines.get(text) ?? 0) + 1);
+      } else if (nextLine !== undefined && line.startsWith(" ")) nextLine++;
+    }
+    for (const { line, text } of addedLines) {
+      const removed = removedLines.get(text) ?? 0;
+      if (removed > 0) removedLines.set(text, removed - 1);
+      else changedLines.add(line);
+    }
     const original = yield* fs.readFileString(target);
-    const result = syncBrandText(file, original, options.replacements);
+    const result = syncBrandText(file, original, options.replacements, changedLines);
     for (const hit of result.hits) {
       report(
         `${file}:${hit.line}:${hit.column}: ${hit.from} -> ${hit.to ?? "REVIEW (no approved mapping)"}`,

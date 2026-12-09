@@ -7,12 +7,12 @@ import {
   resolveRelayTracingConfig,
 } from "./publicConfig.ts";
 
-describe("Snow Code's T3 cloud switch", () => {
+describe("Snow Code's upstream cloud switch", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
   });
 
-  it("ignores T3's public cloud values baked in from an old .env", () => {
+  it("ignores upstream public cloud values baked in from an old .env", () => {
     vi.stubEnv("VITE_CLERK_PUBLISHABLE_KEY", `pk_live_${btoa("clerk.t3.codes$")}`);
     vi.stubEnv("VITE_CLERK_JWT_TEMPLATE", "t3-relay");
     vi.stubEnv("VITE_T3CODE_RELAY_URL", "https://relay.t3.codes");

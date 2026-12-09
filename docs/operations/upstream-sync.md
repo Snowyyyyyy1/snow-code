@@ -50,7 +50,7 @@ Repeatable workflow for syncing Snow Code (`origin/main`) with `pingdotgg/t3code
    vp run upstream-brand-sync --check
    ```
 
-   The first command is a dry run. All modes read only tracked files changed since the most recent first-parent merge's first parent, including staged and unstaged changes. They do not scan the whole repository or include untracked files. For a fast-forward sync, an in-progress merge, or a different sync boundary, pass `--base <pre-sync-commit>` to all three commands. Keep that base until verification finishes.
+   The first command is a dry run. All modes inspect only added lines in tracked files changed since the most recent first-parent merge's first parent, including staged and unstaged changes. Unchanged or verbatim moved lines in those files, the rest of the repository and untracked files are excluded. This is a delta gate, not an audit of inherited branding. For a fast-forward sync, an in-progress merge, or a different sync boundary, pass `--base <pre-sync-commit>` to all three commands. Keep that base until verification finishes.
 
    The script changes display copy and test expectations in JS/TS string literals, templates and JSX, translation values, HTML, docs and READMEs. It replaces `T3 Code` with `Snow Code` and `t3.cmd` with `snw.cmd`. Imports, type declarations, schema literals, internal identifier fields, paths, package names, environment variables, protocol/tool names and the `t3` CLI stay unchanged. It never renames files or enters `.repos/`, `node_modules/`, `vendor/` or `private/`. The codemod, its tests and this runbook are excluded because their upstream brand examples define the policy.
 
