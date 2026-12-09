@@ -36,12 +36,29 @@ Repeatable workflow for syncing Snow Code (`origin/main`) with `pingdotgg/t3code
 2. **Merge in a side worktree:**
 
    ```sh
+   git fetch upstream main
    git merge upstream/main --no-edit
    ```
 
    Resolve conflicts using the ownership table above. Verify no conflict markers remain (`git diff --check`) and commit with `git commit --no-edit`.
 
-3. **Run fast-check and Snow regression tests:**
+3. **Restore user-facing Snow branding:**
+
+   ```sh
+   vp run upstream-brand-sync
+   vp run upstream-brand-sync --write
+   vp run upstream-brand-sync --check
+   ```
+
+   The first command is a dry run. All modes read only tracked files changed since the most recent first-parent merge's first parent, including staged and unstaged changes. They do not scan the whole repository or include untracked files. For a fast-forward sync, an in-progress merge, or a different sync boundary, pass `--base <pre-sync-commit>` to all three commands. Keep that base until verification finishes.
+
+   The script changes display copy and test expectations in JS/TS string literals, templates and JSX, translation values, HTML, docs and READMEs. It replaces `T3 Code` with `Snow Code` and `t3.cmd` with `snw.cmd`. Imports, type declarations, schema literals, internal identifier fields, paths, package names, environment variables, protocol/tool names and the `t3` CLI stay unchanged. It never renames files or enters `.repos/`, `node_modules/`, `vendor/` or `private/`. The codemod, its tests and this runbook are excluded because their upstream brand examples define the policy.
+
+   `--check` exits nonzero for remaining recognized brands, including public domains without an approved mapping. Existing hosted `app.t3.codes` links have no verified Snow equivalent; review those manually rather than inventing an origin. To apply a verified mapping, pass `--mapping /path/to/approved-mapping.json` with a JSON object mapping each upstream brand to its approved replacement. Accepted keys are `T3 Code`, `t3.cmd`, `t3.app`, `app.t3.codes` and `t3.codes`. The same mapping must be used for the dry run, write and check.
+
+   Review `git diff` before committing the branding changes. This is a conservative codemod, not proof that every remaining use of `t3` is branding: bare CLI names and identifiers are deliberately ignored. Review newly added formats and internal fields that the script cannot classify. Keep historical upstream references and attribution intact.
+
+4. **Run fast-check and Snow regression tests:**
 
    ```sh
    node scripts/snow-fast-check.ts --merge
@@ -55,7 +72,7 @@ Repeatable workflow for syncing Snow Code (`origin/main`) with `pingdotgg/t3code
 
    If `snow-fast-check --merge` reports a type error in a package that owns a merged file, fix it, amend the merge commit, and re-run.
 
-4. **Fast-forward `origin/main`:**
+5. **Fast-forward `origin/main`:**
 
    ```sh
    git fetch origin main

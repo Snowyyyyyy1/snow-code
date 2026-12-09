@@ -33,6 +33,7 @@
     "check:changed": "node scripts/check-changed.ts",
     "land": "node scripts/snow-land.ts",
     "upstream:radar": "node scripts/snow-upstream-radar.ts",
+    "upstream-brand-sync": "node scripts/upstream-brand-sync.ts",
     "report:server": "node scripts/metrics/server/server-metrics.ts",
     "report:client": "node scripts/metrics/web/client-metrics.ts",
     "report:wire": "node scripts/metrics/wire/wire-metrics.ts",
