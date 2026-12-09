@@ -30,6 +30,17 @@ vi.mock(import("../../state/bots"), async (importOriginal) => ({
   useThreadBotActivity: () => "idle" as const,
 }));
 
+vi.mock(import("../../state/environments"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useEnvironments: () => ({
+    isReady: true,
+    networkStatus: "online" as const,
+    environments: [],
+    presentationById: new Map(),
+  }),
+  useEnvironmentMachines: () => new Map(),
+}));
+
 vi.mock(import("../../state/query"), async (importOriginal) => ({
   ...(await importOriginal()),
   useEnvironmentQuery: ((atom: unknown) => {

@@ -9,7 +9,7 @@ Snow Code is public, so GitHub-hosted runners cost nothing. The full suite runs 
 | `snow-ci-image.yml`     | Pre-baked GHCR base image (`ghcr.io/snowyyyyyy1/snow-ci-base`)                                                | On toolchain / Dockerfile changes          |
 | `snow-release.yml`      | Desktop, mobile and CLI packages                                                                              | Releases only                              |
 
-Upstream's `ci.yml` and `windows-tests.yml` stay in the tree so upstream merges apply cleanly. Both are disabled in this repository: they need Blacksmith runners and T3 secrets. Do not run `vp run check:changed` locally before a push. It takes about 25 minutes on one Mac, and Snow CI covers it.
+Upstream's `ci.yml` and `windows-tests.yml` were removed in this fork because they require Blacksmith runners and T3 secrets. Do not run `vp run check:changed` locally before a push. It takes about 25 minutes on one Mac, and Snow CI covers it.
 
 ## The fast check
 
@@ -37,7 +37,7 @@ The `changes` job maps the diff to jobs with `.github/scripts/snow-ci-plan.cjs` 
 
 `Snow Check` aggregates every mode (fast-path or full) and fails if any job fails, is cancelled, or skips unexpectedly.
 
-There is no Release Smoke job. `scripts/release-smoke.ts` tests upstream's `release.yml`, which this fork deleted.
+There is no Release Smoke job: upstream's `release.yml` and `scripts/release-smoke.ts` were removed in this fork (`snow-release.yml` is the release path).
 
 Only pushes to `main` and `sync/**` save caches: the Vite+ task cache, the Vitest module cache, the knip cache and Rust builds. Other branches restore `main`'s entries and never evict them.
 

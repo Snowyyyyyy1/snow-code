@@ -1,14 +1,12 @@
 # Release Runbook
 
-Unified release workflow: `.github/workflows/release.yml`. Beta is a product label, not a release channel—channels remain `stable` and `nightly` (plus `preview` for maintainer test builds).
+Snow Code release workflow: [`.github/workflows/snow-release.yml`](../../.github/workflows/snow-release.yml) (see [snow-ci.md](./snow-ci.md) for on-demand `targets=` dispatch, release caches, and local/Mac mini native builds via `pnpm run release:native`). Upstream's `release.yml`, `deploy-relay.yml`, `desktop-macos-preview*.yml`, and `mobile-android-apk.yml` were removed in this fork.
 
 ## Channels and triggers
 
-- **Stable (`channel=stable` on `main`, or pushing a `vX.Y.Z` tag):** Manual dispatch promotes the **latest published nightly commit** (not `main` HEAD) using its base version unless overridden. Pushing a `vX.Y.Z` tag ships that exact commit. Finalization commits version bumps to `main` using `RELEASE_APP_ID` / `RELEASE_APP_PRIVATE_KEY`.
-- **Nightly (scheduled every 30 min when new commits exist and >=6 h elapsed, or manual `channel=nightly` on `main`):** Publishes a GitHub prerelease, `nightly` desktop updater channel, `nightly` npm dist-tag, hosted `nightly` web alias, and marketing site. Does not bump versions on `main`.
-  - Pause/resume automatic nightlies: `gh variable set PAUSE_NIGHTLY -b true -R pingdotgg/t3code` / `gh variable delete PAUSE_NIGHTLY -R pingdotgg/t3code`.
-- **Preview (`channel=preview`, any branch—default dispatch channel):** Exercises build, signing, notarization, and smoke tests into a **draft** GitHub release and skips npm, web, AUR, and announcements. **Never publish a preview draft or push a test tag**—there is no dry-run tag path (any non-nightly `v*` tag publishes stable), and published preview tags hide nightlies from the update feed. Rebase onto `main` before dispatching `preview`.
-- **PR macOS previews:** Applying the `preview:mac` label triggers a two-workflow split (`desktop-macos-preview.yml` builds the untrusted JS bundle; `desktop-macos-preview-publish.yml` checks author trust against `main`'s `.github/VOUCHED.td`, packages/signs using `main`, and publishes to rolling `desktop-preview`). One-shot per commit; label is removed automatically.
+- **Tag release (`snw-vX.Y.Z`):** Pushing a `snw-v*` tag triggers `snow-release.yml` to build desktop, CLI archives, npm launcher, VPS relay QUIC sidecars, Android APK, and iOS IPA into a draft GitHub Release with merged `SHA256SUMS`.
+- **On-demand dispatch (`workflow_dispatch` on `snow-release.yml`):** Accepts `tag` plus `targets` (`all`, `desktop-cli`, `android`, `ios`) or `skip_mobile=true` to build and append a subset of assets into a draft release. Published releases are never modified.
+- **Mobile OTA updates:** `pnpm run mobile:ota:publish` publishes JS-only updates compatible with the current native `runtimeVersion`. Native changes require rebuilding via `snow-release.yml` or `pnpm run release:native`.
 
 ## Critical release invariants
 
@@ -26,9 +24,7 @@ Nightly installs check `releases.atom` (the 10 newest git tags), then the `updat
 
 ## T3 Connect relay deployment
 
-`.github/workflows/deploy-relay.yml` deploys Alchemy stage `prod` on every push to `main`. See [infra/relay/README.md](../../infra/relay/README.md#deployment-ci) for required variables/secrets. Keep `.env.example` in sync with `production` public identifiers so preview builds work off non-`main` branches. After editing a secret/variable, manually run **Deploy T3 Connect relay** (with `force` unchecked).
-
-Labeling a same-repo PR `relay:preview` deploys stage `pr-<number>` (cleaned up on unlabel/close).
+Upstream's `deploy-relay.yml` and `relay-preview.yml` workflows are not active in this fork (Snow Code defaults to the self-hosted L7 blind relay in [`infra/vps-relay`](../../infra/vps-relay/README.md)). If you deploy the Cloudflare/Alchemy `infra/relay` stack yourself, see [infra/relay/README.md](../../infra/relay/README.md#deployment-ci) for required variables/secrets and keep `.env.example` in sync with public identifiers.
 
 ### Managed tunnel cleanup rollout
 
@@ -36,8 +32,8 @@ Labeling a same-repo PR `relay:preview` deploys stage `pr-<number>` (cleaned up 
 
 ## Mobile releases
 
-- **iOS TestFlight / App Store:** Merges to `main` publish compatible OTAs and build TestFlight prereleases (`testflight` profile at `3.0.0`). To cut an App Store build, dispatch **Mobile EAS Production** (`mode=build`, `profile=production`, `platform=ios`, explicit version). Before shipping `3.0.0` to the App Store, advance `build.testflight.env.T3CODE_MOBILE_VERSION` in `apps/mobile/eas.json` to the next unreleased major.
-- **Android APK mirror:** `.github/workflows/mobile-android-apk.yml` polls Google Play Alpha hourly and mirrors new Play-signed universal APKs to `android-beta-<build-number>` prereleases (`GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`). Nightlies attach the latest internal-testing APK when available.
+- **iOS IPA and Android APK:** Built by `.github/workflows/snow-release.yml` (on `snw-v*` tags or `workflow_dispatch` with `targets=ios|android|all`) or locally / on Mac mini with `pnpm run release:native` (see [snow-ci.md](./snow-ci.md#local--mac-mini-native-builds-4-min)).
+- **Mobile JS OTA:** Published with `pnpm run mobile:ota:publish` when native modules and `runtimeVersion` have not changed.
 
 ## Windows payload topology and update validation
 
@@ -47,7 +43,7 @@ Windows packages the bundled server and its unpacked native modules in `resource
 
 ### npm OIDC trusted publishing
 
-Configure `t3` on npm with GitHub Actions Trusted Publishing for `.github/workflows/release.yml` (the workflow publishes only the `t3` launcher tarball via `npm publish --provenance`). Set the publisher's environment to `production`, which `publish_cli` declares.
+Configure npm Trusted Publishing for `.github/workflows/snow-release.yml` if publishing the CLI launcher tarball with `npm publish --provenance`.
 
 ### Apple signing and notarization (macOS)
 
@@ -61,7 +57,7 @@ Set secrets `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_
 
 ## Ongoing stable release checklist
 
-1. Verify the latest nightly (desktop launch, `npm view t3@<version> version`, remote server update + DB migration smoke test).
-2. Dispatch **Release** on `main` with `channel=stable` (leave `version` blank unless overriding the nightly's base version).
-3. Confirm `Resolve release commit` matches the verified nightly, then verify `release` → `publish_cli` → `deploy_web` all succeed.
-4. Smoke-test the published artifacts.
+1. Verify `Snow CI` is green on `main`.
+2. Tag `snw-vX.Y.Z` (or dispatch `.github/workflows/snow-release.yml` on `main` with `tag=snw-vX.Y.Z` and the desired `targets`).
+3. Verify the draft GitHub Release contains the expected desktop, CLI, QUIC sidecar, and mobile assets with a matching `SHA256SUMS`.
+4. Smoke-test the draft artifacts, then publish the release.

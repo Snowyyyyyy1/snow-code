@@ -42,7 +42,7 @@
         "setup-worktree.ts",
         "sign-macos.ts",
         "prepare-server-compile-cache.cjs",
-        // Release tooling without a workflow in this fork; release-smoke.ts runs the resolver by path.
+        // Upstream release tooling without an active workflow in this fork.
         "resolve-nightly-release.ts",
         "smoke-cli-archive.ts",
         "smoke-desktop-app.ts",

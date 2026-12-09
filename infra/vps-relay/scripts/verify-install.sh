@@ -72,6 +72,7 @@ install() { bash /work/infra/vps-relay/install.sh --cert /tmp/cert.pem --key /tm
 fresh() { rm -rf /etc/vps-relay; : > /tmp/docker.log; }
 COMPOSE=/etc/vps-relay/docker-compose.yml
 CONFIG=/etc/vps-relay/config.json
+NGINX_HTTP=/etc/vps-relay/nginx-http.conf
 
 echo "plain install"
 fresh
@@ -80,6 +81,7 @@ check "builds the TCP-only target" 'grep -q -- "--target relay " /tmp/docker.log
 check "stages no sidecar" '! grep -q "^staged" /tmp/docker.log'
 check "publishes no UDP port" '! grep -q "/udp" $COMPOSE'
 check "leaves QUIC out of the config" '! grep -q quic $CONFIG'
+check "leaves L7 httpPort out of plain install" '! grep -q httpPort $CONFIG && [ ! -e $NGINX_HTTP ]'
 
 echo "install with --quic"
 fresh
@@ -124,16 +126,34 @@ install
 check "builds the QUIC target again" 'grep -q -- "--target relay-quic" /tmp/docker.log'
 check "still publishes the UDP port" 'grep -q "\"443:443/udp\"" $COMPOSE'
 
-echo "install with --quic behind nginx"
+echo "install with --quic behind nginx (L7 HTTP blind relay)"
 fresh
 install --quic --behind-nginx --relay-name relay.example.com --host mini.relay.example.com
-check "maps public UDP 443 to the relay's port" 'grep -q "\"443:28443/udp\"" $COMPOSE'
-check "keeps TCP on loopback" 'grep -q "\"127.0.0.1:28443:28443\"" $COMPOSE'
+check "publishes agent TLS on 8443" 'grep -q "\"8443:8443\"" $COMPOSE'
+check "maps UDP 8443 for QUIC" 'grep -q "\"8443:8443/udp\"" $COMPOSE'
+check "publishes L7 HTTP blind relay on loopback 28444" 'grep -q "\"127.0.0.1:28444:28444\"" $COMPOSE'
+check "configures httpHost and httpPort without proxyProtocol" 'grep -q "\"httpHost\": \"0.0.0.0\", \"httpPort\": 28444" $CONFIG && ! grep -q proxyProtocol $CONFIG'
+check "renders nginx-http.conf from snow-relay-http.conf" '[ -f $NGINX_HTTP ] && grep -q "server 127.0.0.1:28444;" $NGINX_HTTP && grep -q "server_name mini.relay.example.com;" $NGINX_HTTP'
 
 echo "behind nginx without --quic"
 fresh
 install --behind-nginx --relay-name relay.example.com --host mini.relay.example.com
 check "publishes no UDP port" '! grep -q "/udp" $COMPOSE'
+check "publishes L7 HTTP on loopback 28444" 'grep -q "\"127.0.0.1:28444:28444\"" $COMPOSE'
+
+echo "rerun keeps behind-nginx L7 mode"
+: > /tmp/docker.log
+install
+check "keeps loopback 28444" 'grep -q "\"127.0.0.1:28444:28444\"" $COMPOSE'
+check "keeps nginx-http.conf" '[ -f $NGINX_HTTP ] && grep -q "server 127.0.0.1:28444;" $NGINX_HTTP'
+
+echo "--behind-nginx refuses port 443"
+fresh
+if install --behind-nginx --port 443 --relay-name relay.example.com --host mini.relay.example.com; then
+  echo "  FAIL  the installer should refuse port 443 behind nginx"; failures=$((failures + 1))
+else
+  check "says port must differ from 443" 'grep -q "must differ from 443" /tmp/install.out'
+fi
 
 echo "--quic with UDP 443 taken"
 fresh
