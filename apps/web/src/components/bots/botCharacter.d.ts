@@ -1,5 +1,5 @@
-// The character renderer slot. A checkout that holds `private/character/web.ts` builds with it;
-// every other build gets `characterStub.ts` (see apps/web/vite/botCharacter.ts).
+// The character renderer slot resolves to packages/bot-character/src/web.ts.
+// The web adapter stays behind this platform-specific contract.
 declare module "@t3tools/bot-character" {
   import type {
     BotCharacterColor,

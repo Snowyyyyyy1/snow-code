@@ -1,5 +1,5 @@
-// The character renderer slot. A checkout that holds `private/character/mobile.ts` bundles it;
-// every other build gets the stub (see apps/mobile/metro.config.js).
+// The character renderer slot resolves to packages/bot-character/src/mobile.ts.
+// The mobile adapter stays behind this platform-specific contract.
 declare module "@t3tools/bot-character" {
   import type {
     BotCharacterColor,

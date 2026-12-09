@@ -71,30 +71,33 @@ function resolveFrom(workspaceRoot: string, originModulePath: string, moduleName
 }
 
 describe("withBotCharacterRenderer", () => {
-  it("resolves the slot to the stub when the checkout has no private renderer", () => {
-    const root = temporaryWorkspace();
+  it("always resolves the slot to the repository engine", () => {
+    const root = temporaryWorkspace({
+      "private/character/mobile.ts": "export const characterRenderer = null;",
+    });
     expect(resolveFrom(root, NodePath.join(appRoot, "index.ts"), "@t3tools/bot-character")).toEqual(
-      { type: "sourceFile", filePath: stubEntry },
+      { type: "sourceFile", filePath: NodePath.join(root, "packages/bot-character/src/mobile.ts") },
     );
   });
 
-  it("resolves the slot and the renderer's .mjs and .js imports from a private renderer", () => {
+  it("resolves the slot and the engine's relative imports", () => {
     const root = temporaryWorkspace({
-      "private/character/mobile.ts": 'export * from "./engine.mjs";\nimport "./shapes.js";\n',
-      "private/character/engine.mjs": "export const characterRenderer = null;\n",
-      "private/character/shapes.js": "module.exports = {};\n",
+      "packages/bot-character/src/mobile.ts":
+        'export * from "./engine.mjs";\nimport "./shapes.js";\n',
+      "packages/bot-character/src/engine.mjs": "export const characterRenderer = null;\n",
+      "packages/bot-character/src/shapes.js": "module.exports = {};\n",
     });
-    const entry = NodePath.join(root, "private/character/mobile.ts");
+    const entry = NodePath.join(root, "packages/bot-character/src/mobile.ts");
     expect(resolveFrom(root, NodePath.join(appRoot, "index.ts"), "@t3tools/bot-character")).toEqual(
       { type: "sourceFile", filePath: entry },
     );
     expect(resolveFrom(root, entry, "./engine.mjs")).toEqual({
       type: "sourceFile",
-      filePath: NodePath.join(root, "private/character/engine.mjs"),
+      filePath: NodePath.join(root, "packages/bot-character/src/engine.mjs"),
     });
     expect(resolveFrom(root, entry, "./shapes.js")).toEqual({
       type: "sourceFile",
-      filePath: NodePath.join(root, "private/character/shapes.js"),
+      filePath: NodePath.join(root, "packages/bot-character/src/shapes.js"),
     });
   });
 

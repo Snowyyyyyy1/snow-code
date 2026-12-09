@@ -20,6 +20,7 @@ import {
   botIdFromThreadTags,
   botMemoryMaintenanceTaskKind,
   botRunsHere,
+  migrateBotAvatar,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -320,7 +321,7 @@ export function emptyBotDraft(): BotDraft {
 export function botToDraft(bot: Bot): BotDraft {
   return {
     displayName: bot.displayName,
-    avatar: bot.avatar,
+    avatar: migrateBotAvatar(bot.avatar),
     persona: bot.persona,
     rules: bot.rules,
     primary: bot.primary,

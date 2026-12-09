@@ -1,0 +1,19 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "types": ["node"],
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        // A renderer driven by animation frames, outside any Effect runtime, as in apps/web.
+        "diagnosticSeverity": {
+          "globalDate": "off",
+          "globalRandom": "off",
+          "globalTimers": "off"
+        }
+      }
+    ]
+  },
+  "include": ["src", "preview"]
+}

@@ -1,8 +1,10 @@
+import { CHARACTER_STATES, type CharacterState } from "@t3tools/bot-character";
 import { ProviderInstanceId, RunId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   type BotActivityThread,
+  type BotAvatarState,
   botActivity,
   botActivityBeat,
   botCommandActivity,
@@ -13,6 +15,15 @@ import {
   toolNameParts,
 } from "./botActivity.ts";
 import type { ThreadRunSummary, ThreadRuntimeSummary } from "./state/models.ts";
+
+// The app's avatar states and the engine's must stay the same set.
+const fromApp = (state: BotAvatarState): CharacterState => state;
+const toApp = (state: CharacterState): BotAvatarState => state;
+
+it("covers every avatar state the app sends", () => {
+  expect(CHARACTER_STATES.map(toApp).map(fromApp)).toEqual([...CHARACTER_STATES]);
+  expect(CHARACTER_STATES).toHaveLength(22);
+});
 
 const runtime = (status: ThreadRuntimeSummary["status"]): ThreadRuntimeSummary => ({
   status,

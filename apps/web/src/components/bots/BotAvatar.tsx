@@ -11,6 +11,7 @@ import {
   type BotAvatar as BotAvatarValue,
   type BotAvatarMaterial,
   botAvatarMaterial,
+  migrateBotAvatar,
   type BotId,
   type EnvironmentId,
 } from "@t3tools/contracts";
@@ -96,7 +97,7 @@ export interface BotAvatarProps {
 
 /** An emoji, a picture or a character, with a mark for what the bot is doing. */
 export function BotAvatar({
-  avatar,
+  avatar: storedAvatar,
   displayName,
   source,
   previewUrl,
@@ -105,6 +106,7 @@ export function BotAvatar({
   size = "sm",
 }: BotAvatarProps) {
   const state = useBotAvatarState(activity, from);
+  const avatar = migrateBotAvatar(storedAvatar);
   if (avatar.kind === "character") {
     return (
       <CharacterAvatar

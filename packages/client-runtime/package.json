@@ -883,6 +883,7 @@
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
+    "@t3tools/bot-character": "workspace:*",
     "@types/mdast": "^4.0.4",
     "@types/three": "0.180.0",
     "remark-gfm": "catalog:",

@@ -20,8 +20,8 @@ const state = vi.hoisted(() => ({
 
 vi.mock("@t3tools/bot-character", () => ({
   characterRenderer: {
-    shapes: [{ id: "owl", label: "Owl" }],
-    colors: [{ id: "moss", label: "Moss", value: "rgb(0, 128, 0)" }],
+    shapes: [{ id: "blob", label: "Owl" }],
+    colors: [{ id: "blue", label: "Moss", value: "rgb(0, 128, 0)" }],
     mount(host: HTMLElement, frame: Drawn) {
       state.mounts.push({ host, state: frame.state, size: frame.size });
       host.dataset.character = "drawn";
@@ -33,7 +33,7 @@ vi.mock("@t3tools/bot-character", () => ({
 const scout: Bot = {
   id: BotId.make("00000000-0000-4000-8000-000000000001"),
   displayName: "Scout",
-  avatar: { kind: "character", shape: "owl", color: "moss" },
+  avatar: { kind: "character", shape: "blob", color: "blue" },
   persona: "",
   rules: "",
   modelChain: [],
