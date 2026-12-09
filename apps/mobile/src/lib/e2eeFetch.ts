@@ -1,5 +1,8 @@
 import { createE2eeFetch } from "@t3tools/client-runtime/e2ee/fetch";
-import type { E2eeClientKeyStoreShape } from "@t3tools/client-runtime/e2ee/key-store";
+import type {
+  E2eeClientKey,
+  E2eeClientKeyStoreShape,
+} from "@t3tools/client-runtime/e2ee/key-store";
 import { E2eeError } from "@t3tools/shared/e2ee/protocol";
 
 let attachedKeyStore: E2eeClientKeyStoreShape | null = null;
@@ -10,6 +13,12 @@ export function attachE2eeKeyStore(store: E2eeClientKeyStoreShape | null): void 
 
 export function isE2eeOrigin(urlOrOrigin: string): boolean {
   return attachedKeyStore?.isOriginBound(urlOrOrigin) ?? false;
+}
+
+export function resolveE2eeKey(
+  origin: string,
+): Promise<E2eeClientKey | null> | E2eeClientKey | null {
+  return attachedKeyStore?.resolveByOrigin(origin) ?? null;
 }
 
 export const e2eeFetch: typeof globalThis.fetch = createE2eeFetch(

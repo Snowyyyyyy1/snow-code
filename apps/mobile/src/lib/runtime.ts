@@ -2,7 +2,11 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as ManagedRuntime from "effect/ManagedRuntime";
 
-import { E2eeClientKeyStore, makeE2eeClientKeyStore } from "@t3tools/client-runtime/e2ee/key-store";
+import {
+  addE2eeClientKeyRevokedListener,
+  E2eeClientKeyStore,
+  makeE2eeClientKeyStore,
+} from "@t3tools/client-runtime/e2ee/key-store";
 import { layerRemoteHttpClient } from "@t3tools/client-runtime/rpc";
 import * as SecureStore from "expo-secure-store";
 
@@ -12,6 +16,7 @@ import { resolveCloudPublicConfig } from "../features/cloud/publicConfig";
 import { mobileE2eeAead } from "../native/e2eeCrypto";
 import * as NativeWebSocket from "../native/nativeWebSocket";
 import * as Persistence from "../persistence/layer";
+import { e2eeAssetCache } from "./e2eeAssetCache";
 import { attachE2eeKeyStore, e2eeFetch, isE2eeOrigin } from "./e2eeFetch";
 import { disposeOnFoundationReplace, type FoundationHotModule } from "./foundation-fast-refresh";
 import { whenProtectedDataAvailable } from "./protectedData";
@@ -33,6 +38,11 @@ const e2eeKeyStore = makeE2eeClientKeyStore(
   mobileE2eeAead,
 );
 attachE2eeKeyStore(e2eeKeyStore);
+// A revoked key must never again serve bytes it decrypted; drop that environment's
+// cached assets as soon as the server reports the revocation.
+addE2eeClientKeyRevokedListener((key) => {
+  void e2eeAssetCache.purgeEnvironment(key.environmentId);
+});
 
 const layerE2eeKeyStore = Layer.succeed(E2eeClientKeyStore, e2eeKeyStore);
 const layerHttpClient = layerRemoteHttpClient((input, init) => globalThis.fetch(input, init), {

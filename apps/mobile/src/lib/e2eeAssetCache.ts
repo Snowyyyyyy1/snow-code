@@ -1,4 +1,4 @@
-import { e2eeFetch, isE2eeOrigin } from "./e2eeFetch";
+import { e2eeFetch, isE2eeOrigin, resolveE2eeKey } from "./e2eeFetch";
 
 const E2EE_ASSET_CACHE_DIR = "t3-e2ee-assets";
 const DEFAULT_MAX_ENTRIES = 128;
@@ -47,11 +47,20 @@ export interface E2eeAssetCacheFileSystem {
   readonly list: () => Promise<ReadonlyArray<E2eeAssetCacheEntry>>;
   readonly findExisting: (fileName: string) => Promise<string | null>;
   readonly write: (fileName: string, bytes: Uint8Array) => Promise<string>;
+  readonly remove: (fileName: string) => Promise<void>;
+}
+
+/** The subset of an E2EE client key the cache needs to tag and validate entries. */
+export interface E2eeAssetKeyHandle {
+  readonly environmentId: string;
 }
 
 export interface CreateE2eeAssetCacheOptions {
   readonly fetchFn?: typeof globalThis.fetch;
   readonly isE2eeOrigin?: (url: string) => boolean;
+  readonly resolveKey?: (
+    origin: string,
+  ) => Promise<E2eeAssetKeyHandle | null> | E2eeAssetKeyHandle | null;
   readonly fileSystem?: E2eeAssetCacheFileSystem;
   readonly maxEntries?: number;
   readonly maxBytes?: number;
@@ -83,6 +92,30 @@ function hashCacheKey(key: string): string {
     fnv1a32(`2:${key}`, 0x85ebca6b) +
     fnv1a32(`3:${key}`, 0xc2b2ae35)
   );
+}
+
+const UNBOUND_ENVIRONMENT_TAG = "unbound";
+
+/** Hashed so no environment identifier lands in file names or survives in logs. */
+function environmentTag(environmentId: string): string {
+  return fnv1a32(`env:${environmentId}`, 0x811c9dc5);
+}
+
+/**
+ * Current names are `<environmentTag>-<keyHash><ext>`; files written before environment
+ * tagging have no dash and report `environmentTag: null`. They still validate per hit and
+ * only `purge()` removes them eagerly.
+ */
+function parseCachedFileName(
+  name: string,
+): { readonly key: string; readonly environmentTag: string | null } | null {
+  const dot = name.indexOf(".");
+  if (dot <= 0) return null;
+  const stem = name.slice(0, dot);
+  const dash = stem.indexOf("-");
+  return dash === -1
+    ? { key: stem, environmentTag: null }
+    : { key: stem.slice(dash + 1), environmentTag: stem.slice(0, dash) };
 }
 
 function extensionFromContentType(contentType: string | null): string | null {
@@ -189,17 +222,30 @@ function createExpoAssetCacheFileSystem(): E2eeAssetCacheFileSystem {
       file.write(bytes);
       return file.uri;
     },
+    async remove(fileName) {
+      const { Directory, File, Paths } = await loadFs();
+      const file = new File(new Directory(Paths.cache, E2EE_ASSET_CACHE_DIR), fileName);
+      try {
+        if (file.exists) file.delete();
+      } catch {
+        // Ignore concurrent removal.
+      }
+    },
   };
 }
 
 export function createE2eeAssetCache(options?: CreateE2eeAssetCacheOptions) {
   const fetchFn = options?.fetchFn ?? e2eeFetch;
   const checkOrigin = options?.isE2eeOrigin ?? isE2eeOrigin;
+  const resolveKey = options?.resolveKey ?? resolveE2eeKey;
   const fs = options?.fileSystem ?? createExpoAssetCacheFileSystem();
   const maxEntries = options?.maxEntries ?? DEFAULT_MAX_ENTRIES;
   const maxBytes = options?.maxBytes ?? DEFAULT_MAX_BYTES;
 
-  const memoryIndex = new Map<string, { readonly fileName: string; readonly uri: string }>();
+  const memoryIndex = new Map<
+    string,
+    { readonly fileName: string; readonly uri: string; readonly environmentTag: string | null }
+  >();
   const inflight = new Map<string, Promise<string>>();
   let diskScanPromise: Promise<void> | null = null;
 
@@ -209,11 +255,14 @@ export function createE2eeAssetCache(options?: CreateE2eeAssetCacheOptions) {
         .list()
         .then((entries) => {
           for (const entry of entries) {
-            const dot = entry.name.indexOf(".");
-            if (dot <= 0) continue;
-            const key = entry.name.slice(0, dot);
-            if (!memoryIndex.has(key)) {
-              memoryIndex.set(key, { fileName: entry.name, uri: entry.uri });
+            const parsed = parseCachedFileName(entry.name);
+            if (parsed === null) continue;
+            if (!memoryIndex.has(parsed.key)) {
+              memoryIndex.set(parsed.key, {
+                fileName: entry.name,
+                uri: entry.uri,
+                environmentTag: parsed.environmentTag,
+              });
             }
           }
         })
@@ -222,6 +271,15 @@ export function createE2eeAssetCache(options?: CreateE2eeAssetCacheOptions) {
         });
     }
     await diskScanPromise;
+  };
+
+  const evict = async (key: string, fileName: string) => {
+    if (memoryIndex.get(key)?.fileName === fileName) {
+      memoryIndex.delete(key);
+    }
+    await fs.remove(fileName).catch(() => {
+      // Eviction is best-effort; a failed delete leaves an unreadable orphan at worst.
+    });
   };
 
   const prune = async (keepFileName: string) => {
@@ -238,12 +296,9 @@ export function createE2eeAssetCache(options?: CreateE2eeAssetCacheOptions) {
         entry.remove();
         remainingCount -= 1;
         totalBytes -= entry.size;
-        const dot = entry.name.indexOf(".");
-        if (dot > 0) {
-          const key = entry.name.slice(0, dot);
-          if (memoryIndex.get(key)?.fileName === entry.name) {
-            memoryIndex.delete(key);
-          }
+        const parsed = parseCachedFileName(entry.name);
+        if (parsed !== null && memoryIndex.get(parsed.key)?.fileName === entry.name) {
+          memoryIndex.delete(parsed.key);
         }
       }
     } catch {
@@ -260,24 +315,41 @@ export function createE2eeAssetCache(options?: CreateE2eeAssetCacheOptions) {
       return url;
     }
 
+    // A revoked device key must not serve previously decrypted bytes, so every hit
+    // revalidates against the local key store (no network). `null` means the key is
+    // gone and the entry is evicted; the fetch below then fails closed.
+    const origin = new URL(baseUrl).origin;
+    const originKey = await raceWithAbort(
+      Promise.resolve()
+        .then(() => resolveKey(origin))
+        .catch(() => null),
+      resolveOptions?.signal,
+    );
+
     const key = hashCacheKey(resolveOptions?.cacheKey ?? baseUrl);
     const cached = memoryIndex.get(key);
     if (cached !== undefined) {
-      const existing = await fs.findExisting(cached.fileName);
+      const existing = originKey !== null ? await fs.findExisting(cached.fileName) : null;
       if (existing !== null) {
         return existing + fragment;
       }
       memoryIndex.delete(key);
+      if (originKey === null) {
+        await evict(key, cached.fileName);
+      }
     }
 
     await raceWithAbort(ensureDiskScanned(), resolveOptions?.signal);
     const scanned = memoryIndex.get(key);
     if (scanned !== undefined) {
-      const existing = await fs.findExisting(scanned.fileName);
+      const existing = originKey !== null ? await fs.findExisting(scanned.fileName) : null;
       if (existing !== null) {
         return existing + fragment;
       }
       memoryIndex.delete(key);
+      if (originKey === null) {
+        await evict(key, scanned.fileName);
+      }
     }
 
     let pending = inflight.get(key);
@@ -293,9 +365,11 @@ export function createE2eeAssetCache(options?: CreateE2eeAssetCacheOptions) {
           extensionFromUrl(baseUrl) ??
           ".bin";
         await fs.ensureDir();
-        const fileName = `${key}${ext}`;
+        const tag =
+          originKey === null ? UNBOUND_ENVIRONMENT_TAG : environmentTag(originKey.environmentId);
+        const fileName = `${tag}-${key}${ext}`;
         const uri = await fs.write(fileName, bytes);
-        memoryIndex.set(key, { fileName, uri });
+        memoryIndex.set(key, { fileName, uri, environmentTag: tag });
         await prune(fileName);
         return uri;
       })().finally(() => {
@@ -308,9 +382,30 @@ export function createE2eeAssetCache(options?: CreateE2eeAssetCacheOptions) {
     return resolvedUri + fragment;
   };
 
+  const purgeMatching = async (keep: (environmentTag: string | null) => boolean) => {
+    try {
+      const entries = await fs.list();
+      for (const entry of entries) {
+        const parsed = parseCachedFileName(entry.name);
+        if (parsed !== null && keep(parsed.environmentTag)) continue;
+        entry.remove();
+        if (parsed !== null && memoryIndex.get(parsed.key)?.fileName === entry.name) {
+          memoryIndex.delete(parsed.key);
+        }
+      }
+    } catch {
+      // Purging is best-effort; hits still revalidate the key.
+    }
+  };
+
   return {
     resolve,
     isE2eeAssetUrl: (url: string) => isE2eeAssetUrl(url, checkOrigin),
+    purge: () => purgeMatching(() => false),
+    purgeEnvironment: (environmentId: string) => {
+      const tag = environmentTag(environmentId);
+      return purgeMatching((entryTag) => entryTag !== tag);
+    },
   };
 }
 
