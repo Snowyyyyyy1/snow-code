@@ -15,6 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 
 import {
@@ -63,6 +64,7 @@ import {
 } from "./routes.ts";
 import { performClientE2eeHandshake } from "../e2ee/e2eeHandshake.ts";
 import * as E2eeKeyStore from "../e2ee/e2eeKeyStore.ts";
+import { createE2eeFetch } from "../e2ee/e2eeFetch.ts";
 import { trustHostKey } from "./hostKeyTrust.ts";
 
 export interface PairingConnectionInput {
@@ -202,6 +204,22 @@ export const preparePairingRegistration = Effect.fn(
       ...(derived.suite !== undefined ? { suite: derived.suite } : {}),
     };
   }
+  // The token exchange must reach the peer inside the tunnel the handshake
+  // just opened: sent plainly, the peer cannot tell this device key from any
+  // other caller and leaves it unbound to the session it issues. HttpClients
+  // resolve Fetch at request time, so the fetch itself is what gets wrapped.
+  const tunneledFetch =
+    e2eeProfile !== undefined && Option.isSome(e2eeKeyStore)
+      ? createE2eeFetch(globalThis.fetch, {
+          resolveKey: (origin) => e2eeKeyStore.value.resolveByOrigin(origin),
+          isOriginBound: (origin) => e2eeKeyStore.value.isOriginBound(origin),
+          aead: e2eeKeyStore.value.aead,
+        })
+      : undefined;
+  const throughTunnel = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    tunneledFetch === undefined
+      ? effect
+      : effect.pipe(Effect.provideService(FetchHttpClient.Fetch, tunneledFetch));
   const route = {
     target: new BearerConnectionTarget({
       environmentId: descriptor.environmentId,
@@ -241,12 +259,14 @@ export const preparePairingRegistration = Effect.fn(
           .pipe(Effect.option)
       : Option.none<string>();
   if (Option.isSome(dpopProof)) {
-    const access = yield* exchangeRemoteDpopAccessToken({
-      httpBaseUrl: target.httpBaseUrl,
-      credential: target.credential,
-      clientMetadata: presentation.metadata,
-      dpopProof: dpopProof.value,
-    }).pipe(
+    const access = yield* throughTunnel(
+      exchangeRemoteDpopAccessToken({
+        httpBaseUrl: target.httpBaseUrl,
+        credential: target.credential,
+        clientMetadata: presentation.metadata,
+        dpopProof: dpopProof.value,
+      }),
+    ).pipe(
       // A rejected pairing code carries no DPoP reason; only a reported DPoP failure gets its hint.
       Effect.mapError((error) =>
         error._tag === "EnvironmentAuthInvalidError" && error.dpopFailureReason !== undefined
@@ -262,11 +282,13 @@ export const preparePairingRegistration = Effect.fn(
       }),
     });
   }
-  const access = yield* bootstrapRemoteBearerSession({
-    httpBaseUrl: target.httpBaseUrl,
-    credential: target.credential,
-    clientMetadata: presentation.metadata,
-  }).pipe(Effect.mapError(mapRemoteEnvironmentError));
+  const access = yield* throughTunnel(
+    bootstrapRemoteBearerSession({
+      httpBaseUrl: target.httpBaseUrl,
+      credential: target.credential,
+      clientMetadata: presentation.metadata,
+    }),
+  ).pipe(Effect.mapError(mapRemoteEnvironmentError));
 
   return new BearerConnectionRegistration({
     ...route,

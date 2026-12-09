@@ -6,6 +6,28 @@ import {
   type DpopFailureReason,
   ORCHESTRATION_PROTOCOL_VERSION,
 } from "@t3tools/contracts";
+import {
+  deriveHttpRequestKeys,
+  generatePairingSecret,
+  respondServerHandshake,
+  type E2eeHandshakeRequest,
+} from "@t3tools/shared/e2ee/handshake";
+import {
+  decryptHttpMessage,
+  encryptHttpMessage,
+  parseE2eeHttpHeader,
+  verifyE2eeHttpHeader,
+  type E2eeHttpRequestHeader,
+} from "@t3tools/shared/e2ee/httpTunnel";
+import {
+  E2EE_HANDSHAKE_PATH,
+  E2EE_HTTP_CONTENT_TYPE,
+  E2EE_HTTP_HEADER,
+  E2EE_HTTP_TUNNEL_PATH,
+  E2eeDirection,
+  toBase64Url,
+} from "@t3tools/shared/e2ee/protocol";
+import { setE2eePairingSecretOnUrl } from "@t3tools/shared/remote";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -47,6 +69,7 @@ import * as EnvironmentSupervisor from "./supervisor.ts";
 import * as ConnectionProfileStore from "./profileStore.ts";
 import { connectionRoutes, routeHttpBaseUrl } from "./routes.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
+import { layerMemoryE2eeKeyStore } from "../e2ee/e2eeKeyStore.ts";
 
 const layerClientPresentation = Layer.succeed(
   ClientCapabilities.ClientPresentation,
@@ -59,7 +82,9 @@ const layerClientPresentation = Layer.succeed(
   }),
 );
 
-function layerPairingHttp(
+const PAIRED_ENVIRONMENT = "environment-paired";
+
+function makePairingFetch(
   calls: Array<{ readonly url: string; readonly init: RequestInit }>,
   options?: {
     readonly failDescriptor?: boolean;
@@ -70,107 +95,178 @@ function layerPairingHttp(
     readonly grantScopes?: ReadonlyArray<AuthEnvironmentScope>;
     readonly exchangeGate?: { readonly reached: () => void; readonly release: Promise<void> };
     readonly accessTokenRenewal?: boolean;
+    /** An E2EE peer: answers the handshake and decrypts the tunnel, logging inner paths here. */
+    readonly e2ee?: { readonly pairingSecret: Uint8Array; readonly innerPaths: Array<string> };
   },
-) {
+): typeof globalThis.fetch {
   const grantScopes = options?.grantScopes ?? AuthStandardClientScopes;
+  const serverKeys = new Map<string, Uint8Array>();
   let sessionScopes: ReadonlyArray<string> = [];
-  const fetchFn = ((input, init = {}) => {
+
+  const tokenExchangeResponse = (body: string, headers: Headers): Promise<Response> => {
+    if (options?.failExchange === true) {
+      return Promise.resolve(
+        Response.json(
+          {
+            _tag: "EnvironmentAuthInvalidError",
+            code: "auth_invalid",
+            reason: "invalid_credential",
+            ...(options.failExchangeDpopReason !== undefined
+              ? { dpopFailureReason: options.failExchangeDpopReason }
+              : {}),
+            traceId: "trace-pairing-test",
+          },
+          { status: 401 },
+        ),
+      );
+    }
+    const requestedScope = new URLSearchParams(body).get("scope");
+    sessionScopes = requestedScope === null ? grantScopes : requestedScope.split(" ");
+    if (!sessionScopes.every((scope) => grantScopes.some((granted) => granted === scope))) {
+      return Promise.resolve(
+        Response.json(
+          {
+            _tag: "EnvironmentRequestInvalidError",
+            code: "invalid_request",
+            reason: "scope_not_granted",
+            traceId: "pairing-scope-test",
+          },
+          { status: 400 },
+        ),
+      );
+    }
+    const dpop = headers.has("dpop");
+    const granted = Response.json({
+      access_token: dpop ? "dpop-token" : "bearer-token",
+      issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+      token_type: dpop ? "DPoP" : "Bearer",
+      expires_in: 3600,
+      scope: sessionScopes.join(" "),
+    });
+    const gate = options?.exchangeGate;
+    if (gate === undefined) return Promise.resolve(granted);
+    gate.reached();
+    return gate.release.then(() => granted);
+  };
+
+  return (async (input, init = {}) => {
     const url = String(input);
     calls.push({ url, init });
+    const { pathname } = new URL(url);
 
     if (url.endsWith("/.well-known/t3/environment")) {
       if (options?.failDescriptor === true) {
-        return Promise.resolve(
-          Response.json({ message: "descriptor unavailable" }, { status: 503 }),
-        );
+        return Response.json({ message: "descriptor unavailable" }, { status: 503 });
       }
-      return Promise.resolve(
-        Response.json({
-          environmentId: "environment-paired",
-          label: "Paired environment",
-          platform: {
-            os: "linux",
-            arch: "x64",
-          },
-          serverVersion: "0.0.0-test",
-          orchestrationProtocolVersion: options?.protocolVersion ?? ORCHESTRATION_PROTOCOL_VERSION,
-          capabilities: {
-            repositoryIdentity: true,
-            ...(options?.selfUpdate === true ? { serverSelfUpdate: "boot-service" } : {}),
-            ...(options?.accessTokenRenewal === true ? { accessTokenRenewal: true } : {}),
-          },
-        }),
+      return Response.json({
+        environmentId: PAIRED_ENVIRONMENT,
+        label: "Paired environment",
+        platform: {
+          os: "linux",
+          arch: "x64",
+        },
+        serverVersion: "0.0.0-test",
+        orchestrationProtocolVersion: options?.protocolVersion ?? ORCHESTRATION_PROTOCOL_VERSION,
+        capabilities: {
+          repositoryIdentity: true,
+          ...(options?.selfUpdate === true ? { serverSelfUpdate: "boot-service" } : {}),
+          ...(options?.accessTokenRenewal === true ? { accessTokenRenewal: true } : {}),
+        },
+      });
+    }
+
+    if (pathname === E2EE_HANDSHAKE_PATH) {
+      const request = JSON.parse(String(init.body ?? "{}")) as E2eeHandshakeRequest;
+      const { response, derived } = respondServerHandshake({
+        request,
+        pairingSecret: options?.e2ee?.pairingSecret ?? new Uint8Array(32),
+        environmentId: PAIRED_ENVIRONMENT,
+      });
+      serverKeys.set(derived.deviceKeyIdB64u, derived.deviceKey);
+      return Response.json(response);
+    }
+
+    if (pathname === E2EE_HTTP_TUNNEL_PATH) {
+      const parsed = parseE2eeHttpHeader(new Headers(init.headers).get(E2EE_HTTP_HEADER) ?? "");
+      const deviceKey = serverKeys.get(parsed.deviceKeyIdB64u);
+      if (deviceKey === undefined) {
+        return Response.json({ code: "unknown_device" }, { status: 401 });
+      }
+      verifyE2eeHttpHeader({ parsed, deviceKey });
+      const { requestKey, responseKey } = deriveHttpRequestKeys({
+        deviceKey,
+        deviceKeyId: parsed.deviceKeyId,
+        environmentId: PAIRED_ENVIRONMENT,
+        reqNonce: parsed.reqNonce,
+      });
+      const bodyBytes =
+        init.body instanceof Uint8Array
+          ? init.body
+          : new Uint8Array(await new Response(init.body).arrayBuffer());
+      const decoded = await decryptHttpMessage<E2eeHttpRequestHeader>({
+        key: requestKey,
+        reqNonce: parsed.reqNonce,
+        direction: E2eeDirection.ClientToServer,
+        ciphertext: bodyBytes,
+      });
+      options?.e2ee?.innerPaths.push(decoded.header.path);
+      const innerHeaders = new Headers();
+      for (const [name, value] of Object.entries(decoded.header.headers)) {
+        for (const item of Array.isArray(value) ? value : [value]) {
+          if (typeof item === "string") innerHeaders.append(name, item);
+        }
+      }
+      const innerResponse = await tokenExchangeResponse(
+        new TextDecoder().decode(decoded.body),
+        innerHeaders,
       );
+      const resCipher = await encryptHttpMessage({
+        key: responseKey,
+        reqNonce: parsed.reqNonce,
+        direction: E2eeDirection.ServerToClient,
+        header: {
+          status: innerResponse.status,
+          headers: {
+            "content-type": innerResponse.headers.get("content-type") ?? "application/json",
+          },
+        },
+        body: new Uint8Array(await innerResponse.arrayBuffer()),
+      });
+      return new Response(resCipher.slice().buffer as ArrayBuffer, {
+        status: 200,
+        headers: { "content-type": E2EE_HTTP_CONTENT_TYPE },
+      });
     }
 
     if (url.endsWith("/oauth/token")) {
-      if (options?.failExchange === true) {
-        return Promise.resolve(
-          Response.json(
-            {
-              _tag: "EnvironmentAuthInvalidError",
-              code: "auth_invalid",
-              reason: "invalid_credential",
-              ...(options.failExchangeDpopReason !== undefined
-                ? { dpopFailureReason: options.failExchangeDpopReason }
-                : {}),
-              traceId: "trace-pairing-test",
-            },
-            { status: 401 },
-          ),
-        );
-      }
       const body =
         init.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : String(init.body);
-      const requestedScope = new URLSearchParams(body).get("scope");
-      sessionScopes = requestedScope === null ? grantScopes : requestedScope.split(" ");
-      if (!sessionScopes.every((scope) => grantScopes.some((granted) => granted === scope))) {
-        return Promise.resolve(
-          Response.json(
-            {
-              _tag: "EnvironmentRequestInvalidError",
-              code: "invalid_request",
-              reason: "scope_not_granted",
-              traceId: "pairing-scope-test",
-            },
-            { status: 400 },
-          ),
-        );
-      }
-      const dpop = new Headers(init.headers).has("dpop");
-      const granted = Response.json({
-        access_token: dpop ? "dpop-token" : "bearer-token",
-        issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
-        token_type: dpop ? "DPoP" : "Bearer",
-        expires_in: 3600,
-        scope: sessionScopes.join(" "),
-      });
-      const gate = options?.exchangeGate;
-      if (gate === undefined) return Promise.resolve(granted);
-      gate.reached();
-      return gate.release.then(() => granted);
+      return tokenExchangeResponse(body, new Headers(init.headers));
     }
 
     if (url.endsWith("/api/auth/session")) {
-      return Promise.resolve(
-        Response.json({
-          authenticated: true,
-          auth: {
-            policy: "remote-reachable",
-            bootstrapMethods: ["one-time-token"],
-            sessionMethods: ["bearer-access-token"],
-            sessionCookieName: "t3_session",
-          },
-          scopes: sessionScopes,
-          sessionMethod: "bearer-access-token",
-        }),
-      );
+      return Response.json({
+        authenticated: true,
+        auth: {
+          policy: "remote-reachable",
+          bootstrapMethods: ["one-time-token"],
+          sessionMethods: ["bearer-access-token"],
+          sessionCookieName: "t3_session",
+        },
+        scopes: sessionScopes,
+        sessionMethod: "bearer-access-token",
+      });
     }
 
     return Promise.reject(new Error(`Unexpected request: ${url}`));
   }) satisfies typeof fetch;
+}
 
-  return RpcHttp.layerRemoteHttpClient(fetchFn);
+function layerPairingHttp(
+  calls: Array<{ readonly url: string; readonly init: RequestInit }>,
+  options?: Parameters<typeof makePairingFetch>[1],
+) {
+  return RpcHttp.layerRemoteHttpClient(makePairingFetch(calls, options));
 }
 
 function layerPairingOnboarding(
@@ -182,6 +278,7 @@ function layerPairingOnboarding(
   const dependencies = Layer.mergeAll(
     layerClientPresentation,
     layerPairingHttp(calls, options),
+    layerMemoryE2eeKeyStore(),
     Layer.mock(Persistence.ConnectionTargetStore)({
       list: Effect.succeed([]),
       listDisabled: Effect.succeed([]),
@@ -295,6 +392,38 @@ describe("connection onboarding", () => {
       expect(tokenParams.get("client_label")).toBe("T3 Code Test");
       expect(tokenParams.get("client_device_type")).toBe("desktop");
       expect(tokenParams.get("client_os")).toBe("Test OS");
+    }),
+  );
+
+  it.effect("sends the pairing token exchange through the E2EE tunnel once the handshake ran", () =>
+    Effect.gen(function* () {
+      const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
+      const innerPaths: Array<string> = [];
+      const pairingSecret = generatePairingSecret();
+      const options = { e2ee: { pairingSecret, innerPaths } };
+      // Onboarding talks to the peer over globalThis.fetch, so the tunnel
+      // layer wraps the same mocked peer.
+      const originalFetch = globalThis.fetch;
+      globalThis.fetch = makePairingFetch(calls, options);
+      try {
+        const pairingUrl = setE2eePairingSecretOnUrl(
+          new URL("https://remote.example.test/#token=pairing-token"),
+          toBase64Url(pairingSecret),
+        ).toString();
+        const registration = yield* preparePairingRegistration({ pairingUrl }).pipe(
+          Effect.provide(layerPairingOnboarding(options, calls)),
+        );
+        expect(registration).toMatchObject({ credential: { token: "bearer-token" } });
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+      // Nothing hit /oauth/token in the clear: the exchange rode the tunnel.
+      expect(calls.map((call) => new URL(call.url).pathname)).toEqual([
+        "/.well-known/t3/environment",
+        E2EE_HANDSHAKE_PATH,
+        E2EE_HTTP_TUNNEL_PATH,
+      ]);
+      expect(innerPaths).toEqual(["/oauth/token"]);
     }),
   );
 
