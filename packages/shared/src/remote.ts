@@ -260,6 +260,8 @@ export const resolveRemotePairingTarget = (input: {
   readonly pairingUrl?: string;
   readonly host?: string;
   readonly pairingCode?: string;
+  /** Goes with a code handed over without a URL, such as one a linked environment minted. */
+  readonly e2eePairingSecret?: string;
 }): ResolvedRemotePairingTarget => {
   const pairingUrl = input.pairingUrl?.trim() ?? "";
   if (pairingUrl.length > 0) {
@@ -312,9 +314,11 @@ export const resolveRemotePairingTarget = (input: {
     throw new RemotePairingCodeMissingError({ host: normalizedHost.host });
   }
 
+  const e2eePairingSecret = input.e2eePairingSecret?.trim() ?? "";
   return {
     credential: pairingCode,
     httpBaseUrl: toHttpBaseUrl(normalizedHost),
     wsBaseUrl: toWsBaseUrl(normalizedHost),
+    ...(e2eePairingSecret.length > 0 ? { e2eePairingSecret } : {}),
   };
 };

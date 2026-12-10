@@ -85,9 +85,9 @@ export function useConnectLinkedEnvironment(
         });
         return result._tag === "Success" && result.value;
       },
-      pair: async ({ host, pairingCode, hostKeyPin }) => {
+      pair: async ({ host, pairingCode, hostKeyPin, e2eePairingSecret }) => {
         const result = await pair({
-          pairingUrl: buildPairingUrl(host, pairingCode, hostKeyPin),
+          pairingUrl: buildPairingUrl(host, pairingCode, hostKeyPin, e2eePairingSecret),
           expectedEnvironmentId: target.environmentId,
         });
         return result._tag === "Success";

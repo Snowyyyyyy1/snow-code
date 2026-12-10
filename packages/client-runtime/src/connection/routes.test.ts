@@ -19,6 +19,8 @@ import {
   insertRoute,
   entryWithRoutes,
   mergeLearnedRoutes,
+  relayEndpointOf,
+  relocationCandidate,
   routeHostKeyPin,
   routeHttpBaseUrl,
   routeKeepsItsHost,
@@ -507,5 +509,77 @@ describe("pinned LAN routes", () => {
     const urls = routes?.map((route) => routeHttpBaseUrl(route)) ?? [];
     expect(urls).toContain("http://100.101.102.103:3773/");
     expect(urls).not.toContain("https://192.168.1.10:3774/");
+  });
+});
+
+describe("the host's relay address", () => {
+  const E2EE = { version: 1, deviceKeyId: "device-key", suite: "v2-pq" } as const;
+  const paired = (httpBaseUrl: string, e2ee?: typeof E2EE): ConnectionRoute => {
+    const route = direct("paired", httpBaseUrl);
+    const profile = Option.getOrThrow(route.profile) as BearerConnectionProfile;
+    return {
+      target: route.target,
+      profile: Option.some(
+        new BearerConnectionProfile({ ...profile, ...(e2ee === undefined ? {} : { e2ee }) }),
+      ),
+    };
+  };
+  const moved = relayEndpointOf({
+    state: "connected",
+    endpoint: { httpBaseUrl: "https://mini.relay.example/" },
+    poolSize: 1,
+  })!;
+  const learnRelay = (route: ConnectionRoute) =>
+    mergeLearnedRoutes({
+      entry: entryWithRoutes({ target: route.target, profile: route.profile, enabled: true }, [
+        route,
+      ]),
+      activeRoute: route,
+      reported: [moved],
+      allowInsecure: false,
+      canPinHostKeys: true,
+    });
+
+  it("is learned with the E2EE key of the credential it borrows", () => {
+    const routes = learnRelay(paired("https://mini.relay.example:28443/", E2EE))!;
+    const learnedRelay = routes.find(
+      (route) => routeHttpBaseUrl(route) === "https://mini.relay.example/",
+    )!;
+    expect(Option.getOrThrow(learnedRelay.profile)).toMatchObject({ learned: true, e2ee: E2EE });
+    expect(credentialConnectionId(connectionRouteId(learnedRelay.target))).toBe("paired");
+  });
+
+  it("is never learned for a credential without an E2EE key", () => {
+    // The relay's TLS vouches only for the VPS: without E2EE that would trust the VPS and its CA.
+    expect(learnRelay(paired("https://mini.relay.example:28443/"))).toBeNull();
+  });
+
+  it("is absent while the relay has no address", () => {
+    expect(relayEndpointOf(undefined)).toBeUndefined();
+    expect(relayEndpointOf({ state: "failed", problem: "unreachable" })).toBeUndefined();
+  });
+});
+
+describe("relocation candidates", () => {
+  const entryOf = (...routes: ReadonlyArray<ConnectionRoute>) =>
+    entryWithRoutes(
+      { target: routes[0]!.target, profile: routes[0]!.profile, enabled: true },
+      routes,
+    );
+
+  it("is the same name on the default port, for a paired HTTPS address with its own port", () => {
+    const route = direct("old", "https://mini.relay.example:28443/");
+    expect(relocationCandidate(entryOf(route), route)).toBe("https://mini.relay.example/");
+  });
+
+  it("is none for plain HTTP, the default port, learned routes, or an address already saved", () => {
+    const lan = direct("lan", "http://192.168.1.10:3773/");
+    const standard = direct("std", "https://mini.relay.example/");
+    const old = direct("old", "https://mini.relay.example:28443/");
+    const learnedOld = learned("learned", "https://mini.relay.example:28443/");
+    expect(relocationCandidate(entryOf(lan), lan)).toBeNull();
+    expect(relocationCandidate(entryOf(standard), standard)).toBeNull();
+    expect(relocationCandidate(entryOf(learnedOld), learnedOld)).toBeNull();
+    expect(relocationCandidate(entryOf(old, standard), old)).toBeNull();
   });
 });

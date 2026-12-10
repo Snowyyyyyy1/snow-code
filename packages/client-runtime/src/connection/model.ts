@@ -111,6 +111,7 @@ export const ConnectionFailureCause = Schema.Literals([
   "host_key_mismatch",
   "host_key_restart_required",
   "fake_ip",
+  "route_moved",
 ]);
 export type ConnectionFailureCause = typeof ConnectionFailureCause.Type;
 
@@ -151,6 +152,8 @@ export class ConnectionBlockedError extends Schema.TaggedError<ConnectionBlocked
     i18nMessage: Schema.optionalKey(MarkedText),
     traceId: Schema.optionalKey(Schema.String),
     ...ConnectionFailureFields,
+    /** Where the host answers now, when `failureCause` is `route_moved`. A hint for pairing again, never a route. */
+    relocatedHttpBaseUrl: Schema.optionalKey(Schema.String),
 
     serverUpdateRequired: Schema.optionalKey(Schema.Boolean),
   },

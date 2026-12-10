@@ -71,6 +71,8 @@ export interface PairingConnectionInput {
   readonly pairingUrl?: string;
   readonly host?: string;
   readonly pairingCode?: string;
+  /** The E2EE secret that came with `pairingCode`; a pairing URL carries its own. */
+  readonly e2eePairingSecret?: string;
   readonly expectedEnvironmentId?: EnvironmentId;
 }
 

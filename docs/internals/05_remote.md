@@ -22,6 +22,16 @@ execution model.
   session's own or a saved route's): one environment has one key, and a client never trusts a key
   on first sight. With no paired pin, no pinned address is learned. The VPS relay's LAN listener
   is reached this way, so a self-signed LAN address carries the same identity as the relay route.
+- **A relay address is learned only under the E2EE key.** The host's relay status carries its
+  current relay address, and a client learns it as a route that borrows a paired credential only
+  when that credential's route holds an E2EE key, which the learned route then uses too. The
+  relay's TLS proves the VPS (and its CA), never the host, so a credential without E2EE never goes
+  there. Before a relay settings change closes the old link, the host announces the new address
+  for a few seconds, so clients on the old relay learn where to follow it
+  ([`VpsRelay.ts`](../../apps/server/src/vpsRelay/VpsRelay.ts)). A paired HTTPS address on its own
+  port that stops answering while the same name answers on the default port is `route_moved`:
+  blocked, never retried or rewritten, and the user pairs again there, through a full-access link
+  when one exists ([`driver.ts`](../../packages/client-runtime/src/connection/driver.ts)).
 - **`--lan` (`privateNetworkOnly`) limits the direct port, not the relay.** A background service runs
   in this mode by default. The relay is a separate entry the user turned on, as T3 Connect is
   beside `--lan`, so its connections are served and still need a credential. A managed policy that

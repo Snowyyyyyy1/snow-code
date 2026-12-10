@@ -120,6 +120,8 @@ function headline(
       return resolve(msg`Restart this app before pairing ${{ host }} again`);
     case "fake_ip":
       return resolve(msg`A proxy on this device holds ${{ host }}'s saved address`);
+    case "route_moved":
+      return resolve(msg`${{ host }} moved to a new address`);
     case "not_linked":
       return resolve(msg`${{ host }} is not linked to your T3 Connect account`);
     case "relay_error":
@@ -231,6 +233,20 @@ function steps(
           msg`Quit and reopen this app, then pair ${{ host }} again with a new pairing link.`,
         ),
       ];
+    case "route_moved": {
+      const address =
+        failure?._tag === "ConnectionBlockedError" ? failure.relocatedHttpBaseUrl : undefined;
+      return [
+        address === undefined
+          ? resolve(msg`The saved address of ${{ host }} no longer answers, but ${{ host }} does.`)
+          : resolve(
+              msg`The saved address of ${{ host }} no longer answers, but ${{ host }} answers at ${{ address }}.`,
+            ),
+        resolve(
+          msg`Pair again: from a device linked to ${{ host }} with full access, or with a new pairing link from ${{ host }}. The old address can then be removed.`,
+        ),
+      ];
+    }
     case "fake_ip":
       return [
         resolve(
@@ -331,6 +347,7 @@ function helpSection(
     case "session_pending":
     case "approval_pending":
     case "not_linked":
+    case "route_moved":
     case "tunnel_not_enabled":
       return "sign-in-account-or-link-problems";
     case "relay_error":

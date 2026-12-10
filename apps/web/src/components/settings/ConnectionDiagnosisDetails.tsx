@@ -6,15 +6,18 @@ import {
   connectionRoutes,
   hasRelayRoute,
   presentConnectionDiagnosis,
+  relocatedAddress,
 } from "@t3tools/client-runtime/connection";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { ChevronRightIcon } from "lucide-react";
+import { type ReactNode, useState } from "react";
 
 import { APP_VERSION } from "~/branding";
 import { environmentCatalog } from "~/connection/catalog";
 import { type EnvironmentPresentation, useRelayEnvironmentDiscovery } from "~/state/environments";
+import { usePairMovedEnvironmentAgain } from "~/state/movedEnvironment";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { useNowSecond } from "../../hooks/useNowSecond";
@@ -54,6 +57,38 @@ export function useConnectionDiagnosis(environment: EnvironmentPresentation) {
         )
       : null;
   return { diagnosis, state, relayOnly };
+}
+
+/** Pairs an environment again at the address it moved to; nothing unless its address moved. */
+export function PairMovedEnvironmentAgainButton({
+  environment,
+  variant = "outline",
+}: {
+  readonly environment: EnvironmentPresentation;
+  readonly variant?: "outline" | "ghost";
+}) {
+  const state = AsyncResult.getOrElse(
+    useAtomValue(environmentCatalog.stateAtom(environment.environmentId)),
+    () => AVAILABLE_CONNECTION_STATE,
+  );
+  const pairAgain = usePairMovedEnvironmentAgain();
+  const [pairing, setPairing] = useState(false);
+  const relocated = relocatedAddress(state.lastFailure);
+  if (relocated === null) return null;
+  return (
+    <Button
+      type="button"
+      size="xs"
+      variant={variant}
+      disabled={pairing}
+      onClick={() => {
+        setPairing(true);
+        void pairAgain(environment, relocated).finally(() => setPairing(false));
+      }}
+    >
+      <T>Pair again</T>
+    </Button>
+  );
 }
 
 /** The failure headline alone, for banners outside Settings. */
@@ -138,11 +173,13 @@ export function ConnectionDiagnosisPanel({
   diagnosis,
   onRetry,
   onAddRoute,
+  pairAgain,
 }: {
   readonly hostLabel: string;
   readonly diagnosis: ConnectionDiagnosis;
   readonly onRetry: () => void;
   readonly onAddRoute: (() => void) | null;
+  readonly pairAgain?: ReactNode;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -209,6 +246,7 @@ export function ConnectionDiagnosisPanel({
         ))}
       </dl>
       <div className="flex flex-wrap gap-2">
+        {pairAgain}
         <Button type="button" size="xs" variant="outline" onClick={onRetry}>
           <T>Retry now</T>
         </Button>

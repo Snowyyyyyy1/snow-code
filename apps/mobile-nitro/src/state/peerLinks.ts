@@ -119,12 +119,12 @@ export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
         );
         return result._tag === "Success" && result.value;
       },
-      pair: async ({ host, pairingCode, hostKeyPin }) => {
+      pair: async ({ host, pairingCode, hostKeyPin, e2eePairingSecret }) => {
         const result = await runAtomCommand(
           appAtomRegistry,
           connectExpectedPairingUrl,
           {
-            pairingUrl: buildPairingUrl(host, pairingCode, hostKeyPin),
+            pairingUrl: buildPairingUrl(host, pairingCode, hostKeyPin, e2eePairingSecret),
             expectedEnvironmentId: target.environmentId,
           },
           quiet,

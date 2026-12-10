@@ -41,6 +41,7 @@ import { RenameEnvironmentDialog } from "./RenameEnvironmentDialog";
 import {
   ConnectionDiagnosisPanel,
   ConnectionDiagnosisSummary,
+  PairMovedEnvironmentAgainButton,
   useConnectionDiagnosis,
 } from "./ConnectionDiagnosisDetails";
 import { usePreparedConnection } from "~/state/session";
@@ -378,6 +379,7 @@ export function SavedBackendListRow({
               diagnosis={diagnosis}
               onRetry={() => void retryNow(environmentId)}
               onAddRoute={relayOnly ? () => onAddRoute(environment) : null}
+              pairAgain={<PairMovedEnvironmentAgainButton environment={environment} />}
             />
           ) : null}
           {routesOpen && (

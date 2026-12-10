@@ -8,6 +8,7 @@ import { presentConnectionDiagnosis } from "./diagnosis.ts";
 import { mapManagedRelayError } from "./errors.ts";
 import {
   AVAILABLE_CONNECTION_STATE,
+  ConnectionBlockedError,
   ConnectionTransientError,
   type ConnectionAttemptError,
   type SupervisorConnectionState,
@@ -92,6 +93,21 @@ describe("presentConnectionDiagnosis", () => {
     expect(diagnosis?.headline).toBe("A proxy on this device holds Mac mini's saved address");
     expect(results(backoff(failure), "direct")).toEqual(["device:failed", "server:unchecked"]);
     expect(diagnosis?.steps[1]).toContain("fake-ip-filter");
+  });
+
+  it("says the host moved, and where, instead of reconnecting forever", () => {
+    const failure = new ConnectionBlockedError({
+      reason: "configuration",
+      detail: "moved",
+      hop: "device",
+      via: "direct",
+      failureCause: "route_moved",
+      relocatedHttpBaseUrl: "https://mini.relay.example/",
+    });
+    const diagnosis = diagnose(backoff(failure), "direct");
+    expect(diagnosis?.headline).toBe("Mac mini moved to a new address");
+    expect(diagnosis?.steps[0]).toContain("https://mini.relay.example/");
+    expect(diagnosis?.moreInfoUrl).toBeNull();
   });
 
   it("uses the relay health check before any connect attempt fails", () => {

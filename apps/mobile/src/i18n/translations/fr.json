@@ -7368,6 +7368,7 @@
   "1ebddb1155fe81a8": [["host"], " a présenté une clé d'hôte différente"],
   "a06d26b8d8d90039": ["Redémarrez cette app avant d'appairer ", ["host"], " à nouveau"],
   "028a47a705b0920f": ["Un proxy sur cet appareil occupe l’adresse enregistrée de ", ["host"]],
+  "3d84d155d56bb40a": [["host"], " moved to a new address"],
   "7f1fbbeca06af652": [["host"], " n’est pas associé à votre compte T3 Connect"],
   "a74cb03733de05dd": "T3 Connect a renvoyé une erreur",
   "9cb566bb725d2984": ["Le tunnel de ", ["host"], " est encore en cours de configuration"],
@@ -7435,6 +7436,29 @@
     ["host"],
     " à nouveau avec un nouveau lien d'appairage."
   ],
+  "36fa38cb1a83be02": [
+    "The saved address of ",
+    ["host"],
+    " no longer answers, but ",
+    ["host"],
+    " does."
+  ],
+  "e1e5d17cbf51f8e5": [
+    "The saved address of ",
+    ["host"],
+    " no longer answers, but ",
+    ["host"],
+    " answers at ",
+    ["address"],
+    "."
+  ],
+  "7073b91f1173f230": [
+    "Pair again: from a device linked to ",
+    ["host"],
+    " with full access, or with a new pairing link from ",
+    ["host"],
+    ". The old address can then be removed."
+  ],
   "a7fff3d1f7d3fc7b": [
     "L’adresse se trouve dans 198.18.0.0/15, où Clash et Surge attribuent de fausses IP. Appairez à nouveau ",
     ["host"],
@@ -7490,6 +7514,12 @@
   "7ce5c72d71db3d27": "Erreur",
   "66185fb44d236449": "ID de trace",
   "1a0b465bc6ae14a6": [["host"], " n’a répondu sur aucune route enregistrée."],
+  "fce2188ed4ca8bdc": [
+    ["host"],
+    " no longer answers at its saved address. It answers at ",
+    ["address"],
+    " now. Pair again there."
+  ],
   "f5ab5f07f6647836": ["Le profil de connexion ", ["connectionId"], " n’est pas disponible."],
   "1b71a62f4551088c": [
     "Les identifiants de connexion ",
@@ -11426,6 +11456,7 @@
   "607d719bf7cd6933": ["Activer ", ["environment"]],
   "a35685d9ad9de747": "Chargement des environnements cloud associés.",
   "91ca3ba7b2f9d6b6": "Aucun autre environnement cloud associé.",
+  "db4804c2122ac711": "Pair again",
   "30da3cd3e5597bc9": "À essayer",
   "561f8e3097bf9636": ["Réduire les détails de ", ["environment"]],
   "e3bd74271920fc48": ["Développer les détails de ", ["environment"]],

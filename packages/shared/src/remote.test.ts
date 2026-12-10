@@ -25,6 +25,21 @@ describe("remote", () => {
     });
   });
 
+  it("keeps the E2EE secret handed over with a host and code", () => {
+    expect(
+      resolveRemotePairingTarget({
+        host: "https://mini.relay.example",
+        pairingCode: "pairing-token",
+        e2eePairingSecret: "secret",
+      }),
+    ).toEqual({
+      credential: "pairing-token",
+      httpBaseUrl: "https://mini.relay.example/",
+      wsBaseUrl: "wss://mini.relay.example/",
+      e2eePairingSecret: "secret",
+    });
+  });
+
   it("accepts pairing urls that still use a query token", () => {
     expect(
       resolveRemotePairingTarget({

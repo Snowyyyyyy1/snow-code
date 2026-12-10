@@ -55,6 +55,21 @@ const sameRelay = (left: VpsRelaySettings, right: VpsRelaySettings) =>
   left.secret === right.secret &&
   left.lanDirect === right.lanDirect;
 
+/** Long enough for a status change to reach the clients still connected through the old relay. */
+const RELAY_MOVE_ANNOUNCE_GRACE = Duration.seconds(3);
+
+/**
+ * The status that tells clients, while the old relay still carries them, where the host's relay
+ * serves it next. Undefined unless a connected relay is about to move to another address.
+ */
+export const announcedRelayMove = (
+  status: VpsRelayStatus | undefined,
+  httpBaseUrl: string,
+): VpsRelayStatus | undefined =>
+  status?.state === "connected" && status.endpoint.httpBaseUrl !== httpBaseUrl
+    ? { ...status, endpoint: { httpBaseUrl } }
+    : undefined;
+
 /** Hosts share the relay listener's port: the relay splices their TLS bytes before termination. */
 export const advertisedHttpBaseUrl = (relay: VpsRelaySettings): string => {
   const port = new URL(relay.endpoint).port;
@@ -260,6 +275,21 @@ const make = Effect.gen(function* () {
       typeof previous === "string" || typeof next === "string"
         ? previous === next
         : sameRelay(previous, next),
+    ),
+    // Clients that reach this host only through the old relay hear the new address over it
+    // before it closes. Learned with their E2EE key, it is where they reconnect.
+    Stream.tap((relay) =>
+      Effect.gen(function* () {
+        if (typeof relay === "string" || blockedBy !== undefined) return;
+        if (!isVpsRelayCredential(relay.secret)) return;
+        const announced = announcedRelayMove(
+          yield* SubscriptionRef.get(statusRef),
+          advertisedHttpBaseUrl(relay),
+        );
+        if (announced === undefined) return;
+        yield* setStatus(announced);
+        yield* Effect.sleep(RELAY_MOVE_ANNOUNCE_GRACE);
+      }),
     ),
     Stream.switchMap((relay) => Stream.fromEffect(run(relay))),
     Stream.runDrain,

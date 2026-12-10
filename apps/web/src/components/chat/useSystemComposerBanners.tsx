@@ -15,7 +15,10 @@ import {
 import { WifiOffIcon } from "lucide-react";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { environmentCatalog } from "../../connection/catalog";
-import { ConnectionDiagnosisHeadline } from "../settings/ConnectionDiagnosisDetails";
+import {
+  ConnectionDiagnosisHeadline,
+  PairMovedEnvironmentAgainButton,
+} from "../settings/ConnectionDiagnosisDetails";
 import { isDesktopLocalConnectionTarget } from "../../connection/desktopLocal";
 import {
   useEnvironmentDisconnectDelay,
@@ -248,6 +251,9 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
               >
                 {environmentReconnecting ? gt`Retry now` : gt`Reconnect`}
               </Button>
+            ) : null}
+            {activeEnvironment ? (
+              <PairMovedEnvironmentAgainButton environment={activeEnvironment} variant="ghost" />
             ) : null}
             {disconnectAction}
           </>

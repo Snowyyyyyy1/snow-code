@@ -45,6 +45,7 @@ import {
   type ConnectionRouteKind,
   entryWithLabel,
   insertRoute,
+  relayEndpointOf,
   usableRoutes,
   type ReportedEndpoint,
 } from "./routes.ts";
@@ -500,6 +501,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     const lock = yield* Semaphore.make(1);
     let handled: string | undefined;
     let iroh: IrohDirectStatus | undefined;
+    let relay: ReportedEndpoint | undefined;
     let pendingRetry:
       | {
           cancel: Deferred.Deferred<void>;
@@ -528,12 +530,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       return true;
     });
     const applyReport = Effect.fnUntraced(function* (
-      reported: ReadonlyArray<ReportedEndpoint>,
+      direct: ReadonlyArray<ReportedEndpoint>,
       options: {
         readonly requestUpgrade: boolean;
         readonly requestHttpOriginCheck: boolean;
       },
     ) {
+      // The host reports its relay address apart from its direct ones; each report carries both.
+      const reported = relay === undefined ? direct : [...direct, relay];
       let retryRequestUpgrade = options.requestUpgrade;
       let pendingHttpOriginCheck = false;
       if (pendingRetry !== undefined) {
@@ -590,6 +594,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         event.type === "snapshot"
           ? Effect.sync(() => {
               iroh = event.config.irohDirect;
+              relay = relayEndpointOf(event.config.vpsRelay);
             })
           : Effect.void,
       ),

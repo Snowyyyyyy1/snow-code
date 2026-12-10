@@ -5,12 +5,15 @@ import {
   type ConnectionDiagnosis,
   connectionDiagnosisText,
   connectionRoutes,
+  type ConnectionCatalogEntry,
   hasRelayRoute,
   presentConnectionDiagnosis,
   type EnvironmentPresentation,
 } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId } from "@t3tools/contracts";
+import { useNavigation } from "@react-navigation/native";
 import Constants from "expo-constants";
+import * as Haptics from "expo-haptics";
 import { AsyncResult } from "effect/reactivity";
 import { View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -20,6 +23,7 @@ import { Button } from "../../components/ui/Button";
 import { environmentCatalog } from "../../connection/catalog";
 import { cn } from "../../lib/cn";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { useLinkingEnvironment, usePairMovedEnvironmentAgain } from "../../state/movedEnvironment";
 
 const HOP_MARK = { ok: "✓", failed: "✕", unchecked: "–" } as const;
 
@@ -108,5 +112,38 @@ export function ConnectionDiagnosisDetails(props: {
         />
       ) : null}
     </View>
+  );
+}
+
+/** Pairs an environment again at the address it moved to; nothing unless its address moved. */
+export function PairMovedEnvironmentAgainButton(props: {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly entry: ConnectionCatalogEntry;
+  readonly relocated: string;
+}) {
+  const gt = useGT();
+  const navigation = useNavigation();
+  const { environmentId, label, entry, relocated } = props;
+  const pairAgain = usePairMovedEnvironmentAgain(
+    { environmentId, label, entry },
+    useLinkingEnvironment(environmentId),
+    relocated,
+  );
+  return (
+    <Button
+      label={gt`Pair again`}
+      icon="link"
+      loading={pairAgain.state.phase === "connecting"}
+      onPress={() => {
+        void pairAgain.pairAgain().then((outcome) => {
+          if (outcome.type === "connected") {
+            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          } else {
+            navigation.navigate("ConnectionsNew", { linked: environmentId });
+          }
+        });
+      }}
+    />
   );
 }

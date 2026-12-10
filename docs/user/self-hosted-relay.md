@@ -120,6 +120,12 @@ The host-agent and webhook endpoint is `https://relay.example.com:8443`, while p
 
 Do not publish `28444` to the internet: it trusts `X-Real-IP` / `X-Forwarded-For` from nginx for client address logging. Rerunning the installer keeps this mode.
 
+## Move a relay to another address
+
+Apps paired with end-to-end encryption follow the host to a new relay address on their own, as long as they are connected when the host's relay settings change. Change the host's relay endpoint while the old relay still runs, wait a few seconds, then retire the old address.
+
+When the host keeps its name and only the relay's port changes, an app paired before end-to-end encryption, or one that was offline during the move, shows that the host moved to a new address instead of reconnecting forever. On web, desktop, and mobile, choose **Pair again**: a device with a connected environment that links to the host with full access pairs in one step, and any other device opens **Add environment** with the new address filled in for a fresh pairing link. The one-step pairing removes the old address; otherwise remove it from the environment's routes in **Settings → Connections**.
+
 ## Connect each host
 
 On every host named in the installer:

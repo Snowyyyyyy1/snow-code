@@ -8077,6 +8077,7 @@
   "1ebddb1155fe81a8": [["host"], " przedstawił inny klucz hosta"],
   "a06d26b8d8d90039": ["Uruchom ponownie tę aplikację przed ponownym sparowaniem ", ["host"]],
   "028a47a705b0920f": ["Proxy na tym urządzeniu zajmuje zapisany adres ", ["host"]],
+  "3d84d155d56bb40a": [["host"], " moved to a new address"],
   "7f1fbbeca06af652": [["host"], " nie jest połączony z Twoim kontem T3 Connect"],
   "a74cb03733de05dd": "T3 Connect zwrócił błąd",
   "9cb566bb725d2984": ["Tunel ", ["host"], " jest nadal konfigurowany"],
@@ -8144,6 +8145,29 @@
     ["host"],
     " ponownie za pomocą nowego linku parowania."
   ],
+  "36fa38cb1a83be02": [
+    "The saved address of ",
+    ["host"],
+    " no longer answers, but ",
+    ["host"],
+    " does."
+  ],
+  "e1e5d17cbf51f8e5": [
+    "The saved address of ",
+    ["host"],
+    " no longer answers, but ",
+    ["host"],
+    " answers at ",
+    ["address"],
+    "."
+  ],
+  "7073b91f1173f230": [
+    "Pair again: from a device linked to ",
+    ["host"],
+    " with full access, or with a new pairing link from ",
+    ["host"],
+    ". The old address can then be removed."
+  ],
   "a7fff3d1f7d3fc7b": [
     "Adres leży w 198.18.0.0/15, gdzie Clash i Surge przydzielają fałszywe IP. Sparuj ",
     ["host"],
@@ -8199,6 +8223,12 @@
   "7ce5c72d71db3d27": "Błąd",
   "66185fb44d236449": "Identyfikator trace'a",
   "1a0b465bc6ae14a6": [["host"], " nie odpowiedział na żadnej zapisanej trasie."],
+  "fce2188ed4ca8bdc": [
+    ["host"],
+    " no longer answers at its saved address. It answers at ",
+    ["address"],
+    " now. Pair again there."
+  ],
   "f5ab5f07f6647836": ["Profil połączenia ", ["connectionId"], " jest niedostępny."],
   "1b71a62f4551088c": ["Poświadczenie połączenia ", ["connectionId"], " jest niedostępne."],
   "14c3786a3f156c23": [
@@ -12359,6 +12389,7 @@
   "607d719bf7cd6933": ["Włącz ", ["environment"]],
   "a35685d9ad9de747": "Wczytywanie połączonych środowisk chmurowych.",
   "91ca3ba7b2f9d6b6": "Brak dodatkowych połączonych środowisk chmurowych.",
+  "db4804c2122ac711": "Pair again",
   "30da3cd3e5597bc9": "Co spróbować",
   "561f8e3097bf9636": ["Zwiń szczegóły ", ["environment"]],
   "e3bd74271920fc48": ["Rozwiń szczegóły ", ["environment"]],

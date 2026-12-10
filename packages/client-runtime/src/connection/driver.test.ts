@@ -417,4 +417,75 @@ describe("ConnectionDriver", () => {
       }),
     );
   });
+
+  describe("a paired address that moved", () => {
+    const target = new BearerConnectionTarget({
+      environmentId: EnvironmentId.make("environment-1"),
+      label: "Mac mini",
+      connectionId: "relay-port",
+    });
+    const entry: ConnectionCatalogEntry = {
+      target,
+      profile: Option.some(
+        new BearerConnectionProfile({
+          connectionId: target.connectionId,
+          environmentId: target.environmentId,
+          label: target.label,
+          httpBaseUrl: "https://mini.relay.example:28443/",
+          wsBaseUrl: "wss://mini.relay.example:28443/",
+        }),
+      ),
+      enabled: true,
+    };
+    // The saved port is closed; the same name answers on the default port.
+    const movedDriver = (answeredBy: string) =>
+      ConnectionDriver.layer.pipe(
+        Layer.provide([
+          layerRemoteHttpClient((input) =>
+            String(input) === "https://mini.relay.example/.well-known/t3/environment"
+              ? Promise.resolve(
+                  Response.json({
+                    environmentId: answeredBy,
+                    label: "Mac mini",
+                    platform: { os: "darwin", arch: "arm64" },
+                    serverVersion: "0.0.0-test",
+                    capabilities: { repositoryIdentity: true },
+                  }),
+                )
+              : Promise.reject(new TypeError("fetch failed")),
+          ),
+          Layer.mock(ConnectionResolver.ConnectionResolver)({
+            prepare: () =>
+              Effect.fail(
+                new ConnectionTransientError({ reason: "transport", detail: "TLS connect error" }),
+              ),
+          }),
+          Layer.mock(RpcSession.RpcSessionFactory)({}),
+          Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({
+            rememberCheckedDescriptor: () => Effect.void,
+          }),
+        ]),
+      );
+
+    it.effect("stops retrying and names where the same host answers now", () =>
+      Effect.gen(function* () {
+        const driver = yield* ConnectionDriver.ConnectionDriver;
+        const error = yield* Effect.flip(Effect.scoped(driver.connect(entry, () => Effect.void)));
+        expect(error).toBeInstanceOf(ConnectionBlockedError);
+        expect(error).toMatchObject({
+          failureCause: "route_moved",
+          relocatedHttpBaseUrl: "https://mini.relay.example/",
+        });
+      }).pipe(Effect.provide(movedDriver("environment-1"))),
+    );
+
+    it.effect("keeps retrying when another host answers on the default port", () =>
+      Effect.gen(function* () {
+        const driver = yield* ConnectionDriver.ConnectionDriver;
+        const error = yield* Effect.flip(Effect.scoped(driver.connect(entry, () => Effect.void)));
+        expect(error).toBeInstanceOf(ConnectionTransientError);
+        expect(error).not.toHaveProperty("failureCause");
+      }).pipe(Effect.provide(movedDriver("environment-2"))),
+    );
+  });
 });

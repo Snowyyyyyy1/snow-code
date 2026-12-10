@@ -16,7 +16,7 @@ import * as WebhookDelivery from "../scheduledTasks/webhookDelivery.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { reconnectDelay } from "./relayLinkSupport.ts";
 import * as VpsRelay from "./VpsRelay.ts";
-import { advertisedHttpBaseUrl } from "./VpsRelay.ts";
+import { advertisedHttpBaseUrl, announcedRelayMove } from "./VpsRelay.ts";
 
 const layerConfig = Layer.effect(
   ServerConfig.ServerConfig,
@@ -103,6 +103,27 @@ it("advertises the relay listener port on the host pairing URL", () => {
   expect(advertisedHttpBaseUrl({ ...relay, endpoint: "https://relay.example.com/" })).toBe(
     "https://mini.example.com/",
   );
+});
+
+it("announces a connected relay's next address before it moves there", () => {
+  const connected: VpsRelayStatus = {
+    state: "connected",
+    endpoint: { httpBaseUrl: "https://mini.example.com:28443/" },
+    poolSize: 2,
+  };
+  expect(announcedRelayMove(connected, "https://mini.example.com/")).toEqual({
+    ...connected,
+    endpoint: { httpBaseUrl: "https://mini.example.com/" },
+  });
+  // Nothing to tell when the address stays, or when no client is connected through the relay.
+  expect(announcedRelayMove(connected, "https://mini.example.com:28443/")).toBeUndefined();
+  expect(
+    announcedRelayMove(
+      { state: "connecting", endpoint: { httpBaseUrl: "https://mini.example.com:28443/" } },
+      "https://mini.example.com/",
+    ),
+  ).toBeUndefined();
+  expect(announcedRelayMove(undefined, "https://mini.example.com/")).toBeUndefined();
 });
 
 it("backs off consecutive relay disconnects and caps the wait", () => {

@@ -1,4 +1,5 @@
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
+import { relocatedAddress } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -50,6 +51,7 @@ import { useRemoteConnections } from "../../state/use-remote-environment-registr
 import { ConnectionStatusDot } from "../connection/ConnectionStatusDot";
 import {
   ConnectionDiagnosisDetails,
+  PairMovedEnvironmentAgainButton,
   useConnectionDiagnosis,
 } from "../connection/ConnectionDiagnosisDetails";
 import { environmentStatusText } from "../connection/environmentStatusText";
@@ -71,6 +73,7 @@ function EnvironmentPickerRow(props: {
   const [expanded, setExpanded] = useState(false);
   const { presentation } = useEnvironmentPresentation(props.environmentId);
   const { diagnosis, state } = useConnectionDiagnosis(props.environmentId, presentation);
+  const relocated = relocatedAddress(state.lastFailure);
   const { onReconnectEnvironment } = useRemoteConnections();
   const connection = presentation?.connection;
   const status =
@@ -148,6 +151,14 @@ function EnvironmentPickerRow(props: {
           ) : (
             <Text className="text-sm text-foreground-muted">{status}</Text>
           )}
+          {presentation !== null && relocated !== null ? (
+            <PairMovedEnvironmentAgainButton
+              environmentId={props.environmentId}
+              label={props.title}
+              entry={presentation.entry}
+              relocated={relocated}
+            />
+          ) : null}
           {state.retryAt ? (
             <Text className="text-sm text-foreground-muted">
               <T>

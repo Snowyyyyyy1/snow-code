@@ -2637,6 +2637,7 @@
   "1ebddb1155fe81a8": [["host"], " presented a different host key"],
   "a06d26b8d8d90039": ["Restart this app before pairing ", ["host"], " again"],
   "028a47a705b0920f": ["A proxy on this device holds ", ["host"], "'s saved address"],
+  "3d84d155d56bb40a": [["host"], " moved to a new address"],
   "7f1fbbeca06af652": [["host"], " is not linked to your T3 Connect account"],
   "a74cb03733de05dd": "T3 Connect returned an error",
   "9cb566bb725d2984": [["host"], "'s tunnel is still being set up"],
@@ -2700,6 +2701,29 @@
     ["host"],
     " again with a new pairing link."
   ],
+  "36fa38cb1a83be02": [
+    "The saved address of ",
+    ["host"],
+    " no longer answers, but ",
+    ["host"],
+    " does."
+  ],
+  "e1e5d17cbf51f8e5": [
+    "The saved address of ",
+    ["host"],
+    " no longer answers, but ",
+    ["host"],
+    " answers at ",
+    ["address"],
+    "."
+  ],
+  "7073b91f1173f230": [
+    "Pair again: from a device linked to ",
+    ["host"],
+    " with full access, or with a new pairing link from ",
+    ["host"],
+    ". The old address can then be removed."
+  ],
   "a7fff3d1f7d3fc7b": [
     "The address is in 198.18.0.0/15, where Clash and Surge give out fake IPs. Pair ",
     ["host"],
@@ -2756,6 +2780,12 @@
   "7ce5c72d71db3d27": "Error",
   "66185fb44d236449": "Trace ID",
   "1a0b465bc6ae14a6": [["host"], " did not answer on any saved route."],
+  "fce2188ed4ca8bdc": [
+    ["host"],
+    " no longer answers at its saved address. It answers at ",
+    ["address"],
+    " now. Pair again there."
+  ],
   "f5ab5f07f6647836": ["Connection profile ", ["connectionId"], " is unavailable."],
   "1b71a62f4551088c": ["Connection credential ", ["connectionId"], " is unavailable."],
   "14c3786a3f156c23": [
@@ -16689,6 +16719,7 @@
   "60c0e3f0470094ed": "retrying",
   "74b46fd56ceaa769": ["retrying in ", ["seconds"], "s"],
   "4187799b9263e070": "Could not copy diagnostics",
+  "ecf6034d7dbbc739": "Pair again",
   "9c298fe9d4700ca6": [
     "attempt ",
     {

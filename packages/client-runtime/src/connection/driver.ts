@@ -18,7 +18,7 @@ import type {
   NetworkTransport,
   PreparedConnection,
 } from "./model.ts";
-import { ConnectionTransientError } from "./model.ts";
+import { ConnectionBlockedError, ConnectionTransientError } from "./model.ts";
 import { isHostCredentialRefusal } from "./errors.ts";
 import * as ConnectionResolver from "./resolver.ts";
 import { trustHostKey } from "./hostKeyTrust.ts";
@@ -27,6 +27,7 @@ import {
   connectionRouteId,
   connectionRouteKind,
   connectionRoutes,
+  relocationCandidate,
   routeEntry,
   routeHostKeyPin,
   routeHttpBaseUrl,
@@ -340,6 +341,48 @@ export const make = Effect.gen(function* () {
       }),
     );
 
+  /**
+   * A paired address that stopped answering while the same host answers on the default port has
+   * moved, as a relay put behind a reverse proxy does. Retrying the saved address never ends, and
+   * its credential is not sent to the new one, so the user pairs again there. A device that
+   * cannot check the saved address's host key has no way to use it either.
+   */
+  const namingMovedRoute = Effect.fnUntraced(function* (
+    entry: ConnectionCatalogEntry,
+    route: ConnectionRoute,
+    error: ConnectionAttemptError,
+  ) {
+    const cannotReach =
+      error._tag === "ConnectionTransientError"
+        ? error.failureCause === undefined &&
+          (error.reason === "network" || error.reason === "transport" || error.reason === "timeout")
+        : error.reason === "unsupported" && routeHostKeyPin(route) !== undefined;
+    const candidate = cannotReach ? relocationCandidate(entry, route) : null;
+    if (candidate === null) return yield* error;
+    const descriptor = yield* fetchRemoteEnvironmentDescriptor({
+      httpBaseUrl: candidate,
+      timeoutMs: ROUTE_CHECK_TIMEOUT_MS,
+    }).pipe(
+      Effect.option,
+      Effect.provideService(FetchHttpClient.RequestInit, { cache: "no-store" }),
+      Effect.provideService(HttpClient.HttpClient, httpClient),
+    );
+    if (!Option.exists(descriptor, (value) => value.environmentId === entry.target.environmentId)) {
+      return yield* error;
+    }
+    const host = entry.target.label;
+    return yield* new ConnectionBlockedError({
+      reason: "configuration",
+      hop: "device",
+      via: "direct",
+      failureCause: "route_moved",
+      relocatedHttpBaseUrl: candidate,
+      ...translatableDetail(
+        msg`${{ host }} no longer answers at its saved address. It answers at ${{ address: candidate }} now. Pair again there.`,
+      ),
+    });
+  });
+
   const openRoute = Effect.fnUntraced(
     function* (
       entry: ConnectionCatalogEntry,
@@ -371,7 +414,11 @@ export const make = Effect.gen(function* () {
       }
       return { prepared, session } satisfies RouteConnection;
     },
-    (effect, _entry, route) => Effect.mapError(effect, namingFakeIpRoute(route)),
+    (effect, entry, route) =>
+      effect.pipe(
+        Effect.mapError(namingFakeIpRoute(route)),
+        Effect.catch((error) => namingMovedRoute(entry, route, error)),
+      ),
   );
 
   const connect = Effect.fn("ConnectionDriver.connect")(function* (

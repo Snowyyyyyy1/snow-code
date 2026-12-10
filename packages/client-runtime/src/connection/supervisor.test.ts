@@ -2484,6 +2484,57 @@ describe("EnvironmentSupervisor routes", () => {
     }),
   );
 
+  it.effect("reports the host's relay address beside its direct ones, across deltas", () =>
+    Effect.gen(function* () {
+      const relayAddress = "https://mini.relay.example/";
+      const reports = yield* Ref.make<ReadonlyArray<ReadonlyArray<string>>>([]);
+      const twoReports = yield* Deferred.make<void>();
+      const harness = yield* makeHarness({
+        configEvents: Stream.make(
+          {
+            version: 1 as const,
+            type: "snapshot" as const,
+            config: {
+              directEndpoints: [],
+              vpsRelay: {
+                state: "connected",
+                endpoint: { httpBaseUrl: relayAddress },
+                poolSize: 1,
+              },
+            } as unknown as ServerConfig,
+          },
+          {
+            version: 1 as const,
+            type: "discoveryUpdated" as const,
+            payload: {
+              directEndpoints: [{ kind: "lan" as const, httpBaseUrl: "http://192.168.1.10:3773/" }],
+            },
+          } satisfies ServerConfigStreamEvent,
+        ),
+        checkRoute: () => Effect.succeed("answered"),
+        prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
+      });
+      yield* EnvironmentSupervisor.make(LAN_ENTRY, {
+        initiallyDesired: true,
+        learnRoutes: ({ reported }) =>
+          Ref.updateAndGet(reports, (all) => [
+            ...all,
+            reported.map((endpoint) => `${endpoint.kind}:${endpoint.httpBaseUrl}`),
+          ]).pipe(
+            Effect.tap((all) =>
+              all.length === 2 ? Deferred.succeed(twoReports, undefined) : Effect.void,
+            ),
+            Effect.as(Option.none()),
+          ),
+      }).pipe(Effect.provide(harness.dependencies));
+      yield* Deferred.await(twoReports);
+      expect(yield* Ref.get(reports)).toEqual([
+        [`relay:${relayAddress}`],
+        ["lan:http://192.168.1.10:3773/", `relay:${relayAddress}`],
+      ]);
+    }),
+  );
+
   const directEndpointReports = [
     "initial",
     "late",

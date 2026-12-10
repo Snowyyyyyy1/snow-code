@@ -2674,6 +2674,7 @@
   "1ebddb1155fe81a8": [["host"], " presenterade en annan värdnyckel"],
   "a06d26b8d8d90039": ["Starta om appen innan du parar ", ["host"], " igen"],
   "028a47a705b0920f": ["En proxy på den här enheten upptar den sparade adressen till ", ["host"]],
+  "3d84d155d56bb40a": [["host"], " moved to a new address"],
   "7f1fbbeca06af652": [["host"], " är inte länkad till ditt T3 Connect-konto"],
   "a74cb03733de05dd": "T3 Connect returnerade ett fel",
   "9cb566bb725d2984": ["Tunneln för ", ["host"], " håller fortfarande på att konfigureras"],
@@ -2737,6 +2738,29 @@
     ["host"],
     " igen med en ny kopplingslänk."
   ],
+  "36fa38cb1a83be02": [
+    "The saved address of ",
+    ["host"],
+    " no longer answers, but ",
+    ["host"],
+    " does."
+  ],
+  "e1e5d17cbf51f8e5": [
+    "The saved address of ",
+    ["host"],
+    " no longer answers, but ",
+    ["host"],
+    " answers at ",
+    ["address"],
+    "."
+  ],
+  "7073b91f1173f230": [
+    "Pair again: from a device linked to ",
+    ["host"],
+    " with full access, or with a new pairing link from ",
+    ["host"],
+    ". The old address can then be removed."
+  ],
   "a7fff3d1f7d3fc7b": [
     "Adressen ligger i 198.18.0.0/15, där Clash och Surge delar ut falska IP-adresser. Para ",
     ["host"],
@@ -2793,6 +2817,12 @@
   "7ce5c72d71db3d27": "Fel",
   "66185fb44d236449": "Spårnings-ID",
   "1a0b465bc6ae14a6": [["host"], " svarade inte på någon sparad rutt."],
+  "fce2188ed4ca8bdc": [
+    ["host"],
+    " no longer answers at its saved address. It answers at ",
+    ["address"],
+    " now. Pair again there."
+  ],
   "f5ab5f07f6647836": ["Anslutningsprofilen ", ["connectionId"], " är inte tillgänglig."],
   "1b71a62f4551088c": [
     "Autentiseringsuppgiften för anslutningen ",
@@ -16811,6 +16841,7 @@
   "60c0e3f0470094ed": "försöker igen",
   "74b46fd56ceaa769": ["försöker igen om ", ["seconds"], " s"],
   "4187799b9263e070": "Kunde inte kopiera diagnostiken",
+  "ecf6034d7dbbc739": "Pair again",
   "9c298fe9d4700ca6": [
     "försök ",
     {

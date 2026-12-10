@@ -200,7 +200,12 @@ describe("connectLinkedEnvironment", () => {
       | ((host: string, hostKeyPin?: HostKeyPin) => Promise<boolean>),
     paired = true,
   ) => {
-    const pairs: Array<{ host: string; pairingCode: string; hostKeyPin?: HostKeyPin }> = [];
+    const pairs: Array<{
+      host: string;
+      pairingCode: string;
+      hostKeyPin?: HostKeyPin;
+      e2eePairingSecret?: string;
+    }> = [];
     const reachedPins: Array<HostKeyPin | undefined> = [];
     return connectLinkedEnvironment({
       label: "vm (saved name)",
@@ -225,6 +230,15 @@ describe("connectLinkedEnvironment", () => {
       pairs: [{ host: tailnet, pairingCode: "ONE-TIME" }],
     });
     expect((await connect(credential, [tailnet, lan])).pairs[0]?.host).toBe(lan);
+  });
+
+  it("hands the E2EE secret that came with the code to the pairing", async () => {
+    // A relay that serves only E2EE clients refuses the code without it.
+    const withSecret: PeerLinkClientPairingResult = { ...credential, e2eePairingSecret: "SECRET" };
+    const result = await connect(withSecret, [tailnet]);
+    expect(result.pairs).toEqual([
+      { host: tailnet, pairingCode: "ONE-TIME", e2eePairingSecret: "SECRET" },
+    ]);
   });
 
   it("passes hostKeyPin to reaches and pair for a pinned peer", async () => {

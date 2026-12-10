@@ -4,7 +4,7 @@ import {
   isSharedAddressSpaceHost,
   isTailnetHost,
 } from "@t3tools/shared/hostClassification";
-import type { DesktopSshEnvironmentTarget, HostKeyPin } from "@t3tools/contracts";
+import type { DesktopSshEnvironmentTarget, HostKeyPin, VpsRelayStatus } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 
 import {
@@ -14,6 +14,7 @@ import {
 } from "./catalog.ts";
 import {
   BearerConnectionTarget,
+  type ConnectionAttemptError,
   type ConnectionTarget,
   IrohConnectionTarget,
   PrimaryConnectionTarget,
@@ -117,6 +118,40 @@ export function routeHttpBaseUrl(route: ConnectionRoute): string | null {
 export function routeHostKeyPin(route: ConnectionRoute): HostKeyPin | undefined {
   const profile = Option.getOrNull(route.profile);
   return profile?._tag === "BearerConnectionProfile" ? profile.hostKeyPin : undefined;
+}
+
+/**
+ * Where to look for a host that a paired HTTPS route reached on a port of its own: the same name
+ * on the default port, as when a VPS relay moves behind a reverse proxy. Null for any other route,
+ * and when the environment already has that address. The answer there is only a hint.
+ */
+export function relocationCandidate(
+  entry: ConnectionCatalogEntry,
+  route: ConnectionRoute,
+): string | null {
+  if (route.target._tag !== "BearerConnectionTarget" || isLearned(route)) return null;
+  const httpBaseUrl = routeHttpBaseUrl(route);
+  if (httpBaseUrl === null) return null;
+  let url: URL;
+  try {
+    url = new URL(httpBaseUrl);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" || url.port === "") return null;
+  const candidate = `https://${url.hostname}/`;
+  const origin = new URL(candidate).origin;
+  const known = connectionRoutes(entry).some(
+    (saved) => routeHttpBaseUrl(saved)?.replace(/\/+$/, "") === origin,
+  );
+  return known ? null : candidate;
+}
+
+/** Where an environment answers now, when its last failure says its paired address moved. */
+export function relocatedAddress(failure: ConnectionAttemptError | null): string | null {
+  return failure?._tag === "ConnectionBlockedError" && failure.failureCause === "route_moved"
+    ? (failure.relocatedHttpBaseUrl ?? null)
+    : null;
 }
 
 function routeHostname(route: ConnectionRoute): string | null {
@@ -336,8 +371,10 @@ export function mergeLearnedRoutes(input: {
       (route) => routeHostKeyPin(route) ?? [],
     ),
   );
+  const relayE2ee = sharedCredential === undefined ? undefined : e2eeOf(saved, sharedCredential);
   const reported = new Map<string, URL>();
   const tailscaleOrigins = new Set<string>();
+  const relayOrigins = new Set<string>();
   const pins = new Map<string, HostKeyPin>();
   for (const endpoint of input.reported) {
     let url: URL;
@@ -350,6 +387,12 @@ export function mergeLearnedRoutes(input: {
     if (url.protocol === "http:" && !input.allowInsecure) continue;
     // A loopback address names whichever device opens it, never the server.
     if (isLocalLoopbackHost(url.hostname)) continue;
+    if (endpoint.kind === RELAY_ENDPOINT_KIND) {
+      // The relay's TLS proves only the VPS. The host's E2EE key, which this device got at
+      // pairing, is what proves the host there, so a credential without one never goes there.
+      if (url.protocol !== "https:" || relayE2ee === undefined) continue;
+      relayOrigins.add(url.origin);
+    }
     if (endpoint.hostKeyPin !== undefined) {
       if (url.protocol !== "https:" || !input.canPinHostKeys) continue;
       // One environment has one host key; a different one is not this host's to vouch for.
@@ -422,6 +465,7 @@ export function mergeLearnedRoutes(input: {
           ...(authorization === undefined ? {} : { authorization }),
           ...(tailscaleOrigins.has(url.origin) ? { network: "tailscale" as const } : {}),
           ...(hostKeyPin === undefined ? {} : { hostKeyPin }),
+          ...(relayE2ee !== undefined && relayOrigins.has(url.origin) ? { e2ee: relayE2ee } : {}),
         }),
       ),
     });
@@ -487,6 +531,29 @@ export interface ReportedEndpoint {
   readonly hostKeyPin?: HostKeyPin;
 }
 
+/** The `kind` of the address the host's VPS relay serves it at. */
+export const RELAY_ENDPOINT_KIND = "relay";
+
+/** Where the host's relay status says paired apps reach it now; none while the relay is off. */
+export function relayEndpointOf(status: VpsRelayStatus | undefined): ReportedEndpoint | undefined {
+  if (status === undefined || !("endpoint" in status)) return undefined;
+  return {
+    kind: RELAY_ENDPOINT_KIND,
+    httpBaseUrl: status.endpoint.httpBaseUrl,
+    ...(status.endpoint.hostKeyPin === undefined ? {} : { hostKeyPin: status.endpoint.hostKeyPin }),
+  };
+}
+
+/** The E2EE key a route's credential was paired with; a route borrowing it must use it too. */
+function e2eeOf(
+  routes: ReadonlyArray<ConnectionRoute>,
+  credentialId: string,
+): BearerConnectionProfile["e2ee"] {
+  const route = routes.find((candidate) => connectionRouteId(candidate.target) === credentialId);
+  const profile = route === undefined ? null : Option.getOrNull(route.profile);
+  return profile?._tag === "BearerConnectionProfile" ? profile.e2ee : undefined;
+}
+
 /**
  * The route with the network its address was reported on and, for a learned route (`hostKeyPin`
  * not `undefined`), the key the host reported it presents there: `null` for none.
@@ -513,6 +580,7 @@ function withNetwork(
         ...(profile.authorization === undefined ? {} : { authorization: profile.authorization }),
         ...(tailscale ? { network: "tailscale" as const } : {}),
         ...(pin === undefined ? {} : { hostKeyPin: pin }),
+        ...(profile.e2ee === undefined ? {} : { e2ee: profile.e2ee }),
         ...(profile.pairedOver === undefined ? {} : { pairedOver: profile.pairedOver }),
       }),
     ),

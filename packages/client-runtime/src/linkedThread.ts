@@ -95,6 +95,8 @@ export async function connectLinkedEnvironment(options: {
     readonly host: string;
     readonly pairingCode: string;
     readonly hostKeyPin?: HostKeyPin;
+    /** Without it, a host that serves only E2EE clients over its relay refuses the code there. */
+    readonly e2eePairingSecret?: string;
   }) => Promise<boolean>;
 }): Promise<LinkedEnvironmentConnection> {
   const pairing = await options.requestPairing();
@@ -117,7 +119,9 @@ export async function connectLinkedEnvironment(options: {
     return { type: "manual", label, host: host ?? urls[0] ?? null, ...pin };
   }
   if (host === null) return { type: "unreachable", label };
-  return (await options.pair({ host, pairingCode: pairing.credential, ...pin }))
+  const secret =
+    pairing.e2eePairingSecret === undefined ? {} : { e2eePairingSecret: pairing.e2eePairingSecret };
+  return (await options.pair({ host, pairingCode: pairing.credential, ...pin, ...secret }))
     ? { type: "connected" }
     : { type: "manual", label, host, ...pin };
 }

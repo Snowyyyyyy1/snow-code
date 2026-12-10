@@ -6895,6 +6895,7 @@
     ["host"],
     " の保存済みアドレスを占有しています"
   ],
+  "3d84d155d56bb40a": [["host"], " moved to a new address"],
   "7f1fbbeca06af652": [["host"], " はあなたの T3 Connect アカウントにリンクされていません"],
   "a74cb03733de05dd": "T3 Connect がエラーを返しました",
   "9cb566bb725d2984": [["host"], " のトンネルはまだ設定中です"],
@@ -6964,6 +6965,29 @@
     ["host"],
     " を再ペアリングしてください。"
   ],
+  "36fa38cb1a83be02": [
+    "The saved address of ",
+    ["host"],
+    " no longer answers, but ",
+    ["host"],
+    " does."
+  ],
+  "e1e5d17cbf51f8e5": [
+    "The saved address of ",
+    ["host"],
+    " no longer answers, but ",
+    ["host"],
+    " answers at ",
+    ["address"],
+    "."
+  ],
+  "7073b91f1173f230": [
+    "Pair again: from a device linked to ",
+    ["host"],
+    " with full access, or with a new pairing link from ",
+    ["host"],
+    ". The old address can then be removed."
+  ],
   "a7fff3d1f7d3fc7b": [
     "このアドレスは Clash や Surge が偽の IP を割り当てる 198.18.0.0/15 にあります。LAN または Tailscale のアドレスを使うリンクで ",
     ["host"],
@@ -7020,6 +7044,12 @@
   "7ce5c72d71db3d27": "エラー",
   "66185fb44d236449": "トレース ID",
   "1a0b465bc6ae14a6": [["host"], " は保存されたどのルートでも応答しませんでした。"],
+  "fce2188ed4ca8bdc": [
+    ["host"],
+    " no longer answers at its saved address. It answers at ",
+    ["address"],
+    " now. Pair again there."
+  ],
   "f5ab5f07f6647836": ["接続プロファイル ", ["connectionId"], " は利用できません。"],
   "1b71a62f4551088c": ["接続の資格情報 ", ["connectionId"], " は利用できません。"],
   "14c3786a3f156c23": [
@@ -10773,6 +10803,7 @@
   "607d719bf7cd6933": [["environment"], " を有効にする"],
   "a35685d9ad9de747": "リンクされたクラウド環境を読み込んでいます。",
   "91ca3ba7b2f9d6b6": "他にリンクされたクラウド環境はありません。",
+  "db4804c2122ac711": "Pair again",
   "30da3cd3e5597bc9": "試すこと",
   "561f8e3097bf9636": [["environment"], " の詳細を折りたたむ"],
   "e3bd74271920fc48": [["environment"], " の詳細を展開"],
