@@ -532,7 +532,7 @@ export interface ReportedEndpoint {
 }
 
 /** The `kind` of the address the host's VPS relay serves it at. */
-export const RELAY_ENDPOINT_KIND = "relay";
+const RELAY_ENDPOINT_KIND = "relay";
 
 /** Where the host's relay status says paired apps reach it now; none while the relay is off. */
 export function relayEndpointOf(status: VpsRelayStatus | undefined): ReportedEndpoint | undefined {
