@@ -29,8 +29,8 @@ execution model.
   there. Before a relay settings change closes the old link, the host announces the new address
   for a few seconds, so clients on the old relay learn where to follow it
   ([`VpsRelay.ts`](../../apps/server/src/vpsRelay/VpsRelay.ts)). A paired HTTPS address on its own
-  port that stops answering while the same name answers on the default port is `route_moved`:
-  blocked, never retried or rewritten, and the user pairs again there, through a full-access link
+  port that stops answering, or answers with another host key, while the same name answers on the
+  default port is `route_moved`: blocked, never retried or rewritten, and the user pairs again there, through a full-access link
   when one exists ([`driver.ts`](../../packages/client-runtime/src/connection/driver.ts)).
 - **`--lan` (`privateNetworkOnly`) limits the direct port, not the relay.** A background service runs
   in this mode by default. The relay is a separate entry the user turned on, as T3 Connect is

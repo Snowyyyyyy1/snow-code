@@ -438,7 +438,7 @@ describe("ConnectionDriver", () => {
       enabled: true,
     };
     // The saved port is closed; the same name answers on the default port.
-    const movedDriver = (answeredBy: string) =>
+    const movedDriver = (answeredBy: string, refusal?: ConnectionBlockedError) =>
       ConnectionDriver.layer.pipe(
         Layer.provide([
           layerRemoteHttpClient((input) =>
@@ -457,7 +457,11 @@ describe("ConnectionDriver", () => {
           Layer.mock(ConnectionResolver.ConnectionResolver)({
             prepare: () =>
               Effect.fail(
-                new ConnectionTransientError({ reason: "transport", detail: "TLS connect error" }),
+                refusal ??
+                  new ConnectionTransientError({
+                    reason: "transport",
+                    detail: "TLS connect error",
+                  }),
               ),
           }),
           Layer.mock(RpcSession.RpcSessionFactory)({}),
@@ -466,6 +470,12 @@ describe("ConnectionDriver", () => {
           }),
         ]),
       );
+    const keyMismatch = new ConnectionBlockedError({
+      reason: "authentication",
+      hop: "device",
+      failureCause: "host_key_mismatch",
+      detail: "The environment presented a different host key.",
+    });
 
     it.effect("stops retrying and names where the same host answers now", () =>
       Effect.gen(function* () {
@@ -477,6 +487,25 @@ describe("ConnectionDriver", () => {
           relocatedHttpBaseUrl: "https://mini.relay.example/",
         });
       }).pipe(Effect.provide(movedDriver("environment-1"))),
+    );
+
+    it.effect("names the move when the saved port answers with another host key", () =>
+      Effect.gen(function* () {
+        const driver = yield* ConnectionDriver.ConnectionDriver;
+        const error = yield* Effect.flip(Effect.scoped(driver.connect(entry, () => Effect.void)));
+        expect(error).toMatchObject({
+          failureCause: "route_moved",
+          relocatedHttpBaseUrl: "https://mini.relay.example/",
+        });
+      }).pipe(Effect.provide(movedDriver("environment-1", keyMismatch))),
+    );
+
+    it.effect("keeps the key refusal when another host answers on the default port", () =>
+      Effect.gen(function* () {
+        const driver = yield* ConnectionDriver.ConnectionDriver;
+        const error = yield* Effect.flip(Effect.scoped(driver.connect(entry, () => Effect.void)));
+        expect(error).toMatchObject({ failureCause: "host_key_mismatch" });
+      }).pipe(Effect.provide(movedDriver("environment-2", keyMismatch))),
     );
 
     it.effect("keeps retrying when another host answers on the default port", () =>

@@ -342,10 +342,9 @@ export const make = Effect.gen(function* () {
     );
 
   /**
-   * A paired address that stopped answering while the same host answers on the default port has
-   * moved, as a relay put behind a reverse proxy does. Retrying the saved address never ends, and
-   * its credential is not sent to the new one, so the user pairs again there. A device that
-   * cannot check the saved address's host key has no way to use it either.
+   * A paired address that stopped answering, or now answers with another host key, while the same
+   * host answers on the default port has moved, as a relay put behind a reverse proxy does. Its
+   * credential is not sent to the new address, so the user pairs again there.
    */
   const namingMovedRoute = Effect.fnUntraced(function* (
     entry: ConnectionCatalogEntry,
@@ -356,7 +355,8 @@ export const make = Effect.gen(function* () {
       error._tag === "ConnectionTransientError"
         ? error.failureCause === undefined &&
           (error.reason === "network" || error.reason === "transport" || error.reason === "timeout")
-        : error.reason === "unsupported" && routeHostKeyPin(route) !== undefined;
+        : error.failureCause === "host_key_mismatch" ||
+          (error.reason === "unsupported" && routeHostKeyPin(route) !== undefined);
     const candidate = cannotReach ? relocationCandidate(entry, route) : null;
     if (candidate === null) return yield* error;
     const descriptor = yield* fetchRemoteEnvironmentDescriptor({
