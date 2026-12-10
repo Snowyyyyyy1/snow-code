@@ -902,6 +902,9 @@ export function attachE2eeHttpInterceptor<T extends NodeHttp.Server>(
                 `Connection: close\r\n\r\n` +
                 body,
             );
+            // Node hands an upgraded socket over unread. Without this the client's close never
+            // reaches `end`, so a relay stream that the relay already freed stays open here.
+            socket.resume();
           } else if (!socket.destroyed) {
             socket.destroy();
           }
