@@ -923,9 +923,13 @@ export function attachE2eeHttpInterceptor<T extends NodeHttp.Server>(
     const pathname = (req.url ?? "/").split("?", 1)[0] ?? "/";
     const method = (req.method ?? "GET").toUpperCase();
 
+    // A browser asks before its GET of a plaintext path carries tracing headers, so the ask is
+    // answered like the GET it covers; any other path stays closed.
     if (
       method === "OPTIONS" &&
-      (pathname === E2EE_HANDSHAKE_PATH || pathname === E2EE_HTTP_TUNNEL_PATH)
+      (pathname === E2EE_HANDSHAKE_PATH ||
+        pathname === E2EE_HTTP_TUNNEL_PATH ||
+        PLAINTEXT_RELAY_GET_WHITELIST.has(pathname))
     ) {
       writePreflight(req, res, options?.devAllowedOrigins);
       return true;

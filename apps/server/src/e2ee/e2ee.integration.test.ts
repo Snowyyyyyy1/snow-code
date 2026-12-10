@@ -969,6 +969,25 @@ describe("E2EE Phase 1 end-to-end integration", () => {
               ).toContain(E2EE_HTTP_HEADER);
             }
 
+            const wellKnownPreflight = yield* Effect.promise(() =>
+              fetch(`http://127.0.0.1:${port}/.well-known/t3/environment`, {
+                method: "OPTIONS",
+                headers: {
+                  origin: "snowcode://app",
+                  "access-control-request-method": "GET",
+                  "access-control-request-headers": "traceparent",
+                },
+              }),
+            );
+            expect(wellKnownPreflight.status).toBe(204);
+            const businessPreflight = yield* Effect.promise(() =>
+              fetch(`http://127.0.0.1:${port}/api/anything`, {
+                method: "OPTIONS",
+                headers: { origin: "snowcode://app", "access-control-request-method": "GET" },
+              }),
+            );
+            expect(businessPreflight.status).toBe(426);
+
             // P0-3: POST handshake & POST http tunnel carry CORS headers for Origin.
             const { request: hsReq, state: hsState } = createClientHandshake({
               pairingToken,
