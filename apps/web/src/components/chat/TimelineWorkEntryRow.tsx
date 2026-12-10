@@ -52,9 +52,11 @@ import {
   XIcon,
   RotateCcwIcon,
 } from "lucide-react";
+import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { Badge } from "../ui/badge";
 import { Button, InlineButton } from "../ui/button";
 import { useRightPanelStore } from "../../rightPanelStore";
+import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useAssetUrls } from "../../assets/assetUrls";
 import { observeResize } from "../../lib/observeResize";
 import { useThreadShell } from "../../state/entities";
@@ -837,24 +839,12 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             </button>
           ) : null}
           {notifiedSubagentThreadId ? (
-            <InlineButton
-              aria-label={
-                item?.type === "notification" && item.source.kind === "system"
-                  ? gt`Open thread`
-                  : gt`Open subagent thread`
-              }
-              onClick={(event) => {
-                event.stopPropagation();
-                ctx.onOpenThread(notifiedSubagentThreadId);
-              }}
+            <NotifiedSubagentOpenButton
+              threadId={notifiedSubagentThreadId}
+              onOpenThread={ctx.onOpenThread}
               onKeyDown={stopRowToggle}
-            >
-              {item?.type === "notification" && item.source.kind === "system" ? (
-                <T>Open thread</T>
-              ) : (
-                <T>Open subagent</T>
-              )}
-            </InlineButton>
+              system={item?.type === "notification" && item.source.kind === "system"}
+            />
           ) : null}
           {showFailedIndicator &&
           !showDestructiveRowStyle &&
@@ -1005,5 +995,37 @@ function QuestionAnswerHistory({
         );
       })}
     </div>
+  );
+}
+
+function NotifiedSubagentOpenButton(props: {
+  readonly threadId: ThreadId;
+  readonly onOpenThread: (
+    threadId: ThreadId,
+    environmentId?: EnvironmentId,
+    intent?: SideThreadOpenIntent,
+  ) => void;
+  readonly onKeyDown: (event: KeyboardEvent) => void;
+  /** A system notification opens the thread it names, which is not always a subagent. */
+  readonly system?: boolean;
+}) {
+  const gt = useGT();
+  const trigger = useSideThreadTrigger();
+  const handlers = trigger((intent) => props.onOpenThread(props.threadId, undefined, intent));
+  return (
+    <InlineButton
+      aria-label={props.system ? gt`Open thread` : gt`Open subagent thread`}
+      {...handlers}
+      onClick={(event) => {
+        event.stopPropagation();
+        handlers.onClick?.(event);
+      }}
+      onKeyDown={(event) => {
+        props.onKeyDown(event);
+        handlers.onKeyDown?.(event);
+      }}
+    >
+      {props.system ? <T>Open thread</T> : <T>Open subagent</T>}
+    </InlineButton>
   );
 }

@@ -620,6 +620,11 @@ export interface ProviderAdapterV2TurnInput {
    * its system prompt compare this instead, so a memory write never forces a restart.
    */
   readonly botIdentityKey?: string;
+  /** The highest stored turn ordinal of a provider thread in an app thread, or 0. */
+  readonly readLatestProviderTurnOrdinal?: (input: {
+    readonly threadId: ThreadId;
+    readonly providerThreadId: ProviderThreadId;
+  }) => Effect.Effect<number>;
 }
 
 export type ProviderAdapterV2ResumeTurnInput = Omit<

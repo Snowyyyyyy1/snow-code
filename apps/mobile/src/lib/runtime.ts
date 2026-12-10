@@ -19,7 +19,7 @@ import * as Persistence from "../persistence/layer";
 import { e2eeAssetCache } from "./e2eeAssetCache";
 import { attachE2eeKeyStore, e2eeFetch, isE2eeOrigin } from "./e2eeFetch";
 import { disposeOnFoundationReplace, type FoundationHotModule } from "./foundation-fast-refresh";
-import { whenProtectedDataAvailable } from "./protectedData";
+import { isProtectedDataAvailableSync, whenProtectedDataAvailable } from "./protectedData";
 
 export { e2eeFetch, isE2eeOrigin };
 
@@ -71,7 +71,13 @@ const layerRuntime = Layer.merge(
   Layer.provideMerge(Persistence.layer),
   // These layers read the keychain and the database while they build, and a
   // failed build is kept for the life of the process.
-  Layer.provide(Layer.effectDiscard(Effect.promise(whenProtectedDataAvailable))),
+  Layer.provide(
+    Layer.effectDiscard(
+      Effect.suspend(() =>
+        isProtectedDataAvailableSync() ? Effect.void : Effect.promise(whenProtectedDataAvailable),
+      ),
+    ),
+  ),
 );
 
 export const runtime: ManagedRuntime.ManagedRuntime<

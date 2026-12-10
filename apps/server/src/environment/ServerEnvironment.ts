@@ -251,6 +251,7 @@ export const make = Effect.gen(function* () {
       databaseStorage: true,
       t3Import: true,
       otlpEndpointCheck: true,
+      textGeneratorUpdates: true,
       secretSourceCheck: true,
       projectWorktreeCleanup: true,
       settledWorktreeCleanup: true,
