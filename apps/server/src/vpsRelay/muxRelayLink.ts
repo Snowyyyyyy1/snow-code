@@ -10,7 +10,7 @@ import {
   type VpsRelayProblem,
   VpsRelayMuxReset,
 } from "@t3tools/contracts";
-import { MuxSession } from "@t3tools/shared/relayMux";
+import { MuxSession, type MuxStream } from "@t3tools/shared/relayMux";
 import * as Duration from "effect/Duration";
 import * as Option from "effect/Option";
 
@@ -29,6 +29,37 @@ import { displayClientAddress, tagRelayRoute } from "./relayRoute.ts";
 const KEEPALIVE_MS = 10_000;
 const PING_INTERVAL_MS = 5_000;
 const DEAD_AFTER_MS = 15_000;
+
+const ignore = () => {};
+
+/**
+ * Hands a relay stream to the HTTP server, or refuses it. A stream keeps a no-op error listener, as
+ * the pool and QUIC sockets do: a refusal, or a reset after the HTTP server let go of an upgraded
+ * socket, would otherwise be an uncaught `error` that takes the whole server down.
+ */
+export const acceptMuxStream = (
+  stream: MuxStream,
+  bytes: Buffer,
+  hostName: string,
+  onClient: (stream: MuxStream) => void,
+): void => {
+  stream.on("error", ignore);
+  const assignment = decodeAssignment(bytes.toString("utf8"));
+  if (
+    Option.isNone(assignment) ||
+    assignment.value.serverName !== hostName ||
+    assignment.value.mode !== "raw-http"
+  ) {
+    return stream.reset(VpsRelayMuxReset.Refused);
+  }
+  tagRelayRoute(stream, {
+    kind: "relay",
+    mode: "e2ee-http",
+    clientAddress: displayClientAddress(assignment.value.clientAddress),
+    keyExchange: undefined,
+  });
+  onClient(stream);
+};
 
 export interface MuxLinkHandlers {
   /** The relay does not know `snow-relay-mux/1`. Nothing was opened, so the caller may use the legacy pool. */
@@ -117,22 +148,7 @@ export const openMuxLink = (input: RelayLinkInput, handlers: MuxLinkHandlers): (
       role: "host",
       limits: { pingIntervalMs: PING_INTERVAL_MS, deadAfterMs: DEAD_AFTER_MS },
       onHooksPending: input.onHooksPending,
-      onStream: (stream, bytes) => {
-        const assignment = decodeAssignment(bytes.toString("utf8"));
-        if (Option.isNone(assignment) || assignment.value.serverName !== relay.hostName) {
-          return stream.reset(VpsRelayMuxReset.Refused);
-        }
-        if (assignment.value.mode !== "raw-http") {
-          return stream.reset(VpsRelayMuxReset.Refused);
-        }
-        tagRelayRoute(stream, {
-          kind: "relay",
-          mode: "e2ee-http",
-          clientAddress: displayClientAddress(assignment.value.clientAddress),
-          keyExchange: undefined,
-        });
-        input.onClient(stream);
-      },
+      onStream: (stream, bytes) => acceptMuxStream(stream, bytes, relay.hostName, input.onClient),
       onClose: () => {
         sessions.delete(session);
         lost("unreachable");
