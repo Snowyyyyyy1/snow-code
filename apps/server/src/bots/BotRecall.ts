@@ -14,7 +14,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import {
   unaccentedMessageSearchText,
-  messageSearchText,
+  plainSearchText,
   nonPlaceholderMessageCondition,
   shownMessageCondition,
 } from "../orchestration-v2/messageSearchIndex.ts";
@@ -216,7 +216,7 @@ const toMessage = (row: MessageRow): RecallMessage => ({
   messageId: MessageId.make(row.messageId),
   author: toAuthor(row),
   at: row.at,
-  text: truncate(row.text ?? "", RECALL_MESSAGE_TEXT_LIMIT),
+  text: truncate(plainSearchText(row.text ?? ""), RECALL_MESSAGE_TEXT_LIMIT),
 });
 
 export const layer = Layer.effect(
@@ -257,7 +257,7 @@ export const layer = Layer.effect(
       messages.role AS role,
       json_extract(messages.payload_json, '$.createdBy') AS "createdBy",
       messages.created_at AS at,
-      ${messageSearchText(sql)} AS text
+      json_extract(messages.payload_json, '$.text') AS text
     `;
     // What the thread shows of the conversation, as thread search reads it.
     const shown = sql`
@@ -303,7 +303,7 @@ export const layer = Layer.effect(
           messageId: MessageId.make(row.messageId),
           author: toAuthor(row),
           at: row.at,
-          snippet: snippetAround(row.text ?? "", tokens),
+          snippet: snippetAround(plainSearchText(row.text ?? ""), tokens),
         }));
       },
     );
@@ -331,7 +331,7 @@ export const layer = Layer.effect(
               COALESCE(messages.created_at, latest.updated_at) AS last_activity_at,
               messages.role AS role,
               json_extract(messages.payload_json, '$.createdBy') AS created_by,
-              ${messageSearchText(sql)} AS text
+              json_extract(messages.payload_json, '$.text') AS text
             FROM latest
             LEFT JOIN orchestration_v2_projection_messages AS messages
               ON messages.rowid = latest.latest_rowid
@@ -360,7 +360,7 @@ export const layer = Layer.effect(
             ? {}
             : {
                 preview: `${toAuthor({ role: row.role, createdBy: row.createdBy ?? null })}: ${truncate(
-                  collapse(row.text ?? ""),
+                  collapse(plainSearchText(row.text ?? "")),
                   PREVIEW_LENGTH,
                 )}`,
               }),

@@ -44,6 +44,7 @@ import { m } from "../i18n/messages";
 
 const MAX_UPLOADS_PER_ENVIRONMENT = 3;
 const UPLOAD_STALL_TIMEOUT_MS = 5 * 60_000;
+const E2EE_UPLOAD_TIMEOUT_MS = 5 * 60_000;
 
 interface AttachmentUploadStore {
   readonly uploadsByImageId: Readonly<Record<string, AttachmentUploadState>>;
@@ -162,7 +163,7 @@ async function uploadBytesViaE2ee(input: {
   const timeout = setTimeout(() => {
     timedOut = true;
     controller.abort();
-  }, UPLOAD_TIMEOUT_MS);
+  }, E2EE_UPLOAD_TIMEOUT_MS);
   try {
     const response = await e2eeFetch(input.url, {
       method: "POST",
