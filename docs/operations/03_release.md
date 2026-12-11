@@ -33,7 +33,6 @@ Upstream's `deploy-relay.yml` and `relay-preview.yml` workflows are not active i
 ## Mobile releases
 
 - **iOS IPA and Android APK:** Built by `.github/workflows/snow-release.yml` (on `snw-v*` tags or `workflow_dispatch` with `targets=ios|android|all`) or locally / on Mac mini with `pnpm run release:native` (see [snow-ci.md](./snow-ci.md#local--mac-mini-native-builds-4-min)).
-- **iOS signing:** CI also writes `snow-code-<version>-ios-signed.ipa` when the secrets `SNW_IOS_SIGNING_P12_BASE64`, `SNW_IOS_SIGNING_P12_PASSWORD` and `SNW_IOS_PROFILES_BASE64` (a tgz of the three `moe.snw.snowcode*` profiles) exist; without them it ships the unsigned IPA only. The signature is Apple Development, so the IPA installs only on devices registered in the profiles. Renew the secrets before the profiles expire (the earliest is December 2027). `scripts/snow-ios-resign.sh <unsigned.ipa> <signed.ipa> <identity> <profiles-dir>` does the same signing locally.
 - **Mobile JS OTA:** Published with `pnpm run mobile:ota:publish` when native modules and `runtimeVersion` have not changed.
 
 ## Windows payload topology and update validation
