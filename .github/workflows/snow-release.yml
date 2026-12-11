@@ -858,7 +858,7 @@ jobs:
           retention-days: 7
 
   ios_ipa:
-    name: iOS IPA (unsigned)
+    name: iOS IPA
     needs: version
     if: github.repository == 'Snowyyyyyy1/snow-code' && needs.version.outputs.build_ios == 'true'
     env:
@@ -1038,6 +1038,39 @@ jobs:
             }
             console.log("iOS OTA Expo.plist verified:", { enabled, url, certLength: cert.length });
           ' "$verify_dir/Expo.json" "$T3CODE_MOBILE_OTA_URL"
+
+      - name: Sign iOS IPA
+        env:
+          SNW_IOS_SIGNING_P12_BASE64: ${{ secrets.SNW_IOS_SIGNING_P12_BASE64 }}
+          SNW_IOS_SIGNING_P12_PASSWORD: ${{ secrets.SNW_IOS_SIGNING_P12_PASSWORD }}
+          SNW_IOS_PROFILES_BASE64: ${{ secrets.SNW_IOS_PROFILES_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${SNW_IOS_SIGNING_P12_BASE64:-}" || -z "${SNW_IOS_SIGNING_P12_PASSWORD:-}" || -z "${SNW_IOS_PROFILES_BASE64:-}" ]]; then
+            echo "iOS signing disabled (missing SNW_IOS_* secrets); shipping the unsigned IPA only."
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/snw-ios-signing.keychain-db"
+          keychain_password="$(openssl rand -hex 16)"
+          echo "::add-mask::$keychain_password"
+          cert_path="$RUNNER_TEMP/snw-ios-signing.p12"
+          profiles="$RUNNER_TEMP/snw-ios-profiles"
+          trap 'rm -f "$cert_path"' EXIT
+          (umask 077 && printf '%s' "$SNW_IOS_SIGNING_P12_BASE64" | tr -d '\r\n ' | base64 --decode > "$cert_path")
+          mkdir -p "$profiles"
+          printf '%s' "$SNW_IOS_PROFILES_BASE64" | tr -d '\r\n ' | base64 --decode | tar -xz -C "$profiles"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$cert_path" -k "$keychain" -P "$SNW_IOS_SIGNING_P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          identity="$(security find-identity -v -p codesigning "$keychain" | sed -n 's/^ *1) \([0-9A-F]*\) .*/\1/p')"
+          if [[ -z "$identity" ]]; then
+            echo "::error::No code signing identity found in SNW_IOS_SIGNING_P12_BASE64."
+            exit 1
+          fi
+          scripts/snow-ios-resign.sh  "$GITHUB_WORKSPACE/out/snow-code-$VERSION-ios-unsigned.ipa"  "$GITHUB_WORKSPACE/out/snow-code-$VERSION-ios-signed.ipa"  "$identity" "$profiles"
 
       - name: Save Xcode compilation cache
         if: env.SAVE_CACHES == 'true' && steps.xcas.outputs.cache-hit != 'true'
