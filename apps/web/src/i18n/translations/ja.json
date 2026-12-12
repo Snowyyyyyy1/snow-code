@@ -2408,9 +2408,9 @@
   "3d84d155d56bb40a": [["host"], " moved to a new address"],
   "4b3c32488aeb6888": ["このデバイスの ", ["host"], " でのセッションが期限切れになりました"],
   "4f999b756625e3c9": ["このデバイスの ", ["host"], " へのアクセスが取り消されました"],
-  "cc5b7ff94ed35431": ["Snow Code on ", ["host"], " did not receive this device's sign-in"],
+  "2c0262f6931c8c4d": [["host"], " の T3 Code がこのデバイスのサインインを受け取れませんでした"],
   "96b19540d3b0d48b": "T3 Connect がこのデバイスのサインイン証明を拒否しました",
-  "7316a79511110071": ["Snow Code on ", ["host"], " rejected this device's sign-in proof"],
+  "133b5b6c6db541b9": [["host"], " の T3 Code がこのデバイスのサインイン証明を拒否しました"],
   "7f1fbbeca06af652": [["host"], " はあなたの T3 Connect アカウントにリンクされていません"],
   "a74cb03733de05dd": "T3 Connect がエラーを返しました",
   "9cb566bb725d2984": [["host"], " のトンネルはまだ設定中です"],
@@ -2588,10 +2588,9 @@
     ["host"],
     " のペアリングリンクでもう一度ペアリングしてください。"
   ],
-  "bec81ea4a4a4dc96": [
-    "Snow Code on ",
+  "a424fe10a4cfed9d": [
     ["host"],
-    " did not accept this device's sign-in. Retry, or sign out of T3 Connect and sign in again."
+    " の T3 Code がこのデバイスのサインインを受け付けませんでした。再試行するか、T3 Connect からサインアウトして再度サインインしてください。"
   ],
   "a13e24621d73dee1": [
     "このデバイスの ",

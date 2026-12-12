@@ -2640,9 +2640,9 @@
   "3d84d155d56bb40a": [["host"], " moved to a new address"],
   "4b3c32488aeb6888": ["This device's session on ", ["host"], " expired"],
   "4f999b756625e3c9": ["This device's access to ", ["host"], " was revoked"],
-  "cc5b7ff94ed35431": ["Snow Code on ", ["host"], " did not receive this device's sign-in"],
+  "2c0262f6931c8c4d": ["T3 Code on ", ["host"], " did not receive this device's sign-in"],
   "96b19540d3b0d48b": "T3 Connect rejected this device's sign-in proof",
-  "7316a79511110071": ["Snow Code on ", ["host"], " rejected this device's sign-in proof"],
+  "133b5b6c6db541b9": ["T3 Code on ", ["host"], " rejected this device's sign-in proof"],
   "7f1fbbeca06af652": [["host"], " is not linked to your T3 Connect account"],
   "a74cb03733de05dd": "T3 Connect returned an error",
   "9cb566bb725d2984": [["host"], "'s tunnel is still being set up"],
@@ -2814,8 +2814,8 @@
     ["host"],
     " that grants the needed permissions."
   ],
-  "bec81ea4a4a4dc96": [
-    "Snow Code on ",
+  "a424fe10a4cfed9d": [
+    "T3 Code on ",
     ["host"],
     " did not accept this device's sign-in. Retry, or sign out of T3 Connect and sign in again."
   ],

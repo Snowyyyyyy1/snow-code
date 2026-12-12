@@ -292,7 +292,7 @@ export function ServerUpdateSection(props: {
         ? m(msg("Installing update…"))
         : m(msg("Downloading update…"))
     : props.outdated && release === null
-      ? m(msg`This app needs a newer version of ${{ product: "Snow Code" }} on this machine.`)
+      ? m(msg`This app needs a newer version of ${{ product: "T3 Code" }} on this machine.`)
       : release === null
         ? null
         : release.targetVersion === null

@@ -7358,9 +7358,17 @@
   "3d84d155d56bb40a": [["host"], " moved to a new address"],
   "4b3c32488aeb6888": ["La sesión de este dispositivo en ", ["host"], " caducó"],
   "4f999b756625e3c9": ["El acceso de este dispositivo a ", ["host"], " fue revocado"],
-  "cc5b7ff94ed35431": ["Snow Code on ", ["host"], " did not receive this device's sign-in"],
+  "2c0262f6931c8c4d": [
+    "T3 Code en ",
+    ["host"],
+    " no recibió el inicio de sesión de este dispositivo"
+  ],
   "96b19540d3b0d48b": "T3 Connect rechazó la prueba de inicio de sesión de este dispositivo",
-  "7316a79511110071": ["Snow Code on ", ["host"], " rejected this device's sign-in proof"],
+  "133b5b6c6db541b9": [
+    "T3 Code en ",
+    ["host"],
+    " rechazó la prueba de inicio de sesión de este dispositivo"
+  ],
   "7f1fbbeca06af652": [["host"], " no está vinculado a tu cuenta de T3 Connect"],
   "a74cb03733de05dd": "T3 Connect devolvió un error",
   "9cb566bb725d2984": ["El túnel de ", ["host"], " aún se está configurando"],
@@ -7536,10 +7544,10 @@
     ["host"],
     " que incluya los permisos necesarios."
   ],
-  "bec81ea4a4a4dc96": [
-    "Snow Code on ",
+  "a424fe10a4cfed9d": [
+    "T3 Code en ",
     ["host"],
-    " did not accept this device's sign-in. Retry, or sign out of T3 Connect and sign in again."
+    " no aceptó el inicio de sesión de este dispositivo. Reintenta o cierra sesión en T3 Connect y vuelve a iniciar sesión."
   ],
   "a13e24621d73dee1": [
     "El inicio de sesión de este dispositivo en ",

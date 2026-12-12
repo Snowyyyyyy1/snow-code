@@ -9,6 +9,7 @@ import {
   T3_IMPORT_SOURCE_APP_NAME,
   type T3ImportStatus,
 } from "@t3tools/contracts";
+import { otherAppName } from "@t3tools/shared/productNameSubstitution";
 import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
 
@@ -32,7 +33,8 @@ import { toastManager } from "../ui/toast";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
 
 // The upstream name is a value: product-name substitution rewrites only source text.
-const app = T3_IMPORT_SOURCE_APP_NAME;
+// Names the other app, so the product-name substitution keeps "T3 Code" here. <Var> takes plain text.
+const app = otherAppName(T3_IMPORT_SOURCE_APP_NAME);
 
 const statusesAtom = environmentAtomList("web-t3-import-statuses", (environmentId) =>
   serverEnvironment.t3ImportStatus({ environmentId, input: {} }),
@@ -180,7 +182,7 @@ function T3ImportRow({
               <AlertDialogHeader>
                 <AlertDialogTitle>
                   <T>
-                    Import from <Var>{app}</Var> on <Var>{label}</Var>?
+                    Import from <Var>{String(app)}</Var> on <Var>{label}</Var>?
                   </T>
                 </AlertDialogTitle>
                 <AlertDialogDescription render={<div />} className="flex flex-col gap-2">
@@ -188,24 +190,25 @@ function T3ImportRow({
                     {status.canRestart ? (
                       <T>
                         Snow Code restarts, then copies threads, projects, settings, and attachments
-                        from <Var>{app}</Var>. Snow Code's current data is moved to a backup folder
-                        first, and <Var>{app}</Var> is not changed. Paired devices need to pair
-                        again. Running agents stop when Snow Code restarts.
+                        from <Var>{String(app)}</Var>. Snow Code's current data is moved to a backup
+                        folder first, and <Var>{String(app)}</Var> is not changed. Paired devices
+                        need to pair again. Running agents stop when Snow Code restarts.
                       </T>
                     ) : (
                       <T>
                         The next time Snow Code starts, it copies threads, projects, settings, and
-                        attachments from <Var>{app}</Var>. Snow Code's current data is moved to a
-                        backup folder first, and <Var>{app}</Var> is not changed. Paired devices
-                        need to pair again.
+                        attachments from <Var>{String(app)}</Var>. Snow Code's current data is moved
+                        to a backup folder first, and <Var>{String(app)}</Var> is not changed.
+                        Paired devices need to pair again.
                       </T>
                     )}
                   </p>
                   <p>
                     <T>
-                      Quit <Var>{app}</Var> before importing. A thread you continue in Snow Code
-                      continues the same Claude or Codex session it used in <Var>{app}</Var>, so
-                      don't continue the same thread in both apps at the same time.
+                      Quit <Var>{String(app)}</Var> before importing. A thread you continue in Snow
+                      Code continues the same Claude or Codex session it used in{" "}
+                      <Var>{String(app)}</Var>, so don't continue the same thread in both apps at
+                      the same time.
                     </T>
                   </p>
                 </AlertDialogDescription>

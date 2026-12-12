@@ -1,4 +1,7 @@
-import { installProductNameSubstitution } from "@t3tools/shared/productNameSubstitution";
+import {
+  installProductNameSubstitution,
+  otherAppName,
+} from "@t3tools/shared/productNameSubstitution";
 import { initializeGT, m, msg } from "gt-i18n";
 import { expect, it } from "vite-plus/test";
 
@@ -16,6 +19,9 @@ it("renders the source locale with the fork product name", async () => {
 
   expect(m(productMessage)).toBe("Snow Code build 1");
   expect(m(connectMessage)).toBe("T3 Connect build 1");
+  expect(m(msg`Open ${{ product: "T3 Code" }}`)).toBe("Open Snow Code");
+  expect(m(msg`Import from ${{ app: otherAppName("T3 Code") }}`)).toBe("Import from T3 Code");
+  expect(m(msg`Ask ${{ product: "Claude Code" }}`)).toBe("Ask Claude Code");
 });
 
 it("renders a Chinese catalog message with the fork product name", async () => {

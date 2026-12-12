@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { otherAppName } from "@t3tools/shared/productNameSubstitution";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -23,7 +24,8 @@ import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 
 const encodeRequest = Schema.encodeEffect(Schema.fromJsonString(T3ImportRequest));
 const decodeResult = Schema.decodeUnknownEffect(Schema.fromJsonString(T3ImportResult));
-const app = T3_IMPORT_SOURCE_APP_NAME;
+// Names the other app, so the product-name substitution keeps "T3 Code" here.
+const app = otherAppName(T3_IMPORT_SOURCE_APP_NAME);
 
 /**
  * On the first launch, before the backend starts, offers to import T3 Code's data. A yes leaves a

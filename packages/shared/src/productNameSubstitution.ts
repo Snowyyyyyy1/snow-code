@@ -1,3 +1,8 @@
+/**
+ * [POS]: the only place upstream "T3 Code" copy becomes "Snow Code" in translated UI; every client installs it at i18n start.
+ * Catalog text and interpolated values equal to "T3 Code" are renamed; otherAppName exempts a value.
+ * [PROTOCOL]: Update this header on change, then check CLAUDE.md
+ */
 import { getI18nCache, getI18nConfig, type I18nCache, type I18nConfig } from "gt-i18n/internal";
 
 const INSTALLED = Symbol.for("snow-code.product-name-substitution");
@@ -34,9 +39,34 @@ function substituteProductName(value: unknown): unknown {
   return substituted;
 }
 
+const UPSTREAM_PRODUCT_NAME = "T3 Code";
+
 /**
- * GT formats only catalog/source literals through this method; runtime values stay in the
- * separate values map, so user content is never rewritten.
+ * Names another app that is called "T3 Code" (the T3 Code import). A boxed string is never
+ * `===` the upstream product name, so the value substitution leaves it, and GT formats it as text.
+ */
+export const otherAppName = (name: string): string => new String(name) as unknown as string;
+
+// A value is rewritten only when it is exactly the upstream product name; other names and user
+// content pass through.
+function substituteProductValues<T extends { readonly values?: unknown } | undefined>(
+  options: T,
+): T {
+  const values = options?.values;
+  if (typeof values !== "object" || values === null) return options;
+  const entries = Object.entries(values);
+  if (!entries.some(([, value]) => value === UPSTREAM_PRODUCT_NAME)) return options;
+  return {
+    ...options,
+    values: Object.fromEntries(
+      entries.map(([key, value]) => [key, value === UPSTREAM_PRODUCT_NAME ? "Snow Code" : value]),
+    ),
+  };
+}
+
+/**
+ * GT formats catalog/source literals through this method. Runtime values stay in the separate
+ * values map; only a value that is exactly "T3 Code" is renamed, so user content is not rewritten.
  */
 export function installProductNameSubstitution(): void {
   const config = getI18nConfig() as I18nConfig & { [INSTALLED]?: true };
@@ -48,10 +78,11 @@ export function installProductNameSubstitution(): void {
       lookupTranslation(locale, content, options),
     )) as I18nCache["lookupTranslation"];
   const formatMessageTree = config.formatMessageTree.bind(config);
-  config.formatMessageTree = ((tree: unknown, options: unknown) =>
+  type FormatOptions = Parameters<I18nConfig["formatMessageTree"]>[1];
+  config.formatMessageTree = ((tree: unknown, options: FormatOptions) =>
     formatMessageTree(
       substituteProductName(tree) as Parameters<I18nConfig["formatMessageTree"]>[0],
-      options as Parameters<I18nConfig["formatMessageTree"]>[1],
+      substituteProductValues(options),
     )) as I18nConfig["formatMessageTree"];
   config[INSTALLED] = true;
   cache[INSTALLED] = true;

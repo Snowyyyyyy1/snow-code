@@ -1,4 +1,7 @@
-import { installProductNameSubstitution } from "@t3tools/shared/productNameSubstitution";
+import {
+  installProductNameSubstitution,
+  otherAppName,
+} from "@t3tools/shared/productNameSubstitution";
 import { getCurrentMessages, initializeGT, msg } from "gt-react/testing";
 import { afterEach, expect, it } from "vite-plus/test";
 
@@ -38,4 +41,25 @@ it("renders a Chinese catalog message with the fork product name", () => {
   expect(getCurrentMessages()(productMessage)).toBe("中文 Snow Code");
   expect(getCurrentMessages()(bareProductMessage)).toBe("已创建 Snow Code 会话");
   expect(getCurrentMessages()(connectMessage)).toBe("T3 Connect build 1");
+});
+
+it("renames an interpolated product name but not other apps' names", () => {
+  initializeGT({ defaultLocale: "en", locale: "en", translations: {} });
+  installProductNameSubstitution();
+  const messages = getCurrentMessages();
+
+  expect(messages(msg`Open ${{ product: "T3 Code" }} to refresh`)).toBe(
+    "Open Snow Code to refresh",
+  );
+  expect(messages(msg`Drag T3 Code to System Settings`)).toBe("Drag Snow Code to System Settings");
+  expect(messages(msg`Import from ${{ app: otherAppName("T3 Code") }}`)).toBe(
+    "Import from T3 Code",
+  );
+  expect(messages(msg`Sign in to ${{ product: "T3 Connect" }}`)).toBe("Sign in to T3 Connect");
+  expect(messages(msg`Ask ${{ product: "Claude Code" }} in ${{ app: "Cursor" }}`)).toBe(
+    "Ask Claude Code in Cursor",
+  );
+  expect(messages(msg`Renamed to ${{ name: "My T3 Code fork" }}`)).toBe(
+    "Renamed to My T3 Code fork",
+  );
 });
