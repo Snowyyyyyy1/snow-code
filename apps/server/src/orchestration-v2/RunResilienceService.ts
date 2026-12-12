@@ -1,14 +1,4 @@
-import {
-  botIdFromThreadTags,
-  CommandId,
-  MessageId,
-  type ModelSelection,
-  type OrchestrationV2Actor,
-  type OrchestrationV2ProviderFailure,
-  type OrchestrationV2Run,
-  type RunId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { botIdFromThreadTags, CommandId, MessageId, type ThreadId } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -23,15 +13,11 @@ import {
   MAX_AUTO_RESUME_ATTEMPTS,
 } from "./RunResiliencePolicy.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
-import {
-  RunResilienceSignals,
-  type RunResilienceSignal,
-} from "./RunResilienceSignals.ts";
+import { RunResilienceSignals, type RunResilienceSignal } from "./RunResilienceSignals.ts";
 
 const MAX_TRACKED_THREADS = 1024;
 
 export type RunResilienceAction = "reset" | "model_failover" | "auto_resumed" | "ignored";
-
 
 interface ThreadResilienceState {
   autoResumeAttempts: number;

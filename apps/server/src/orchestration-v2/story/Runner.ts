@@ -38,6 +38,7 @@ import { describeStep, renderReport, StepFailed, type StepReport, StoryFailure }
 import type { Step, Steps } from "./Step.ts";
 import * as StubAdapter from "./StubAdapter.ts";
 import { type CommandContext, projectionOf } from "./ThreadCommands.ts";
+import * as ZeroProgressWatchdog from "../ZeroProgressWatchdog.ts";
 
 /** Real time a step may take before the story fails with a report instead of hanging. */
 const STEP_TIMEOUT = "5 seconds";
@@ -119,7 +120,16 @@ const run = Effect.fn("Story.run")(function* (
           },
         },
       ),
-    ).pipe(Layer.provide(Layer.succeed(Quiescence.Quiescence, quiescence.tracker))),
+    ).pipe(
+      Layer.provide(Layer.succeed(Quiescence.Quiescence, quiescence.tracker)),
+      // Stories specify upstream turn timing; the fork's zero-progress watchdog has its own tests.
+      Layer.provide(
+        Layer.succeed(ZeroProgressWatchdog.ZeroProgressWatchdogConfig, {
+          ...ZeroProgressWatchdog.ZeroProgressWatchdogConfig.defaultValue(),
+          timeoutMs: 0,
+        }),
+      ),
+    ),
   ).pipe(Effect.orDie);
   const orchestrator = Context.get(runtime, Orchestrator.OrchestratorV2);
   const eventSink = Context.get(runtime, EventSink.EventSinkV2);

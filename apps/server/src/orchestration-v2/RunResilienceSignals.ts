@@ -45,7 +45,7 @@ export interface RunResilienceSignalsShape {
 export class RunResilienceSignals extends Context.Service<
   RunResilienceSignals,
   RunResilienceSignalsShape
->()("t3/orchestration-v2/RunResilienceService/RunResilienceSignals") {}
+>()("t3/orchestration-v2/RunResilienceSignals") {}
 
 export const layerSignals = Layer.effect(
   RunResilienceSignals,
