@@ -9,7 +9,7 @@ Snow Code is public, so GitHub-hosted runners cost nothing. The full suite runs 
 | `snow-ci-image.yml`     | Pre-baked GHCR base image (`ghcr.io/snowyyyyyy1/snow-ci-base`)                                                | On toolchain / Dockerfile changes          |
 | `snow-release.yml`      | Desktop, mobile and CLI packages                                                                              | Releases only                              |
 
-Upstream's `ci.yml` and `windows-tests.yml` were removed in this fork because they require Blacksmith runners and T3 secrets. Do not run `vp run check:changed` locally before a push. It takes about 25 minutes on one Mac, and Snow CI covers it.
+Upstream's workflows, actions and scripts under `.github/` stay identical to upstream so syncs do not conflict on them. They need Blacksmith runners and T3 secrets, so keep each one disabled in this repository's Actions settings (`gh workflow disable <file> -R Snowyyyyyy1/snow-code`); a new upstream workflow arrives enabled and needs the same step. Put fork changes in `snow-*` files. Two shared parts still carry fork edits that Snow CI relies on: `actions/setup-ci-deps` (frozen, offline install) and `scripts/ci-changes.cjs` (Rust job for `iroh-direct`, `relay-quic` and `infra/vps-relay`). Do not run `vp run check:changed` locally before a push. It takes about 25 minutes on one Mac, and Snow CI covers it.
 
 ## The fast check
 
@@ -37,7 +37,7 @@ The `changes` job maps the diff to jobs with `.github/scripts/snow-ci-plan.cjs` 
 
 `Snow Check` aggregates every mode (fast-path or full) and fails if any job fails, is cancelled, or skips unexpectedly.
 
-There is no Release Smoke job: upstream's `release.yml` and `scripts/release-smoke.ts` were removed in this fork (`snow-release.yml` is the release path).
+There is no Release Smoke job: upstream's `release.yml` and `scripts/release-smoke.ts` stay in the tree but do not run here (`snow-release.yml` is the release path).
 
 Only pushes to `main` and `sync/**` save caches: the Vite+ task cache, the Vitest module cache, the knip cache and Rust builds. Other branches restore `main`'s entries and never evict them.
 
