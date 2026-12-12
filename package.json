@@ -28,8 +28,6 @@
     "build:desktop:bundle": "vp run --filter @t3tools/desktop build:bundle",
     "build:resource-monitor": "cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml",
     "build:relay-quic": "cargo build --locked --release --manifest-path native/relay-quic/Cargo.toml",
-    "typecheck": "vp run -r --cache --concurrency-limit 4 typecheck",
-    "tc": "vp run -r --cache --concurrency-limit 4 typecheck",
     "check": "vp run --filter @t3tools/marketing typecheck && effect-tsgo vp check",
     "check:changed": "node scripts/check-changed.ts",
     "land": "node scripts/snow-land.ts",

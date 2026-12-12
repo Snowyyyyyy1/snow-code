@@ -229,12 +229,33 @@ const fastCheck = Effect.fn("snowFastCheck")(function* (input: {
     "packages/source-control-github",
   ].filter((dir) => files.some((file) => file.startsWith(`${dir}/`)));
 
+  // A change that reaches every package checks the whole workspace, root files included.
+  const checkDirs = packages
+    .filter((pkg) => typecheckTargets.includes(pkg.name))
+    .map((pkg) => pkg.dir);
+  const checkPaths =
+    checkDirs.length === packages.length
+      ? []
+      : [...checkDirs, ...code.filter((file) => !checkDirs.some((dir) => file.startsWith(`${dir}/`)))];
+
   const steps: Array<FastStep<never>> = [
     ...(present.length > 0
       ? [step("format", ["fmt", "--check", "--no-error-on-unmatched-pattern", ...present])]
       : []),
-    ...(code.length > 0
-      ? [step("lint", ["lint", "--no-error-on-unmatched-pattern", ...code])]
+    ...(code.length > 0 || typecheckTargets.length > 0
+      ? [
+          // Lint rules, type errors and the Effect rules in one pass, as upstream's
+          // check:changed runs them: only the effect-tsgo build of Oxlint has the Effect rules.
+          step(`check (${typecheckTargets.join(", ") || "changed files"})`, [
+            "exec",
+            "effect-tsgo",
+            "vp",
+            "check",
+            "--no-fmt",
+            "--no-error-on-unmatched-pattern",
+            ...checkPaths,
+          ]),
+        ]
       : []),
     ...graphql.map((dir) =>
       step(`graphql (${dir})`, ["run", "--filter", `./${dir}`, "generate", "--check"]),
@@ -243,18 +264,6 @@ const fastCheck = Effect.fn("snowFastCheck")(function* (input: {
       ? [step("i18n", ["run", "i18n:check"])]
       : []),
     ...(input.ci && plan.outputs.knip ? [step("knip", ["run", "knip:check"])] : []),
-    ...(typecheckTargets.length > 0
-      ? [
-          step(`typecheck (${typecheckTargets.join(", ")})`, [
-            "run",
-            "--cache",
-            "--concurrency-limit",
-            input.ci ? "4" : "1",
-            ...typecheckTargets.flatMap((name) => ["--filter", name]),
-            "typecheck",
-          ]),
-        ]
-      : []),
     ...(vitestTests.length > 0
       ? [
           step(`test (${vitestTests.length} files)`, [

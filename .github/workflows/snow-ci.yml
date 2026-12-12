@@ -36,7 +36,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      typecheck: ${{ steps.detect.outputs.typecheck }}
       build: ${{ steps.detect.outputs.build }}
       desktop_launch: ${{ steps.detect.outputs.desktop_launch }}
       test: ${{ steps.detect.outputs.test }}
@@ -270,58 +269,7 @@ jobs:
         run: vp run i18n:check
 
       - name: Check
-        run: vp check
-
-  # Split from the build: on 4 vCPU the two would compete for cores.
-  typecheck:
-    name: Typecheck
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.fast_path != 'true' && needs.changes.outputs.typecheck != 'false' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          sparse-checkout: |
-            /*
-            !/.repos/
-            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
-          sparse-checkout-cone-mode: false
-
-      - name: Setup Vite+
-        uses: ./.github/actions/setup-ci-deps
-        with:
-          save-pnpm-store: "false"
-
-      # `vpr typecheck` caches per package; inputs are `auto`, so a changed
-      # dependency invalidates its dependents and the rest replay from here.
-      - name: Restore Vite+ task cache
-        id: task_cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: node_modules/.vite/task-cache
-          key: vp-task-v1-typecheck-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
-          restore-keys: vp-task-v1-typecheck-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
-
-      - name: Typecheck
-        env:
-          TYPECHECK_PACKAGES: ${{ needs.changes.outputs.typecheck_packages }}
-        run: |
-          if [[ -n "$TYPECHECK_PACKAGES" ]]; then
-            filters=()
-            for package in $TYPECHECK_PACKAGES; do filters+=(--filter "$package"); done
-            vp run --cache --concurrency-limit 4 "${filters[@]}" typecheck
-          else
-            vpr typecheck
-          fi
-
-      - name: Save Vite+ task cache
-        if: env.SAVE_CACHE == 'true' && steps.task_cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: node_modules/.vite/task-cache
-          key: ${{ steps.task_cache.outputs.cache-primary-key }}
+        run: vpr check
 
   build:
     name: Build
@@ -888,7 +836,6 @@ jobs:
         changes,
         fast_check,
         lint,
-        typecheck,
         build,
         test,
         test_web,
@@ -911,7 +858,7 @@ jobs:
             .changes.outputs as $gates
             | ($gates.fast_path == "true") as $fast
             | {build: ["build", "desktop_launch"]} as $renamed
-            | ["lint", "typecheck", "build", "test", "test_web", "test_mobile", "test_client_runtime", "test_oxlint", "test_server"] as $full_only
+            | ["lint", "build", "test", "test_web", "test_mobile", "test_client_runtime", "test_oxlint", "test_server"] as $full_only
             | all(to_entries[];
                 .key as $k
                 | if $k == "changes" then .value.result == "success"

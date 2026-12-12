@@ -377,6 +377,7 @@ export function QueuedRunsControl({
                 )}
               </span>
             ) : null;
+          return (
             <li
               key={item.key}
               aria-label={gt`Queued message ${{ position: position + 1 }} of ${{ total: items.length }}, not sent`}
