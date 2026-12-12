@@ -9,7 +9,7 @@ export interface T3CodeOrchestrationOptions {
 
 // In the evals only an OpenAI model (GPT-6 Luna) edited files when asked to restyle T3 Code, so
 // only Codex carries this line.
-const THEME_ROUTING = `- A user who asks by name to restyle T3 Code itself means the app they run: \`t3_theme_read\`, then \`t3_theme_set\`. One who says they are working on T3 Code's source, or on a project's own styles, wants a file edit.
+const THEME_ROUTING = `- A user who asks by name to restyle Snow Code itself means the app they run: \`t3_theme_read\`, then \`t3_theme_set\`. One who says they are working on Snow Code's source, or on a project's own styles, wants a file edit.
 `;
 
 export const BOT_MAIN_THREAD_HANDOFF_PATTERN =
