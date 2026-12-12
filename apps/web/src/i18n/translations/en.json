@@ -20884,13 +20884,14 @@
     },
     " is not changed. Paired devices need to pair again."
   ],
-  "f178347473dbf3bb": [
+  "0621554f9723ed63": [
     "Quit ",
     {
       "i": 1,
       "v": "v"
     },
-    " before importing. A thread you continue in Snow Code continues the same Claude or Codex session it used in ",
+    " before importing. A thread you continue in Snow Code continues the same Claude or Codex session it used in",
+    " ",
     {
       "i": 2,
       "v": "v"
