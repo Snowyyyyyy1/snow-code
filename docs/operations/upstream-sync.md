@@ -42,21 +42,17 @@ Repeatable workflow for syncing Snow Code (`origin/main`) with `pingdotgg/t3code
 
    Resolve conflicts using the ownership table above. Verify no conflict markers remain (`git diff --check`) and commit with `git commit --no-edit`.
 
-3. **Restore user-facing Snow branding:**
+3. **Report new upstream branding (do not rewrite it):**
 
    ```sh
    vp run upstream-brand-sync
-   vp run upstream-brand-sync --write
-   vp run upstream-brand-sync --check
    ```
 
-   The first command is a dry run. All modes inspect only added lines in tracked files changed since the most recent first-parent merge's first parent, including staged and unstaged changes. Unchanged or verbatim moved lines in those files, the rest of the repository and untracked files are excluded. This is a delta gate, not an audit of inherited branding. For a fast-forward sync, an in-progress merge, or a different sync boundary, pass `--base <pre-sync-commit>` to all three commands. Keep that base until verification finishes.
+   Keep upstream's "T3 Code" text as it arrives. Translated UI shows "Snow Code" at runtime through `packages/shared/src/productNameSubstitution.ts`, which renames catalog text and interpolated values that are exactly `T3 Code`. Comments and contributor docs keep upstream's wording (see the fork section of `AGENTS.md`). Rewriting them only creates conflicts on the next sync.
 
-   The script changes display copy and test expectations in JS/TS string literals, templates and JSX, translation values, HTML, docs and READMEs. It replaces `T3 Code` with `Snow Code` and `t3.cmd` with `snw.cmd`. Imports, type declarations, schema literals, internal identifier fields, paths, package names, environment variables, protocol/tool names and the `t3` CLI stay unchanged. It never renames files or enters `.repos/`, `node_modules/`, `vendor/` or `private/`. The codemod, its tests and this runbook are excluded because their upstream brand examples define the policy.
+   The script prints each recognized brand on added lines in tracked files changed since the most recent first-parent merge's first parent, including staged and unstaged changes, and exits 0. It never writes files. For a fast-forward sync, an in-progress merge, or a different sync boundary, pass `--base <pre-sync-commit>`. `--mapping /path/to/approved-mapping.json` changes the suggested replacement in the report; accepted keys are `T3 Code`, `t3.cmd`, `t3.app`, `app.t3.codes` and `t3.codes`.
 
-   `--check` exits nonzero for remaining recognized brands, including public domains without an approved mapping. Existing hosted `app.t3.codes` links have no verified Snow equivalent; review those manually rather than inventing an origin. To apply a verified mapping, pass `--mapping /path/to/approved-mapping.json` with a JSON object mapping each upstream brand to its approved replacement. Accepted keys are `T3 Code`, `t3.cmd`, `t3.app`, `app.t3.codes` and `t3.codes`. The same mapping must be used for the dry run, write and check.
-
-   Review `git diff` before committing the branding changes. This is a conservative codemod, not proof that every remaining use of `t3` is branding: bare CLI names and identifiers are deliberately ignored. Review newly added formats and internal fields that the script cannot classify. Keep historical upstream references and attribution intact.
+   Edit by hand only the hits the runtime substitution cannot reach and a user sees: server and CLI output, native code (Swift, Kotlin, widgets), plain strings outside `gt`/`msg`/`<T>`, and `docs/user`. Never rename runtime identities (`~/.snw`, `snw`, `moe.snw.snowcode`, URL schemes, OTA and signing settings). Where "T3 Code" names the other app (the T3 Code import), pass the value through `otherAppName(...)`.
 
 4. **Run fast-check and Snow regression tests:**
 

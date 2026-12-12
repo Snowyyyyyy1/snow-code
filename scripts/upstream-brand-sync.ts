@@ -1,4 +1,8 @@
 #!/usr/bin/env node
+/**
+ * [POS]: report-only check in the upstream sync (docs/operations/upstream-sync.md step 3). It lists brand text added since the sync base and never rewrites it; runtime substitution owns the rename.
+ * [PROTOCOL]: Update this header on change, then check CLAUDE.md
+ */
 import * as NodeUtil from "node:util";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -203,14 +207,10 @@ export const runBrandSync = Effect.fn("upstreamBrandSync.runBrandSync")(function
   root: string,
   options: {
     base?: string;
-    write?: boolean;
-    check?: boolean;
     replacements?: Readonly<Record<string, string>>;
   },
   report: (line: string) => void = (line) => process.stdout.write(`${line}\n`),
 ) {
-  if (options.write && options.check)
-    return yield* Effect.fail("--write and --check are mutually exclusive.");
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   let count = 0;
@@ -255,12 +255,9 @@ export const runBrandSync = Effect.fn("upstreamBrandSync.runBrandSync")(function
       );
       count += 1;
     }
-    if (options.write && result.text !== original) yield* fs.writeFileString(target, result.text);
   }
-  report(
-    `${options.check ? "Check" : options.write ? "Write" : "Dry run"}: ${count} brand occurrence(s).`,
-  );
-  return options.check && count > 0 ? 1 : 0;
+  report(`Report: ${count} new upstream brand occurrence(s). Nothing was rewritten.`);
+  return 0;
 });
 
 if (import.meta.main) {
@@ -268,8 +265,6 @@ if (import.meta.main) {
     const { values } = NodeUtil.parseArgs({
       options: {
         base: { type: "string" },
-        write: { type: "boolean" },
-        check: { type: "boolean" },
         mapping: { type: "string" },
       },
     });

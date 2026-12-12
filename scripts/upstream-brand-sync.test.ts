@@ -97,85 +97,67 @@ describe("upstream brand sync", () => {
     }
   });
 
-  it.effect(
-    "uses the merge first parent, includes staged/local edits, and checks without writing",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "brand-sync-" });
-        const run = (...args: Array<string>) =>
-          git(root, [
-            "-c",
-            "user.name=Test",
-            "-c",
-            "user.email=test@example.invalid",
-            ...args,
-          ]).pipe(Effect.map((output) => output.toString().trim()));
-        const put = (file: string, text: string) => fs.writeFileString(path.join(root, file), text);
-        const commit = Effect.fnUntraced(function* (message: string) {
-          yield* run("add", ".");
-          yield* run("commit", "-qm", message);
-        });
-        yield* run("init", "-q", "-b", "main");
-        yield* fs.makeDirectory(path.join(root, "docs"));
-        yield* put("README.md", "T3 Code unchanged");
-        yield* put("docs/changed.md", "T3 Code inherited\nBefore");
-        yield* put("docs/deleted.md", "T3 Code");
-        yield* put("docs/reordered.md", "T3 Code inherited\none\ntwo\nthree");
-        yield* commit("base");
-        const base = yield* run("rev-parse", "HEAD");
-        expect(yield* Effect.flip(gitBrandFiles(root))).toContain("pass --base");
-        yield* run("checkout", "-qb", "upstream");
-        yield* put("docs/changed.md", "T3 Code inherited\nT3 Code and t3.cmd");
-        yield* put("docs/new file.md", "T3 Code added");
-        yield* put("docs/reordered.md", "one\ntwo\nthree\nT3 Code inherited\nSnow Code added");
-        yield* fs.symlink("../README.md", path.join(root, "docs/link.md"));
-        yield* run("rm", "docs/deleted.md");
-        yield* commit("upstream");
-        yield* run("checkout", "-q", "main");
-        yield* put("docs/fork.md", "Snow Code");
-        yield* commit("fork");
-        yield* run("merge", "--no-ff", "-qm", "merge upstream", "upstream");
-        yield* put("docs/fork.md", "T3 Code staged");
-        yield* run("add", "docs/fork.md");
-        yield* put("docs/untracked.md", "T3 Code untracked");
-        const expected = [
-          "docs/changed.md",
-          "docs/fork.md",
-          "docs/link.md",
-          "docs/new file.md",
-          "docs/reordered.md",
-        ];
-        expect(yield* gitBrandFiles(root)).toEqual(expected);
-        expect(yield* gitBrandFiles(root, base)).toEqual(expected);
-        const reports: Array<string> = [];
-        expect(yield* runBrandSync(root, {}, (line) => reports.push(line))).toBe(0);
-        expect(reports.join("\n")).toContain("docs/changed.md:2:1");
-        expect(reports.join("\n")).not.toContain("docs/changed.md:1:1");
-        expect(reports.join("\n")).not.toContain("docs/reordered.md:");
-        expect(yield* runBrandSync(root, { check: true }, () => {})).toBe(1);
-        expect(yield* fs.readFileString(path.join(root, "docs/changed.md"))).toBe(
-          "T3 Code inherited\nT3 Code and t3.cmd",
+  it.effect("uses the merge first parent, includes staged/local edits, and only reports", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "brand-sync-" });
+      const run = (...args: Array<string>) =>
+        git(root, ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", ...args]).pipe(
+          Effect.map((output) => output.toString().trim()),
         );
-        expect(yield* runBrandSync(root, { write: true }, () => {})).toBe(0);
-        expect(yield* runBrandSync(root, { check: true }, () => {})).toBe(0);
-        expect(yield* fs.readFileString(path.join(root, "README.md"))).toBe("T3 Code unchanged");
-        expect(yield* fs.readFileString(path.join(root, "docs/changed.md"))).toBe(
-          "T3 Code inherited\nSnow Code and snw.cmd",
-        );
-        yield* put("docs/reordered.md", "one\ntwo\nthree\nT3 Code inherited\nT3 Code inherited");
-        expect(yield* runBrandSync(root, { check: true }, () => {})).toBe(1);
-        expect(yield* runBrandSync(root, { write: true }, () => {})).toBe(0);
-        expect(yield* fs.readFileString(path.join(root, "docs/reordered.md"))).toBe(
-          "one\ntwo\nthree\nT3 Code inherited\nSnow Code inherited",
-        );
-        yield* put("docs/changed.md", "Visit t3.app");
-        expect(yield* runBrandSync(root, { write: true }, () => {})).toBe(0);
-        expect(yield* runBrandSync(root, { check: true }, () => {})).toBe(1);
-        expect(yield* Effect.flip(runBrandSync(root, { write: true, check: true }))).toContain(
-          "mutually exclusive",
-        );
-      }).pipe(Effect.provide(NodeServices.layer)),
+      const put = (file: string, text: string) => fs.writeFileString(path.join(root, file), text);
+      const commit = Effect.fnUntraced(function* (message: string) {
+        yield* run("add", ".");
+        yield* run("commit", "-qm", message);
+      });
+      yield* run("init", "-q", "-b", "main");
+      yield* fs.makeDirectory(path.join(root, "docs"));
+      yield* put("README.md", "T3 Code unchanged");
+      yield* put("docs/changed.md", "T3 Code inherited\nBefore");
+      yield* put("docs/deleted.md", "T3 Code");
+      yield* put("docs/reordered.md", "T3 Code inherited\none\ntwo\nthree");
+      yield* commit("base");
+      const base = yield* run("rev-parse", "HEAD");
+      expect(yield* Effect.flip(gitBrandFiles(root))).toContain("pass --base");
+      yield* run("checkout", "-qb", "upstream");
+      yield* put("docs/changed.md", "T3 Code inherited\nT3 Code and t3.cmd");
+      yield* put("docs/new file.md", "T3 Code added");
+      yield* put("docs/reordered.md", "one\ntwo\nthree\nT3 Code inherited\nSnow Code added");
+      yield* fs.symlink("../README.md", path.join(root, "docs/link.md"));
+      yield* run("rm", "docs/deleted.md");
+      yield* commit("upstream");
+      yield* run("checkout", "-q", "main");
+      yield* put("docs/fork.md", "Snow Code");
+      yield* commit("fork");
+      yield* run("merge", "--no-ff", "-qm", "merge upstream", "upstream");
+      yield* put("docs/fork.md", "T3 Code staged");
+      yield* run("add", "docs/fork.md");
+      yield* put("docs/untracked.md", "T3 Code untracked");
+      const expected = [
+        "docs/changed.md",
+        "docs/fork.md",
+        "docs/link.md",
+        "docs/new file.md",
+        "docs/reordered.md",
+      ];
+      expect(yield* gitBrandFiles(root)).toEqual(expected);
+      expect(yield* gitBrandFiles(root, base)).toEqual(expected);
+      const reports: Array<string> = [];
+      expect(yield* runBrandSync(root, {}, (line) => reports.push(line))).toBe(0);
+      expect(reports.join("\n")).toContain("docs/changed.md:2:1");
+      expect(reports.join("\n")).not.toContain("docs/changed.md:1:1");
+      expect(reports.join("\n")).not.toContain("docs/reordered.md:");
+      expect(yield* fs.readFileString(path.join(root, "docs/changed.md"))).toBe(
+        "T3 Code inherited\nT3 Code and t3.cmd",
+      );
+      yield* put("docs/reordered.md", "one\ntwo\nthree\nT3 Code inherited\nT3 Code inherited");
+      const duplicated: Array<string> = [];
+      expect(yield* runBrandSync(root, {}, (line) => duplicated.push(line))).toBe(0);
+      expect(duplicated.join("\n")).toContain("docs/reordered.md:5:1");
+      expect(yield* fs.readFileString(path.join(root, "docs/reordered.md"))).toBe(
+        "one\ntwo\nthree\nT3 Code inherited\nT3 Code inherited",
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
