@@ -1,6 +1,6 @@
 # Glossary
 
-Shared vocabulary across Snow Code. Architecture and lifecycle constraints belong in the
+Shared vocabulary across T3 Code. Architecture and lifecycle constraints belong in the
 [architecture](./01_architecture.md).
 
 ## Workspace and conversation

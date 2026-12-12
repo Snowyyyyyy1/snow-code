@@ -6898,7 +6898,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         assert.deepInclude(cards().at(-1), { prompt: message, appName: "Snow Code" });
         assert.notProperty(cards().at(-1), "pushHooks");
 
-        // Under Snow Code's name, but nothing Snow Code asked this thread.
+        // Under T3 Code's name, but nothing T3 Code asked this thread.
         yield* elicit({ ...own, message: "Push tools?" });
         yield* awaitCard(3);
         assert.deepInclude(cards().at(-1), { prompt: "Push tools?", appName: "t3-code" });
@@ -6950,7 +6950,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           decision: "acceptForSession",
         });
         assert.deepEqual(yield* Fiber.join(first), { action: "accept", content: {} });
-        // What the person answered in the app stays with the request Snow Code made.
+        // What the person answered in the app stays with the request T3 Code made.
         assert.deepInclude(yield* sessions.takeApprovalRequest(harness.threadId, firstAsked), {
           approved: true,
         });

@@ -1,4 +1,4 @@
-// Snow Code signs agents' MCP servers in itself and keeps the tokens in its secret store.
+// T3 Code signs agents' MCP servers in itself and keeps the tokens in its secret store.
 // Only the MCP gateway reads them, to add them to the upstream request; they never reach
 // provider config, logs, transcripts or tool output.
 import type { ResolvedMcpServer } from "@t3tools/contracts";

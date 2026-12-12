@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs the Snow Code CLI from a GitHub Release archive. Needs only sh, tar,
+# Installs the T3 Code CLI from a GitHub Release archive. Needs only sh, tar,
 # sha256sum or shasum, and curl or wget; no Node, npm, or compiler.
 #
 #   curl -fsSL https://code.snw.moe/install.sh | sh
