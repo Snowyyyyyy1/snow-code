@@ -55,6 +55,7 @@ import { layerThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as RunResilienceService from "./RunResilienceService.ts";
+import * as RunResilienceSignals from "./RunResilienceSignals.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
@@ -163,7 +164,7 @@ const layerProviderAuthServiceProvided = ProviderAuthService.layer.pipe(
   Layer.provide(layerProviderSessionManagerProvided),
 );
 
-const layerRunResilienceSignals = RunResilienceService.layerSignals;
+const layerRunResilienceSignals = RunResilienceSignals.layerSignals;
 
 const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
   Layer.provide(

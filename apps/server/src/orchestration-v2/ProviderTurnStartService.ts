@@ -96,7 +96,7 @@ import {
   makeProviderFailure,
 } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
-import { RunResilienceSignals } from "./RunResilienceService.ts";
+import { RunResilienceSignals } from "./RunResilienceSignals.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import {
