@@ -35,10 +35,12 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 
 import * as BotMemoryStore from "../bots/BotMemoryStore.ts";
@@ -627,6 +629,17 @@ export class RunExecutionIngestError extends Schema.TaggedError<RunExecutionInge
 }
 const isRunExecutionIngestError = Schema.is(RunExecutionIngestError);
 
+function hasUniqueViolation(cause: Cause.Cause<unknown>): boolean {
+  const seen = new Set<unknown>();
+  let value: unknown = Cause.squash(cause);
+  while (Predicate.isObject(value) && !seen.has(value)) {
+    seen.add(value);
+    if (SqlError.isSqlError(value) && value.reason._tag === "UniqueViolation") return true;
+    value = value.cause;
+  }
+  return false;
+}
+
 export const RunExecutionServiceV2Error = Schema.Union([
   RunExecutionStartError,
   RunExecutionIngestError,
@@ -894,25 +907,23 @@ export const layer: Layer.Layer<
         const checkpointCaptureCommandId = CommandId.make(
           `command:effect:checkpoint.capture:${input.run.id}`,
         );
-        // Stopped runs capture rollback points for the next message; enqueue before later starts on this effect lane.
+        // Every settled run, failed or stopped included, captures a rollback point for the next message; enqueue before later starts on this effect lane.
         const finalization = {
-          effects:
-            input.terminal.status === "completed" ||
-            input.terminal.status === "interrupted" ||
-            input.terminal.status === "cancelled"
-              ? [
-                  {
-                    id: `effect:checkpoint.capture:${input.run.id}`,
-                    commandId: checkpointCaptureCommandId,
-                    threadId: input.run.threadId,
-                    request: {
-                      type: "checkpoint.capture" as const,
-                      runId: input.run.id,
-                      scopeId: input.checkpointScope.id,
-                    },
-                  },
-                ]
-              : [],
+          // Stored usage is never older than this run's snapshot, and a report that arrived
+          // after the turn settled may only be in the store.
+          keepStoredContextUsage: true,
+          effects: [
+            {
+              id: `effect:checkpoint.capture:${input.run.id}`,
+              commandId: checkpointCaptureCommandId,
+              threadId: input.run.threadId,
+              request: {
+                type: "checkpoint.capture" as const,
+                runId: input.run.id,
+                scopeId: input.checkpointScope.id,
+              },
+            },
+          ],
           events: [
             ...cascadedSubagentEvents,
             ...(yield* interruptLostToolCalls({
@@ -1082,6 +1093,7 @@ export const layer: Layer.Layer<
               : {}),
             events: finalization.events,
             effects: finalization.effects,
+            keepStoredContextUsage: true,
           });
           if (!result.committed) {
             if (restoredHandoffEvents.length > 0) {
@@ -2316,27 +2328,36 @@ export const layer: Layer.Layer<
                     ...(droppedPrompt ? { promptDropped: true as const } : {}),
                   };
                   let nextRetryWarningAt = completedAt;
-                  const committedFailure = yield* writeFinalRunEvents({
-                    run: input.run,
-                    rootNode: input.rootNode,
-                    checkpointScope: input.checkpointScope,
-                    providerThread,
-                    attempt: input.attempt,
-                    writeIfRunCurrent: {
-                      activeAttemptId: input.attempt.id,
-                      expectedStatus: "running",
-                    },
-                    openRunOwnedSubagents: openSubagents,
-                    ...(abandonedProviderTurn === null ? {} : { abandonedProviderTurn }),
-                    ...(recoveredHandoffs === undefined
-                      ? {}
-                      : { restoredHandoffs: recoveredHandoffs }),
-                    lostToolCalls,
-                    completedAt,
-                    terminal: failedTerminal,
-                    failureItemPersisted: false,
-                    refreshAfterTurn,
-                  }).pipe(
+                  const writeFailedRun = (snapshot: typeof abandonedProviderTurn) =>
+                    writeFinalRunEvents({
+                      run: input.run,
+                      rootNode: input.rootNode,
+                      checkpointScope: input.checkpointScope,
+                      providerThread,
+                      attempt: input.attempt,
+                      writeIfRunCurrent: {
+                        activeAttemptId: input.attempt.id,
+                        expectedStatus: "running",
+                      },
+                      openRunOwnedSubagents: openSubagents,
+                      ...(snapshot === null ? {} : { abandonedProviderTurn: snapshot }),
+                      ...(recoveredHandoffs === undefined
+                        ? {}
+                        : { restoredHandoffs: recoveredHandoffs }),
+                      lostToolCalls,
+                      completedAt,
+                      terminal: failedTerminal,
+                      failureItemPersisted: false,
+                      refreshAfterTurn,
+                    });
+                  const committedFailure = yield* writeFailedRun(abandonedProviderTurn).pipe(
+                    // A unique violation repeats on every retry, and the turn snapshot is the one
+                    // row keyed by provider data: settle without it, and stop if that still collides.
+                    Effect.catchCauseIf(
+                      (writeCause) =>
+                        abandonedProviderTurn !== null && hasUniqueViolation(writeCause),
+                      () => writeFailedRun(null),
+                    ),
                     // Storage failures can be defects; retry both failure channels.
                     Effect.catchCause((writeCause) =>
                       Effect.gen(function* () {
@@ -2359,12 +2380,14 @@ export const layer: Layer.Layer<
                         return yield* Effect.fail(writeCause);
                       }),
                     ),
+                    // oxlint-disable-next-line t3code/no-unbounded-retry -- a failed run must reach its terminal write; forked in the service scope, so only shutdown ends it
                     Effect.retry({
                       schedule: Schedule.exponential("1 second").pipe(
                         Schedule.modifyDelay(({ duration }) =>
                           Effect.succeed(Duration.min(duration, Duration.seconds(30))),
                         ),
                       ),
+                      while: (failure) => !(Cause.isCause(failure) && hasUniqueViolation(failure)),
                     }),
                     // Startup may cancel the consumer and fail its own terminal
                     // write. Only service shutdown or the atomic gate ends recovery.

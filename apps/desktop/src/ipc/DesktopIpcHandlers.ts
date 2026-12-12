@@ -45,6 +45,7 @@ import {
   getAppBranding,
   isCustomFrontend,
   restoreBundledFrontend,
+  chooseCustomFrontend,
   getDatabaseMigrationProgress,
   getLocalEnvironmentBootstraps,
   getLocalEnvironmentBearerToken,
@@ -124,6 +125,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handleSync(getAppBranding);
   yield* ipc.handleSync(isCustomFrontend);
   yield* ipc.handle(restoreBundledFrontend);
+  yield* ipc.handle(chooseCustomFrontend);
   yield* ipc.handle(getDatabaseMigrationProgress);
   yield* ipc.handleSync(getSystemLocale);
   yield* ipc.handleSync(getPreferredSystemLanguages);

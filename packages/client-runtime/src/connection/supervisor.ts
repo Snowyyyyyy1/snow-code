@@ -405,6 +405,7 @@ export class EnvironmentSupervisor extends Context.Service<
     readonly retryNow: Effect.Effect<void>;
     /** Verifies the live session's HTTP origin and switches to a ready alternate route if it stopped answering. */
     readonly checkHttpOrigin?: Effect.Effect<void>;
+    readonly updateEntry?: (entry: ConnectionCatalogEntry) => Effect.Effect<void>;
   }
 >()("@t3tools/client-runtime/connection/supervisor/EnvironmentSupervisor") {}
 
@@ -1120,7 +1121,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     return yield* traceEstablishment(dial, 1, lease.generation + 1, Option.none()).pipe(
       Scope.provide(scope),
       Effect.map((established) => ({ ...established, scope })),
-      Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : Scope.close(scope, exit))),
+      Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
     );
   });
   // `waitForRadio`: after a suspension the radio can still be waking, so the live host gets a
@@ -2338,6 +2339,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     Effect.withSpan("EnvironmentSupervisor.checkHttpOrigin"),
   );
 
+  const updateEntry = (next: ConnectionCatalogEntry) => Ref.set(currentEntry, next);
+
   return EnvironmentSupervisor.of({
     target,
     state,
@@ -2348,5 +2351,6 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     disconnect,
     retryNow,
     checkHttpOrigin,
+    updateEntry,
   });
 });

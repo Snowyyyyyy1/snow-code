@@ -1417,6 +1417,8 @@ it.effect(
       expect(result.structuredContent).toEqual({ matched: ["checks"], unmatched: [] });
       const missing = yield* callWait(["missing"]);
       expect(declaredFailure(missing)).toMatchObject({ code: "task_not_found" });
+      const finished = yield* callWait(["finished"]);
+      expect(declaredFailure(finished)).toEqual(declaredFailure(missing));
     }).pipe(
       Effect.provide(
         layerOrchestratorToolkit.pipe(
@@ -1433,6 +1435,9 @@ it.effect(
                       new ThreadManagement.ThreadManagementBackgroundWaitError({
                         threadId,
                         reason: "unmatched",
+                        ...(taskIds.includes("finished")
+                          ? { unmatchedKind: "finished" as const }
+                          : {}),
                       }),
                     ),
             }),

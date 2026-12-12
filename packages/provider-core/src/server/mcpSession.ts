@@ -41,6 +41,8 @@ export interface McpProviderSessionTools {
   readonly disabledSkills: ReadonlyArray<string>;
   /** The thread's bot's rules; absent on a thread without a bot. */
   readonly bot?: BotSessionTools;
+  /** Servers of the agent's own config the session skips, sorted; absent means none. */
+  readonly disabledAgentMcpServers?: ReadonlyArray<string>;
   /**
    * Changes whenever any field above does, without exposing a
    * secret. Adapters compare it to decide when a live process is stale.

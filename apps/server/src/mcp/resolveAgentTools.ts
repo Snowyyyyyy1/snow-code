@@ -10,7 +10,11 @@ import {
   type ServerSettings,
   type ThreadToolOverrides,
 } from "@t3tools/contracts";
-import { applyThreadToolOverrides, isSkillDisabled } from "@t3tools/shared/agentTools";
+import {
+  applyThreadToolOverrides,
+  isSkillDisabled,
+  isT3McpServer,
+} from "@t3tools/shared/agentTools";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 
 import type {
@@ -37,20 +41,32 @@ export function resolveAgentTools(
     .filter(([, server]) => server.enabled)
     .map(([name, server]) => ({ name, transport: server.transport }))
     .toSorted((left, right) => left.name.localeCompare(right.name));
-  return agentTools(servers, effective.disabledSkills, bot);
+  // A server T3 itself gives the agent has its own switch; the list only reaches the agent's own.
+  const agentServersOff = settings.disabledAgentMcpServers.filter(
+    (name) => !isT3McpServer(settings, name),
+  );
+  return agentTools(servers, effective.disabledSkills, agentServersOff, bot);
 }
 
 export function agentTools(
   servers: ReadonlyArray<ResolvedMcpServer>,
   skills: ReadonlyArray<string>,
+  agentServersOff: ReadonlyArray<string> = [],
   bot?: BotSessionTools,
 ): McpProviderSessionTools {
   const disabledSkills = [...new Set(skills)].toSorted();
+  const disabledAgentMcpServers = [...new Set(agentServersOff)].toSorted();
   const fingerprint =
-    servers.length === 0 && disabledSkills.length === 0 && bot === undefined
+    servers.length === 0 && disabledSkills.length === 0 && disabledAgentMcpServers.length === 0 && bot === undefined
       ? ""
-      : JSON.stringify({ servers, disabledSkills, bot });
-  return { servers, disabledSkills, ...(bot === undefined ? {} : { bot }), fingerprint };
+      : JSON.stringify({ servers, disabledSkills, disabledAgentMcpServers, bot });
+  return {
+    servers,
+    disabledSkills,
+    ...(disabledAgentMcpServers.length === 0 ? {} : { disabledAgentMcpServers }),
+    ...(bot === undefined ? {} : { bot }),
+    fingerprint,
+  };
 }
 
 const byName = (left: { readonly name: string }, right: { readonly name: string }) =>

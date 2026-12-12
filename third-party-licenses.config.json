@@ -883,6 +883,19 @@
         "licenseId": "MIT",
         "copyrights": ["Copyright (c) Ethan Halsall"]
       }
+    },
+    {
+      "name": "onnxruntime-node",
+      "noticeFile": "third-party-licenses/onnxruntime-node-1.31.1.txt"
+    },
+    {
+      "name": "onnxruntime-common",
+      "generatedNotices": [
+        {
+          "licenseId": "MIT",
+          "copyrights": ["Copyright (c) Microsoft Corporation"]
+        }
+      ]
     }
   ]
 }

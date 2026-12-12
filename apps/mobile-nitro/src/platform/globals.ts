@@ -4,9 +4,10 @@
 import "nitro-ui-runtime";
 import { bytesToUtf8, concatBytes, utf8ToBytes } from "@t3tools/shared/e2ee/protocol";
 import { randomUUID, t3Platform } from "./native.ts";
-import { markStartupPhase, setStartupTraceSink } from "./startupTrace.ts";
+import { markPerf, markStartupPhase, setStartupTraceSink } from "./startupTrace.ts";
 
 setStartupTraceSink(t3Platform());
+markPerf("js-start");
 markStartupPhase("JavaScript globals installing");
 
 /**
