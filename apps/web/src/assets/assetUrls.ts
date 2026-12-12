@@ -85,6 +85,20 @@ function useResolvedE2eeBlobUrl(
 }
 
 /**
+ * Marks an asset URL with a file or workspace revision, so two mints that sign the same URL still
+ * reload. A decrypted blob: URL is left alone: a query names no blob, and each revision already
+ * decrypts to a new one.
+ */
+export function withAssetRevision(
+  url: string,
+  kind: "file" | "workspace",
+  revision: string | null | undefined,
+): string {
+  if (revision == null || url.startsWith("blob:")) return url;
+  return `${url}${url.includes("?") ? "&" : "?"}${kind}-revision=${encodeURIComponent(revision)}`;
+}
+
+/**
  * A signed asset URL a page element can load: itself on a plain connection, a decrypted blob
  * URL behind an end-to-end encrypted relay, and null until that blob is ready.
  */

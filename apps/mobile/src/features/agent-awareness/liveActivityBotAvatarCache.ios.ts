@@ -4,6 +4,7 @@ import { requireOptionalNativeModule } from "expo";
 import { widgetsDirectory } from "expo-widgets";
 import { useEffect } from "react";
 
+import { e2eeFetch, isE2eeOrigin } from "../../lib/e2eeFetch";
 import { refreshAssetUrl } from "../../state/assets";
 import { useAllEnvironmentBots } from "../../state/bots";
 import { diffBotAvatarCache } from "./liveActivityBotAvatarCache.shared";
@@ -76,7 +77,8 @@ async function renderOneBotAvatar(
         assetId: bot.avatar.assetId,
       }).catch(() => null);
       if (!url) return false;
-      const response = await fetch(url).catch(() => null);
+      // An encrypted relay refuses the plain request, and its token must not cross the relay.
+      const response = await (isE2eeOrigin(url) ? e2eeFetch(url) : fetch(url)).catch(() => null);
       if (!response?.ok) return false;
       const buffer = await response.arrayBuffer().catch(() => null);
       if (!buffer || buffer.byteLength === 0) return false;

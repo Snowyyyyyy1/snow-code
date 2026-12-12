@@ -1,7 +1,7 @@
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
 import { use, useEffect, useRef, useState } from "react";
 
-import { useAssetUrlState } from "~/assets/assetUrls";
+import { useAssetUrlState, withAssetRevision } from "~/assets/assetUrls";
 
 import { WorkspaceMutationIdContext } from "../chat/ChatMarkdownMedia";
 
@@ -42,9 +42,7 @@ export function InlineAudioPreview(props: {
     ? undefined
     : asset._tag !== "Success"
       ? props.src
-      : fileRevision === undefined
-        ? asset.url
-        : `${asset.url}${asset.url.includes("?") ? "&" : "?"}file-revision=${encodeURIComponent(fileRevision)}`;
+      : withAssetRevision(asset.url, "file", fileRevision);
   const failed = asset._tag === "Failure" || (src !== undefined && failedSrc === src);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- IntersectionObserver defers loading the audio until the element scrolls into view
