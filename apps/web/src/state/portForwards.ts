@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: depends on the desktop preview bridge and the environment session.
+ * [OUTPUT]: provides port forwarding, forward stop and local port probes.
+ * [POS]: maps main-process errors to notices for the current connection.
+ * [PROTOCOL]: Update this header on change, then check CLAUDE.md
+ */
 import { useAtomValue } from "@effect/atom-react";
 import {
   allowsPreviewTunnel,
@@ -20,7 +26,7 @@ import type { ConnectionTarget } from "@t3tools/client-runtime/connection";
 import { tunnelsEnvironmentLoopback } from "../browser/browserTargetResolver";
 import { m } from "../i18n/messages";
 import { environmentAtomList } from "./environmentAtomList";
-import { environmentSession } from "./session";
+import { environmentSession, readPreparedConnection } from "./session";
 
 const EMPTY_FORWARDS: ReadonlyArray<DesktopPortForward> = [];
 
@@ -146,6 +152,12 @@ export function forwardPort(environmentId: EnvironmentId, remotePort: number) {
   return bridge.forwardPort(environmentId, remotePort).catch((error: unknown) => {
     // Electron flattens main-process errors into "Error invoking remote method '…': Tag: text".
     const raw = error instanceof Error ? error.message : String(error);
+    const prepared = readPreparedConnection(environmentId);
+    if (raw.includes("LoopbackTunnelUnavailableError") && prepared?.e2ee) {
+      throw new Error(m(msg`Secure connection to ${{ host: prepared.label }}'s tunnel failed`), {
+        cause: error,
+      });
+    }
     throw new Error(
       raw.includes("LoopbackTunnelSameMachineError")
         ? m(

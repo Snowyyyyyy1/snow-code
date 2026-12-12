@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: depends on device keys, the replay window and the frame codec from @t3tools/shared/e2ee.
+ * [OUTPUT]: provides withE2eeSocket: it verifies the init frame, then encrypts and decrypts both directions.
+ * [POS]: the server end of encrypted WebSocket channels. RPC reads text frames; the preview tunnel reads raw bytes.
+ * [PROTOCOL]: Update this header on change, then check CLAUDE.md
+ */
 import { E2eeWsChannel, parseWsInitFrame, verifyWsInitFrame } from "@t3tools/shared/e2ee/frames";
 import { deriveWsSessionKeys } from "@t3tools/shared/e2ee/handshake";
 import {
@@ -7,6 +13,7 @@ import {
   toBase64Url,
   utf8ToBytes,
 } from "@t3tools/shared/e2ee/protocol";
+import * as Arr from "effect/Array";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -23,6 +30,7 @@ export interface E2eeSocketServerDeps {
     deviceKeyIdB64u: string,
   ) => Effect.Effect<Option.Option<E2eeDeviceKeyRecord>>;
   readonly expectedSessionId?: string;
+  readonly binary?: boolean;
   readonly registerActiveSocket?: (deviceKeyIdB64u: string, close: () => void) => () => void;
   readonly replayWindow: ReplayWindow;
 }
@@ -153,7 +161,7 @@ export function withE2eeSocket(socket: Socket.Socket, deps: E2eeSocketServerDeps
           const batch = yield* Effect.raceFirst(reader.pull, Deferred.await(revokedDeferred)).pipe(
             Effect.tapError(() => Effect.sync(unregister)),
           );
-          const decrypted: Array<string> = [];
+          const decrypted: Array<string | Uint8Array> = [];
           for (const item of batch) {
             if (typeof item === "string") {
               const err = toReadSocketError(
@@ -175,11 +183,9 @@ export function withE2eeSocket(socket: Socket.Socket, deps: E2eeSocketServerDeps
               try: () => channel.open(item),
               catch: toReadSocketError,
             });
-            decrypted.push(bytesToUtf8(opened.plaintext));
+            decrypted.push(deps.binary ? opened.plaintext : bytesToUtf8(opened.plaintext));
           }
-          if (decrypted.length > 0) {
-            return decrypted as [string, ...string[]];
-          }
+          if (Arr.isArrayNonEmpty(decrypted)) return decrypted;
         }
       });
       return {

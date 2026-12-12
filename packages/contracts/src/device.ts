@@ -739,3 +739,6 @@ export function deviceToolInstallMessage(name: string, tool: DeviceToolVersion |
     ? `Updating ${name} from ${previous} to ${tool.requiredVersion}…`
     : `Installing ${name} ${tool.requiredVersion}…`;
 }
+
+/** HTTP and WebSocket routes the server proxies to a device host's hub. */
+export const DEVICE_HUB_ROUTE_PREFIX = "/api/device-hub";

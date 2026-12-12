@@ -199,6 +199,7 @@ it.effect("handshakes, tunnels JSON RPC, and streams decrypted chunks in real ti
           deviceKeys.set(deviceKeyId, deviceKey);
         },
         getDeviceKey: async (deviceKeyId) => deviceKeys.get(deviceKeyId) ?? null,
+        registerActiveSocket: () => () => {},
       }),
     });
 

@@ -70,6 +70,7 @@ export interface E2eeInterceptorRuntime {
   }) => Promise<void>;
   readonly getDeviceKey: (deviceKeyId: string) => Promise<Uint8Array | null>;
   readonly replayWindow: ReplayWindow;
+  readonly registerActiveSocket: (deviceKeyId: string, close: () => void) => () => void;
 }
 
 export interface E2eeHttpBridgeShape {
@@ -105,6 +106,7 @@ export const bindHttpBridge = Effect.fn("E2eeKeyStore.bindHttpBridge")(function*
     getDeviceKey: (deviceKeyId) =>
       runPromise(keyStore.getDeviceKey(deviceKeyId)).then(Option.getOrNull),
     replayWindow: keyStore.replayWindow,
+    registerActiveSocket: keyStore.registerActiveSocket,
   });
 });
 

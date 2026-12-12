@@ -1,7 +1,15 @@
 // @effect-diagnostics globalTimers:off globalFetch:off - This browser and WebView transport runs without an Effect runtime.
-import { type DeviceHubAccess, withDeviceHubQuery } from "../device/hubAccess.ts";
+import {
+  type DeviceHubAccess,
+  type DeviceHubE2ee,
+  deviceHubFetch,
+  openDeviceHubSocket,
+  withDeviceHubQuery,
+} from "../device/hubAccess.ts";
+import type { BrowserWebSocket } from "../e2ee/e2eeWebSocket.ts";
 import {
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
+  PREVIEW_STREAM_ROUTE_PREFIX,
   PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
   type PreviewStreamHostSetup,
   type PreviewViewportSetting,
@@ -9,7 +17,7 @@ import {
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-export const PREVIEW_STREAM_BASE_PATH = "/api/preview-stream";
+export const PREVIEW_STREAM_BASE_PATH = PREVIEW_STREAM_ROUTE_PREFIX;
 
 export interface PreviewStreamViewport {
   readonly width: number;
@@ -124,6 +132,7 @@ export interface PreviewStreamFileChooser {
   /** POST multipart `file` parts here; an empty form cancels the page's picker. */
   readonly uploadUrl: string;
   readonly credentials: boolean;
+  readonly e2ee?: DeviceHubE2ee;
 }
 
 const previewStreamUploadUrl = (
@@ -145,7 +154,7 @@ export async function uploadPreviewStreamFiles(
 ): Promise<void> {
   const body = new FormData();
   for (const file of files) body.append("file", file, file.name ?? "file");
-  const response = await fetch(chooser.uploadUrl, {
+  const response = await deviceHubFetch(chooser)(chooser.uploadUrl, {
     method: "POST",
     body,
     credentials: chooser.credentials ? "include" : "omit",
@@ -271,7 +280,7 @@ export function createPreviewStreamClient(
     return withDeviceHubQuery(`${target.access.wsBase}/ws?${query.toString()}`, target.access);
   };
   let stopped = false;
-  let socket: WebSocket | null = null;
+  let socket: BrowserWebSocket | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let failures = 0;
   let control: PreviewStreamControl | null = null;
@@ -296,7 +305,7 @@ export function createPreviewStreamClient(
   const connect = () => {
     if (stopped) return;
     const connectedPaused = paused;
-    const ws = new WebSocket(streamUrl());
+    const ws = openDeviceHubSocket(target.access, streamUrl());
     ws.binaryType = "arraybuffer";
     socket = ws;
     let opened = false;
@@ -367,6 +376,7 @@ export function createPreviewStreamClient(
           accept,
           uploadUrl: previewStreamUploadUrl(target, id),
           credentials: target.access.credentials,
+          ...(target.access.e2ee ? { e2ee: target.access.e2ee } : {}),
         });
       } else if (
         type === "selectMenu" &&

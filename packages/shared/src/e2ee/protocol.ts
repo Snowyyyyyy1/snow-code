@@ -1,4 +1,10 @@
 // @effect-diagnostics globalDate:off extendsNativeError:off -- pure cross-runtime E2EE protocol module shared with non-Effect clients.
+/**
+ * [INPUT]: depends on standard byte encodings and the clock.
+ * [OUTPUT]: provides E2EE paths, frame constants and the replay window.
+ * [POS]: the single source of protocol constants for host and clients.
+ * [PROTOCOL]: Update this header on change, then check CLAUDE.md
+ */
 export const E2EE_VERSION = 1 as const;
 
 export const E2EE_HANDSHAKE_SUITES = ["v1", "v2-pq"] as const;
@@ -18,6 +24,8 @@ export const E2EE_MLKEM768_SECRET_KEY_BYTES = 2400;
 export const E2EE_MLKEM768_CIPHERTEXT_BYTES = 1088;
 export const E2EE_MLKEM768_SHARED_SECRET_BYTES = 32;
 
+export const E2EE_PREVIEW_PATH = "/_e2ee/v1/preview";
+export const E2EE_SOCKET_PATH = "/_e2ee/v1/socket";
 export const E2EE_HTTP_TUNNEL_PATH = "/_e2ee/v1/http";
 export const E2EE_HANDSHAKE_PATH = "/_e2ee/v1/handshake";
 export const E2EE_HTTP_CONTENT_TYPE = "application/vnd.snow.e2ee-v1";

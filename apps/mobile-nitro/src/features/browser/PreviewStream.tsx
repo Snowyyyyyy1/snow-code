@@ -19,7 +19,7 @@ import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { chooseOption, prompt, promptSecrets, shareUrl, showAlert } from "../../ui/uikit.ts";
+import { chooseOption, prompt, promptSecrets, showAlert } from "../../ui/uikit.ts";
 import { type RunScript, WebView } from "../../ui/WebView.tsx";
 import previewStreamScript from "./previewStream.generated.ts";
 import {
@@ -27,6 +27,7 @@ import {
   previewStreamMessage,
   type PreviewStreamConfiguration,
 } from "./previewStreamDocument.ts";
+import { shareMediaUrl } from "../files/FilePreviews.tsx";
 import { previewPromptText } from "./previewPromptText.ts";
 
 // apps/mobile's PreviewStreamWebView: the server browser tab's frames, drawn by
@@ -90,7 +91,14 @@ async function offerDownload(download: PreviewStreamDownload) {
     { title: m(msg("Not now")), style: "cancel" },
     { title: m(msg("Save or share")) },
   ]);
-  if (index === 1) shareUrl(download.url);
+  // Through e2eeFetch, so an encrypted relay serves it and the ticket never leaves the app.
+  if (index === 1) {
+    await shareMediaUrl(
+      download.url,
+      { name: download.fileName, mimeType: "application/octet-stream" },
+      m,
+    );
+  }
 }
 
 export function PreviewStream(props: StreamProps) {

@@ -33,3 +33,21 @@ export const e2eeFetch: typeof globalThis.fetch = createE2eeFetch(
     },
   },
 );
+
+/**
+ * Saves the file at `url`. An end-to-end encrypted relay refuses a plain link, so for those
+ * origins the file comes through the encrypted tunnel and is saved from memory.
+ */
+export async function downloadFile(url: string, fileName: string): Promise<void> {
+  let href = url;
+  if (isE2eeOrigin(url)) {
+    const response = await e2eeFetch(url);
+    if (!response.ok) return;
+    href = URL.createObjectURL(await response.blob());
+    setTimeout(() => URL.revokeObjectURL(href), 60_000);
+  }
+  const link = document.createElement("a");
+  link.href = href;
+  link.download = fileName;
+  link.click();
+}

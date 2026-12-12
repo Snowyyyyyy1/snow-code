@@ -1,6 +1,6 @@
 import { withDeviceHubQuery } from "@t3tools/client-runtime/state/deviceHubAccess";
 import type { DeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
-import { e2eeFetch } from "~/lib/e2eeFetch";
+import { e2eeFetch, isE2eeOrigin } from "~/lib/e2eeFetch";
 import type { DevicePlatform } from "@t3tools/contracts";
 
 export interface DeviceAxElement {
@@ -158,17 +158,100 @@ export async function fetchDeviceAxTree(
   return { elements, errors: [] };
 }
 
+// EventSource's own wait before it reconnects a dropped stream.
+const EVENT_STREAM_RETRY_MS = 3_000;
+
+/**
+ * Reads one event stream connection, delivering `message` events. Resolves true when the stream
+ * ended and should reconnect, false when the server refused it, which EventSource never retries.
+ */
+const readEventStream = async (
+  url: string,
+  signal: AbortSignal,
+  onData: (data: string) => void,
+): Promise<boolean> => {
+  const response = await e2eeFetch(url, {
+    cache: "no-store",
+    headers: { accept: "text/event-stream" },
+    signal,
+  });
+  const contentType = response.headers.get("content-type") ?? "";
+  if (!response.ok || response.body === null || !contentType.startsWith("text/event-stream")) {
+    await response.body?.cancel().catch(() => undefined);
+    return false;
+  }
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  // A CR at the end of a read may be the first half of a CRLF, so it waits for the next read.
+  let unread = "";
+  let buffered = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) return true;
+    unread += value;
+    const complete = unread.endsWith("\r") ? unread.length - 1 : unread.length;
+    buffered += unread.slice(0, complete).replace(/\r\n?/g, "\n");
+    unread = unread.slice(complete);
+    let end = buffered.indexOf("\n\n");
+    while (end !== -1) {
+      const lines = buffered.slice(0, end).split("\n");
+      buffered = buffered.slice(end + 2);
+      const field = (name: string) =>
+        lines
+          .filter((line) => line.startsWith(`${name}:`))
+          .map((line) =>
+            line.slice(line.startsWith(`${name}: `) ? name.length + 2 : name.length + 1),
+          );
+      const type = field("event").at(-1) ?? "message";
+      const data = field("data").join("\n");
+      if (type === "message" && data.length > 0) onData(data);
+      end = buffered.indexOf("\n\n");
+    }
+  }
+};
+
+/**
+ * An end-to-end encrypted relay refuses plaintext requests, and EventSource cannot be sent
+ * through the encrypted tunnel, so those connections read the event stream with `e2eeFetch`.
+ */
+const openEncryptedEventStream = (url: string, onData: (data: string) => void): (() => void) => {
+  const controller = new AbortController();
+  const { signal } = controller;
+  const waitToReconnect = () =>
+    new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, EVENT_STREAM_RETRY_MS);
+      signal.addEventListener(
+        "abort",
+        () => {
+          clearTimeout(timer);
+          resolve();
+        },
+        { once: true },
+      );
+    });
+  const run = async () => {
+    while (!signal.aborted) {
+      const reconnect = await readEventStream(url, signal, onData).catch(() => true);
+      if (!reconnect || signal.aborted) return;
+      await waitToReconnect();
+    }
+  };
+  void run();
+  return () => controller.abort();
+};
+
 const openEventSource = (
   target: DeviceHubTarget,
   url: string,
   onMessage: (data: unknown) => void,
 ): (() => void) => {
-  const source = new EventSource(url, { withCredentials: target.access.credentials });
-  source.addEventListener("message", (event) => {
+  const deliver = (data: string) => {
     try {
-      onMessage(JSON.parse(String(event.data)));
+      onMessage(JSON.parse(data));
     } catch {}
-  });
+  };
+  if (isE2eeOrigin(url)) return openEncryptedEventStream(url, deliver);
+  const source = new EventSource(url, { withCredentials: target.access.credentials });
+  source.addEventListener("message", (event) => deliver(String(event.data)));
   return () => source.close();
 };
 

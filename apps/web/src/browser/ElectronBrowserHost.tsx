@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: depends on the desktop preview bridge and the tunnel credentials of the active environment.
+ * [OUTPUT]: provides ElectronBrowserHost, which connects desktop previews to the web client.
+ * [POS]: answers the main process's dial requests. It never hands over long-lived keys.
+ * [PROTOCOL]: Update this header on change, then check CLAUDE.md
+ */
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   AuthPreviewOperateScope,
@@ -22,7 +28,7 @@ import {
 } from "~/previewStateStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { previewEnvironment } from "~/state/preview";
-import { readPreviewTunnelUrl } from "~/state/previewTunnel";
+import { readPreviewTunnelAccess } from "~/state/previewTunnel";
 import { useEnvironmentScope } from "~/state/session";
 
 import { readPreviewAnnotationTheme } from "./annotationTheme";
@@ -121,8 +127,8 @@ export function startElectronBrowserHost(): () => void {
     }),
     preview.onOpenLink(openLinkInPreview),
     preview.onTunnelAccessRequest(({ requestId, environmentId }) => {
-      void readPreviewTunnelUrl(environmentId).then((url) =>
-        preview.resolveTunnelAccess(requestId, url),
+      void readPreviewTunnelAccess(environmentId).then((access) =>
+        preview.resolveTunnelAccess(requestId, access),
       );
     }),
   ];

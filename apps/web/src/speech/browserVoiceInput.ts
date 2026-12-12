@@ -20,7 +20,7 @@ import type {
 import type { CloudSpeechModelId, CloudSpeechProvider } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
-import { isE2eeOrigin } from "../lib/e2eeFetch";
+import { E2eeWebSocket } from "@t3tools/client-runtime/e2ee/web-socket";
 import { readAppleSpeechLocales, resolveAppleSpeechLocale } from "./appleSpeech";
 import { createBrowserPcmCapture } from "./browserPcmCapture";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
@@ -126,12 +126,12 @@ export function createBrowserVoiceInputPlatform(input: {
     const batch = { locale: batchLocale, transcribe: transcribeRecording };
     if (
       !canStream() ||
-      isE2eeOrigin(input.prepared.httpBaseUrl) ||
       (status.supportsStreaming ? !nativeStreaming : !status.supportsBufferedStreaming)
     ) {
       return batch;
     }
     const url = await runEnvironmentSpeech(getEnvironmentSpeechStreamUrl(input.prepared), options);
+    const e2ee = input.prepared.e2ee;
     if (!canStream()) return batch;
     return {
       locale: nativeStreaming ? language : batchLocale,
@@ -143,6 +143,9 @@ export function createBrowserVoiceInputPlatform(input: {
         signal: options.signal,
         onText: input.onText,
         onError: (error) => input.onError(error.message),
+        ...(e2ee
+          ? { createSocket: (url: string) => new E2eeWebSocket(url, e2ee.key, e2ee.aead) }
+          : {}),
       }),
     };
   });

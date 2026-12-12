@@ -125,7 +125,7 @@ const makeTunnel = (
       Effect.flatMap((requestId) =>
         tunnel.resolveAccess({
           requestId,
-          url: typeof tunnelUrl === "function" ? tunnelUrl() : tunnelUrl,
+          access: typeof tunnelUrl === "function" ? tunnelUrl() : tunnelUrl,
         }),
       ),
       Effect.forever,

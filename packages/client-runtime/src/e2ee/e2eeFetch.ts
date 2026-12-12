@@ -16,6 +16,7 @@ import {
   E2EE_REQ_NONCE_BYTES,
   E2eeDirection,
   E2eeError,
+  bytesToUtf8,
   concatBytes,
   utf8ToBytes,
 } from "@t3tools/shared/e2ee/protocol";
@@ -44,36 +45,63 @@ const headersToRecord = (headers: Headers): Record<string, string> => {
   return out;
 };
 
-const readBodyBytes = async (
+// The body's bytes and the Content-Type fetch would have derived for it (a FormData boundary,
+// a Blob's type), which the inner request needs when the caller set none.
+const readBody = async (
   input: Parameters<typeof globalThis.fetch>[0],
   init?: RequestInit,
-): Promise<Uint8Array | undefined> => {
+): Promise<{ readonly bytes: Uint8Array; readonly contentType: string | null } | undefined> => {
   const body = init?.body;
   if (body === undefined || body === null) {
     if (typeof Request !== "undefined" && input instanceof Request && input.body !== null) {
-      return new Uint8Array(await input.clone().arrayBuffer());
+      return { bytes: new Uint8Array(await input.clone().arrayBuffer()), contentType: null };
     }
     return undefined;
   }
-  if (typeof body === "string") return utf8ToBytes(body);
-  if (body instanceof Uint8Array) return body;
-  if (body instanceof ArrayBuffer) return new Uint8Array(body);
-  if (ArrayBuffer.isView(body)) {
-    return new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
+  // Not through Response: React Native's cannot produce an ArrayBuffer.
+  if (typeof body === "string") {
+    return { bytes: utf8ToBytes(body), contentType: "text/plain;charset=UTF-8" };
   }
   if (typeof Blob !== "undefined" && body instanceof Blob) {
-    return new Uint8Array(await body.arrayBuffer());
+    return { bytes: new Uint8Array(await body.arrayBuffer()), contentType: body.type || null };
   }
   if (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams) {
-    return utf8ToBytes(body.toString());
+    return {
+      bytes: utf8ToBytes(body.toString()),
+      contentType: "application/x-www-form-urlencoded;charset=UTF-8",
+    };
   }
-  return new Uint8Array(await new Response(body).arrayBuffer());
+  if (body instanceof Uint8Array) return { bytes: body, contentType: null };
+  if (body instanceof ArrayBuffer) return { bytes: new Uint8Array(body), contentType: null };
+  if (ArrayBuffer.isView(body)) {
+    return {
+      bytes: new Uint8Array(body.buffer, body.byteOffset, body.byteLength),
+      contentType: null,
+    };
+  }
+  const extracted = new Response(body);
+  return {
+    bytes: new Uint8Array(await extracted.arrayBuffer()),
+    contentType: extracted.headers.get("content-type"),
+  };
 };
 
 const toBodyBuffer = (bytes: Uint8Array): Uint8Array<ArrayBuffer> => {
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
   return copy;
+};
+
+const responseHeaders = (header: E2eeHttpResponseHeader): Headers => {
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(header.headers)) {
+    if (Array.isArray(value)) {
+      for (const item of value) headers.append(name, item);
+    } else if (typeof value === "string") {
+      headers.set(name, value);
+    }
+  }
+  return headers;
 };
 
 const readResponseBytes = async (res: Response): Promise<Uint8Array> => {
@@ -166,7 +194,11 @@ export const createE2eeFetch = (
       });
     }
 
-    const bodyBytes = await readBodyBytes(input, init);
+    const requestBody = await readBody(input, init);
+    const bodyBytes = requestBody?.bytes;
+    if (requestBody?.contentType != null && !mergedHeaders.has("content-type")) {
+      mergedHeaders.set("content-type", requestBody.contentType);
+    }
     const reqNonce = randomBytes(E2EE_REQ_NONCE_BYTES);
     const { requestKey, responseKey } = deriveHttpRequestKeys({
       deviceKey: key.deviceKey,
@@ -246,51 +278,82 @@ export const createE2eeFetch = (
 
     let responseHeader: E2eeHttpResponseHeader | undefined;
     const responseBodyParts: Array<Uint8Array> = [];
-
-    if (outerRes.body !== null && typeof outerRes.body.getReader === "function") {
-      const reader = outerRes.body.getReader();
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (!value || value.byteLength === 0) continue;
-          const decoded = await decoder.push(value);
-          for (const chunk of decoded) {
-            if (chunk.isHeader) {
-              responseHeader = parseHttpHeaderJson<E2eeHttpResponseHeader>(chunk.plaintext);
-            } else if (chunk.plaintext.byteLength > 0) {
-              responseBodyParts.push(chunk.plaintext);
-            }
-          }
-        }
-      } finally {
-        reader.releaseLock();
-      }
-    } else {
-      const allBytes = await readResponseBytes(outerRes);
-      const decoded = await decoder.push(allBytes);
-      for (const chunk of decoded) {
+    const take = (chunks: ReadonlyArray<{ isHeader: boolean; plaintext: Uint8Array }>) => {
+      for (const chunk of chunks) {
         if (chunk.isHeader) {
           responseHeader = parseHttpHeaderJson<E2eeHttpResponseHeader>(chunk.plaintext);
         } else if (chunk.plaintext.byteLength > 0) {
           responseBodyParts.push(chunk.plaintext);
         }
       }
+      return responseHeader;
+    };
+
+    // A streamed body decrypts as it arrives, so a long response (a download, an event stream,
+    // an MJPEG feed) is readable before it ends. Without stream support it is read whole.
+    if (
+      typeof ReadableStream !== "undefined" &&
+      outerRes.body != null &&
+      typeof outerRes.body.getReader === "function"
+    ) {
+      const reader = outerRes.body.getReader();
+      // A failed or bodiless response still holds the outer stream open until it is cancelled.
+      const abandon = (reason?: unknown) => void reader.cancel(reason).catch(() => undefined);
+      let header: E2eeHttpResponseHeader | undefined;
+      try {
+        while (header === undefined) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value && value.byteLength > 0) header = take(await decoder.push(value));
+        }
+        if (header === undefined) {
+          decoder.finish();
+          throw new E2eeError("invalid_format", "Missing E2EE HTTP response header chunk.");
+        }
+      } catch (error) {
+        abandon(error);
+        throw error;
+      }
+      const bodiless = header.status === 204 || header.status === 304;
+      if (bodiless) abandon();
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const part of responseBodyParts.splice(0)) controller.enqueue(part);
+        },
+        // Reads until it has plaintext to hand over: an encrypted chunk can span several reads,
+        // and a pull that settles without enqueueing is never called again.
+        async pull(controller) {
+          try {
+            while (responseBodyParts.length === 0) {
+              const { done, value } = await reader.read();
+              if (done) {
+                decoder.finish();
+                return controller.close();
+              }
+              if (value && value.byteLength > 0) take(await decoder.push(value));
+            }
+            for (const part of responseBodyParts.splice(0)) controller.enqueue(part);
+          } catch (error) {
+            controller.error(error);
+            abandon(error);
+          }
+        },
+        cancel: (reason) => reader.cancel(reason),
+      });
+      return new Response(bodiless ? null : body, {
+        status: header.status,
+        ...(header.statusText !== undefined ? { statusText: header.statusText } : {}),
+        headers: responseHeaders(header),
+      });
     }
+
+    take(await decoder.push(await readResponseBytes(outerRes)));
     decoder.finish();
 
     if (responseHeader === undefined) {
       throw new E2eeError("invalid_format", "Missing E2EE HTTP response header chunk.");
     }
-
-    const outHeaders = new Headers();
-    for (const [name, value] of Object.entries(responseHeader.headers)) {
-      if (Array.isArray(value)) {
-        for (const item of value) outHeaders.append(name, item);
-      } else if (typeof value === "string") {
-        outHeaders.set(name, value);
-      }
-    }
+    const outHeaders = responseHeaders(responseHeader);
 
     const responseBytes = toBodyBuffer(concatBytes(...responseBodyParts));
     const status = responseHeader.status;
@@ -301,11 +364,16 @@ export const createE2eeFetch = (
       ...(responseHeader.statusText !== undefined ? { statusText: responseHeader.statusText } : {}),
       headers: outHeaders,
     });
-    // React Native's whatwg-fetch Response lacks `body` (ReadableStream) and throws on `arrayBuffer()`.
+    // React Native's whatwg-fetch Response lacks `body` (ReadableStream), throws on `arrayBuffer()`,
+    // and decodes ArrayBuffer bodies byte-per-char in `text()` (and so `json()`), mangling UTF-8.
     if (bodyForResponse !== null && outResponse.body == null) {
       Object.defineProperty(outResponse, "arrayBuffer", {
         configurable: true,
         value: async () => responseBytes.buffer.slice(0),
+      });
+      Object.defineProperty(outResponse, "text", {
+        configurable: true,
+        value: async () => bytesToUtf8(responseBytes),
       });
       if (typeof ReadableStream !== "undefined") {
         Object.defineProperty(outResponse, "body", {

@@ -75,7 +75,13 @@ reaches the hosted origin, then strips it from history.
 ## Desktop previews tunnel loopback
 
 A desktop webview for a remote environment keeps `localhost` URLs and tunnels loopback connections
-through `/api/preview/tunnel` on the environment's own origin:
+through the environment's own origin. Direct connections use `/api/preview/tunnel`.
+On E2EE routes the desktop uses `/_e2ee/v1/preview`. A media ticket can be reused, but each
+connection needs fresh keys. The renderer passes the ticket and per-connection keys to desktop
+main. It keeps the device key.
+The first encrypted frame carries the ticket and port. The server checks the device binding,
+session and terminal scope before dialling. Only an authenticated refusal proves a remote
+port is closed. A failed handshake cannot establish whether the machines share loopback.
 
 - **Fixed SOCKS5 proxy, not PAC.** Chromium ignores PAC scripts for loopback hosts. Use a fixed
   proxy that routes only loopback through the tunnel (excluding link-local addresses) and never
@@ -100,9 +106,19 @@ TLS passthrough) that carries client traffic to a host with no open port. The fr
   WebSocket connections to `listen.httpPort` (`127.0.0.1:28444`). The relay routes each connection
   by its first request's `Host` header onto a `mode: "raw-http"` mux stream; upstream keepalive
   must stay disabled on nginx so one TCP connection never crosses hosts. Application payloads remain
-  end-to-end encrypted (`X25519 + ML-KEM-768 + PSK` / `AES-256-GCM`) inside `POST /_e2ee/v1/http`
-  and `GET /ws?e2ee=1`, so nginx and the relay stay blind to plaintext while existing nginx sites
-  on port 443 stay untouched.
+  end-to-end encrypted (`X25519 + ML-KEM-768 + PSK` / `AES-256-GCM`) inside `POST /_e2ee/v1/http`,
+  `GET /ws?e2ee=1`, `GET /_e2ee/v1/preview` and `GET /_e2ee/v1/socket`, so nginx and the relay
+  stay blind to plaintext while existing nginx sites on port 443 stay untouched.
+- **Plaintext WebSocket routes ride the socket gateway, not their own E2EE.** Over the relay the
+  host refuses every other upgrade with `426`. Stream routes (remote browser, device hub, voice)
+  were built for plaintext, so [`e2eeSocketGateway.ts`](../../apps/server/src/e2ee/e2eeSocketGateway.ts)
+  takes the route path, ticket included, from the first encrypted frame and replays the upgrade
+  into the same HTTP server, on a socket that carries the outer connection's addresses. Routing,
+  ticket auth and scopes stay those of a direct connection. It opens only those stream routes:
+  RPC and the preview tunnel have their own encrypted endpoints, and the request line never comes
+  from the relay-controlled `Host` header.
+  The cost sits on the client: a new socket must open through `E2eeWebSocket` (or
+  `openDeviceHubSocket`), and its HTTP and SSE through `e2eeFetch`, or it fails only over the relay.
 - **The relay opens the stream, so there is no demand round trip.** The old pool made a client wait
   for the host to dial a spare connection whenever the pool ran dry. A mux host keeps one or two
   links and the relay sends SYN plus the initial client bytes at once. The legacy pool stays for old

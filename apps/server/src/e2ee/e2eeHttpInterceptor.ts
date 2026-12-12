@@ -1,4 +1,10 @@
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off - intercepts raw NodeHttp requests before Effect router dispatch.
+/**
+ * [INPUT]: depends on relay route tags from ../vpsRelay/relayRoute.ts, the E2EE runtime from ./E2eeKeyStore.ts, and the socket gateway from ./e2eeSocketGateway.ts.
+ * [OUTPUT]: provides attachE2eeHttpInterceptor, which checks every request and upgrade that arrives over the relay.
+ * [POS]: runs before router dispatch. Over the relay it refuses plaintext requests and admits only the encrypted RPC socket, the preview tunnel, the socket gateway and the HTTP tunnel.
+ * [PROTOCOL]: Update this header on change, then check CLAUDE.md
+ */
 import * as NodeEvents from "node:events";
 import type * as NodeHttp from "node:http";
 import * as NodeStream from "node:stream";
@@ -23,6 +29,8 @@ import {
   E2EE_HTTP_HEADER,
   E2EE_HTTP_MAX_CHUNK_PLAINTEXT_BYTES,
   E2EE_HTTP_TUNNEL_PATH,
+  E2EE_PREVIEW_PATH,
+  E2EE_SOCKET_PATH,
   E2EE_WS_QUERY_PARAM,
   E2eeDirection,
   E2eeError,
@@ -36,6 +44,7 @@ import {
 } from "../httpCors.ts";
 import { relayRouteOf } from "../vpsRelay/relayRoute.ts";
 import type { E2eeHttpBridgeShape, E2eeInterceptorRuntime } from "./E2eeKeyStore.ts";
+import { isGatewayInnerSocket, serveE2eeSocketGateway } from "./e2eeSocketGateway.ts";
 
 export interface E2eeHttpInterceptorOptions {
   readonly devAllowedOrigins?: ReadonlySet<string>;
@@ -878,13 +887,30 @@ export function attachE2eeHttpInterceptor<T extends NodeHttp.Server>(
     if (event === "upgrade") {
       const req = args[0] as NodeHttp.IncomingMessage;
       const socket = args[1] as NodeStream.Duplex;
+      if (req.url === E2EE_SOCKET_PATH) {
+        const runtime = bridge.getRuntime();
+        if (runtime === undefined) {
+          socket.destroy();
+          return true;
+        }
+        serveE2eeSocketGateway({
+          req,
+          socket,
+          head: args[2] as Buffer,
+          runtime,
+          connect: (inner) => originalEmit("connection", inner),
+        });
+        return true;
+      }
       const route = relayRouteOf(req.socket) ?? relayRouteOf(socket);
-      if (route?.mode === "e2ee-http") {
+      if (route?.mode === "e2ee-http" && !isGatewayInnerSocket(req.socket)) {
         let allowed = false;
         try {
           const parsedUrl = new URL(req.url ?? "/", "http://localhost");
           allowed =
-            parsedUrl.pathname === "/ws" && parsedUrl.searchParams.get(E2EE_WS_QUERY_PARAM) === "1";
+            req.url === E2EE_PREVIEW_PATH ||
+            (parsedUrl.pathname === "/ws" &&
+              parsedUrl.searchParams.get(E2EE_WS_QUERY_PARAM) === "1");
         } catch {
           allowed = false;
         }

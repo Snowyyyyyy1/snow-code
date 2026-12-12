@@ -6,14 +6,27 @@ import {
   AuthSessionId,
   AuthTerminalOperateScope,
   DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  PreviewTunnelOpen,
   type ManagedPolicySummary,
   type ServerSettings,
 } from "@t3tools/contracts";
+import { randomBytes } from "@t3tools/shared/e2ee/crypto";
+import { E2eeWsChannel, encodeWsInitFrame } from "@t3tools/shared/e2ee/frames";
+import { deriveWsSessionKeys, previewDeviceKey } from "@t3tools/shared/e2ee/handshake";
+import {
+  bytesToUtf8,
+  E2EE_PREVIEW_PATH,
+  ReplayWindow,
+  utf8ToBytes,
+} from "@t3tools/shared/e2ee/protocol";
 import * as NodeNet from "node:net";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as Socket from "effect/socket/Socket";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
@@ -21,6 +34,8 @@ import { HttpRouter, HttpServer } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as E2eeKeyStore from "../e2ee/E2eeKeyStore.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import * as PreviewTunnel from "./PreviewTunnel.ts";
 
@@ -81,6 +96,9 @@ const makeSettings = Effect.fn(function* (
   };
 });
 
+const environmentId = EnvironmentId.make("preview-host");
+const deviceKey = randomBytes(32);
+
 /** Serves the tunnel route; `wsTicket=reader` authenticates without terminal:operate. */
 const serveTunnel = (
   sessionInvalidated: Effect.Effect<void> = Effect.never,
@@ -91,6 +109,18 @@ const serveTunnel = (
     const services = yield* Layer.build(
       HttpRouter.serve(PreviewTunnel.routeLayer, { disableListenLog: true }).pipe(
         Layer.provideMerge(NodeHttpServer.layerTest),
+        Layer.provide(
+          Layer.mock(ServerEnvironment.ServerEnvironment, {
+            getEnvironmentId: Effect.succeed(environmentId),
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(E2eeKeyStore.E2eeKeyStore, {
+            getDeviceKeyRecord: () => Effect.succeedSome({ deviceKey, sessionId: "tunnel-test" }),
+            replayWindow: new ReplayWindow(),
+            registerActiveSocket: () => () => {},
+          }),
+        ),
         Layer.provide(PreviewTunnel.layer.pipe(Layer.provide(settingsLayer))),
         Layer.provide(
           Layer.mock(SessionStore.SessionStore, {
@@ -103,7 +133,9 @@ const serveTunnel = (
           Layer.mock(EnvironmentAuth.EnvironmentAuth, {
             authenticateWebSocketUpgrade: (request) =>
               Effect.succeed({
-                sessionId: AuthSessionId.make("tunnel-test"),
+                sessionId: AuthSessionId.make(
+                  request.url.includes("wsTicket=other") ? "other" : "tunnel-test",
+                ),
                 subject: "tunnel-test",
                 method: "bearer-access-token",
                 scopes: request.url.includes("wsTicket=reader")
@@ -261,5 +293,77 @@ it.effect("closes an open tunnel when the setting turns it off", () =>
     const clientClosed = new Promise((resolve) => client.once("close", resolve));
     yield* settings.set({ enablePreviewTunnel: false });
     yield* Effect.promise(() => Promise.all([clientClosed, upstreamClosed.promise]));
+  }),
+);
+
+const encodeOpen = Schema.encodeEffect(PreviewTunnelOpen);
+
+const openEncrypted = Effect.fnUntraced(function* (origin: string, port: number, ticket: string) {
+  const keys = {
+    deviceKey: previewDeviceKey(deviceKey),
+    deviceKeyId: randomBytes(16),
+    environmentId,
+    connNonce: randomBytes(16),
+  };
+  const channel = new E2eeWsChannel({ role: "client", ...deriveWsSessionKeys(keys) });
+  const ws = yield* openTunnel(origin + E2EE_PREVIEW_PATH);
+  const socket = yield* Socket.fromWebSocket(Effect.succeed(ws));
+  const pull = yield* Socket.readerBytes(socket);
+  const writer = yield* socket.writer;
+  const send = (bytes: Uint8Array) =>
+    Effect.promise(() => channel.seal(bytes)).pipe(Effect.flatMap(writer.write));
+  yield* writer.write(encodeWsInitFrame(keys));
+  yield* send(utf8ToBytes(yield* encodeOpen({ port, ticket })));
+  const receive = Effect.flatMap(pull, (frames) =>
+    Effect.forEach(frames, (frame) =>
+      Effect.promise(async () => (await channel.open(frame)).plaintext),
+    ),
+  );
+  return { receive, send };
+});
+
+it.live(
+  "authenticates a preview before dialling and preserves binary traffic until revocation",
+  () =>
+    Effect.gen(function* () {
+      const closed = Promise.withResolvers<void>();
+      const upstream = yield* listen((socket) => {
+        socket.on("data", (data) => socket.write(data));
+        socket.on("close", () => closed.resolve());
+      });
+      const revoked = yield* Deferred.make<void>();
+      const tunnel = yield* serveTunnel(Deferred.await(revoked));
+      const client = yield* openEncrypted(tunnel.origin, upstream.port, "operator");
+      expect(bytesToUtf8((yield* client.receive)[0])).toBe("connected");
+      const bytes = Uint8Array.of(0, 255, 128, 1);
+      yield* client.send(bytes);
+      expect((yield* client.receive)[0]).toEqual(bytes);
+      yield* Deferred.succeed(revoked, undefined);
+      yield* Effect.promise(() => closed.promise);
+      expect(yield* Effect.isFailure(client.receive)).toBe(true);
+    }),
+);
+
+it.live("only reports a port refusal after validating the media scope and bound session", () =>
+  Effect.gen(function* () {
+    let dialled = 0;
+    const listed = yield* listen((socket) => {
+      dialled++;
+      socket.destroy();
+    });
+    const tunnel = yield* serveTunnel();
+    for (const ticket of ["reader", "other"]) {
+      const client = yield* openEncrypted(tunnel.origin, listed.port, ticket);
+      expect(yield* Effect.isFailure(client.receive)).toBe(true);
+    }
+    const raw = yield* openTunnel(tunnel.origin + E2EE_PREVIEW_PATH);
+    const socket = yield* Socket.fromWebSocket(Effect.succeed(raw));
+    const pull = yield* Socket.readerBytes(socket);
+    const writer = yield* socket.writer;
+    yield* writer.write(yield* encodeOpen({ port: listed.port, ticket: "operator" }));
+    expect(yield* Effect.isFailure(pull)).toBe(true);
+    expect(dialled).toBe(0);
+    const probe = yield* openEncrypted(tunnel.origin, tunnel.port, "operator");
+    expect(bytesToUtf8((yield* probe.receive)[0])).toBe("refused");
   }),
 );

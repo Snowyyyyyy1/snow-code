@@ -851,6 +851,10 @@
     "./e2ee/socket": {
       "types": "./src/e2ee/e2eeSocket.ts",
       "default": "./src/e2ee/e2eeSocket.ts"
+    },
+    "./e2ee/web-socket": {
+      "types": "./src/e2ee/e2eeWebSocket.ts",
+      "default": "./src/e2ee/e2eeWebSocket.ts"
     }
   },
   "scripts": {

@@ -28,6 +28,7 @@ import {
   type SimlockDeviceHostConfig,
   type SshDeviceHostConfig,
   type DeviceHostSummary,
+  DEVICE_HUB_ROUTE_PREFIX,
   LOCAL_DEVICE_HOST_ID,
   LOCAL_DEVICE_HOST_LABEL,
   type ThreadId,
@@ -85,7 +86,7 @@ import { makeExpoApi } from "./ExpoApi.ts";
 import * as Exit from "effect/Exit";
 import * as LocalDeviceHost from "./LocalDeviceHost.ts";
 
-export const DEVICE_HUB_ROUTE_PREFIX = "/api/device-hub";
+export { DEVICE_HUB_ROUTE_PREFIX };
 
 const isSshCommandError = Schema.is(SshCommandError);
 

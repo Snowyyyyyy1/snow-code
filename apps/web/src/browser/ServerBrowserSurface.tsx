@@ -45,7 +45,9 @@ import { toastManager } from "~/components/ui/toast";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { useLoadableAssetUrl } from "~/assets/assetUrls";
 import { m } from "~/i18n/messages";
+import { downloadFile } from "~/lib/e2eeFetch";
 import { cn } from "~/lib/utils";
 import { refreshPreviewStreamAccess, usePreviewStreamAccess } from "~/state/previewStream";
 import { observeResize } from "~/lib/observeResize";
@@ -184,10 +186,7 @@ function offerDownload(download: PreviewStreamDownload) {
       children: m(msg({ context: "verb, saves a downloaded file" })`Save`),
       onClick: () => {
         toastManager.close(id);
-        const anchor = document.createElement("a");
-        anchor.href = download.url;
-        anchor.download = download.fileName;
-        anchor.click();
+        void downloadFile(download.url, download.fileName);
       },
     },
   });
@@ -227,6 +226,7 @@ export function ServerBrowserSurface(props: {
   } = props;
   const gt = useGT();
   const resolve = useMessages();
+  const pdfSource = useLoadableAssetUrl(pdfUrl);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const keySentRef = useRef(false);
@@ -970,9 +970,9 @@ export function ServerBrowserSurface(props: {
         ) : null}
       </div>
       <div className="relative min-h-0 flex-1">
-        {pdfUrl ? (
+        {pdfSource ? (
           <embed
-            src={pdfUrl}
+            src={pdfSource}
             type="application/pdf"
             title={gt`PDF document`}
             className="absolute inset-0 z-10 size-full border-0"

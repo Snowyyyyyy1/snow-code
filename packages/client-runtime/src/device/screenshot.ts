@@ -3,7 +3,7 @@ import { msg } from "gt-i18n";
 import { type MarkedText, markedTextEnglish } from "../errors/translatable.ts";
 import * as Schema from "effect/Schema";
 import { extractPng } from "@t3tools/shared/png";
-import { withDeviceHubQuery } from "./hubAccess.ts";
+import { deviceHubFetch, withDeviceHubQuery } from "./hubAccess.ts";
 import type { DeviceStreamTarget } from "./stream.ts";
 
 export class DeviceScreenshotError extends Schema.TaggedError<DeviceScreenshotError>()(
@@ -25,7 +25,7 @@ export async function captureDeviceScreenshot(target: DeviceStreamTarget, signal
     `${target.access.httpBase}/vendor/${vendor}/api/screenshot?device=${encodeURIComponent(target.deviceId)}`,
     target.access,
   );
-  const response = await fetch(url, {
+  const response = await deviceHubFetch(target.access)(url, {
     method: "POST",
     credentials: target.access.credentials ? "include" : "omit",
     signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),

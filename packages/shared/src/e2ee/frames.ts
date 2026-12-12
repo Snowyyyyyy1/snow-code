@@ -278,3 +278,30 @@ export class E2eeWsChannel {
     return run;
   }
 }
+
+/**
+ * A message on the socket gateway (`E2EE_SOCKET_PATH`). One leading byte says what the rest is,
+ * because the encrypted frames are all binary and the tunnelled routes send both text and bytes.
+ */
+export const GatewayMessage = {
+  Text: 0,
+  Binary: 1,
+  /** Client to server, first: the JSON `{ path }` of the route to open, ticket included. */
+  Open: 2,
+  /** Server to client: the route accepted the upgrade. */
+  Ready: 3,
+  /** Either way: the JSON `{ code, reason }` the other side closed with. */
+  Close: 4,
+} as const;
+export type GatewayMessage = (typeof GatewayMessage)[keyof typeof GatewayMessage];
+
+export const encodeGatewayMessage = (kind: GatewayMessage, payload: Uint8Array | string) =>
+  concatBytes(Uint8Array.of(kind), typeof payload === "string" ? utf8ToBytes(payload) : payload);
+
+export const decodeGatewayMessage = (bytes: Uint8Array) => {
+  const kind = bytes[0];
+  if (kind === undefined || kind > GatewayMessage.Close) {
+    throw new E2eeError("invalid_format", "Unknown E2EE socket gateway message.");
+  }
+  return { kind: kind as GatewayMessage, payload: bytes.subarray(1) };
+};

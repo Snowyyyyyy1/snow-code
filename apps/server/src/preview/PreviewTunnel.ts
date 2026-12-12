@@ -1,8 +1,18 @@
-// Carries a remote desktop's preview traffic to this machine's loopback ports, one TCP
-// connection per WebSocket. Raw bytes, so pages keep their own origin, HMR sockets and TLS.
+/**
+ * [INPUT]: depends on media tickets and the session binding from auth, and on the preview loopback policy.
+ * [OUTPUT]: provides PreviewTunnel, which connects a client to a loopback port. routeLayer registers the direct and the encrypted entry.
+ * [POS]: the direct and the encrypted tunnel share session revocation, flow control, and the guard that keeps a tunnel off this server's own listener port.
+ * [PROTOCOL]: Update this header on change, then check CLAUDE.md
+ */
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
-import { allowsPreviewTunnel, AuthTerminalOperateScope } from "@t3tools/contracts";
+import {
+  allowsPreviewTunnel,
+  AuthTerminalOperateScope,
+  PreviewTunnelOpen,
+} from "@t3tools/contracts";
+import { previewDeviceKey } from "@t3tools/shared/e2ee/handshake";
+import { bytesToUtf8, E2EE_PREVIEW_PATH } from "@t3tools/shared/e2ee/protocol";
 import type * as NodeNet from "node:net";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -11,11 +21,14 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
 import type * as Socket from "effect/socket/Socket";
 
 import { authenticateMediaRequest } from "../auth/http.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
+import * as E2eeKeyStore from "../e2ee/E2eeKeyStore.ts";
+import { withE2eeSocket } from "../e2ee/e2eeWsWrapper.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { requestUrl } from "../requestUrl.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 
@@ -154,6 +167,29 @@ const pump =
     }
   });
 
+const relayBytes = (
+  upstream: { readonly reader: Socket.Reader; readonly writer: Socket.Writer },
+  clientReader: Socket.Reader,
+  clientWriter: Socket.Writer,
+  connection: NodeNet.Socket,
+  turnedOff: Effect.Effect<void>,
+  invalidated: Effect.Effect<void, SessionStore.SessionCredentialVerificationError>,
+) =>
+  Effect.raceFirst(
+    Effect.raceFirst(
+      pump(upstream.reader, clientWriter, drained(connection)),
+      pump(clientReader, upstream.writer),
+    ),
+    Effect.raceFirst(invalidated, turnedOff),
+  ).pipe(Effect.ignoreCause);
+
+// Relay and p2p streams have no localPort. The HTTP listener's port is this server's on every
+// route, so a tunnel never dials it.
+const servedPortOf = (connection: NodeNet.Socket) =>
+  Effect.map(HttpServer.HttpServer, ({ address }) =>
+    typeof address === "string" || !("port" in address) ? connection.localPort : address.port,
+  );
+
 const handler = Effect.gen(function* () {
   const request = yield* HttpServerRequest.HttpServerRequest;
   const url = requestUrl(request);
@@ -170,7 +206,7 @@ const handler = Effect.gen(function* () {
   const sessions = yield* SessionStore.SessionStore;
   const tunnel = yield* PreviewTunnel;
   const connection = NodeHttpServerRequest.toIncomingMessage(request).socket;
-  const servedPort = connection.localPort;
+  const servedPort = yield* servedPortOf(connection);
   return yield* Effect.gen(function* () {
     const turnedOff = yield* tunnel.watchTurnedOff;
     // Dialled before the upgrade so a dead port fails the handshake instead of an open socket.
@@ -178,18 +214,14 @@ const handler = Effect.gen(function* () {
     const client = yield* request.upgrade;
     const clientReader = yield* client.reader;
     const clientWriter = yield* client.writer;
-    // A tunnel is raw TCP into the host, so it closes with its session like the RPC socket.
-    // So does switching the tunnel off.
-    yield* Effect.raceFirst(
-      Effect.raceFirst(
-        pump(upstream.reader, clientWriter, drained(connection)),
-        pump(clientReader, upstream.writer),
-      ),
-      Effect.raceFirst(
-        sessions.awaitInvalidation(session.sessionId, session.proofKeyThumbprint),
-        turnedOff,
-      ),
-    ).pipe(Effect.ignoreCause);
+    yield* relayBytes(
+      upstream,
+      clientReader,
+      clientWriter,
+      connection,
+      turnedOff,
+      sessions.awaitInvalidation(session.sessionId, session.proofKeyThumbprint),
+    );
     return HttpServerResponse.empty();
   }).pipe(
     Effect.scoped,
@@ -215,4 +247,80 @@ const handler = Effect.gen(function* () {
 const PORT_REFUSED_HEADERS = { [PREVIEW_TUNNEL_PORT_REFUSED_HEADER]: "1" };
 const DISABLED_HEADERS = { [PREVIEW_TUNNEL_DISABLED_HEADER]: "1" };
 
-export const routeLayer = HttpRouter.add("GET", PREVIEW_TUNNEL_ROUTE, handler);
+const decodeOpen = Schema.decodeUnknownEffect(PreviewTunnelOpen);
+
+const encryptedHandler = Effect.gen(function* () {
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  if (request.headers.upgrade?.toLowerCase() !== "websocket") {
+    return HttpServerResponse.text("Bad Request", { status: 400 });
+  }
+  const store = yield* E2eeKeyStore.E2eeKeyStore;
+  const environment = yield* ServerEnvironment.ServerEnvironment;
+  const sessions = yield* SessionStore.SessionStore;
+  const tunnel = yield* PreviewTunnel;
+  const connection = NodeHttpServerRequest.toIncomingMessage(request).socket;
+  const servedPort = yield* servedPortOf(connection);
+
+  yield* Effect.gen(function* () {
+    let boundSession: string | null = null;
+    const client = withE2eeSocket(yield* request.upgrade, {
+      environmentId: yield* environment.getEnvironmentId,
+      binary: true,
+      getDeviceKey: (id) =>
+        store.getDeviceKeyRecord(id).pipe(
+          Effect.map(
+            Option.map((record) => {
+              boundSession = record.sessionId;
+              return previewDeviceKey(record.deviceKey);
+            }),
+          ),
+        ),
+      replayWindow: store.replayWindow,
+      registerActiveSocket: store.registerActiveSocket,
+    });
+    const reader = yield* client.reader;
+    const writer = yield* client.writer;
+    // The client sends TCP data only after the first frame authenticates and the encrypted reply arrives.
+    const frames = yield* reader.pull.pipe(Effect.timeout("10 seconds"));
+    if (frames.length !== 1 || typeof frames[0] === "string") return;
+    const { ticket, port } = yield* decodeOpen(bytesToUtf8(frames[0]));
+    const session = yield* authenticateMediaRequest(AuthTerminalOperateScope).pipe(
+      Effect.provideService(
+        HttpServerRequest.HttpServerRequest,
+        request.modify({
+          url: PREVIEW_TUNNEL_ROUTE + "?" + new URLSearchParams({ wsTicket: ticket }).toString(),
+        }),
+      ),
+    );
+    if (session.sessionId !== boundSession) {
+      return yield* Effect.annotateCurrentSpan("preview.rejection", "session-mismatch");
+    }
+    const turnedOff = yield* tunnel.watchTurnedOff;
+    const upstream = yield* tunnel.connect({ port, servedPort }).pipe(
+      Effect.catchTags({
+        PreviewTunnelPortRefusedError: () => Effect.succeed(null),
+        PreviewTunnelConnectError: () => Effect.succeed(null),
+      }),
+    );
+    if (!upstream) return yield* writer.write("refused");
+    yield* writer.write("connected");
+    yield* relayBytes(
+      upstream,
+      reader,
+      writer,
+      connection,
+      turnedOff,
+      sessions.awaitInvalidation(session.sessionId, session.proofKeyThumbprint),
+    );
+  }).pipe(
+    Effect.scoped,
+    // A parse error can contain the ticket. Record only the error kind.
+    Effect.catch((error) => Effect.annotateCurrentSpan("preview.rejection", error._tag)),
+  );
+  return HttpServerResponse.empty();
+});
+
+export const routeLayer = Layer.merge(
+  HttpRouter.add("GET", PREVIEW_TUNNEL_ROUTE, handler),
+  HttpRouter.add("GET", E2EE_PREVIEW_PATH, encryptedHandler),
+);

@@ -1,6 +1,22 @@
+/**
+ * [INPUT]: depends on port, thread and browser setting types.
+ * [OUTPUT]: defines preview state, the first frame of the encrypted tunnel (PreviewTunnelOpen), and the server browser stream route prefix.
+ * [POS]: the desktop encodes the first frame; the server checks it before it dials.
+ * [PROTOCOL]: Update this header on change, then check CLAUDE.md
+ */
 import { Schema } from "effect";
-import { NonNegativeInt, PositiveInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  NonNegativeInt,
+  PortSchema,
+  PositiveInt,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 import { BROWSER_PROFILE_MAX_COUNT, BrowserProfile, BrowserProfileId } from "./browserProfile.ts";
+
+export const PreviewTunnelOpen = Schema.fromJsonString(
+  Schema.Struct({ port: PortSchema, ticket: TrimmedNonEmptyString }),
+);
 
 export const PREVIEW_URL_MAX_LENGTH = 2_048;
 export const CONFIGURED_LOCAL_SERVER_URLS_MAX_ITEMS = 32;
@@ -436,3 +452,6 @@ export const PreviewError = Schema.Union([
   PreviewControlRequiredError,
 ]);
 export type PreviewError = typeof PreviewError.Type;
+
+/** HTTP and WebSocket routes of a streamed server browser tab. */
+export const PREVIEW_STREAM_ROUTE_PREFIX = "/api/preview-stream";

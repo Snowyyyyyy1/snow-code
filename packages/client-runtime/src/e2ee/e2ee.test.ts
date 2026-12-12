@@ -121,13 +121,21 @@ describe("client-runtime E2EE layer", () => {
                   headers: {
                     "content-type": "application/octet-stream",
                     "x-inner-path": decodedReq.header.path,
+                    "x-inner-content-type": decodedReq.header.headers["content-type"] ?? "",
                   },
                 } satisfies E2eeHttpResponseHeader,
                 body: decodedReq.body,
               });
-              const resCopy = new Uint8Array(resCipher.byteLength);
-              resCopy.set(resCipher);
-              return new Response(resCopy, {
+              // Slices smaller than an encrypted chunk, as a network delivers them.
+              const body = new ReadableStream<Uint8Array>({
+                start(controller) {
+                  for (let i = 0; i < resCipher.byteLength; i += 1000) {
+                    controller.enqueue(resCipher.slice(i, i + 1000));
+                  }
+                  controller.close();
+                },
+              });
+              return new Response(body, {
                 status: 200,
                 headers: { "content-type": E2EE_HTTP_CONTENT_TYPE },
               });
@@ -177,6 +185,19 @@ describe("client-runtime E2EE layer", () => {
           const echoed = new Uint8Array(yield* Effect.promise(() => res.arrayBuffer()));
           expect(echoed).toEqual(payload);
           expect(observedPaths).toEqual([E2EE_HTTP_TUNNEL_PATH]);
+
+          const form = new FormData();
+          form.append("file", new Blob(["hello"]), "hello.txt");
+          const formRes = yield* Effect.promise(() =>
+            e2eeFetch("https://mini.r2.example.com/api/preview-stream/upload", {
+              method: "POST",
+              body: form,
+            }),
+          );
+          expect(formRes.headers.get("x-inner-content-type")).toMatch(
+            /^multipart\/form-data; boundary=/,
+          );
+          yield* Effect.promise(() => formRes.arrayBuffer());
 
           // 3. Unbound legacy host bypasses E2EE transparently
           observedPaths.length = 0;

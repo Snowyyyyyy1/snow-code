@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: depends on Electron contextBridge and ipcRenderer, and on the IPC channel names and DesktopBridge type from @t3tools/contracts.
+ * [OUTPUT]: exposes DesktopBridge to the trusted renderer.
+ * [POS]: the only path between renderer and main process. It relays per-connection preview tunnel credentials; the main process does the dialing.
+ * [PROTOCOL]: Update this header on change, then check CLAUDE.md
+ */
 import type {
   DesktopBridge,
   DesktopPreviewAnnotationVoiceEvent,
@@ -503,8 +509,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
           wrappedListener,
         );
     },
-    resolveTunnelAccess: (requestId, url) =>
-      ipcRenderer.invoke(IpcChannels.PREVIEW_TUNNEL_ACCESS_RESOLVE_CHANNEL, { requestId, url }),
+    resolveTunnelAccess: (requestId, access) =>
+      ipcRenderer.invoke(IpcChannels.PREVIEW_TUNNEL_ACCESS_RESOLVE_CHANNEL, { requestId, access }),
     forwardPort: (environmentId, remotePort) =>
       ipcRenderer.invoke(IpcChannels.PORT_FORWARD_START_CHANNEL, { environmentId, remotePort }),
     stopPortForward: (environmentId, remotePort) =>

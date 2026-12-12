@@ -85,6 +85,16 @@ function useResolvedE2eeBlobUrl(
 }
 
 /**
+ * A signed asset URL a page element can load: itself on a plain connection, a decrypted blob
+ * URL behind an end-to-end encrypted relay, and null until that blob is ready.
+ */
+export function useLoadableAssetUrl(url: string | null): string | null {
+  const resolved = useResolvedE2eeBlobUrl(url, true);
+  if (resolved._tag === "Idle") return url;
+  return resolved._tag === "Success" ? resolved.url : null;
+}
+
+/**
  * Pass `revision` for a workspace file whose bytes can change under the same
  * path; each new revision gets a freshly minted URL.
  */

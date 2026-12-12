@@ -1,18 +1,24 @@
-// Renders another environment's localhost pages in a local webview: the partition's loopback
-// traffic goes to a SOCKS5 listener here, and each connection rides one WebSocket to the
-// environment's /api/preview/tunnel. The page keeps its localhost origin. Forwarded ports take
-// the same route from a plain listener, for any client on this machine.
+/**
+ * [INPUT]: depends on per-connection tunnel credentials that the renderer reads for the current route, and on the E2EE frame codec from @t3tools/shared/e2ee.
+ * [OUTPUT]: provides LoopbackTunnel: a SOCKS proxy and port forwards on loopback.
+ * [POS]: both listener kinds share one remote dial path: a direct WebSocket, or the encrypted preview tunnel when the route is relayed.
+ * [PROTOCOL]: Update this header on change, then check CLAUDE.md
+ */
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
 import * as NodeWS from "@effect/platform-node/NodeWS";
-import type {
-  DesktopPortForward,
-  DesktopPreviewTunnelAccessRequest,
-  EnvironmentId,
+import {
+  PreviewTunnelOpen,
+  type DesktopPortForward,
+  type DesktopPreviewTunnelAccess,
+  type DesktopPreviewTunnelAccessRequest,
+  type EnvironmentId,
 } from "@t3tools/contracts";
+import { E2eeWsChannel } from "@t3tools/shared/e2ee/frames";
+import { bytesToUtf8, utf8ToBytes } from "@t3tools/shared/e2ee/protocol";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
-import type { NonEmptyReadonlyArray } from "effect/Array";
+import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -101,7 +107,7 @@ const parseConnect = (data: Buffer): SocksRequest | undefined => {
 
 /** Answers the greeting and reads the CONNECT; undefined when the client offers no usable auth. */
 const readSocksRequest = Effect.fn("LoopbackTunnel.readSocksRequest")(function* (
-  pull: Effect.Effect<NonEmptyReadonlyArray<Uint8Array>, Socket.SocketError>,
+  pull: Effect.Effect<Arr.NonEmptyReadonlyArray<Uint8Array>, Socket.SocketError>,
   writer: Socket.Writer,
 ) {
   let received = Buffer.alloc(0);
@@ -139,29 +145,31 @@ const isTunnelEndpoint = (tunnelUrl: string, port: number) => {
   return isLoopbackName(endpoint.host) && endpoint.port === port;
 };
 
-/** Opens a connection to the destination; `ws` pauses its socket, so a slow page slows the tunnel. */
 /** Set by the environment's /api/preview/tunnel when it reached the port and nothing listens. */
 const PORT_REFUSED_HEADER = "x-t3-tunnel-port-refused";
 
+const encodeOpen = Schema.encodeEffect(PreviewTunnelOpen);
+
+/** Each TCP target waits for the remote end to confirm before data flows. */
 const dialDestination = Effect.fn("LoopbackTunnel.dialDestination")(function* (
-  tunnelUrl: string,
+  access: DesktopPreviewTunnelAccess,
   port: number,
   onPortRefused?: () => void,
 ) {
-  if (isTunnelEndpoint(tunnelUrl, port)) {
+  if (typeof access === "string" && isTunnelEndpoint(access, port)) {
     const endpoint = yield* NodeSocket.makeNet({
-      ...tunnelEndpoint(tunnelUrl),
+      ...tunnelEndpoint(access),
       openTimeout: CONNECT_TIMEOUT,
     });
     return { pull: yield* Socket.readerBytes(endpoint), writer: yield* endpoint.writer };
   }
-  const url = new URL(tunnelUrl);
-  url.searchParams.set("port", String(port));
+  const url = new URL(typeof access === "string" ? access : access.url);
+  if (typeof access === "string") url.searchParams.set("port", String(port));
   const tunnel = yield* Effect.acquireRelease(
     Effect.sync(() => {
       // Closing before the handshake finishes emits an error after Socket's listeners are gone.
       const tunnel = new NodeWS.WebSocket(url).on("error", () => undefined);
-      if (onPortRefused) {
+      if (onPortRefused && typeof access === "string") {
         tunnel.on("unexpected-response", (_request, response) => {
           if (response.headers[PORT_REFUSED_HEADER] !== undefined) onPortRefused();
           // Handled here, so `ws` leaves aborting the handshake to us.
@@ -176,17 +184,55 @@ const dialDestination = Effect.fn("LoopbackTunnel.dialDestination")(function* (
     openTimeout: CONNECT_TIMEOUT,
   });
   // Effect's WebSocket writer never waits for the send buffer; `ws` calls back once it is written.
-  const sendAll = (chunks: NonEmptyReadonlyArray<Uint8Array>) =>
+  const sendAll = (chunks: Arr.NonEmptyReadonlyArray<Uint8Array>) =>
     Effect.callback<void>((resume) => {
       const last = chunks.length - 1;
       chunks.forEach((chunk, index) =>
         tunnel.send(chunk, index === last ? () => resume(Effect.void) : undefined),
       );
     });
-  return {
-    pull: yield* Socket.readerBytes(socket),
-    writer: { write: (chunk: Uint8Array) => sendAll([chunk]), writeAll: sendAll },
-  };
+  const rawPull = yield* Socket.readerBytes(socket);
+  if (typeof access === "string") {
+    return {
+      pull: rawPull,
+      writer: { write: (chunk: Uint8Array) => sendAll([chunk]), writeAll: sendAll },
+    };
+  }
+  const channel = new E2eeWsChannel({ role: "client", ...access });
+  const readError = (cause: unknown) =>
+    new Socket.SocketError({ reason: new Socket.SocketReadError({ cause }) });
+  const seal = (chunk: Uint8Array) =>
+    Effect.tryPromise({
+      try: () => channel.seal(chunk),
+      catch: (cause) => new Socket.SocketError({ reason: new Socket.SocketWriteError({ cause }) }),
+    });
+  const receive = Effect.flatMap(rawPull, (batch) =>
+    Effect.forEach(batch, (frame) =>
+      Effect.tryPromise({
+        try: async () => (await channel.open(frame)).plaintext,
+        catch: readError,
+      }),
+    ),
+  );
+  const open = yield* seal(utf8ToBytes(yield* encodeOpen({ port, ticket: access.ticket })));
+  yield* sendAll([access.init, open]);
+  const response = yield* receive.pipe(Effect.timeout(CONNECT_TIMEOUT));
+  const status = bytesToUtf8(response[0]);
+  if (status !== "connected") {
+    if (status === "refused") onPortRefused?.();
+    return yield* readError("Preview tunnel connection rejected");
+  }
+  // The server's first bytes can arrive in the same read as the confirmation frame.
+  let buffered = response.slice(1);
+  const pull = Effect.suspend(() => {
+    if (!Arr.isArrayNonEmpty(buffered)) return receive;
+    const batch = buffered;
+    buffered = [];
+    return Effect.succeed(batch);
+  });
+  const writeAll = (chunks: Arr.NonEmptyReadonlyArray<Uint8Array>) =>
+    Effect.flatMap(Effect.forEach(chunks, seal), sendAll);
+  return { pull, writer: { write: (chunk: Uint8Array) => writeAll([chunk]), writeAll } };
 });
 
 const TCP_TABLES = ["/proc/net/tcp", "/proc/net/tcp6"];
@@ -253,9 +299,9 @@ const lsofConnectionOwner = (output: string, client: ConnectionEnd, listener: Co
 const pump =
   /* Runs for the life of the connection; a span per direction adds no diagnostic value. */
   Effect.fnUntraced(function* (
-    pull: Effect.Effect<NonEmptyReadonlyArray<Uint8Array>, Socket.SocketError>,
+    pull: Effect.Effect<Arr.NonEmptyReadonlyArray<Uint8Array>, Socket.SocketError>,
     writeAll: (
-      chunks: NonEmptyReadonlyArray<Uint8Array>,
+      chunks: Arr.NonEmptyReadonlyArray<Uint8Array>,
     ) => Effect.Effect<void, Socket.SocketError>,
   ) {
     while (true) yield* writeAll(yield* pull);
@@ -308,7 +354,7 @@ export class LoopbackTunnel extends Context.Service<
     }) => Effect.Effect<void, LoopbackTunnelRouteError>;
     readonly resolveAccess: (input: {
       readonly requestId: string;
-      readonly url: string | null;
+      readonly access: DesktopPreviewTunnelAccess | null;
     }) => Effect.Effect<void>;
     /** Listens on this machine's loopback, on the same port when it is free. */
     readonly forward: (input: {
@@ -351,7 +397,7 @@ const make = Effect.gen(function* () {
   const forwardListeners = new Set<
     (forwards: ReadonlyArray<DesktopPortForward>) => Effect.Effect<void>
   >();
-  const pending = new Map<string, Deferred.Deferred<string | null>>();
+  const pending = new Map<string, Deferred.Deferred<DesktopPreviewTunnelAccess | null>>();
   const listenerPorts = new Map<string, number>();
   const routed = new WeakSet<Electron.Session>();
   let requestCount = 0;
@@ -364,7 +410,7 @@ const make = Effect.gen(function* () {
     const window = yield* electronWindow.currentMainOrFirst;
     if (Option.isNone(window) || window.value.isDestroyed()) return null;
     const requestId = `preview-tunnel-${requestCount++}`;
-    const answer = yield* Deferred.make<string | null>();
+    const answer = yield* Deferred.make<DesktopPreviewTunnelAccess | null>();
     pending.set(requestId, answer);
     window.value.webContents.send(PREVIEW_TUNNEL_ACCESS_REQUEST_CHANNEL, {
       requestId,
@@ -439,9 +485,9 @@ const make = Effect.gen(function* () {
         const request = yield* readSocksRequest(pull, writer);
         if (request === undefined) return;
         if ("refusal" in request) return yield* writer.write(socksReply(request.refusal));
-        const tunnelUrl = yield* requestAccess(environmentId);
-        if (tunnelUrl === null) return yield* writer.write(socksReply(REPLY_FAILURE));
-        const destination = yield* dialDestination(tunnelUrl, request.port).pipe(Effect.option);
+        const access = yield* requestAccess(environmentId);
+        if (access === null) return yield* writer.write(socksReply(REPLY_FAILURE));
+        const destination = yield* dialDestination(access, request.port).pipe(Effect.option);
         if (Option.isNone(destination)) return yield* writer.write(socksReply(REPLY_FAILURE));
         yield* writer.write(socksReply(REPLY_SUCCEEDED));
         return yield* Effect.raceFirst(
@@ -466,9 +512,9 @@ const make = Effect.gen(function* () {
         active++;
         yield* Effect.addFinalizer(() => Effect.sync(() => active--));
         if (!(yield* isOwnConnection())) return;
-        const tunnelUrl = yield* requestAccess(environmentId);
-        if (tunnelUrl === null) return;
-        const destination = yield* dialDestination(tunnelUrl, port);
+        const access = yield* requestAccess(environmentId);
+        if (access === null) return;
+        const destination = yield* dialDestination(access, port);
         return yield* Effect.raceFirst(
           pump(pull, destination.writer.writeAll),
           pump(destination.pull, writer.writeAll),
@@ -486,10 +532,10 @@ const make = Effect.gen(function* () {
   const sharesLoopback = Effect.fn("LoopbackTunnel.sharesLoopback")(function* (
     environmentId: string,
   ) {
-    const tunnelUrl = yield* requestAccess(environmentId);
+    const access = yield* requestAccess(environmentId);
     // Without access the answer is unknown, not "another machine": a forward could loop later.
-    if (tunnelUrl === null) return yield* new LoopbackTunnelUnavailableError({ environmentId });
-    return yield* probeLoopback(environmentId, tunnelUrl);
+    if (access === null) return yield* new LoopbackTunnelUnavailableError({ environmentId });
+    return yield* probeLoopback(environmentId, access);
   });
 
   /**
@@ -497,7 +543,7 @@ const make = Effect.gen(function* () {
    * was reached and nothing listens on the probe port there. Anything else is unknown.
    */
   const probeLoopback = Effect.fn("LoopbackTunnel.probeLoopback")(
-    function* (environmentId: string, tunnelUrl: string) {
+    function* (environmentId: string, access: DesktopPreviewTunnelAccess) {
       const unavailable = new LoopbackTunnelUnavailableError({ environmentId });
       const nonce = new TextEncoder().encode(yield* random.uuidV4());
       const arrived = yield* Deferred.make<void>();
@@ -522,7 +568,7 @@ const make = Effect.gen(function* () {
         .pipe(Effect.forkScoped);
       let portRefused = false;
       const destination = yield* dialDestination(
-        tunnelUrl,
+        access,
         (probe.address as NetAddress.InetAddress).port,
         () => {
           portRefused = true;
@@ -690,9 +736,9 @@ const make = Effect.gen(function* () {
     else routed.delete(session);
   }, routing.withPermits(1));
 
-  const resolveAccess: LoopbackTunnel["Service"]["resolveAccess"] = ({ requestId, url }) => {
+  const resolveAccess: LoopbackTunnel["Service"]["resolveAccess"] = ({ requestId, access }) => {
     const answer = pending.get(requestId);
-    return answer ? Deferred.succeed(answer, url).pipe(Effect.asVoid) : Effect.void;
+    return answer ? Deferred.succeed(answer, access).pipe(Effect.asVoid) : Effect.void;
   };
 
   return LoopbackTunnel.of({

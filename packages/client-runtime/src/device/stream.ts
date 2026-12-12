@@ -9,10 +9,66 @@ import {
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import { createCanvasFrameSink, type DeviceFrameSink } from "./frame.ts";
-import { type DeviceHubAccess, withDeviceHubQuery } from "./hubAccess.ts";
+import {
+  type DeviceHubAccess,
+  deviceHubFetch,
+  openDeviceHubSocket,
+  withDeviceHubQuery,
+} from "./hubAccess.ts";
+import type { BrowserWebSocket } from "../e2ee/e2eeWebSocket.ts";
 import type { DevicePlatform } from "@t3tools/contracts";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+
+const indexOfBytes = (haystack: Uint8Array, needle: Uint8Array, from: number) => {
+  outer: for (let i = from; i <= haystack.length - needle.length; i++) {
+    for (let j = 0; j < needle.length; j++) if (haystack[i + j] !== needle[j]) continue outer;
+    return i;
+  }
+  return -1;
+};
+
+const HEADER_END = new Uint8Array([13, 10, 13, 10]);
+
+/**
+ * Delivers each JPEG of a multipart/x-mixed-replace response. Splits on the boundary text alone,
+ * since servers disagree on its leading dashes; a JPEG ends in FF D9, so trailing CR, LF and
+ * dashes are delimiter bytes.
+ */
+const readMjpegFrames = async (
+  response: Response,
+  onFrame: (jpeg: Uint8Array<ArrayBuffer>) => void,
+) => {
+  const boundary = /boundary="?([^";]+)"?/i.exec(response.headers.get("content-type") ?? "")?.[1];
+  if (boundary === undefined || response.body === null) throw new Error("Not a multipart stream.");
+  const delimiter = new TextEncoder().encode(boundary.replace(/^-+/, ""));
+  const reader = response.body.getReader();
+  let buffered = new Uint8Array(0);
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) return;
+    const next = new Uint8Array(buffered.length + value.length);
+    next.set(buffered);
+    next.set(value, buffered.length);
+    // Only the new bytes, plus a boundary's worth before them, can hold a boundary not yet seen.
+    const scanFrom = Math.max(0, buffered.length - delimiter.length + 1);
+    buffered = next;
+    let start = indexOfBytes(buffered, delimiter, 0);
+    while (start !== -1) {
+      const end = indexOfBytes(buffered, delimiter, Math.max(start + delimiter.length, scanFrom));
+      if (end === -1) break;
+      const part = buffered.subarray(start + delimiter.length, end);
+      const headerEnd = indexOfBytes(part, HEADER_END, 0);
+      if (headerEnd !== -1) {
+        let length = part.length;
+        while (length > headerEnd + 4 && [13, 10, 45].includes(part[length - 1] ?? 0)) length--;
+        if (length > headerEnd + 4) onFrame(part.slice(headerEnd + 4, length));
+      }
+      start = end;
+    }
+    if (start > 0) buffered = buffered.slice(start);
+  }
+};
 
 export type DeviceStreamStatus = "connecting" | "streaming" | "error";
 
@@ -427,12 +483,13 @@ export function createDeviceStreamClient(
   const httpUrl = (path: string) =>
     withDeviceHubQuery(`${access.httpBase}${vendor}${path}`, access);
   const wsUrl = (path: string) => withDeviceHubQuery(`${access.wsBase}${vendor}${path}`, access);
+  const hubFetch = deviceHubFetch(access);
   const useWebCodecs =
     isWebCodecsSupported() && !(platform === "ios" && target.preferMjpeg && !serveSimOnly);
 
   let stopped = true;
   let lastHomePress = -Infinity;
-  let socket: WebSocket | null = null;
+  let socket: BrowserWebSocket | null = null;
   let controller: AbortController | null = null;
   const retryTimers = new Map<"video" | "input", ReturnType<typeof setTimeout>>();
   let primeController: AbortController | null = null;
@@ -561,14 +618,35 @@ export function createDeviceStreamClient(
     };
     image.addEventListener("load", check);
     image.addEventListener("error", error);
+    // An <img> cannot send an encrypted request, so it shows each frame the encrypted fetch decodes.
+    const encrypted = access.e2ee === undefined ? null : new AbortController();
+    let frameUrl: string | null = null;
     releaseImage = () => {
       released = true;
       if (timer !== null) clearTimeout(timer);
+      encrypted?.abort();
+      if (frameUrl !== null) URL.revokeObjectURL(frameUrl);
       image.removeEventListener("load", check);
       image.removeEventListener("error", error);
       image.removeAttribute("src");
     };
-    image.src = mjpegUrl();
+    if (encrypted === null) {
+      image.src = mjpegUrl();
+    } else {
+      void hubFetch(mjpegUrl(), { cache: "no-store", signal: encrypted.signal })
+        .then((response) => {
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          return readMjpegFrames(response, (jpeg) => {
+            if (released) return;
+            const previous = frameUrl;
+            frameUrl = URL.createObjectURL(new Blob([jpeg], { type: "image/jpeg" }));
+            image.src = frameUrl;
+            if (previous !== null) URL.revokeObjectURL(previous);
+          });
+        })
+        // A stream that ends has lost the device, as a failed <img> load has.
+        .then(error, error);
+    }
     check();
   };
 
@@ -740,7 +818,7 @@ export function createDeviceStreamClient(
     let retryDetail: string | undefined;
     let leaseEnd: string | undefined;
     try {
-      const response = await fetch(httpUrl(videoPath), {
+      const response = await hubFetch(httpUrl(videoPath), {
         signal: videoController.signal,
         credentials: access.credentials ? "include" : "same-origin",
       });
@@ -879,7 +957,7 @@ export function createDeviceStreamClient(
     primeController = controller;
     const timeout = setTimeout(() => controller.abort(), 2_000);
     try {
-      const response = await fetch(httpUrl(`/helper/${device}/stream.mjpeg`), {
+      const response = await hubFetch(httpUrl(`/helper/${device}/stream.mjpeg`), {
         signal: controller.signal,
         credentials: access.credentials ? "include" : "same-origin",
       });
@@ -898,7 +976,7 @@ export function createDeviceStreamClient(
     const probe = new AbortController();
     const timeout = setTimeout(() => probe.abort(), TRANSPORT_PROBE_TIMEOUT_MS);
     try {
-      const response = await fetch(httpUrl(`/api?device=${device}`), {
+      const response = await hubFetch(httpUrl(`/api?device=${device}`), {
         signal: probe.signal,
         credentials: access.credentials ? "include" : "same-origin",
       });
@@ -935,7 +1013,7 @@ export function createDeviceStreamClient(
     current.video.srcObject = null;
     current.video.remove();
     // Releases the capture session; best effort because the page may be unloading.
-    void fetch(webRtcUrl("close"), {
+    void hubFetch(webRtcUrl("close"), {
       method: "POST",
       keepalive: true,
       headers: { "content-type": "application/json" },
@@ -1057,7 +1135,7 @@ export function createDeviceStreamClient(
         iceGatheringDeadlineMs = Math.min(iceGatheringDeadlineMs * 2, ICE_GATHERING_MAX_TIMEOUT_MS);
         return retry(resolve(msg("Device stream found no network candidates yet. Retrying…")));
       }
-      const response = await fetch(webRtcUrl("offer"), {
+      const response = await hubFetch(webRtcUrl("offer"), {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -1190,7 +1268,7 @@ export function createDeviceStreamClient(
     const session = generation;
     if (!serveSimOnly) await primeIosHelper(session);
     if (stopped || generation !== session) return;
-    const ws = new WebSocket(wsUrl(`/helper/ws?device=${device}`));
+    const ws = openDeviceHubSocket(access, wsUrl(`/helper/ws?device=${device}`));
     let opened = false;
     ws.binaryType = "arraybuffer";
     socket = ws;
@@ -1285,7 +1363,8 @@ export function createDeviceStreamClient(
   /** `inputOnly` keeps a socket for input beside a WebRTC feed, so its reconnects leave video alone. */
   const connectAndroid = (inputOnly = false) => {
     if (stopped) return;
-    const ws = new WebSocket(
+    const ws = openDeviceHubSocket(
+      access,
       wsUrl(`/ws?device=${device}&${inputOnly ? "video=0" : "frame-meta=1"}`),
     );
     let opened = false;

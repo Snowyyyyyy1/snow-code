@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: depends on the shared domain types and Effect Schema.
+ * [OUTPUT]: defines DesktopBridge and the IPC payloads.
+ * [POS]: fixes the data that may cross between main process and renderer.
+ * [PROTOCOL]: Update this header on change, then check CLAUDE.md
+ */
 import * as Schema from "effect/Schema";
 import type { DatabaseMigrationProgress } from "./server.ts";
 import type { PreviewCaptureFailureEncoded } from "./previewCapture.ts";
@@ -1017,10 +1023,23 @@ export interface DesktopPreviewTunnelAccessRequest {
   readonly environmentId: EnvironmentId;
 }
 
+// Each dial gives the main process only this connection's key. The device key stays in the renderer.
+export const DesktopPreviewTunnelAccessSchema = Schema.Union([
+  Schema.String,
+  Schema.Struct({
+    url: Schema.String,
+    ticket: Schema.String,
+    init: Schema.Uint8Array,
+    clientToServerKey: Schema.Uint8Array,
+    serverToClientKey: Schema.Uint8Array,
+    connIdHash: Schema.Uint8Array,
+  }),
+]);
+export type DesktopPreviewTunnelAccess = typeof DesktopPreviewTunnelAccessSchema.Type;
+
 export const DesktopPreviewTunnelAccessResolutionInputSchema = Schema.Struct({
   requestId: Schema.String,
-  /** The environment's tunnel WebSocket URL with its ticket, or null when it cannot be reached. */
-  url: Schema.NullOr(Schema.String),
+  access: Schema.NullOr(DesktopPreviewTunnelAccessSchema),
 });
 
 /** A loopback port of another environment, reachable on this machine's 127.0.0.1. */
@@ -1446,11 +1465,14 @@ export interface DesktopPreviewBridge {
     profileId?: string,
     tunnelLoopback?: boolean,
   ) => Promise<DesktopPreviewWebviewConfig>;
-  /** Main asks for an environment's tunnel URL once per connection a tunnelled page opens. */
+  /** The main process requests tunnel credentials separately for each TCP connection. */
   onTunnelAccessRequest: (
     listener: (request: DesktopPreviewTunnelAccessRequest) => void,
   ) => () => void;
-  resolveTunnelAccess: (requestId: string, url: string | null) => Promise<void>;
+  resolveTunnelAccess: (
+    requestId: string,
+    access: DesktopPreviewTunnelAccess | null,
+  ) => Promise<void>;
   /** Forwards an environment's loopback port to this machine until stopped or the app quits. */
   forwardPort: (environmentId: EnvironmentId, remotePort: number) => Promise<DesktopPortForward>;
   stopPortForward: (environmentId: EnvironmentId, remotePort: number) => Promise<void>;

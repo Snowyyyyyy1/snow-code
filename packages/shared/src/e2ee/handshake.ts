@@ -1,3 +1,9 @@
+/**
+ * [INPUT]: depends on the key exchange primitives and protocol constants.
+ * [OUTPUT]: provides the pairing handshake and the key derivation for each transport.
+ * [POS]: keeps the purposes of RPC, preview tunnel and socket gateway keys apart.
+ * [PROTOCOL]: Update this header on change, then check CLAUDE.md
+ */
 import {
   generateMlKem768KeyPair,
   generateX25519KeyPair,
@@ -42,6 +48,13 @@ const DEVICE_ROOT_V2_INFO_PREFIX = utf8ToBytes("snow-e2ee-v2-pq-device-root|");
 const PIPE_BYTE = utf8ToBytes("|");
 
 const WS_SESSION_INFO_PREFIX = "snow-e2ee-v1-ws|";
+// Preview connections derive their own key, so their frames never open on RPC.
+export const previewDeviceKey = (deviceKey: Uint8Array) =>
+  hmacSha256(deviceKey, utf8ToBytes("snow-e2ee-v1-preview"));
+// The socket gateway derives its own key too, so its frames never open on RPC or preview.
+export const socketDeviceKey = (deviceKey: Uint8Array) =>
+  hmacSha256(deviceKey, utf8ToBytes("snow-e2ee-v1-socket"));
+
 const HTTP_REQUEST_INFO_PREFIX = "snow-e2ee-v1-http|";
 const HANDSHAKE_NONCE_BYTES = 16;
 

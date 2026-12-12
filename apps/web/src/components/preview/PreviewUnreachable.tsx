@@ -2,6 +2,7 @@ import { T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 
 import { Button } from "~/components/ui/button";
+import { downloadFile, isE2eeOrigin } from "~/lib/e2eeFetch";
 
 import { describePreviewError } from "./errorCodeMessages";
 
@@ -45,7 +46,15 @@ export function PreviewFileNotShown({
           <Button type="button" variant="outline" size="sm" onClick={onOpen}>
             <T>Open in browser</T>
           </Button>
-          {downloadUrl ? (
+          {downloadUrl && isE2eeOrigin(downloadUrl) ? (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => void downloadFile(downloadUrl, fileName)}
+            >
+              <T context="verb">Download</T>
+            </Button>
+          ) : downloadUrl ? (
             <Button type="button" size="sm" render={<a href={downloadUrl} download={fileName} />}>
               <T context="verb">Download</T>
             </Button>

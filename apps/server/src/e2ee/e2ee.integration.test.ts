@@ -879,7 +879,7 @@ describe("E2EE Phase 1 end-to-end integration", () => {
     );
 
     it.effect(
-      "rejects non-/ws?e2ee=1 upgrades on e2ee-http routes with 426 and handles CORS preflight + POST",
+      "rejects plaintext upgrades on e2ee-http routes with 426 and handles CORS preflight + POST",
       () =>
         Effect.gen(function* () {
           const keyStore = yield* E2eeKeyStore.E2eeKeyStore;
@@ -942,12 +942,17 @@ describe("E2EE Phase 1 end-to-end integration", () => {
 
             const plainWsResp = yield* Effect.promise(() => sendRawUpgrade("/ws"));
             expect(plainWsResp).toContain("HTTP/1.1 426 Upgrade Required");
+            expect(
+              yield* Effect.promise(() => sendRawUpgrade("/api/preview/tunnel?e2ee=1")),
+            ).toContain("426 Upgrade Required");
             expect(reachedUpgradePaths).toEqual([]);
 
             // Allowed /ws?e2ee=1 reaches downstream upgrade handler.
             const e2eeWsResp = yield* Effect.promise(() => sendRawUpgrade("/ws?e2ee=1"));
             expect(e2eeWsResp).toContain("HTTP/1.1 101 Switching Protocols");
-            expect(reachedUpgradePaths).toEqual(["/ws?e2ee=1"]);
+            const preview = yield* Effect.promise(() => sendRawUpgrade("/_e2ee/v1/preview"));
+            expect(preview).toContain("HTTP/1.1 101 Switching Protocols");
+            expect(reachedUpgradePaths).toEqual(["/ws?e2ee=1", "/_e2ee/v1/preview"]);
 
             // P0-3: OPTIONS preflight for handshake & http tunnel with Origin: snowcode://app
             for (const path of [E2EE_HANDSHAKE_PATH, E2EE_HTTP_TUNNEL_PATH]) {
