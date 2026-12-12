@@ -112,6 +112,22 @@ describe("client-runtime E2EE layer", () => {
                 ciphertext: bodyBytes,
               });
 
+              const innerContentType = String(decodedReq.header.headers["content-type"] ?? "");
+              // A standard multipart parser must read the form back as it was sent.
+              const innerForm = innerContentType.startsWith("multipart/form-data")
+                ? await new Response(new Uint8Array(decodedReq.body), {
+                    headers: { "content-type": innerContentType },
+                  }).formData()
+                : null;
+              const formEcho = innerForm
+                ? await Promise.all(
+                    [...innerForm].map(async ([name, value]) =>
+                      typeof value === "string"
+                        ? `${name}=${value}`
+                        : `${name}=${value.name}:${await value.text()}`,
+                    ),
+                  )
+                : [];
               const resCipher = await encryptHttpMessage({
                 key: responseKey,
                 reqNonce: parsed.reqNonce,
@@ -121,7 +137,8 @@ describe("client-runtime E2EE layer", () => {
                   headers: {
                     "content-type": "application/octet-stream",
                     "x-inner-path": decodedReq.header.path,
-                    "x-inner-content-type": decodedReq.header.headers["content-type"] ?? "",
+                    "x-inner-content-type": innerContentType,
+                    "x-inner-form": encodeURIComponent(formEcho.join("&")),
                   },
                 } satisfies E2eeHttpResponseHeader,
                 body: decodedReq.body,
@@ -187,6 +204,7 @@ describe("client-runtime E2EE layer", () => {
           expect(observedPaths).toEqual([E2EE_HTTP_TUNNEL_PATH]);
 
           const form = new FormData();
+          form.append("note", '你好 "quoted"');
           form.append("file", new Blob(["hello"]), "hello.txt");
           const formRes = yield* Effect.promise(() =>
             e2eeFetch("https://mini.r2.example.com/api/preview-stream/upload", {
@@ -196,6 +214,9 @@ describe("client-runtime E2EE layer", () => {
           );
           expect(formRes.headers.get("x-inner-content-type")).toMatch(
             /^multipart\/form-data; boundary=/,
+          );
+          expect(decodeURIComponent(formRes.headers.get("x-inner-form") ?? "")).toBe(
+            'note=你好 "quoted"&file=hello.txt:hello',
           );
           yield* Effect.promise(() => formRes.arrayBuffer());
 

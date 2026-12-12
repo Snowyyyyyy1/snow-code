@@ -244,8 +244,26 @@ export const serveE2eeSocketGateway = (input: {
       }
     };
 
+    // Frames wait here while earlier ones decrypt; past the high-water mark the outer socket stops
+    // being read, so a fast sender cannot queue without bound.
+    let queuedBytes = 0;
     outer.on("message", (data, isBinary) => {
-      incoming = incoming.then(() => receive(data, isBinary)).catch(fail);
+      const size = Array.isArray(data)
+        ? data.reduce((total, chunk) => total + chunk.byteLength, 0)
+        : data.byteLength;
+      queuedBytes += size;
+      if (queuedBytes > HIGH_WATER_BYTES) outer.pause();
+      incoming = incoming
+        .then(() => receive(data, isBinary))
+        .catch(fail)
+        .finally(() => {
+          queuedBytes -= size;
+          const route = inner;
+          const routeDrained = route === undefined || route.bufferedAmount <= HIGH_WATER_BYTES / 2;
+          if (queuedBytes <= HIGH_WATER_BYTES / 2 && routeDrained && outer.isPaused) {
+            outer.resume();
+          }
+        });
     });
     outer.on("close", end);
     outer.on("error", fail);

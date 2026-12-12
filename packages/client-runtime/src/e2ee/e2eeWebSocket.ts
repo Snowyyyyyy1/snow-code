@@ -33,12 +33,22 @@ const toBytes = (data: ArrayBufferLike | ArrayBufferView): Uint8Array =>
 /** The WebSocket every browser has. React Native's global type adds `ping`, which no browser context offers. */
 export type BrowserWebSocket = Omit<WebSocket, "ping">;
 
+// Native shells (Nitro has no EventTarget) import this module through shared state but never open
+// the socket; a class extending a missing global would throw as the module loads.
+function MissingEventTarget(): never {
+  throw new TypeError("E2eeWebSocket needs a runtime with EventTarget.");
+}
+const EventTargetBase =
+  typeof EventTarget === "function"
+    ? EventTarget
+    : (MissingEventTarget as unknown as typeof EventTarget);
+
 /**
  * A WebSocket to `url` carried inside the encrypted gateway socket on the same origin. It opens
  * when the route accepts the upgrade; a refused upgrade fires `error` and a 1006 `close`, as a
  * refused plain WebSocket does.
  */
-export class E2eeWebSocket extends EventTarget implements BrowserWebSocket {
+export class E2eeWebSocket extends EventTargetBase implements BrowserWebSocket {
   static readonly CONNECTING = 0;
   static readonly OPEN = 1;
   static readonly CLOSING = 2;

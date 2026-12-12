@@ -9,6 +9,7 @@ import {
 import type { EnvironmentId, PreviewStreamHostSetup } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
+import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
 import { e2eeFetch } from "../../connection/e2eeFetch.ts";
@@ -85,6 +86,10 @@ async function answerFileChooser(chooser: PreviewStreamFileChooser) {
     void showAlert(m(msg("Could not send the files to the page")), await response.text());
   }
 }
+
+// A document with an origin is a secure context, which WebCrypto, and so the encrypted relay
+// stream, needs; an opaque about:blank document is not. The same bases as apps/mobile's viewer.
+const PREVIEW_STREAM_BASE_URL = Platform.OS === "android" ? "https://localhost/" : "file:///";
 
 async function offerDownload(download: PreviewStreamDownload) {
   const index = await showAlert(m(msg`Downloaded ${{ fileName: download.fileName }}`), "", [
@@ -285,6 +290,7 @@ function PreviewStreamDocumentView(
       previewStreamScript,
       m(msg("Browser viewer stopped unexpectedly.")),
     ),
+    baseURL: PREVIEW_STREAM_BASE_URL,
   }));
   useImperativeHandle(ref, () => ({
     command,
@@ -464,7 +470,7 @@ function PreviewStreamDocumentView(
       <View layout={{ flex: 1 }}>
         <WebView
           source={source}
-          allowedURLs={["about:blank"]}
+          allowedURLs={["about:blank", PREVIEW_STREAM_BASE_URL]}
           layout={{ flex: 1 }}
           nested
           scrollEnabled={false}

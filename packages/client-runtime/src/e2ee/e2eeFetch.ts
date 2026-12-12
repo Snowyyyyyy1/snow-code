@@ -18,6 +18,7 @@ import {
   E2eeError,
   bytesToUtf8,
   concatBytes,
+  toBase64Url,
   utf8ToBytes,
 } from "@t3tools/shared/e2ee/protocol";
 
@@ -43,6 +44,63 @@ const headersToRecord = (headers: Headers): Record<string, string> => {
     out[key.toLowerCase()] = value;
   });
   return out;
+};
+
+// Quotes and line breaks escaped as browsers do, so a name cannot break out of its header.
+const multipartName = (name: string) =>
+  name.replace(/"/g, "%22").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+
+// React Native's FormData does not iterate; it lists parts, `{ string }` for a text field.
+type ReactNativeFormData = {
+  readonly getParts?: () => ReadonlyArray<{ readonly fieldName: string; readonly string?: string }>;
+};
+
+const formDataEntries = (form: FormData): ReadonlyArray<readonly [string, unknown]> => {
+  if (Symbol.iterator in form) return [...(form as unknown as Iterable<[string, unknown]>)];
+  const parts = (form as unknown as ReactNativeFormData).getParts?.();
+  if (parts === undefined) {
+    throw new E2eeError("invalid_format", "This runtime's FormData cannot be read.");
+  }
+  return parts.map((part) => [part.fieldName, part.string ?? part] as const);
+};
+
+/**
+ * FormData as multipart bytes. Built here rather than by Response, which React Native cannot
+ * serialize FormData with and Nitro's FormData is not.
+ */
+const encodeFormData = async (form: FormData) => {
+  const boundary = `----T3E2eeFormBoundary${toBase64Url(randomBytes(12))}`;
+  const parts: Array<Uint8Array> = [];
+  for (const [name, value] of formDataEntries(form)) {
+    let disposition = `form-data; name="${multipartName(name)}"`;
+    let body: Uint8Array;
+    let contentType = "";
+    if (typeof value === "string") {
+      body = utf8ToBytes(value);
+    } else if (
+      typeof Blob !== "undefined" &&
+      value instanceof Blob &&
+      typeof value.arrayBuffer === "function"
+    ) {
+      const fileName = (value as Blob & { readonly name?: unknown }).name;
+      disposition += `; filename="${multipartName(typeof fileName === "string" ? fileName : "blob")}"`;
+      contentType = `Content-Type: ${value.type || "application/octet-stream"}\r\n`;
+      body = new Uint8Array(await value.arrayBuffer());
+    } else {
+      // React Native's `{ uri }` file parts and its Blobs cannot be read into bytes here.
+      throw new E2eeError(
+        "invalid_format",
+        "An encrypted FormData body holds only strings and readable Blobs.",
+      );
+    }
+    parts.push(
+      utf8ToBytes(`--${boundary}\r\nContent-Disposition: ${disposition}\r\n${contentType}\r\n`),
+      body,
+      utf8ToBytes("\r\n"),
+    );
+  }
+  parts.push(utf8ToBytes(`--${boundary}--\r\n`));
+  return { bytes: concatBytes(...parts), contentType: `multipart/form-data; boundary=${boundary}` };
 };
 
 // The body's bytes and the Content-Type fetch would have derived for it (a FormData boundary,
@@ -71,6 +129,7 @@ const readBody = async (
       contentType: "application/x-www-form-urlencoded;charset=UTF-8",
     };
   }
+  if (typeof FormData !== "undefined" && body instanceof FormData) return encodeFormData(body);
   if (body instanceof Uint8Array) return { bytes: body, contentType: null };
   if (body instanceof ArrayBuffer) return { bytes: new Uint8Array(body), contentType: null };
   if (ArrayBuffer.isView(body)) {
