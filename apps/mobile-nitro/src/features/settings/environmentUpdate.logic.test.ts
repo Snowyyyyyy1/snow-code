@@ -17,7 +17,12 @@ describe("releasesFromFeed", () => {
 
 describe("newerRelease", () => {
   it.each([
-    ["offers a newer release on the same channel", "0.0.28", [{ tag_name: "snw-v0.0.29" }], "0.0.29"],
+    [
+      "offers a newer release on the same channel",
+      "0.0.28",
+      [{ tag_name: "snw-v0.0.29" }],
+      "0.0.29",
+    ],
     ["is null when already on the newest release", "0.0.29", [{ tag_name: "snw-v0.0.29" }], null],
     ["skips other channels", "0.0.28", [{ tag_name: "snw-v0.0.30-nightly.20261126.1" }], undefined],
     ["skips drafts", "0.0.28", [{ tag_name: "snw-v0.0.29", draft: true }], undefined],

@@ -28,7 +28,8 @@ import { assert, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import {
   type ApplicationStoredEvent,
-  BotId, CheckpointId,
+  BotId,
+  CheckpointId,
   CheckpointRef,
   CommandId,
   EnvironmentId,
@@ -50,7 +51,8 @@ import {
   RunAttemptId,
   RunId,
   ScheduledTaskId,
-  ThreadId, botThreadTag,
+  ThreadId,
+  botThreadTag,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
@@ -2820,7 +2822,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         });
       }),
   );
-
 });
 
 it.layer(layerLegacyImportTest)("OrchestrationV2 legacy import", (it) => {
@@ -3245,7 +3246,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.deepEqual(yield* tagsOf("tagged"), ["private", botThreadTag(first)]);
     }),
   );
-
 
   it.effect("applies lifecycle commands idempotently and emits archive/removal shell deltas", () =>
     Effect.gen(function* () {
@@ -4374,7 +4374,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         assert.notEqual(resumed.runs.find((run) => run.id === queuedRun.id)?.status, "queued");
       }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
-
 });
 
 const layerWorkflowAgentThreadsDependencies = Layer.mergeAll(

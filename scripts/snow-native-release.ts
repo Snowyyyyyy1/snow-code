@@ -689,7 +689,10 @@ const readAndroidSigningMaterial = Effect.fn("snowNativeRelease.readAndroidSigni
       yield* Config.option(Config.NonEmptyString("SNW_ANDROID_KEYSTORE_PATH")),
     );
     const keystorePassword = Option.getOrUndefined(
-      Option.map(yield* Config.option(Config.Redacted("SNW_ANDROID_KEYSTORE_PASSWORD")), Redacted.value),
+      Option.map(
+        yield* Config.option(Config.Redacted("SNW_ANDROID_KEYSTORE_PASSWORD")),
+        Redacted.value,
+      ),
     );
     const keyAlias = Option.getOrUndefined(
       yield* Config.option(Config.NonEmptyString("SNW_ANDROID_KEY_ALIAS")),

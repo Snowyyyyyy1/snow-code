@@ -365,7 +365,11 @@ export function QueuedRunsControl({
                           disabled={busyRunId !== null || beforeRunId === undefined}
                           onClick={() => {
                             if (item.runId === null || beforeRunId === undefined) return;
-                            void move(item.runId, beforeRunId, id === "moveDown" && lastCollapsedRow);
+                            void move(
+                              item.runId,
+                              beforeRunId,
+                              id === "moveDown" && lastCollapsedRow,
+                            );
                           }}
                         />
                       }

@@ -236,7 +236,10 @@ const fastCheck = Effect.fn("snowFastCheck")(function* (input: {
   const checkPaths =
     checkDirs.length === packages.length
       ? []
-      : [...checkDirs, ...code.filter((file) => !checkDirs.some((dir) => file.startsWith(`${dir}/`)))];
+      : [
+          ...checkDirs,
+          ...code.filter((file) => !checkDirs.some((dir) => file.startsWith(`${dir}/`))),
+        ];
 
   const steps: Array<FastStep<never>> = [
     ...(present.length > 0
@@ -285,7 +288,7 @@ const fastCheck = Effect.fn("snowFastCheck")(function* (input: {
   });
   const wall = (((yield* Clock.currentTimeMillis) - started) / 1000).toFixed(1);
 
-  const { affected, outputs } = decide(files, packages, false);
+  const { outputs } = decide(files, packages, false);
   const ci = Object.entries({
     "knip, i18n catalogs, and format and lint of every file": true,
     "full test suites": outputs.test || outputs.test_web || outputs.test_server,

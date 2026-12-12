@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- node:https runs the pull and ack requests; their timers live in Node callbacks inside one Effect.callback each.
+// oxlint-disable effecttsgo/node-builtin-import -- node:https runs the pull and ack requests; their timers live in Node callbacks inside one Effect.callback each.
 import * as NodeHttps from "node:https";
 
 import {

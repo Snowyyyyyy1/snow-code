@@ -454,12 +454,14 @@ function safeUrl(value: string): string {
 }
 
 // A thread route on this page's origin, the configured hosted app, or the message's own server.
-const parseChatThreadLinkHref = (href: string, environmentId: EnvironmentId | null) =>
-  parseThreadLinkHref(href, [
+const parseChatThreadLinkHref = (href: string, environmentId: EnvironmentId | null) => {
+  const hostedAppUrl = configuredHostedAppUrl();
+  return parseThreadLinkHref(href, [
     window.location.origin,
-    configuredHostedAppUrl(),
+    ...(hostedAppUrl ? [hostedAppUrl] : []),
     ...(environmentId ? [readPreparedConnection(environmentId)?.httpBaseUrl ?? ""] : []),
   ]);
+};
 
 function markdownUrlTransform(href: string) {
   if (parseAssistantCitationHref(href)) return href;

@@ -18,19 +18,19 @@ See [Install Snow Code](./install.md#command-line) for installation (`curl -fsSL
 
 ## Background service and updates
 
-| Command               | Description                                                                                                                                         |
-| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Command                | Description                                                                                                                                         |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `snw service`          | Manage the background service (`install`, `status`, `restart`, `uninstall`, `protect [--undo]`). See [Background service](./background-service.md). |
-| `snw update [version]` | Update `snw` and the service (`--channel nightly`, `--allow-downgrade`, `--yes`).                                                                    |
-| `snw install`          | Install this version as the `snw` command. To install the background service, run `snw service install`.                                              |
+| `snw update [version]` | Update `snw` and the service (`--channel nightly`, `--allow-downgrade`, `--yes`).                                                                   |
+| `snw install`          | Install this version as the `snw` command. To install the background service, run `snw service install`.                                            |
 | `snw uninstall`        | Remove the launcher, background service, and downloaded versions (keeps `~/.t3/userdata` and `service.env`).                                        |
 
 ## Threads, projects, and workflows
 
-| Command       | Description                                                                                                                                                                                                                |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Command        | Description                                                                                                                                                                                                                |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `snw thread`   | Script threads on the host (`start`, `send`, `show`, `configure`, `list`; supports `--wait`, `--json`, `--worktree`, `--provider`, `--model`, `--option`). See [Host scripts](./outside-agents.md#host-scripts-t3-thread). |
-| `snw project`  | Manage projects on the host (e.g. `snw project add <path> --track <folder>`).                                                                                                                                               |
+| `snw project`  | Manage projects on the host (e.g. `snw project add <path> --track <folder>`).                                                                                                                                              |
 | `snw workflow` | Start and steer durable workflows (`start`, `list`, `show`, `resume`, `cancel`, `questions`, `signal`, `withdraw`, `hooks`, `store`). See [Workflows](./workflows.md).                                                     |
 
 ## Environments, auth, themes, and policy

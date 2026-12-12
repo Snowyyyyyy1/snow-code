@@ -31,7 +31,6 @@ describe("crashLog.logic", () => {
     expect(decoded.map((r) => r.description)).toEqual(["Error: boom", "Error: earlier"]);
   });
 
-
   it("handles corrupt crash log JSON safely", () => {
     expect(decodeStartupCrashRecords("{not valid")).toEqual([]);
     expect(pruneStartupCrashRecords([])).toEqual([]);

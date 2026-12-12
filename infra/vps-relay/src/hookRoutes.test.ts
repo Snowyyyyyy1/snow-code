@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- drives the webhook routes over real loopback TLS.
+// oxlint-disable effecttsgo/node-builtin-import -- drives the webhook routes over real loopback TLS.
 import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

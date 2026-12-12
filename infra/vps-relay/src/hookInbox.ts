@@ -1,4 +1,3 @@
-// oxlint-disable effecttsgo/node-builtin-import -- the relay is a plain Node program; node:sqlite holds the held webhooks.
 import * as NodeSqlite from "node:sqlite";
 
 /**

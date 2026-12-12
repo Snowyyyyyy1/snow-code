@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-date -- polls node:os on a Node timer and reads the wall clock, which keeps running while the Mac sleeps.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/global-date -- polls node:os on a Node timer and reads the wall clock, which keeps running while the Mac sleeps.
 import * as NodeOS from "node:os";
 
 /** One poll reads the interfaces and checks the timer for sleep. */

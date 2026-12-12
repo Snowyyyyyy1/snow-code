@@ -57,7 +57,10 @@ export function agentTools(
   const disabledSkills = [...new Set(skills)].toSorted();
   const disabledAgentMcpServers = [...new Set(agentServersOff)].toSorted();
   const fingerprint =
-    servers.length === 0 && disabledSkills.length === 0 && disabledAgentMcpServers.length === 0 && bot === undefined
+    servers.length === 0 &&
+    disabledSkills.length === 0 &&
+    disabledAgentMcpServers.length === 0 &&
+    bot === undefined
       ? ""
       : JSON.stringify({ servers, disabledSkills, disabledAgentMcpServers, bot });
   return {
