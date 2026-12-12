@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off - intercepts raw NodeHttp requests before Effect router dispatch.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- intercepts raw NodeHttp requests before Effect router dispatch.
 /**
  * [INPUT]: depends on relay route tags from ../vpsRelay/relayRoute.ts, the E2EE runtime from ./E2eeKeyStore.ts, and the socket gateway from ./e2eeSocketGateway.ts.
  * [OUTPUT]: provides attachE2eeHttpInterceptor, which checks every request and upgrade that arrives over the relay.

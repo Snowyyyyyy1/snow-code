@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - APNs provider tokens need ES256 with raw (P1363) signatures.
+// oxlint-disable effecttsgo/node-builtin-import -- APNs provider tokens need ES256 with raw (P1363) signatures.
 import * as NodeCrypto from "node:crypto";
 
 import type {

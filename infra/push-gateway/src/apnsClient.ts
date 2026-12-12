@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - APNs speaks only HTTP/2; the gateway is a plain Node program.
+// oxlint-disable effecttsgo/node-builtin-import -- APNs speaks only HTTP/2; the gateway is a plain Node program.
 import * as NodeHttp2 from "node:http2";
 
 import { parseApnsReason, type ApnsAlertRequest, type ApnsResponse } from "./apns.ts";

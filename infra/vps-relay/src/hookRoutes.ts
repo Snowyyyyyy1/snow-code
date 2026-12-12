@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off - plain Node HTTP on the relay name, outside Effect.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-timers -- plain Node HTTP on the relay name, outside Effect.
 import * as NodeCrypto from "node:crypto";
 import type * as NodeHttp from "node:http";
 

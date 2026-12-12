@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off - terminates raw NodeHttp upgrades before Effect router dispatch.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-timers -- terminates raw NodeHttp upgrades before Effect router dispatch.
 /**
  * [INPUT]: depends on the E2EE frame codec and socket key from @t3tools/shared/e2ee, the stream route paths from @t3tools/contracts, the interceptor runtime from ./E2eeKeyStore.ts, and relay route tags from ../vpsRelay/relayRoute.ts.
  * [OUTPUT]: provides serveE2eeSocketGateway and isGatewayInnerSocket.

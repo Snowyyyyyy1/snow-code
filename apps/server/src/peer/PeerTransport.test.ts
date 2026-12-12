@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Local TLS servers count decrypted request bytes.
+// oxlint-disable effecttsgo/node-builtin-import -- Local TLS servers count decrypted request bytes.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";

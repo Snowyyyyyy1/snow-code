@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalFetch:off globalFetchInEffect:off abortControllerInEffect:off - exercises full Node HTTP/WS + SQLite + L7 blind relay E2EE integration.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch, effecttsgo/global-fetch-in-effect, effecttsgo/abort-controller-in-effect -- exercises full Node HTTP/WS + SQLite + L7 blind relay E2EE integration.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";

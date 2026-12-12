@@ -1,3 +1,4 @@
+// oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- A standalone browser preview page with no Effect runtime.
 import { characterRenderer as oldRenderer } from "old-character";
 
 import {
@@ -595,7 +596,7 @@ function capture() {
     const row = el(
       "div",
       { class: "cap-row", id: `cap-${state}` },
-      el("div", { class: "cap-title" }, `${LABEL[state]}`, el("small", {}, state)),
+      el("div", { class: "cap-title" }, LABEL[state], el("small", {}, state)),
     );
     for (const moment of ["start", "mid", "end"] as const) {
       const figure = el("figure", {}, el("figcaption", {}, MOMENT_LABEL[moment]));

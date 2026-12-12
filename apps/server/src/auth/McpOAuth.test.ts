@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the E2EE case serves the routes from a real Node server behind the E2EE interceptor.
+// oxlint-disable effecttsgo/node-builtin-import -- the E2EE case serves the routes from a real Node server behind the E2EE interceptor.
 import * as NodeHttp from "node:http";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";

@@ -287,7 +287,6 @@ const fastCheck = Effect.fn("snowFastCheck")(function* (input: {
 
   const { affected, outputs } = decide(files, packages, false);
   const ci = Object.entries({
-    [`typecheck of ${affected.length} packages with their dependents`]: outputs.typecheck,
     "knip, i18n catalogs, and format and lint of every file": true,
     "full test suites": outputs.test || outputs.test_web || outputs.test_server,
     "desktop build": outputs.build,

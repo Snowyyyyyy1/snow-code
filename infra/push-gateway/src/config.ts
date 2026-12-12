@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the gateway is a plain Node program; Effect only decodes its config.
+// oxlint-disable effecttsgo/node-builtin-import -- the gateway is a plain Node program; Effect only decodes its config.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

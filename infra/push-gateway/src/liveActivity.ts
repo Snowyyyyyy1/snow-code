@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off - plain Node state store for the push gateway.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- plain Node state store for the push gateway.
 import * as NodeFS from "node:fs";
 
 import type {

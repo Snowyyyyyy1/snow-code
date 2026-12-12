@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - passes raw Node streams to the HTTP server.
+// oxlint-disable effecttsgo/node-builtin-import -- passes raw Node streams to the HTTP server.
 import type * as NodeStream from "node:stream";
 
 import {

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- node:https, ws, and their retry and heartbeat timers run in Node callbacks; the Effect fiber owns this link only through its cleanup.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- node:https, ws, and their retry and heartbeat timers run in Node callbacks; the Effect fiber owns this link only through its cleanup.
 import * as NodeHttps from "node:https";
 import type * as NodeNet from "node:net";
 import * as NodeTls from "node:tls";

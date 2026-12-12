@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDate:off -- the sidecar's pipes, its unix socket, and its restart timer are Node callbacks; the Effect fiber owns them only through cleanup.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-date -- the sidecar's pipes, its unix socket, and its restart timer are Node callbacks; the Effect fiber owns them only through cleanup.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";

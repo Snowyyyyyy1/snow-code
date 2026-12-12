@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off - the byte path is plain Node sockets by design.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- the byte path is plain Node sockets by design.
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
 import * as NodeHttps from "node:https";

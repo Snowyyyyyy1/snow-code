@@ -1148,11 +1148,8 @@ describe("ClaudeAdapterV2 bot tool rules", () => {
     return { options: options!, callTool };
   });
 
-  const layer = Layer.mergeAll(
-    IdAllocator.layer,
-    McpProviderSessions.layer,
-    NodeServices.layer,
-    NodeCrypto.layer,
+  const layer = Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer).pipe(
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
 
   it.effect("loads the bot's skills, narrows its tools and enforces deny and ask", () =>
@@ -7427,11 +7424,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         assert.isTrue(yield* harness.hasPendingBackgroundWork);
       }).pipe(
         Effect.provide(
-          Layer.mergeAll(
-            IdAllocator.layer,
-            McpProviderSessions.layer,
-            NodeServices.layer,
-            NodeCrypto.layer,
+          Layer.mergeAll(IdAllocator.layer, McpProviderSessions.layer).pipe(
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
           ),
         ),
       ),

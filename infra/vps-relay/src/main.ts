@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off - a standalone Node entry point that writes JSON log lines.
+// oxlint-disable effecttsgo/global-date -- a standalone Node entry point that writes JSON log lines.
 import { generateHostSecret, loadRelayConfig, sha256 } from "./config.ts";
 import { startQuicSidecar, type QuicTransport } from "./quicSidecar.ts";
 import { startRelay, type RelayLogEvent } from "./relay.ts";

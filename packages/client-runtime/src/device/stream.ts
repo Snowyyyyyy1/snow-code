@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/global-fetch, effecttsgo/global-timers, effecttsgo/global-date -- This browser and WebView transport runs without an Effect runtime.
+// oxlint-disable effecttsgo/global-timers, effecttsgo/global-date -- This browser and WebView transport runs without an Effect runtime.
 
 import {
   createDuoControl,

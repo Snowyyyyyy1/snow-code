@@ -223,10 +223,7 @@ export function withE2eeSocket(socket: Socket.Socket, deps: E2eeSocketServerDeps
         const channel = yield* Deferred.await(channelDeferred);
         return yield* writeLock.withPermits(1)(
           Effect.gen(function* () {
-            const sealed: Array<Uint8Array> = [];
-            for (const chunk of chunks) {
-              sealed.push(yield* sealBytes(channel, chunk));
-            }
+            const sealed = yield* Effect.forEach(chunks, (chunk) => sealBytes(channel, chunk));
             if (sealed.length > 0) {
               yield* writer.writeAll(sealed as [Uint8Array, ...Uint8Array[]]);
             }

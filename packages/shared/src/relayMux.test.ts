@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off - drives two ends of a mux link over in-memory duplex pairs.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- drives two ends of a mux link over in-memory duplex pairs.
 import * as NodeCrypto from "node:crypto";
 import * as NodeEvents from "node:events";
 import * as NodeStream from "node:stream";

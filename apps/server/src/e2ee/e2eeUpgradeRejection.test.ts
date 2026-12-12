@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off - drives a real HTTP server over a mux link in memory.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- drives a real HTTP server over a mux link in memory.
 import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodeStream from "node:stream";

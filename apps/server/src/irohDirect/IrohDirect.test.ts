@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - drives the sidecar's private socket and a stand-in sidecar script.
+// oxlint-disable effecttsgo/node-builtin-import -- drives the sidecar's private socket and a stand-in sidecar script.
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";

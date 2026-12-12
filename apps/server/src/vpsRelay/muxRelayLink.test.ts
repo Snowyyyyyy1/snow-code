@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - drives both ends of a mux link over an in-memory duplex pair.
+// oxlint-disable effecttsgo/node-builtin-import -- drives both ends of a mux link over an in-memory duplex pair.
 import * as NodeStream from "node:stream";
 
 import { VpsRelayMuxReset } from "@t3tools/contracts";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - exercises the relay over real loopback sockets.
+// oxlint-disable effecttsgo/node-builtin-import -- exercises the relay over real loopback sockets.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the bridged streams arrive on a node:net private socket.
+// oxlint-disable effecttsgo/node-builtin-import -- the bridged streams arrive on a node:net private socket.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";

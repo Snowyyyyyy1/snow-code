@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- node:https and the mux session run in Node callbacks; the Effect fiber owns this link only through its cleanup.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- node:https and the mux session run in Node callbacks; the Effect fiber owns this link only through its cleanup.
 import * as NodeHttps from "node:https";
 import * as NodeTls from "node:tls";
 

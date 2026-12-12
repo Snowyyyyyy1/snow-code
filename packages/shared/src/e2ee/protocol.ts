@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off extendsNativeError:off -- pure cross-runtime E2EE protocol module shared with non-Effect clients.
+// oxlint-disable effecttsgo/global-date, effecttsgo/extends-native-error -- pure cross-runtime E2EE protocol module shared with non-Effect clients.
 /**
  * [INPUT]: depends on standard byte encodings and the clock.
  * [OUTPUT]: provides E2EE paths, frame constants and the replay window.

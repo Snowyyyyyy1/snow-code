@@ -82,15 +82,14 @@ export const resolveBotIdentity = Effect.fn("BotIdentity.resolve")(function* (
 ) {
   const botId = botIdFromThreadTags(thread.tags);
   if (botId === undefined) return undefined;
-  return yield* botStore.get(botId).pipe(
-    Effect.flatMap((bot) =>
-      (memoryStore === undefined ? Effect.succeed("") : memoryStore.memoryIndex(botId)).pipe(
-        Effect.map((memoryIndex): ResolvedBotIdentity => ({
-          text: buildBotIdentity(bot, { memoryIndex, threadId: thread.id }),
-          key: buildBotIdentity(bot, { threadId: thread.id }),
-        })),
-      ),
-    ),
+  return yield* Effect.zipWith(
+    botStore.get(botId),
+    memoryStore === undefined ? Effect.succeed("") : memoryStore.memoryIndex(botId),
+    (bot, memoryIndex): ResolvedBotIdentity => ({
+      text: buildBotIdentity(bot, { memoryIndex, threadId: thread.id }),
+      key: buildBotIdentity(bot, { threadId: thread.id }),
+    }),
+  ).pipe(
     Effect.catch((cause) =>
       Effect.logWarning("Thread names a bot that could not be loaded; running without it.", {
         botId,

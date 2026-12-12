@@ -1,4 +1,4 @@
-// @effect-diagnostics globalTimers:off - imperative fetch timeout runs outside Effect (Hermes lacks AbortSignal.timeout).
+// oxlint-disable effecttsgo/global-timers -- imperative fetch timeout runs outside Effect (Hermes lacks AbortSignal.timeout).
 import { compareSemverVersions, parseSemver } from "./semver.ts";
 
 export type MobileNativePlatform = "ios" | "android";

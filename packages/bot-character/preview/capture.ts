@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - A dev script run with plain node, outside any Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- A dev script run with plain node, outside any Effect runtime.
 // Screenshots a built preview with headless Chromium: each state's opening, middle and closing
 // frames, the full preview page, and the attention demo after scripted input. Each demo step
 // also records what the engine reports and checks it, into attention/results.json.

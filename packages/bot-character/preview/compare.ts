@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - A dev script run with plain node, outside any Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- A dev script run with plain node, outside any Effect runtime.
 // Measures the new and old engines' idle Lumi pixel by pixel, from a preview built with --old.
 // Both drawings are rasterised in the browser at 4x. The script reads the body outline, the body
 // colour and each eye's centre, area and angle from the pixels, never from either engine's data.

@@ -84,11 +84,9 @@ export function isShownUnderParent(
 }
 
 /**
- * Keys of the copies that moved threads left behind, where this client also lists the thread
- * they continue as. The two are one conversation, so lists show only where it continues. A copy
- * whose continuation the client cannot list stays, and opening it follows the move, unless
- * `movedCopyKeysAtom` dropped it because the continuation was archived or deleted. A bot's
- * former main thread never stays: the bot's own row stands for its conversation wherever it runs.
+ * Keys of moved threads' copies whose continuation this client also lists, so a list shows the
+ * conversation once. An unlisted continuation keeps its copy unless `movedCopyKeysAtom` dropped
+ * it. A bot's former main thread never stays: the bot's own row stands for it.
  */
 export function movedThreadCopyKeys(
   threads: Iterable<

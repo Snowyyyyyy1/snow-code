@@ -1,5 +1,5 @@
-// @effect-diagnostics globalDate:off globalTimers:off - a standalone Node entry point that writes JSON log lines and sweeps expired state.
-// @effect-diagnostics nodeBuiltinImport:off - the gateway is a plain Node program.
+// oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- a standalone Node entry point that writes JSON log lines and sweeps expired state.
+// oxlint-disable effecttsgo/node-builtin-import -- the gateway is a plain Node program.
 import * as NodeHttp from "node:http";
 
 import { createApnsClient } from "./apnsClient.ts";

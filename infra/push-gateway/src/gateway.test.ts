@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the test serves the handler over a real node:http server.
+// oxlint-disable effecttsgo/node-builtin-import -- the test serves the handler over a real node:http server.
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";

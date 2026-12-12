@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- drives a real nginx container with real sockets.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- drives a real nginx container with real sockets.
 /** Verifies `nginx/snow-relay-http.conf` in Docker against a real L7 relay (`node infra/vps-relay/scripts/verify-nginx.ts`). */
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";

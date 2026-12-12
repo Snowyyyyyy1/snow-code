@@ -47,6 +47,7 @@ function networkStatusFromState(state: Network.NetworkState): NetworkStatus {
   return "unknown";
 }
 
+// oxlint-disable typescript/no-unsafe-enum-comparison -- NetworkStateType members are these strings at runtime; expo-network stays a type-only import here
 function networkTransportFromState(state: Network.NetworkState): NetworkTransport {
   switch (state.type) {
     case "CELLULAR":
@@ -59,6 +60,7 @@ function networkTransportFromState(state: Network.NetworkState): NetworkTranspor
       return "unknown";
   }
 }
+// oxlint-enable typescript/no-unsafe-enum-comparison
 
 export function createMobileNetworkState(adapter: MobileNetworkAdapter) {
   let order = 0;

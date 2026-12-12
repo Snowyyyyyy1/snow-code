@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Local TLS proxy tests pinned peer client pairing.
+// oxlint-disable effecttsgo/node-builtin-import -- Local TLS proxy tests pinned peer client pairing.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";

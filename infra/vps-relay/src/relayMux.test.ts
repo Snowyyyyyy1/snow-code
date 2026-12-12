@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off - exercises the mux transport over real loopback sockets.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- exercises the mux transport over real loopback sockets.
 import * as NodeEvents from "node:events";
 import * as NodeNet from "node:net";
 import type * as NodeTls from "node:tls";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Node crypto provides SHA-256/MD5 asset digests and RSA-SHA256 Expo Updates code signing.
+// oxlint-disable effecttsgo/node-builtin-import -- Node crypto provides SHA-256/MD5 asset digests and RSA-SHA256 Expo Updates code signing.
 import * as NodeCrypto from "node:crypto";
 
 import * as DateTime from "effect/DateTime";

@@ -1,4 +1,4 @@
-// @effect-diagnostics globalDate:off -- pure cross-runtime E2EE frame codec shared with non-Effect clients.
+// oxlint-disable effecttsgo/global-date -- pure cross-runtime E2EE frame codec shared with non-Effect clients.
 import { buildWsNonce, hmacSha256, webCryptoAead, type E2eeAead } from "./crypto.ts";
 import {
   E2EE_CLOCK_SKEW_SECONDS,

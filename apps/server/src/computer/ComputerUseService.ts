@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- persistent cua-driver mcp stdio child process uses Node pipe callbacks and request timers.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- persistent cua-driver mcp stdio child process uses Node pipe callbacks and request timers.
 import * as NodeChildProcess from "node:child_process";
 import {
   type ComputerUseDriverStatus,

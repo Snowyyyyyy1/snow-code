@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Effect FileSystem.watch does not expose Node's recursive and non-persistent watch options.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect FileSystem.watch does not expose Node's recursive and non-persistent watch options.
 import * as NodeFS from "node:fs";
 import * as NodeUtil from "node:util";
 import {

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - a loopback measurement over real sockets.
+// oxlint-disable effecttsgo/node-builtin-import -- a loopback measurement over real sockets.
 // Measures what the relay process adds on loopback: WebSocket echo round trips to a host that
 // terminates TLS in-process, reached directly or through the relay. Not a network measurement.
 //   node scripts/bench.ts [runs]

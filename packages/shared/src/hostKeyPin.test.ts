@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- the expected pin is computed independently with node:crypto.
 import * as NodeCrypto from "node:crypto";
 
 import { describe, expect, it } from "vite-plus/test";

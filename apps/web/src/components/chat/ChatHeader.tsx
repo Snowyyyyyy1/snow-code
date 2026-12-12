@@ -57,7 +57,7 @@ import { GuestShareIndicator } from "./GuestShareControls";
 import { BotAvatar } from "../bots/BotAvatar";
 import { BotGlancePopover } from "../bots/BotGlancePopover";
 import { useThreadBot, useThreadBotActivity } from "../../state/bots";
-import { useRightPanelStore } from "../../rightPanelStore";
+import { selectActiveRightPanel, useRightPanelStore } from "../../rightPanelStore";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 interface ChatHeaderProps {
@@ -102,7 +102,12 @@ function BotMainThreadHeader({
   const gt = useGT();
   const activity = useThreadBotActivity(threadRef);
   const toggleBotInspector = () => {
-    useRightPanelStore.getState().toggle(threadRef, "bot-inspector");
+    const store = useRightPanelStore.getState();
+    if (selectActiveRightPanel(store.byThreadKey, threadRef) === "bot-inspector") {
+      store.close(threadRef);
+    } else {
+      store.open(threadRef, "bot-inspector");
+    }
   };
   return (
     <div

@@ -563,11 +563,11 @@ const make = Effect.gen(function* () {
     pin: HostKeyPin | undefined,
     e2ee?: PeerTransport.PeerE2eeKey,
   ) =>
-    PeerTransport.httpClientFor(peerHttpClient, origin, pin, e2ee).pipe(
-      Effect.map(refuseTunnelRefusals),
-      Effect.flatMap((client) =>
-        HttpApiClient.make(PeerHttpApi, { baseUrl: origin }).pipe(
-          Effect.provideService(HttpClient.HttpClient, client),
+    HttpApiClient.make(PeerHttpApi, { baseUrl: origin }).pipe(
+      Effect.provideServiceEffect(
+        HttpClient.HttpClient,
+        PeerTransport.httpClientFor(peerHttpClient, origin, pin, e2ee).pipe(
+          Effect.map(refuseTunnelRefusals),
         ),
       ),
     );

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - drives the relay over real loopback sockets.
+// oxlint-disable effecttsgo/node-builtin-import -- drives the relay over real loopback sockets.
 import * as NodeCrypto from "node:crypto";
 import * as NodeEvents from "node:events";
 import * as NodeHttp from "node:http";

@@ -1,3 +1,4 @@
+// oxlint-disable effecttsgo/global-date -- The animation clock runs in React Native frame callbacks outside any Effect runtime.
 import type { AttentionTarget, AttentionTimings } from "./attention.ts";
 import { COLORS, SHAPES } from "./catalog.ts";
 import { Character, STILL_BELOW_PX } from "./character.ts";

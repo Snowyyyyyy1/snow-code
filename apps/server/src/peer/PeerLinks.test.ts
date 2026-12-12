@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off - The fixture pin is computed from the served certificate.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The fixture pin is computed from the served certificate.
 import * as NodeCrypto from "node:crypto";
 import { NodeHttpServer, NodeServices } from "@effect/platform-node";
 import { type ExecutionEnvironmentDescriptor, OrchestratorMcpFailure } from "@t3tools/contracts";
@@ -44,9 +44,9 @@ import {
 } from "./PeerLinks.testkit.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
 import * as PeerNameLookup from "./PeerNameLookup.ts";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - The HTTPS test server needs certificate bytes.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The HTTPS test server needs certificate bytes.
 import * as NodeFS from "node:fs";
-// @effect-diagnostics-next-line nodeBuiltinImport:off - A peer with a certificate this machine does not trust.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A peer with a certificate this machine does not trust.
 import * as NodeHttps from "node:https";
 
 /** What B's probe saw: the calling client and the modes it may start work with. */

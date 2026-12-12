@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - a stand-in host that speaks the mux transport over real sockets.
+// oxlint-disable effecttsgo/node-builtin-import -- a stand-in host that speaks the mux transport over real sockets.
 import * as NodeStream from "node:stream";
 
 import {

@@ -3585,7 +3585,7 @@ const main = Effect.gen(function* () {
   for (const testCase of selected) {
     const key = baseKey(testCase);
     if (bases.has(key)) continue;
-    const [role = "top", device, browser, forge, bot = "none"] = key.split(":") as [
+    const [role, device, browser, forge, bot] = key.split(":") as [
       McpToolUseCase["setup"]["role"],
       string,
       string,

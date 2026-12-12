@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the test verifies the ES256 signature with node:crypto.
+// oxlint-disable effecttsgo/node-builtin-import -- the test verifies the ES256 signature with node:crypto.
 import * as NodeCrypto from "node:crypto";
 
 import { describe, expect, it } from "vite-plus/test";

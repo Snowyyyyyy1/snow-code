@@ -1,4 +1,4 @@
-// @effect-diagnostics globalFetch:off - Browser and WebView stream transports run without an Effect runtime.
+// oxlint-disable effecttsgo/global-fetch -- Browser and WebView stream transports run without an Effect runtime.
 import { fromBase64Url, toBase64Url } from "@t3tools/shared/e2ee/protocol";
 
 import { createE2eeFetch } from "../e2ee/e2eeFetch.ts";

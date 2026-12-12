@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- node:https runs the pull and ack requests; their timers live in Node callbacks inside one Effect.callback each.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- node:https runs the pull and ack requests; their timers live in Node callbacks inside one Effect.callback each.
 import * as NodeHttps from "node:https";
 
 import {
@@ -31,6 +31,7 @@ export class VpsRelayHookRequestError extends Schema.TaggedError<VpsRelayHookReq
   {
     operation: Schema.Literals(["pull", "ack"]),
     problem: VpsRelayProblem,
+    cause: Schema.optional(Schema.Defect()),
   },
 ) {
   override get message(): string {
@@ -162,7 +163,8 @@ export const makeHeldHooksClient = (input: {
         }
         return Effect.mapError(
           Effect.fromOption(decodePage(json)),
-          () => new VpsRelayHookRequestError({ operation: "pull", problem: "protocol" }),
+          (cause) =>
+            new VpsRelayHookRequestError({ operation: "pull", problem: "protocol", cause }),
         );
       }),
     ),

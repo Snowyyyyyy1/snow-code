@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Ephemeral RSA keypairs verify expo-signature signing and verification in tests.
+// oxlint-disable effecttsgo/node-builtin-import -- Ephemeral RSA keypairs verify expo-signature signing and verification in tests.
 import * as NodeCrypto from "node:crypto";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";

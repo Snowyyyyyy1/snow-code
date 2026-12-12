@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the interface list comes from node:os.
+// oxlint-disable effecttsgo/node-builtin-import -- the interface list comes from node:os.
 import * as NodeOS from "node:os";
 
 import type { DesktopConnectionSignal } from "@t3tools/contracts";

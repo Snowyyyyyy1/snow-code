@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Effect's copy cannot clone files or skip sockets.
+// oxlint-disable effecttsgo/node-builtin-import -- Effect's copy cannot clone files or skip sockets.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

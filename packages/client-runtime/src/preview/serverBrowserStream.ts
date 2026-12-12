@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/global-timers, effecttsgo/global-fetch -- This browser and WebView transport runs without an Effect runtime.
+// oxlint-disable effecttsgo/global-timers -- This browser and WebView transport runs without an Effect runtime.
 import {
   type DeviceHubAccess,
   type DeviceHubE2ee,

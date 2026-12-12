@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - exercises L7 blind HTTP/WS relay and dual-stack coexistence over loopback sockets.
+// oxlint-disable effecttsgo/node-builtin-import -- exercises L7 blind HTTP/WS relay and dual-stack coexistence over loopback sockets.
 import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";

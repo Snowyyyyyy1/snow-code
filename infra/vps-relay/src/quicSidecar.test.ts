@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - runs a stand-in sidecar executable as a child process.
+// oxlint-disable effecttsgo/node-builtin-import -- runs a stand-in sidecar executable as a child process.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

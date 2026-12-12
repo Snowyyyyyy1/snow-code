@@ -2157,6 +2157,7 @@ function RunFoldButton({
         {entry.workingSince ? (
           <RunFoldWorking
             environmentId={environmentId}
+            threadId={threadId}
             startedAt={entry.workingSince}
             rowSizing={rowSizing}
           />

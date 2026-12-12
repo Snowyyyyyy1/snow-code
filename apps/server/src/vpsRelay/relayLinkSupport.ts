@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- shares raw Node socket types across the VPS relay link boundary.
+// oxlint-disable effecttsgo/node-builtin-import -- shares raw Node socket types across the VPS relay link boundary.
 import type * as NodeNet from "node:net";
 import type * as NodeStream from "node:stream";
 

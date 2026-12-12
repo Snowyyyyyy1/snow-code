@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - runs the sidecar bridge against a stand-in executable on real sockets.
+// oxlint-disable effecttsgo/node-builtin-import -- runs the sidecar bridge against a stand-in executable on real sockets.
 import * as NodeFS from "node:fs";
 import type * as NodeNet from "node:net";
 import * as NodeOS from "node:os";

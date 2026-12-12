@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - drives a raw NodeHttp server through the gateway as a relay stream would.
+// oxlint-disable effecttsgo/node-builtin-import -- drives a raw NodeHttp server through the gateway as a relay stream would.
 import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";
 

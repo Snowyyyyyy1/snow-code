@@ -7,6 +7,7 @@ import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -688,13 +689,13 @@ const readAndroidSigningMaterial = Effect.fn("snowNativeRelease.readAndroidSigni
       yield* Config.option(Config.NonEmptyString("SNW_ANDROID_KEYSTORE_PATH")),
     );
     const keystorePassword = Option.getOrUndefined(
-      yield* Config.option(Config.NonEmptyString("SNW_ANDROID_KEYSTORE_PASSWORD")),
+      Option.map(yield* Config.option(Config.Redacted("SNW_ANDROID_KEYSTORE_PASSWORD")), Redacted.value),
     );
     const keyAlias = Option.getOrUndefined(
       yield* Config.option(Config.NonEmptyString("SNW_ANDROID_KEY_ALIAS")),
     );
     const keyPassword = Option.getOrUndefined(
-      yield* Config.option(Config.NonEmptyString("SNW_ANDROID_KEY_PASSWORD")),
+      Option.map(yield* Config.option(Config.Redacted("SNW_ANDROID_KEY_PASSWORD")), Redacted.value),
     );
 
     if ((!keystoreBase64 && !keystorePath) || !keystorePassword || !keyAlias || !keyPassword) {

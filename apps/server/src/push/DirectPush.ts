@@ -630,7 +630,7 @@ const make = Effect.gen(function* () {
     replaceWithCollapseId?: string,
   ) {
     const shell = yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
-    const epochMs = (value: Schema.Schema.Type<typeof Schema.DateTimeUtc> | null | undefined) =>
+    const epochMs = (value: typeof Schema.DateTimeUtc.Type | null | undefined) =>
       value == null ? null : DateTime.toEpochMillis(value);
     const visitedAfterSent =
       (epochMs(shell?.lastVisitedAt) ?? 0) > outstanding.sentAtMs ||

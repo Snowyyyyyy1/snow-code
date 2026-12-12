@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalRandom:off - measures the relay over real sockets in one process.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-random -- measures the relay over real sockets in one process.
 // Connection setup, throughput, and idle cost of the host-to-relay transport. Run it where loopback
 // has a delay, or the numbers only show CPU: in Linux, `tc qdisc add dev lo root netem delay 75ms`
 // gives a 150 ms round trip on every loopback connection, SYN included.

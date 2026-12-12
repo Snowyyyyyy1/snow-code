@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - plain Node HMAC token helper for the push gateway.
+// oxlint-disable effecttsgo/node-builtin-import -- plain Node HMAC token helper for the push gateway.
 import * as NodeCrypto from "node:crypto";
 
 import type { GatewayHost } from "./config.ts";

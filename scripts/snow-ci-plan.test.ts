@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off
 import { assert, describe, it } from "@effect/vitest";
 
 import { planSnowCi, readWorkspace } from "../.github/scripts/snow-ci-plan.cjs";

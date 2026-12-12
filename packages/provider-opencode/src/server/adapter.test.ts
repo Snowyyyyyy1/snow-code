@@ -4344,7 +4344,7 @@ describe("OpenCodeAdapterV2", () => {
         withBot,
         plain.map((system) => `${system}\n\n${identity}`),
       );
-    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+    }).pipe(Effect.provide(layerSession)),
   );
 
   it.effect("keeps a newly admitted prompt alive across stale idle and delayed busy evidence", () =>

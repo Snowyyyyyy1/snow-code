@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off - the relay byte path is plain Node sockets and timers by design.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- the relay byte path is plain Node sockets and timers by design.
 import * as NodeStream from "node:stream";
 
 import {

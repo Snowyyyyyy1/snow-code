@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off - times one stream over a simulated long path.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- times one stream over a simulated long path.
 // Shows what receive-window growth buys: with the 256 KiB starting window alone, a stream moves at
 // most 256 KiB per round trip.   node scripts/bench-window.ts [oneWayMs=75] [MiB=16]
 import * as NodeCrypto from "node:crypto";

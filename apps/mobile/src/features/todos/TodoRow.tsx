@@ -566,6 +566,7 @@ export function TodoRow(
           failOffsetY={SWIPE_FAIL_OFFSET_Y}
           overshootRight={false}
           onSwipeableOpen={(direction) => {
+            // oxlint-disable-next-line typescript/no-unsafe-enum-comparison -- SwipeDirection.LEFT is the string "left" at runtime, and comparing the literal avoids a runtime import of the enum from the library's internal props module
             if (direction === "left") props.onDelete();
           }}
           renderRightActions={() => (

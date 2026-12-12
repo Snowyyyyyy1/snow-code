@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Electron supplies PEM certificates; Effect has no X.509 parser.
+// oxlint-disable effecttsgo/node-builtin-import -- Electron supplies PEM certificates; Effect has no X.509 parser.
 import * as NodeCrypto from "node:crypto";
 import {
   type DesktopHostKeyPinMismatch,

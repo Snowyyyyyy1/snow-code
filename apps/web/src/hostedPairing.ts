@@ -18,7 +18,7 @@ export interface HostedPairingRequest {
 export type HostedAppChannel = "latest" | "nightly";
 
 /** The hosted web app, if this build has one. Snow Code has none unless VITE_HOSTED_APP_URL names it. */
-function configuredHostedAppUrl(): string | null {
+export function configuredHostedAppUrl(): string | null {
   return (
     import.meta.env.VITE_HOSTED_APP_URL?.trim() ||
     (T3_CLOUD_ENABLED ? DEFAULT_HOSTED_APP_URL : null)

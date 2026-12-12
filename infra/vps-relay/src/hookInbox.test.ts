@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the inbox test writes a real SQLite file to restart from.
+// oxlint-disable effecttsgo/node-builtin-import -- the inbox test writes a real SQLite file to restart from.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The fixture's X.509 public key defines its expected pin.
+// oxlint-disable effecttsgo/node-builtin-import -- The fixture's X.509 public key defines its expected pin.
 import * as NodeCrypto from "node:crypto";
 import { HostKeyPin } from "@t3tools/contracts";
 import { hostKeyPinFromSpkiDer } from "@t3tools/shared/hostKeyPin";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Gate Node HTTP and WebSocket requests on the TLS peer key.
+// oxlint-disable effecttsgo/node-builtin-import -- Gate Node HTTP and WebSocket requests on the TLS peer key.
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
 import * as NodeHttps from "node:https";
