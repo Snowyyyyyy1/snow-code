@@ -207,6 +207,13 @@ const readResponseBytes = async (res: Response): Promise<Uint8Array> => {
   });
 };
 
+// React Native can stream fetch bodies while its global Response (whatwg-fetch) cannot carry one:
+// it drops a ReadableStream body, so the wrapped response would read as empty.
+let responseStreamSupport: boolean | undefined;
+const canRespondWithStream = (): boolean =>
+  (responseStreamSupport ??=
+    typeof ReadableStream !== "undefined" && new Response(new ReadableStream()).body != null);
+
 export const createE2eeFetch = (
   baseFetch: typeof globalThis.fetch,
   options: CreateE2eeFetchOptions,
@@ -351,7 +358,7 @@ export const createE2eeFetch = (
     // A streamed body decrypts as it arrives, so a long response (a download, an event stream,
     // an MJPEG feed) is readable before it ends. Without stream support it is read whole.
     if (
-      typeof ReadableStream !== "undefined" &&
+      canRespondWithStream() &&
       outerRes.body != null &&
       typeof outerRes.body.getReader === "function"
     ) {
